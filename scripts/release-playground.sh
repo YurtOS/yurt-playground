@@ -724,7 +724,9 @@ fi
 #     would race a half-published tag; the train stops and a person looks;
 #   - a run that was already rerun: attempt > 1 (by a person, or by this
 #     script before a --resume) or already in the state file's auto_reruns.
-deterministic_refusal_steps='Inputs are well-formed|Is this run trusted|requested commit|checkouts are the requested|Resolve the kernel-v|carry the precompiled set'
+# Also the steps that fetch a release by name (a missing release or asset is
+# the same on every attempt) and the kernel tier gate.
+deterministic_refusal_steps='Inputs are well-formed|Is this run trusted|requested commit|checkouts are the requested|Resolve the kernel-v|carry the precompiled set|Require the full CI tier|Download yurt_kernel.wasm|Fetch the kernel wasm and playground image|Fetch the playground image of this train|Fetch the pinned|Install the yurt CLI the image is smoked with'
 step_append_rerun() { # step json
   local tmp; tmp=$(mktemp)
   jq --arg s "$1" --argjson v "$2" '.steps[$s].auto_reruns = ((.steps[$s].auto_reruns // []) + [$v])' "$state" > "$tmp" && mv "$tmp" "$state"
@@ -752,52 +754,74 @@ rerun_blocker() {
       "a deterministic refusal failed (\([.jobs[]?.steps[]? | failed | select(.name | test($det)) | .name] | join(", "))): the same inputs refuse again"
     else empty end' <<<"$info"
 }
-# rerun_once STEP REPO RUN_ID KIND: rerun the failed jobs of a run and wait
-# for the new attempt. Returns 0 when it passes. The caller has checked
-# rerun_blocker.
-rerun_once() {
-  local step=$1 repo=$2 run_id=$3 failed_jobs record
-  failed_jobs=$(gh run view "$run_id" --repo "$repo" --json jobs \
-    --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name]')
-  record=$(jq -n --argjson id "$run_id" --argjson jobs "${failed_jobs:-[]}" --arg url "https://github.com/$repo/actions/runs/$run_id/attempts/1" \
-    '{run_id: $id, attempt: 1, failed_jobs: $jobs, url: $url}')
-  # Recorded before the rerun: a --resume that finds the run mid-rerun
-  # must not rerun it a second time.
-  step_append_rerun "$step" "$record"
-  say "AUTOMATIC RERUN of $repo run $run_id (attempt 1 failed: $(jq -r 'join(", ")' <<<"${failed_jobs:-[]}")); the one rerun this run gets"
-  gh run rerun "$run_id" --repo "$repo" --failed >/dev/null \
-    || die "could not rerun $repo run $run_id (attempt 1: https://github.com/$repo/actions/runs/$run_id/attempts/1)"
-  # The rerun starts a new attempt; a watch begun before it registers would
-  # see attempt 1's failure again.
-  local tries=0 attempt
+# wait_attempt REPO RUN_ID: wait until the run reports attempt >= 2 (a rerun
+# starts a new attempt; a watch begun before it registers would see attempt
+# 1's failure again). Prints the attempt.
+wait_attempt() {
+  local repo=$1 run_id=$2 tries=0 attempt
   while :; do
     attempt=$(gh run view "$run_id" --repo "$repo" --json attempt --jq .attempt 2>/dev/null || echo 1)
     [ "${attempt:-1}" -ge 2 ] 2>/dev/null && break
     tries=$((tries + 1))
-    [ "$tries" -lt 24 ] || die "the rerun of $repo run $run_id never started (attempt 1: https://github.com/$repo/actions/runs/$run_id/attempts/1)"
+    [ "$tries" -lt 24 ] || return 1
     sleep "${YURT_RERUN_POLL_SECONDS:-5}"
   done
+  echo "$attempt"
+}
+# rerun_once STEP REPO RUN_ID: rerun the failed jobs of a run and wait for
+# the new attempt. Returns 0 when it passes. The caller has checked
+# rerun_blocker. The rerun is recorded once the API accepted it (a refused
+# call burns nothing); a train killed between the call and the record
+# resumes into attempt 2, which rerun_blocker never reruns.
+rerun_once() {
+  local step=$1 repo=$2 run_id=$3 failed_jobs record attempt
+  failed_jobs=$(gh run view "$run_id" --repo "$repo" --json jobs \
+    --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name]')
+  record=$(jq -n --argjson id "$run_id" --argjson jobs "${failed_jobs:-[]}" --arg url "https://github.com/$repo/actions/runs/$run_id/attempts/1" \
+    '{run_id: $id, attempt: 1, failed_jobs: $jobs, url: $url}')
+  say "AUTOMATIC RERUN of $repo run $run_id (attempt 1 failed: $(jq -r 'join(", ")' <<<"${failed_jobs:-[]}")); the one rerun this run gets"
+  gh run rerun "$run_id" --repo "$repo" --failed >/dev/null \
+    || die "could not rerun $repo run $run_id (attempt 1: https://github.com/$repo/actions/runs/$run_id/attempts/1); nothing recorded, so a --resume may try again"
+  step_append_rerun "$step" "$record" || die "could not record the rerun of run $run_id in $state"
+  attempt=$(wait_attempt "$repo" "$run_id") \
+    || die "the rerun of $repo run $run_id never started (attempt 1: https://github.com/$repo/actions/runs/$run_id/attempts/1)"
   say "watch the rerun (attempt $attempt): https://github.com/$repo/actions/runs/$run_id/attempts/$attempt"
   gh run watch "$run_id" --repo "$repo" --exit-status >/dev/null
 }
 
-# pr_checks_rerunnable: the run ids of the pin PR's failed checks, one per
-# line, when they may be rerun (nothing rerun yet for this train's pin PR,
-# every failed check a plain `fail`: a cancelled check is someone's stop).
-# Otherwise prints the reason and returns 1.
+# pr_checks_runs: the workflow run ids the pin PR's checks come from.
+pr_checks_runs() { # PR_URL
+  gh pr checks "$1" --repo YurtOS/yurt-playground --json name,bucket,link 2>/dev/null \
+    | jq -r '[.[] | .link | capture("/actions/runs/(?<id>[0-9]+)")? | .id] | unique | .[]'
+}
+# pr_checks_rerunnable PR_URL HEAD_SHA: after the first failure (--fail-fast
+# returns at the first failed check, with the PR's other runs still going),
+# wait for every run of the PR's checks to complete, then print the run ids
+# of the failed checks that may be rerun, one per line. A cancelled check, a
+# run that is on attempt > 1 (a person reran it) and a run already in
+# pins_pr.auto_reruns for this head commit are not. Otherwise prints the
+# reason and returns 1.
 pr_checks_rerunnable() {
-  local checks ids
-  if [ "$(jq '[(.steps.pins_pr.auto_reruns // [])[]] | length' "$state")" != 0 ]; then
-    echo "the pin PR's checks were already rerun automatically once (state file: pins_pr.auto_reruns)"; return 1
-  fi
-  checks=$(gh pr checks "$1" --repo YurtOS/yurt-playground --json name,bucket,link 2>/dev/null) || { echo "could not read the checks"; return 1; }
+  local pr=$1 sha=$2 checks id ids="" skipped=""
+  for id in $(pr_checks_runs "$pr"); do
+    gh run watch "$id" --repo YurtOS/yurt-playground >/dev/null 2>&1 || true
+  done
+  checks=$(gh pr checks "$pr" --repo YurtOS/yurt-playground --json name,bucket,link 2>/dev/null) || { echo "could not read the checks"; return 1; }
   jq -e . >/dev/null 2>&1 <<<"$checks" || { echo "could not read the checks"; return 1; }
   if [ "$(jq '[.[] | select(.bucket == "cancel")] | length' <<<"$checks")" != 0 ]; then
     echo "a check was cancelled"; return 1
   fi
-  ids=$(jq -r '[.[] | select(.bucket == "fail") | .link | capture("/actions/runs/(?<id>[0-9]+)").id] | unique | .[]' <<<"$checks" 2>/dev/null)
-  [ -n "$ids" ] || { echo "no failed check is a workflow run"; return 1; }
-  echo "$ids"
+  for id in $(jq -r '[.[] | select(.bucket == "fail") | .link | capture("/actions/runs/(?<id>[0-9]+)")? | .id] | unique | .[]' <<<"$checks"); do
+    if [ "$(jq --arg sha "$sha" --argjson id "$id" '[(.steps.pins_pr.auto_reruns // [])[] | select(.run_id == $id and .head_sha == $sha)] | length' "$state")" != 0 ]; then
+      skipped="$skipped run $id already rerun automatically;"; continue
+    fi
+    if [ "$(gh run view "$id" --repo YurtOS/yurt-playground --json attempt --jq '.attempt // 1' 2>/dev/null || echo 2)" != 1 ]; then
+      skipped="$skipped run $id is past attempt 1;"; continue
+    fi
+    ids="$ids $id"
+  done
+  [ -n "$ids" ] || { echo "${skipped:- no failed check is a workflow run}"; return 1; }
+  echo $ids
 }
 
 # ---- dispatch + watch one workflow by correlation id ---------------------
@@ -1256,19 +1280,26 @@ if [ "$pr_state" != MERGED ]; then
   # here is the page's CI against the new pins, fix and --resume).
   say "waiting for the checks on $pr_url"
   if ! gh pr checks "$pr_url" --repo YurtOS/yurt-playground --watch --fail-fast >/dev/null; then
-    # One automatic rerun of the failed check runs (see rerun_blocker's
-    # rules; a CI run publishes nothing). Recorded under steps.pins_pr.
-    pr_rerun_ids=$(pr_checks_rerunnable "$pr_url") \
-      || die "checks failed on $pr_url; fix them, then $(resume_command). Not rerun automatically: ${pr_rerun_ids:-no failed check run to rerun}"
+    # One automatic rerun of the failed check runs once every run of the PR
+    # has completed (rerun_blocker's rules; a CI run publishes nothing).
+    # Recorded under steps.pins_pr, per head commit, once the API accepted it.
+    pr_head=$(gh pr view "$pr_url" --repo YurtOS/yurt-playground --json headRefOid --jq .headRefOid) \
+      || die "checks failed on $pr_url; fix them, then $(resume_command). Not rerun automatically: could not read the head commit"
+    pr_rerun_ids=$(pr_checks_rerunnable "$pr_url" "$pr_head") \
+      || die "checks failed on $pr_url; fix them, then $(resume_command). Not rerun automatically:$pr_rerun_ids"
     for id in $pr_rerun_ids; do
-      step_append_rerun pins_pr "$(jq -n --argjson id "$id" --arg url "https://github.com/YurtOS/yurt-playground/actions/runs/$id" '{run_id: $id, attempt: 1, url: $url}')"
-      say "AUTOMATIC RERUN of the failed check run $id on $pr_url (the one rerun it gets)"
+      say "AUTOMATIC RERUN of the failed check run $id on $pr_url (head $pr_head; the one rerun it gets)"
       gh run rerun "$id" --repo YurtOS/yurt-playground --failed >/dev/null \
-        || die "could not rerun check run $id of $pr_url; fix the checks, then $(resume_command)"
+        || die "could not rerun check run $id of $pr_url; nothing recorded, so a --resume may try again"
+      step_append_rerun pins_pr "$(jq -n --argjson id "$id" --arg sha "$pr_head" --arg url "https://github.com/YurtOS/yurt-playground/actions/runs/$id" \
+        '{run_id: $id, attempt: 1, head_sha: $sha, url: $url}')" || die "could not record the rerun of run $id in $state"
     done
-    sleep "${YURT_RERUN_POLL_SECONDS:-5}" # the rerun's checks restart; do not watch the old result
+    for id in $pr_rerun_ids; do
+      wait_attempt YurtOS/yurt-playground "$id" >/dev/null \
+        || die "the rerun of check run $id never started; fix the checks, then $(resume_command)"
+    done
     gh pr checks "$pr_url" --repo YurtOS/yurt-playground --watch --fail-fast >/dev/null \
-      || die "checks failed on $pr_url again after the automatic rerun of run(s) $pr_rerun_ids; fix them, then $(resume_command)"
+      || die "checks failed on $pr_url again after the automatic rerun of run(s)$pr_rerun_ids; fix them, then $(resume_command)"
     say "the checks passed on the automatic rerun (recorded in $state)"
   fi
   gh pr merge "$pr_url" --repo YurtOS/yurt-playground --squash --delete-branch
