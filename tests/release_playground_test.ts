@@ -2838,3 +2838,510 @@ Deno.test("a train needs a complete live Python set at the slim image's python b
     "yurt_0\nyurt_2",
   );
 });
+
+// ---- one automatic rerun of a failed run ------------------------------------
+
+type RerunJobs = {
+  name: string;
+  conclusion: string;
+  steps: { name: string; conclusion: string }[];
+}[];
+
+const hostFailed: RerunJobs = [
+  {
+    name: "host",
+    conclusion: "failure",
+    steps: [
+      { name: "Inputs are well-formed", conclusion: "success" },
+      { name: "Test the host against them", conclusion: "failure" },
+    ],
+  },
+  { name: "publish", conclusion: "skipped", steps: [] },
+];
+
+/** A train resumed at [1], whose recorded run (123) the fake `gh` watches:
+ * `watch` is the exit status of each successive `gh run watch`; `view` is
+ * what `gh run view --json status,conclusion,attempt,jobs` answers. The
+ * `gh` logs every call to gh.log and `gh run rerun` bumps the run to
+ * attempt 2. */
+async function rerunFixture(opts: {
+  watch: number[];
+  conclusion?: string;
+  jobs?: RerunJobs;
+  attempt?: number;
+  recorded?: unknown[];
+}) {
+  const dir = await Deno.makeTempDir({ prefix: "release-rerun-" });
+  const root = join(dir, "project");
+  await Deno.mkdir(join(root, "scripts/lib"), { recursive: true });
+  await copyScriptLib(root);
+  await writePinnedCli(root);
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  const scriptPath = join(root, "scripts/release-playground.sh");
+  await Deno.writeTextFile(
+    scriptPath,
+    `${
+      source.split("# [2] the image and the sealable cpython, one run.")[0]
+    }\nfi\nprintf 'REACHED_IMAGE_STEP\\n'\n`,
+  );
+  const train = "playground-2026.09.28-aaaaaaa";
+  const sha = "a".repeat(40);
+  const stateDir = join(dir, "state/yurt-playground/releases");
+  await Deno.mkdir(stateDir, { recursive: true });
+  const stateFile = join(stateDir, `${train}.json`);
+  await Deno.writeTextFile(
+    stateFile,
+    JSON.stringify({
+      train,
+      kernel_sha: sha,
+      ports_sha: sha,
+      sandbox_sha: sha,
+      build_image: true,
+      validate: 0,
+      steps: {
+        kernel_wasm: {
+          run_id: 123,
+          ...(opts.recorded ? { auto_reruns: opts.recorded } : {}),
+        },
+        native: { ref: "main" },
+      },
+    }),
+  );
+  const bin = join(dir, "bin");
+  await Deno.mkdir(bin);
+  const log = join(dir, "gh.log");
+  const view = JSON.stringify({
+    status: "completed",
+    conclusion: opts.conclusion ?? "failure",
+    attempt: opts.attempt ?? 1,
+    jobs: opts.jobs ?? hostFailed,
+  });
+  await Deno.writeTextFile(join(dir, "view.json"), view);
+  await Deno.writeTextFile(join(dir, "watch"), opts.watch.join("\n") + "\n");
+  await Deno.writeTextFile(
+    join(bin, "gh"),
+    `#!/bin/bash
+printf '%s\\n' "$*" >> "${log}"
+case "$*" in
+  "auth status") exit 0;;
+  "run view 123 --repo "*"--jq .attempt")
+    # The rerun registers a few polls late: attempt 1, 1, then 2.
+    if [ -e "${dir}/rerun" ]; then
+      n=$(cat "${dir}/polls" 2>/dev/null || echo 0); echo $((n + 1)) > "${dir}/polls"
+      [ "$n" -ge 2 ] && echo 2 || echo 1
+    else echo 1; fi;;
+  "run view 123 --repo "*"--json jobs --jq "*) echo '["host"]';;
+  "run view 123 --repo "*"--json status,conclusion --jq "*) echo "in_progress/";;
+  "run view 123 --repo "*) cat "${dir}/view.json";;
+  "run rerun "*) touch "${dir}/rerun";;
+  "run watch "*)
+    next=$(head -1 "${dir}/watch"); sed -i.bak 1d "${dir}/watch"; exit "\${next:-0}";;
+  *) echo "unexpected gh call: $*" >&2; exit 1;;
+esac
+`,
+  );
+  await Deno.chmod(join(bin, "gh"), 0o755);
+  const result = await command(
+    "bash",
+    [scriptPath, "--resume", "--train", train],
+    {
+      env: {
+        PATH: `${bin}:${Deno.env.get("PATH") ?? ""}`,
+        XDG_STATE_HOME: join(dir, "state"),
+        YURT_KERNEL_ROOT: join(dir, "missing-kernel-checkout"),
+        YURT_RERUN_POLL_SECONDS: "0",
+      },
+    },
+  );
+  const calls = (await Deno.readTextFile(log)).split("\n").filter((l) => l);
+  return {
+    code: result.code,
+    output: new TextDecoder().decode(result.stdout) +
+      new TextDecoder().decode(result.stderr),
+    reruns: calls.filter((c) => c.startsWith("run rerun")),
+    polls: calls.filter((c) => c.endsWith("--jq .attempt")).length,
+    watches: calls.filter((c) => c.startsWith("run watch")),
+    step: JSON.parse(await Deno.readTextFile(stateFile)).steps
+      .kernel_wasm as {
+        conclusion: string;
+        auto_reruns: {
+          run_id: number;
+          attempt: number;
+          failed_jobs: string[];
+        }[];
+      },
+    cleanup: () => Deno.remove(dir, { recursive: true }),
+  };
+}
+
+Deno.test("a failed run is rerun once automatically and the train continues when it passes", async () => {
+  const f = await rerunFixture({ watch: [1, 0] });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertStringIncludes(f.output, "REACHED_IMAGE_STEP");
+    assertStringIncludes(f.output, "AUTOMATIC RERUN");
+    assertEquals(f.reruns, [
+      "run rerun 123 --repo YurtOS/yurt-sandbox --failed",
+    ]);
+    assertEquals(f.watches.length, 2);
+    // The new attempt was polled for (1, 1, 2), not assumed.
+    assertEquals(f.polls, 3);
+    assertEquals(f.step.conclusion, "success");
+    assertEquals(f.step.auto_reruns.length, 1);
+    assertEquals(f.step.auto_reruns[0].run_id, 123);
+    assertEquals(f.step.auto_reruns[0].attempt, 1);
+    assertEquals(f.step.auto_reruns[0].failed_jobs, ["host"]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a run that fails again after its rerun stops the train with both attempts' URLs", async () => {
+  const f = await rerunFixture({ watch: [1, 1] });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertEquals(f.reruns.length, 1);
+    assertEquals(f.output.includes("REACHED_IMAGE_STEP"), false, f.output);
+    assertStringIncludes(f.output, "runs/123/attempts/1");
+    assertStringIncludes(f.output, "runs/123/attempts/2");
+    assertEquals(f.step.conclusion, "failure");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a deterministic refusal, a cancelled run and a startup failure are not rerun", async () => {
+  // Every step name the script treats as a refusal (a real step of the
+  // release workflows, or the kernel tier gate).
+  const refusalSteps = [
+    "Inputs are well-formed",
+    "Is this run trusted? (refuses an untrusted commit on main)",
+    "The ports checkout is the requested commit",
+    "The checkouts are the requested commits",
+    "Resolve the kernel-v* release",
+    "Download yurt_kernel.wasm from that release",
+    "Fetch the kernel wasm and playground image of this train",
+    "Fetch the playground image of this train",
+    "Fetch the pinned yurt CLI packages",
+    "Fetch the pinned playground image",
+    "Install the yurt CLI the image is smoked with",
+    "The packages carry the precompiled set",
+    "Require the full CI tier on the kernel commit",
+  ];
+  const cases: Parameters<typeof rerunFixture>[0][] = refusalSteps.map((
+    name,
+  ) => ({
+    watch: [1],
+    jobs: [{
+      name: "check",
+      conclusion: "failure",
+      steps: [{ name, conclusion: "failure" }],
+    }],
+  }));
+  cases.push(
+    { watch: [1], conclusion: "cancelled" },
+    { watch: [1], conclusion: "startup_failure" },
+  );
+  for (const opts of cases) {
+    const f = await rerunFixture(opts);
+    try {
+      assertEquals(f.code, 1, f.output);
+      assertEquals(f.reruns, [], f.output);
+      assertStringIncludes(f.output, "Not rerun automatically");
+      assertStringIncludes(f.output, "fix it, then");
+    } finally {
+      await f.cleanup();
+    }
+  }
+});
+
+Deno.test("--resume does not rerun a run that was already rerun automatically", async () => {
+  const recorded = [{ run_id: 123, attempt: 1, failed_jobs: ["host"] }];
+  // The rerun is recorded before it starts, so a train killed mid-rerun
+  // resumes into the rerun's result and must not rerun it again.
+  const f = await rerunFixture({ watch: [1], recorded });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertEquals(f.reruns, [], f.output);
+    assertStringIncludes(f.output, "already rerun automatically");
+  } finally {
+    await f.cleanup();
+  }
+  // A person's rerun (attempt 2) counts too.
+  const byHand = await rerunFixture({ watch: [1], attempt: 2 });
+  try {
+    assertEquals(byHand.code, 1, byHand.output);
+    assertEquals(byHand.reruns, [], byHand.output);
+  } finally {
+    await byHand.cleanup();
+  }
+});
+
+Deno.test("a run that failed after a publish job started is not rerun", async () => {
+  const afterPublish: RerunJobs = [
+    { name: "build", conclusion: "success", steps: [] },
+    {
+      name: "publish",
+      conclusion: "failure",
+      steps: [
+        { name: "Publish kernel-wasm-x", conclusion: "success" },
+        { name: "Summarize", conclusion: "failure" },
+      ],
+    },
+  ];
+  // A publish job that ran, and, with a differently named job, a Publish
+  // step that succeeded.
+  const namedOther: RerunJobs = [{
+    name: "ship",
+    conclusion: "failure",
+    steps: [
+      { name: "Publish desktop-x", conclusion: "success" },
+      { name: "Announce", conclusion: "failure" },
+    ],
+  }];
+  for (const jobs of [afterPublish, namedOther]) {
+    const f = await rerunFixture({ watch: [1], jobs });
+    try {
+      assertEquals(f.code, 1, f.output);
+      assertEquals(f.reruns, [], f.output);
+      assertStringIncludes(f.output, "could publish twice");
+    } finally {
+      await f.cleanup();
+    }
+  }
+});
+
+/** The pin PR's checks wait, cut out of the script and run against a fake
+ * `gh`: `watch` is the exit status of each `gh pr checks --watch`;
+ * `buckets` the bucket of each check, check i being a job of run 7 + i.
+ * Like GitHub, the fake refuses `gh run rerun` of a run that was not
+ * waited for with `gh run watch` (still running when --fail-fast returned),
+ * and a rerun registers as attempt 2 only after a few polls. */
+async function prChecksFixture(
+  opts: {
+    watch: number[];
+    buckets: string[];
+    /** auto_reruns already in the state file. */
+    recorded?: { run_id: number; head_sha: string }[];
+    /** Run ids a person already reran (attempt 2). */
+    humanRerun?: number[];
+    /** `gh run rerun` is refused by the API. */
+    rerunRefused?: boolean;
+  },
+) {
+  const dir = await Deno.makeTempDir({ prefix: "release-pr-rerun-" });
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  const functions = source.split(
+    "# ---- one automatic rerun of a failed run",
+  )[1]
+    .split("# ---- dispatch + watch one workflow")[0]
+    .replace(/^[^\n]*\n/, "");
+  const block = source.split('say "waiting for the checks on $pr_url"')[1]
+    .split("  gh pr merge")[0];
+  const stateFile = join(dir, "state.json");
+  await Deno.writeTextFile(
+    stateFile,
+    JSON.stringify({
+      steps: opts.recorded ? { pins_pr: { auto_reruns: opts.recorded } } : {},
+    }),
+  );
+  await Deno.writeTextFile(
+    join(dir, "run.sh"),
+    `set -euo pipefail
+say() { printf '==> %s\\n' "$*" >&2; }
+die() { echo "release-playground: $*" >&2; exit 1; }
+resume_command() { echo RESUME; }
+state=${JSON.stringify(stateFile)}
+pr_url=https://github.com/YurtOS/yurt-playground/pull/9
+${functions}
+if true; then
+${block}
+fi
+printf 'MERGE_REACHED\\n'
+`,
+  );
+  const log = join(dir, "gh.log");
+  await Deno.writeTextFile(join(dir, "watch"), opts.watch.join("\n") + "\n");
+  const checks = JSON.stringify(opts.buckets.map((bucket, i) => ({
+    name: `check ${i}`,
+    bucket,
+    link: `https://github.com/YurtOS/yurt-playground/actions/runs/${
+      7 + i
+    }/job/1`,
+  })));
+  const human = (opts.humanRerun ?? []).join(" ");
+  const bin = join(dir, "bin");
+  await Deno.mkdir(bin);
+  await Deno.writeTextFile(
+    join(bin, "gh"),
+    `#!/bin/bash
+printf '%s\\n' "$*" >> "${log}"
+case "$*" in
+  "pr view "*"--json headRefOid"*) echo headsha1;;
+  *"--json name,bucket,link"*) echo '${checks}';;
+  "pr checks"*)
+    next=$(head -1 "${dir}/watch"); sed -i.bak 1d "${dir}/watch"; exit "\${next:-0}";;
+  "run watch "*) touch "${dir}/done-$3";;
+  "run view "*"--json attempt"*)
+    id=$3
+    if [ -e "${dir}/rerun-$id" ]; then
+      n=$(cat "${dir}/polls-$id" 2>/dev/null || echo 0); echo $((n + 1)) > "${dir}/polls-$id"
+      [ "$n" -ge 2 ] && echo 2 || echo 1
+    elif echo " ${human} " | grep -q " $id "; then echo 2
+    else echo 1; fi;;
+  "run rerun "*)
+    ${opts.rerunRefused ? 'echo "refused" >&2; exit 1' : ""}
+    [ -e "${dir}/done-$3" ] || { echo "run $3 is still running" >&2; exit 1; }
+    touch "${dir}/rerun-$3";;
+  *) echo "unexpected gh call: $*" >&2; exit 1;;
+esac
+`,
+  );
+  await Deno.chmod(join(bin, "gh"), 0o755);
+  const result = await command("bash", [join(dir, "run.sh")], {
+    env: {
+      PATH: `${bin}:${Deno.env.get("PATH") ?? ""}`,
+      YURT_RERUN_POLL_SECONDS: "0",
+    },
+  });
+  const calls = (await Deno.readTextFile(log).catch(() => ""))
+    .split("\n").filter((l) => l);
+  return {
+    code: result.code,
+    output: new TextDecoder().decode(result.stdout) +
+      new TextDecoder().decode(result.stderr),
+    calls,
+    reruns: calls.filter((c) => c.startsWith("run rerun")),
+    state: JSON.parse(await Deno.readTextFile(stateFile)),
+    cleanup: () => Deno.remove(dir, { recursive: true }),
+  };
+}
+
+Deno.test("the pin PR's failed checks are rerun once, after every run of the PR completed, then the merge goes ahead", async () => {
+  // Check 1 is a run still going when --fail-fast returned.
+  const f = await prChecksFixture({
+    watch: [1, 0],
+    buckets: ["fail", "pending", "pass"],
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertStringIncludes(f.output, "MERGE_REACHED");
+    assertEquals(f.reruns, [
+      "run rerun 7 --repo YurtOS/yurt-playground --failed",
+    ]);
+    // The wait comes first, then the rerun, then the attempt is polled for.
+    const at = (prefix: string) =>
+      f.calls.findIndex((c) => c.startsWith(prefix));
+    assertEquals(at("run watch 7") < at("run rerun 7"), true, f.output);
+    assertEquals(at("run watch 8") < at("run rerun 7"), true, f.output);
+    assertEquals(
+      f.calls.filter((c) => c.startsWith("run view 7") && c.includes("attempt"))
+        .length >= 4,
+      true,
+      f.calls.join("\n"),
+    );
+    assertEquals(f.state.steps.pins_pr.auto_reruns[0].run_id, 7);
+    assertEquals(f.state.steps.pins_pr.auto_reruns[0].head_sha, "headsha1");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("the pin PR's checks stop after one rerun, and never rerun a cancelled check", async () => {
+  const twice = await prChecksFixture({ watch: [1, 1], buckets: ["fail"] });
+  try {
+    assertEquals(twice.code, 1, twice.output);
+    assertEquals(twice.reruns.length, 1);
+    assertStringIncludes(twice.output, "again after the automatic rerun");
+  } finally {
+    await twice.cleanup();
+  }
+  const cancelled = await prChecksFixture({
+    watch: [1],
+    buckets: ["fail", "cancel"],
+  });
+  try {
+    assertEquals(cancelled.code, 1, cancelled.output);
+    assertEquals(cancelled.reruns, []);
+  } finally {
+    await cancelled.cleanup();
+  }
+});
+
+Deno.test("the pin PR's rerun is kept per head commit and run, and a person's rerun counts", async () => {
+  // Already rerun at this head commit: stop.
+  const same = await prChecksFixture({
+    watch: [1],
+    buckets: ["fail"],
+    recorded: [{ run_id: 7, head_sha: "headsha1" }],
+  });
+  try {
+    assertEquals(same.code, 1, same.output);
+    assertEquals(same.reruns, []);
+    assertStringIncludes(same.output, "already rerun automatically");
+  } finally {
+    await same.cleanup();
+  }
+  // One failed check was already rerun, another was not: nothing is rerun,
+  // since the first stays red whatever happens to the second.
+  const mixed = await prChecksFixture({
+    watch: [1],
+    buckets: ["fail", "fail"],
+    recorded: [{ run_id: 7, head_sha: "headsha1" }],
+  });
+  try {
+    assertEquals(mixed.code, 1, mixed.output);
+    assertEquals(mixed.reruns, []);
+    assertStringIncludes(
+      mixed.output,
+      "Not rerun automatically: run 7 already rerun",
+    );
+  } finally {
+    await mixed.cleanup();
+  }
+  // The rerun was for an earlier commit's checks: this commit gets its own.
+  const newer = await prChecksFixture({
+    watch: [1, 0],
+    buckets: ["fail"],
+    recorded: [{ run_id: 7, head_sha: "older-head" }],
+  });
+  try {
+    assertEquals(newer.code, 0, newer.output);
+    assertEquals(newer.reruns.length, 1);
+    assertEquals(newer.state.steps.pins_pr.auto_reruns.length, 2);
+  } finally {
+    await newer.cleanup();
+  }
+  // A person already reran it (attempt 2).
+  const byHand = await prChecksFixture({
+    watch: [1],
+    buckets: ["fail"],
+    humanRerun: [7],
+  });
+  try {
+    assertEquals(byHand.code, 1, byHand.output);
+    assertEquals(byHand.reruns, []);
+    assertStringIncludes(byHand.output, "past attempt 1");
+  } finally {
+    await byHand.cleanup();
+  }
+});
+
+Deno.test("a rerun the API refuses is not recorded, so a --resume can try again", async () => {
+  const f = await prChecksFixture({
+    watch: [1],
+    buckets: ["fail"],
+    rerunRefused: true,
+  });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "nothing recorded");
+    assertEquals(f.state.steps.pins_pr, undefined);
+  } finally {
+    await f.cleanup();
+  }
+});
