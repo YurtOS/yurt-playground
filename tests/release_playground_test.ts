@@ -644,6 +644,28 @@ type KernelRelease =
   | "error";
 const kernelRun = "https://github.com/YurtOS/yurtos-kernel/actions/runs/9";
 
+/** What `gh release view --json isDraft,assets,createdAt` says of a
+ * reused release: the assets [4] reads from it. */
+function releaseJson(tag: string, drafts: string[], missing: string[]): string {
+  const targets = [
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+  ];
+  const names = tag === "kernel-wasm-prev"
+    ? ["kernel-wasm.wasm"]
+    : tag === "desktop-host-prev"
+    ? targets.map((t) => `yurt-desktop-host-${t}.tar.gz`)
+    : Object.values(pinnedCli.assets);
+  const assets = names.flatMap((n) => [n, `${n}.sha256`])
+    .filter((n) => !missing.includes(n)).map((name) => ({ name }));
+  return JSON.stringify({
+    isDraft: drafts.includes(tag),
+    assets,
+    createdAt: "2026-01-01T00:00:00Z",
+  });
+}
+
 async function imageStepFixture(
   opts: {
     validate: 0 | 1;
@@ -685,6 +707,14 @@ async function imageStepFixture(
     pins?: (shas: Record<string, { main: string; pr: string }>) => unknown;
     /** Release tags that exist (`gh release view` succeeds). */
     releases?: string[];
+    /** Release tags that are drafts. */
+    drafts?: string[];
+    /** Asset names missing from the existing releases. */
+    missingAssets?: string[];
+    /** Commits on yurt-sandbox main since the pinned host was built:
+     * none (default), to release-native.yml, to a composite action it
+     * uses, or the API fails. */
+    workflowChange?: "none" | "workflow" | "action" | "error";
     /** The reuse record a resumed train's state file holds. */
     stateReuse?: unknown;
     /** No --train: the script derives the label. */
@@ -812,6 +842,20 @@ async function imageStepFixture(
 printf '%s\\n' "$*" >> "${log}"
 case "$*" in
   "auth status") exit 0;;
+${
+      (opts.releases ?? []).map((tag) =>
+        `  "release view ${tag} --repo "*" --json isDraft,assets,createdAt") echo '${
+          releaseJson(tag, opts.drafts ?? [], opts.missingAssets ?? [])
+        }';;`
+      ).join("\n")
+    }
+  "api -H Accept: application/vnd.github.raw+json repos/YurtOS/yurt-sandbox/contents/.github/workflows/release-native.yml?ref=main") echo "      uses: ./.github/actions/setup-rust";;
+  "api repos/YurtOS/yurt-sandbox/commits?sha=main&path="*)
+    case "$*:${opts.workflowChange ?? "none"}" in
+      *:error) exit 1;;
+      *path=.github/actions/*:action|*path=.github/workflows/*:workflow) echo 1;;
+      *) echo 0;;
+    esac;;
   "release view ${opts.imageRelease ?? "-"} "*) exit 0;;
 ${
       (opts.releases ?? []).map((tag) => `  "release view ${tag} "*) exit 0;;`)
@@ -3403,7 +3447,7 @@ function previousTrainPins(
 }
 async function reuseTrain(
   over: Parameters<typeof previousTrainPins>[0] = {},
-  extra: { extraArgs?: string[] } = {},
+  extra: Partial<Parameters<typeof imageStepFixture>[0]> = {},
 ) {
   return await imageStepFixture({
     validate: 0,
@@ -3473,9 +3517,11 @@ Deno.test("a changed sandbox rev builds [3] but reuses [1]", async () => {
     assertEquals(f.code, 0, f.output);
     assertEquals(dispatched(f, "release-kernel-wasm.yml"), false, f.output);
     assertEquals(dispatched(f, "release-native.yml"), true, f.output);
-    assertEquals(f.state.reuse, {
-      kernel_wasm: "YurtOS/yurt-sandbox@kernel-wasm-prev",
-    });
+    assertEquals(
+      f.state.reuse.kernel_wasm,
+      "YurtOS/yurt-sandbox@kernel-wasm-prev",
+    );
+    assertEquals(f.state.reuse.desktop_host, undefined);
     // [3] tests against the train's kernel wasm: the previous release.
     assertStringIncludes(
       f.dispatches.find((d) => d.includes("release-native.yml"))!,
@@ -3599,5 +3645,52 @@ Deno.test("a derived label skips one already pinned, since a reused kernel wasm 
     assertStringIncludes(f.output, `-${f.shas.kernel.main.slice(0, 7)}.2`);
   } finally {
     await f.cleanup();
+  }
+});
+
+Deno.test("[3] builds, [1] stays reused, when the pinned host cannot be trusted as current", async () => {
+  const cases: [string, Partial<Parameters<typeof imageStepFixture>[0]>][] = [
+    ["workflow changed", { workflowChange: "workflow" }],
+    ["composite action changed", { workflowChange: "action" }],
+    ["API error", { workflowChange: "error" }],
+    ["host asset missing", {
+      missingAssets: ["yurt-desktop-host-aarch64-apple-darwin.tar.gz.sha256"],
+    }],
+    ["CLI asset missing", { missingAssets: ["yurt_0.1.0+pinned_amd64.deb"] }],
+    ["host release is a draft", { drafts: ["desktop-host-prev"] }],
+    ["--image-release", {
+      imageRelease: "playground-image-pinned",
+      extraArgs: [],
+    }],
+  ];
+  for (const [name, extra] of cases) {
+    const f = await reuseTrain({}, extra);
+    try {
+      assertEquals(f.code, 0, `${name}: ${f.output}`);
+      assertEquals(dispatched(f, "release-kernel-wasm.yml"), false, name);
+      assertEquals(dispatched(f, "release-native.yml"), true, name);
+      assertEquals(f.state.reuse.desktop_host, undefined, name);
+      assertEquals(typeof f.state.reuse.native_built_because, "string", name);
+    } finally {
+      await f.cleanup();
+    }
+  }
+});
+
+Deno.test("[1] builds when the kernel release is a draft or lacks its sidecar", async () => {
+  for (
+    const extra of [
+      { drafts: ["kernel-wasm-prev"] },
+      { missingAssets: ["kernel-wasm.wasm.sha256"] },
+    ]
+  ) {
+    const f = await reuseTrain({}, extra);
+    try {
+      assertEquals(f.code, 0, f.output);
+      assertEquals(dispatched(f, "release-kernel-wasm.yml"), true);
+      assertEquals(dispatched(f, "release-native.yml"), true);
+    } finally {
+      await f.cleanup();
+    }
   }
 });

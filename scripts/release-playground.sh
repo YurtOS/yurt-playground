@@ -89,7 +89,13 @@
 #                   The pins then name the previous releases (releaseRepo +
 #                   tag; desktopHost.train stays the host's own train), and
 #                   the decision is recorded in the state file (reuse), so
-#                   a --resume keeps it. Never in a --validate rehearsal
+#                   a --resume keeps it (--rebuild-native on a --resume is
+#                   ignored once a reuse is recorded; start a new train).
+#                   [3] is also built, never reused, with --image-release,
+#                   when a pinned release is a draft or lacks an asset [4]
+#                   reads, or when release-native.yml or a composite action
+#                   it uses has a commit on yurt-sandbox main since the
+#                   pinned host release was created (or the API says nothing) Never in a --validate rehearsal
 #                   (it exists to build), nor when --kernel-wasm-release,
 #                   --desktop-host-release or --yurt-cli-release name
 #                   the release by hand
@@ -589,25 +595,57 @@ say "train   $train$( [ "$validate" = 1 ] && echo ' (validate: prereleases, dele
 # starts, and recorded in the state file: a resumed train read it back above.
 pins_json=$root/artifacts/pins.json
 pin_of() { jq -r "$1 // empty" "$pins_json" 2>/dev/null || true; }
-pin_release_exists() { # PIN_PATH: the pin's releaseRepo@tag, if that release exists
-  local repo tag
-  repo=$(pin_of "$1.releaseRepo"); tag=$(pin_of "$1.release")
-  [ -n "$repo" ] && [ -n "$tag" ] && gh release view "$tag" --repo "$repo" >/dev/null 2>&1
+# pin_release_ok PIN_PATH ASSET...: the pin's releaseRepo@tag exists, is not a
+# draft and holds every ASSET (the names [4] reads, with their .sha256).
+# Sets pin_release_created (its createdAt). Any doubt is "no": build instead.
+pin_release_ok() {
+  local repo tag info
+  repo=$(pin_of "$1.releaseRepo"); tag=$(pin_of "$1.release"); shift
+  [ -n "$repo" ] && [ -n "$tag" ] || return 1
+  info=$(gh release view "$tag" --repo "$repo" --json isDraft,assets,createdAt 2>/dev/null) || return 1
+  jq -e '(.isDraft | not) and ([.assets[].name] as $have
+    | all($ARGS.positional[]; . as $n | any($have[]; . == $n)))' --args "$@" >/dev/null 2>&1 <<< "$info" || return 1
+  pin_release_created=$(jq -r .createdAt <<< "$info")
 }
+# native_inputs_changed SINCE: release-native.yml, or a composite action it
+# uses (.github/actions/*), got a commit on yurt-sandbox main after SINCE, or
+# that could not be read: the pinned host and CLI may have been built by an
+# older workflow (a toolchain bump or fix), so [3] builds.
+native_inputs_changed() {
+  local since=$1 wf=.github/workflows/release-native.yml paths path n
+  paths=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$sandbox_repo/contents/$wf?ref=main" 2>/dev/null \
+    | sed -n 's|.*uses: *\./\(\.github/actions/[^@ ]*\).*|\1|p' | sort -u) || return 0
+  for path in $wf $paths; do
+    n=$(gh api "repos/$sandbox_repo/commits?sha=main&path=${path%/}&since=$since" --jq length 2>/dev/null) || return 0
+    [ "$n" = 0 ] || return 0
+  done
+  return 1
+}
+reuse_native_why=""
 if [ "$pins_only" = 0 ] && [ "$resume" = 0 ] && [ "$validate" = 0 ] && [ "$rebuild_native" = 0 ]; then
   reuse_note=""
-  if [ -z "$kernel_wasm_release" ] && [ "$(pin_of .kernelWasm.rev)" = "$kernel_sha" ] && pin_release_exists .kernelWasm; then
+  if [ -z "$kernel_wasm_release" ] && [ "$(pin_of .kernelWasm.rev)" = "$kernel_sha" ] && pin_release_ok .kernelWasm kernel-wasm.wasm kernel-wasm.wasm.sha256; then
     kernel_wasm_release="$(pin_of .kernelWasm.releaseRepo)@$(pin_of .kernelWasm.release)"
     reuse_kernel=1
     reuse_note="kernel wasm $kernel_wasm_release"
-    if [ "$browser_only" = 0 ] && [ -z "$host_release" ] && [ -z "$cli_release" ] \
+    host_assets=""
+    for target in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+      host_assets="$host_assets yurt-desktop-host-$target.tar.gz yurt-desktop-host-$target.tar.gz.sha256"
+    done
+    cli_assets_pinned=""
+    for asset in $(pin_of '.yurtCli.assets | .[]?'); do cli_assets_pinned="$cli_assets_pinned $asset $asset.sha256"; done
+    if [ "$browser_only" = 0 ] && [ -z "$host_release" ] && [ -z "$cli_release" ] && [ -z "$image_release" ] \
       && [ "$(pin_of .desktopHost.rev)" = "$sandbox_sha" ] && [ "$(pin_of .yurtCli.rev)" = "$sandbox_sha" ] \
       && [ "$(pin_of .desktopHost.kernelRev)" = "$kernel_sha" ] && [ "$(pin_of .image.rev)" = "$ports_sha" ] \
-      && pin_release_exists .desktopHost && pin_release_exists .yurtCli; then
+      && pin_release_ok .yurtCli $cli_assets_pinned && pin_release_ok .desktopHost $host_assets \
+      && ! native_inputs_changed "$pin_release_created"; then
       host_release="$(pin_of .desktopHost.releaseRepo)@$(pin_of .desktopHost.release)"
       cli_release="$(pin_of .yurtCli.releaseRepo)@$(pin_of .yurtCli.release)"
       reuse_native=1
       reuse_note="$reuse_note, host $host_release, CLI $cli_release"
+    else
+      reuse_native_why="[3] builds: the pins, the image or its releases differ, or release-native.yml or an action it uses changed since the host was built (or could not be read)"
+      say "reuse   $reuse_native_why"
     fi
   fi
   if [ "$reuse_kernel" = 1 ]; then
@@ -749,11 +787,13 @@ else
     --arg seal "${seal_release:-}" --arg seal_repo "${seal_repo:-}" --argjson browser_only "$browser_only" \
     --arg reuse_kernel "$([ "$reuse_kernel" = 1 ] && echo "$kernel_wasm_repo@$kernel_wasm_release")" \
     --arg reuse_host "$([ "$reuse_native" = 1 ] && echo "$host_repo@$host_release")" \
+    --arg native_why "$reuse_native_why" \
     --arg reuse_cli "$([ "$reuse_native" = 1 ] && echo "$cli_repo@$cli_release")" \
     '{train:$train, kernel_sha:$kernel, ports_sha:$ports, sandbox_sha:$sandbox, image_release:$image, image_repo:$image_repo,
       seal_release:$seal, seal_repo:$seal_repo, build_image:($build_image == 1), validate:$validate,
       browser_only:($browser_only == 1), steps:{}}
       + (if $reuse_kernel == "" then {} else {reuse: ({kernel_wasm: $reuse_kernel}
+          + (if $native_why == "" then {} else {native_built_because: $native_why} end)
           + (if $reuse_host == "" then {} else {desktop_host: $reuse_host, yurt_cli: $reuse_cli} end))} end)' \
     > "$state"
 fi
