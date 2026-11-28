@@ -74,6 +74,25 @@
 #                   own (older) kernel, and nothing tests the new image on
 #                   the new kernel natively: cut a full train before many
 #                   browser-only ones pile up
+#   --rebuild-native  build [1] the kernel wasm and [3] the host and CLI even
+#                   when the pins already hold them. Without it, a train
+#                   REUSES the previous train's releases (no dispatch, no
+#                   build, ~1 h less) when they are the same build:
+#                     [1] pins.json kernelWasm.rev == this train's kernel
+#                         sha, and its release exists;
+#                     [3] additionally desktopHost.rev and yurtCli.rev ==
+#                         this train's sandbox sha, desktopHost.kernelRev ==
+#                         the kernel sha, the ports sha == image.rev (a new
+#                         ports rev changes the image [3] smokes the host
+#                         and CLI against, so it builds) and both releases
+#                         exist.
+#                   The pins then name the previous releases (releaseRepo +
+#                   tag; desktopHost.train stays the host's own train), and
+#                   the decision is recorded in the state file (reuse), so
+#                   a --resume keeps it. Never in a --validate rehearsal
+#                   (it exists to build), nor when --kernel-wasm-release,
+#                   --desktop-host-release or --yurt-cli-release name
+#                   the release by hand
 #   --validate      a rehearsal: the train is labelled <TRAIN>-validate and
 #                   published like any other -- as prereleases in the
 #                   builders' repositories, so every step tests against
@@ -159,6 +178,9 @@ resume=0
 pins_only=0
 check=0
 browser_only=0
+rebuild_native=0
+reuse_kernel=0
+reuse_native=0
 kernel_wasm_release=""
 host_release=""
 cli_release=""
@@ -175,6 +197,7 @@ while [ $# -gt 0 ]; do
     --pins-only) pins_only=1; shift ;;
     --check) check=1; shift ;;
     --browser-only) browser_only=1; shift ;;
+    --rebuild-native) rebuild_native=1; shift ;;
     --kernel-wasm-release) kernel_wasm_release=$2; shift 2 ;;
     --desktop-host-release) host_release=$2; shift 2 ;;
     --yurt-cli-release) cli_release=$2; shift 2 ;;
@@ -462,6 +485,16 @@ if [ "$resume" = 1 ] && [ "$pins_only" = 0 ]; then
   # A hand-cut image (and its seal) as given, `owner/repo@tag`: a bare tag
   # would resolve to yurt-packages, and a seal left out would carry the old
   # pin through. State files from before image_repo recorded only the tag.
+  # The reuse decided when the train started: its releases, as owner/repo@tag.
+  if [ -n "$(jq -r '.reuse.kernel_wasm // empty' "$state")" ]; then
+    kernel_wasm_release=$(jq -r .reuse.kernel_wasm "$state")
+    reuse_kernel=1
+  fi
+  if [ -n "$(jq -r '.reuse.desktop_host // empty' "$state")" ]; then
+    host_release=$(jq -r .reuse.desktop_host "$state")
+    cli_release=$(jq -r .reuse.yurt_cli "$state")
+    reuse_native=1
+  fi
   if [ "$(jq -r .build_image "$state")" != true ]; then
     image_release=$(jq -r 'if .image_repo then "\(.image_repo)@\(.image_release)" else .image_release end' "$state")
     seal_release=$(jq -r 'if (.seal_release // "") != "" then "\(.seal_repo)@\(.seal_release)" else "" end' "$state")
@@ -517,7 +550,12 @@ elif [ -z "$train" ]; then
   base="playground-$(date -u +%Y.%m.%d)-${kernel_sha:0:7}"
   train=$base
   n=1
-  while gh release view "kernel-wasm-$train" --repo "$sandbox_repo" >/dev/null 2>&1; do
+  # A reused kernel wasm publishes no kernel-wasm-<train>: the label is
+  # also taken by an earlier train's state file, image or pins.
+  while gh release view "kernel-wasm-$train" --repo "$sandbox_repo" >/dev/null 2>&1 \
+    || [ -f "$state_dir/$train.json" ] \
+    || [ "$(jq -r '.train // ""' "$root/artifacts/pins.json" 2>/dev/null)" = "$train" ] \
+    || gh release view "playground-image-$train" --repo "$ports_repo" >/dev/null 2>&1; do
     n=$((n + 1))
     train="$base.$n"
   done
@@ -543,6 +581,41 @@ if [ "$pins_only" = 0 ]; then
   fi
 fi
 say "train   $train$( [ "$validate" = 1 ] && echo ' (validate: prereleases, deleted at the end)')$( [ "$browser_only" = 1 ] && echo ' (browser-only: no [3] host and CLI, no [5] installers)')"
+# ---- reuse the previous train's native releases ---------------------------
+# [1] and [3] cost about an hour per label, and a label cut for the page (or
+# the image) alone rebuilt the same kernel wasm, host and CLI. When pins.json
+# already holds the build this train would make, pin it again instead (see
+# --rebuild-native in the header for the rule). Decided once, when the train
+# starts, and recorded in the state file: a resumed train read it back above.
+pins_json=$root/artifacts/pins.json
+pin_of() { jq -r "$1 // empty" "$pins_json" 2>/dev/null || true; }
+pin_release_exists() { # PIN_PATH: the pin's releaseRepo@tag, if that release exists
+  local repo tag
+  repo=$(pin_of "$1.releaseRepo"); tag=$(pin_of "$1.release")
+  [ -n "$repo" ] && [ -n "$tag" ] && gh release view "$tag" --repo "$repo" >/dev/null 2>&1
+}
+if [ "$pins_only" = 0 ] && [ "$resume" = 0 ] && [ "$validate" = 0 ] && [ "$rebuild_native" = 0 ]; then
+  reuse_note=""
+  if [ -z "$kernel_wasm_release" ] && [ "$(pin_of .kernelWasm.rev)" = "$kernel_sha" ] && pin_release_exists .kernelWasm; then
+    kernel_wasm_release="$(pin_of .kernelWasm.releaseRepo)@$(pin_of .kernelWasm.release)"
+    reuse_kernel=1
+    reuse_note="kernel wasm $kernel_wasm_release"
+    if [ "$browser_only" = 0 ] && [ -z "$host_release" ] && [ -z "$cli_release" ] \
+      && [ "$(pin_of .desktopHost.rev)" = "$sandbox_sha" ] && [ "$(pin_of .yurtCli.rev)" = "$sandbox_sha" ] \
+      && [ "$(pin_of .desktopHost.kernelRev)" = "$kernel_sha" ] && [ "$(pin_of .image.rev)" = "$ports_sha" ] \
+      && pin_release_exists .desktopHost && pin_release_exists .yurtCli; then
+      host_release="$(pin_of .desktopHost.releaseRepo)@$(pin_of .desktopHost.release)"
+      cli_release="$(pin_of .yurtCli.releaseRepo)@$(pin_of .yurtCli.release)"
+      reuse_native=1
+      reuse_note="$reuse_note, host $host_release, CLI $cli_release"
+    fi
+  fi
+  if [ "$reuse_kernel" = 1 ]; then
+    say "reuse   $reuse_note (pins.json holds this build; --rebuild-native builds them again)"
+  else
+    say "reuse   none: the kernel wasm and native releases are built (kernel rev differs from pins.json, or they are named by hand)"
+  fi
+fi
 build_image=$([ -z "$image_release" ] && echo 1 || echo 0)
 kernel_wasm_repo=$(release_repo "${kernel_wasm_release:-$sandbox_repo@x}")
 kernel_wasm_release=$(release_tag "${kernel_wasm_release:-kernel-wasm-$train}")
@@ -628,7 +701,7 @@ if [ "$pins_only" = 0 ] && [ "$resume" = 0 ] && [ "$browser_only" = 1 ] && [ "$v
   on_main "$kernel_dir" "$kernel_sha" \
     || die "not in main's history: yurtos-kernel $kernel_sha (checkout: $kernel_dir). A train's kernel wasm builds only from main; rehearse it with --validate"
 fi
-if [ "$pins_only" = 0 ] && [ "$resume" = 0 ] && [ "$browser_only" = 0 ]; then
+if [ "$pins_only" = 0 ] && [ "$resume" = 0 ] && [ "$browser_only" = 0 ] && [ "$reuse_native" = 0 ]; then
   decide_native_ref
   if [ "$native_ref" != main ] && gh api "repos/$sandbox_repo/git/refs/heads/$native_ref" >/dev/null 2>&1; then
     die "$sandbox_repo still has the branch $native_ref from an unfinished rehearsal; resume it ($(resume_command)), or delete it (gh api -X DELETE repos/$sandbox_repo/git/refs/heads/$native_ref)"
@@ -674,9 +747,14 @@ else
   jq -n --arg train "$train" --arg kernel "$kernel_sha" --arg ports "$ports_sha" --arg sandbox "$sandbox_sha" \
     --arg image "$image_release" --arg image_repo "$image_repo" --argjson build_image "$build_image" --argjson validate "$validate" \
     --arg seal "${seal_release:-}" --arg seal_repo "${seal_repo:-}" --argjson browser_only "$browser_only" \
+    --arg reuse_kernel "$([ "$reuse_kernel" = 1 ] && echo "$kernel_wasm_repo@$kernel_wasm_release")" \
+    --arg reuse_host "$([ "$reuse_native" = 1 ] && echo "$host_repo@$host_release")" \
+    --arg reuse_cli "$([ "$reuse_native" = 1 ] && echo "$cli_repo@$cli_release")" \
     '{train:$train, kernel_sha:$kernel, ports_sha:$ports, sandbox_sha:$sandbox, image_release:$image, image_repo:$image_repo,
       seal_release:$seal, seal_repo:$seal_repo, build_image:($build_image == 1), validate:$validate,
-      browser_only:($browser_only == 1), steps:{}}' \
+      browser_only:($browser_only == 1), steps:{}}
+      + (if $reuse_kernel == "" then {} else {reuse: ({kernel_wasm: $reuse_kernel}
+          + (if $reuse_host == "" then {} else {desktop_host: $reuse_host, yurt_cli: $reuse_cli} end))} end)' \
     > "$state"
 fi
 step_get() { jq -r ".steps[\"$1\"].$2 // empty" "$state"; }
@@ -697,6 +775,10 @@ fi
 # dispatch. A browser-only train has no [3].
 if [ "$browser_only" = 1 ]; then
   :
+elif [ "$reuse_native" = 1 ]; then
+  # Nothing to build: [3] is done, and was never dispatched.
+  step_set native conclusion '"success"'
+  step_set native reused true
 elif [ "$resume" = 0 ]; then
   step_set native ref "\"$native_ref\""
 elif [ -n "$(step_get native ref)" ]; then
@@ -900,7 +982,11 @@ dispatch_and_watch() {
 # against the train's own artifacts either way.
 
 
-# [1] the kernel wasm
+# [1] the kernel wasm (reused: nothing to build)
+if [ "$reuse_kernel" = 1 ]; then
+  step_set kernel_wasm conclusion '"success"'
+  step_set kernel_wasm reused true
+fi
 if [ "$(step_get kernel_wasm conclusion)" != success ]; then
   dispatch_and_watch kernel_wasm "$sandbox_repo" release-kernel-wasm.yml \
     --resolve-kernel-release "$kernel_sha" -f "train=$train" -f "publish=true"
@@ -1094,6 +1180,10 @@ else
     host_train=$(jq -r '.desktopHost.train // (if .desktopHost.kernelRev then null else .train end) // "" | sub("^.*@"; "") | sub("^yurt-cli-"; "")' "$root/artifacts/pins.json")
     [ -n "$host_kernel_rev" ] || host_kernel_rev=$kernel_sha
     [ -n "$host_train" ] || { host_train=$(release_tag "$train"); host_train=${host_train#yurt-cli-}; }
+  elif [ "${reuse_native:-0}" = 1 ]; then
+    # The previous train's host and CLI, as built: the train they were built for.
+    host_train=$(jq -r '.desktopHost.train // (if .desktopHost.kernelRev then null else .train end) // "" | sub("^.*@"; "") | sub("^yurt-cli-"; "")' "$root/artifacts/pins.json")
+    [ -n "$host_train" ] || host_train=$(jq -r '.train' "$root/artifacts/pins.json")
   elif [ "$pins_only" = 1 ] \
     && [[ "$host_release" =~ ^desktop-host-playground-[0-9]{4}\.[0-9]{2}\.[0-9]{2}-([0-9a-f]{7})(\.[0-9]+)?(-validate)?$ ]] \
     && [ "${BASH_REMATCH[1]}" != "${kernel_sha:0:7}" ]; then
@@ -1253,11 +1343,11 @@ else
     desktop_note="$(jq -r .desktopHost.release "$root/artifacts/pins.json") and $(jq -r .yurtCli.release "$root/artifacts/pins.json") carried through
 from $desktop_train (browser-only train: no host, CLI or installers)."
   else
-    desktop_note="desktop-host-$train and yurt-cli-$train (yurt-sandbox $sandbox_sha)."
+    desktop_note="${host_release:-desktop-host-$train} and ${cli_release:-yurt-cli-$train} (yurt-sandbox $sandbox_sha)."
   fi
   git -C "$root" commit -q -m "release: $train
 
-kernel-wasm-$train (yurtos-kernel $kernel_sha), $image_release and
+${kernel_wasm_release:-kernel-wasm-$train} (yurtos-kernel $kernel_sha), $image_release and
 $(jq -r .pythonSeal.release "$root/artifacts/pins.json") (yurt-ports $ports_sha),
 $desktop_note"
   git -C "$root" push -q -u origin "$branch"
@@ -1322,7 +1412,7 @@ say "deploy: gh run list --repo YurtOS/yurt-playground --workflow deploy-pages.y
 # its host and CLI are from>, whose installers carry their own kernel and
 # image.
 if [ "$browser_only" = 1 ]; then
-  say "released (browser-only): kernel-wasm-$train, $image_release, $seal_release_of_train; the desktop app stays at $desktop_train's host and CLI, and the links at the newest desktop-* release$( [ "$desktop_train" = "an unlabelled train" ] || echo " (desktop-$desktop_train when its [5] published)"); a full train brings it level"
+  say "released (browser-only): ${kernel_wasm_release:-kernel-wasm-$train}, $image_release, $seal_release_of_train; the desktop app stays at $desktop_train's host and CLI, and the links at the newest desktop-* release$( [ "$desktop_train" = "an unlabelled train" ] || echo " (desktop-$desktop_train when its [5] published)"); a full train brings it level"
   remind_dropped_snapshot "$(step_get snapshot dropped)"
   exit 0
 fi
@@ -1332,5 +1422,5 @@ if [ "$(step_get desktop conclusion)" != success ]; then
   dispatch_and_watch desktop YurtOS/yurt-playground release-desktop.yml \
     -f "playground_sha=$merge_sha" -f "train=$train" -f "publish=true"
 fi
-say "released: kernel-wasm-$train, $image_release, $seal_release_of_train, desktop-host-$train, yurt-cli-$train, desktop-$train"
+say "released: ${kernel_wasm_release:-kernel-wasm-$train}, $image_release, $seal_release_of_train, ${host_release:-desktop-host-$train}, ${cli_release:-yurt-cli-$train}, desktop-$train"
 remind_dropped_snapshot "$(step_get snapshot dropped)"

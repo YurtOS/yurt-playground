@@ -680,6 +680,15 @@ async function imageStepFixture(
     stateBrowserOnly?: boolean;
     /** More arguments for the script. */
     extraArgs?: string[];
+    /** The pins.json the train starts from, built from the fixture's shas
+     * (replaces the default). */
+    pins?: (shas: Record<string, { main: string; pr: string }>) => unknown;
+    /** Release tags that exist (`gh release view` succeeds). */
+    releases?: string[];
+    /** The reuse record a resumed train's state file holds. */
+    stateReuse?: unknown;
+    /** No --train: the script derives the label. */
+    noTrain?: boolean;
   },
 ) {
   const sandbox = opts.sandbox ?? "main";
@@ -697,7 +706,7 @@ async function imageStepFixture(
     opts.stopAtPins
       ? `${
         source.split(pinsStep)[0]
-      }\nprintf 'PINS_CLI=%s@%s\\n' "$cli_repo" "$cli_release"\nprintf 'BROWSER_ONLY=%s SANDBOX=%s\\n' "$browser_only" "$sandbox_sha"\nexit 0\n`
+      }\nprintf 'PINS_CLI=%s@%s\\n' "$cli_repo" "$cli_release"\nprintf 'BROWSER_ONLY=%s SANDBOX=%s\\n' "$browser_only" "$sandbox_sha"\nprintf 'PINS_REUSE kernel=%s@%s host=%s@%s\\n' "$kernel_wasm_repo" "$kernel_wasm_release" "$host_repo" "$host_release"\nexit 0\n`
       : source,
   );
   const shas: Record<string, { main: string; pr: string }> = {};
@@ -740,18 +749,20 @@ async function imageStepFixture(
   // main, as the train before it pinned it.
   await Deno.writeTextFile(
     join(root, "artifacts/pins.json"),
-    JSON.stringify({
-      image: {
-        releaseRepo: "YurtOS/yurt-ports",
-        release: "playground-image-pinned",
+    JSON.stringify(
+      opts.pins?.(shas) ?? {
+        image: {
+          releaseRepo: "YurtOS/yurt-ports",
+          release: "playground-image-pinned",
+        },
+        desktopHost: {
+          rev: shas.sandbox.main,
+          releaseRepo: "YurtOS/yurt-sandbox",
+          release: "desktop-host-pinned",
+        },
+        yurtCli: opts.yurtCli ?? pinnedCli,
       },
-      desktopHost: {
-        rev: shas.sandbox.main,
-        releaseRepo: "YurtOS/yurt-sandbox",
-        release: "desktop-host-pinned",
-      },
-      yurtCli: opts.yurtCli ?? pinnedCli,
-    }),
+    ),
   );
   const train = `playground-${today}-aaaaaaa${
     opts.validate ? "-validate" : ""
@@ -772,6 +783,7 @@ async function imageStepFixture(
         build_image: true,
         validate: opts.validate,
         ...(opts.stateBrowserOnly ? { browser_only: true } : {}),
+        ...(opts.stateReuse ? { reuse: opts.stateReuse } : {}),
         steps: {
           kernel_wasm: { run_id: 1, conclusion: "success" },
           image: { jupyter_payload_release: "jupyter-payload-x" },
@@ -801,6 +813,10 @@ printf '%s\\n' "$*" >> "${log}"
 case "$*" in
   "auth status") exit 0;;
   "release view ${opts.imageRelease ?? "-"} "*) exit 0;;
+${
+      (opts.releases ?? []).map((tag) => `  "release view ${tag} "*) exit 0;;`)
+        .join("\n")
+    }
   "release view"*) exit 1;;
   "api repos/YurtOS/yurt-ports/commits/main --jq .sha") echo ${shas.ports.main};;
   "api repos/YurtOS/yurt-sandbox/commits/main --jq .sha") echo ${shas.sandbox.main};;
@@ -846,8 +862,7 @@ esac
       shas.ports[opts.ports],
       // A browser-only train builds nothing of yurt-sandbox's.
       ...(opts.browserOnly ? [] : ["--sandbox-sha", shas.sandbox[sandbox]]),
-      "--train",
-      train.replace(/-validate$/, ""),
+      ...(opts.noTrain ? [] : ["--train", train.replace(/-validate$/, "")]),
       ...(opts.imageRelease ? ["--image-release", opts.imageRelease] : []),
     ]
     : ["--resume", "--train", train.replace(/-validate$/, "")];
@@ -3341,6 +3356,247 @@ Deno.test("a rerun the API refuses is not recorded, so a --resume can try again"
     assertEquals(f.code, 1, f.output);
     assertStringIncludes(f.output, "nothing recorded");
     assertEquals(f.state.steps.pins_pr, undefined);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+// Reuse of the previous train's kernel wasm, host and CLI (option 7 of the
+// release-time report): pins.json holds the build this train would make.
+const reusedReleases = [
+  "kernel-wasm-prev",
+  "desktop-host-prev",
+  "yurt-cli-pinned",
+];
+const noRev = "0".repeat(40);
+/** pins.json of the previous full train; `over` replaces a rev. */
+function previousTrainPins(
+  over: {
+    kernel?: string;
+    sandbox?: string;
+    hostKernel?: string;
+    ports?: string;
+    train?: string;
+  } = {},
+) {
+  return (shas: Record<string, { main: string; pr: string }>) => ({
+    train: over.train ?? "playground-2026.01.01-bbbbbbb",
+    kernelWasm: {
+      rev: over.kernel ?? shas.kernel.main,
+      releaseRepo: "YurtOS/yurt-sandbox",
+      release: "kernel-wasm-prev",
+    },
+    image: {
+      rev: over.ports ?? shas.ports.main,
+      releaseRepo: "YurtOS/yurt-ports",
+      release: "playground-image-pinned",
+    },
+    desktopHost: {
+      rev: over.sandbox ?? shas.sandbox.main,
+      kernelRev: over.hostKernel ?? shas.kernel.main,
+      train: "playground-2026.01.01-bbbbbbb",
+      releaseRepo: "YurtOS/yurt-sandbox",
+      release: "desktop-host-prev",
+    },
+    yurtCli: { ...pinnedCli, rev: over.sandbox ?? shas.sandbox.main },
+  });
+}
+async function reuseTrain(
+  over: Parameters<typeof previousTrainPins>[0] = {},
+  extra: { extraArgs?: string[] } = {},
+) {
+  return await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    stopAtPins: true,
+    pins: previousTrainPins(over),
+    releases: reusedReleases,
+    ...extra,
+  });
+}
+const dispatched = (f: { dispatches: string[] }, workflow: string) =>
+  f.dispatches.some((d) => d.includes(workflow));
+
+Deno.test("a train with the pinned kernel and sandbox revs dispatches neither [1] nor [3], and pins the previous releases", async () => {
+  const f = await reuseTrain();
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(dispatched(f, "release-kernel-wasm.yml"), false, f.output);
+    assertEquals(dispatched(f, "release-native.yml"), false, f.output);
+    // [2] is the train's own and still builds.
+    assertEquals(dispatched(f, "release-playground-image.yml"), true);
+    // The kernel-v* tag is not even looked up: nothing waits for it.
+    assertEquals(
+      f.calls.some((c) => c.includes("releases/tags/kernel-v")),
+      false,
+    );
+    assertStringIncludes(
+      f.output,
+      "PINS_REUSE kernel=YurtOS/yurt-sandbox@kernel-wasm-prev host=YurtOS/yurt-sandbox@desktop-host-prev",
+    );
+    assertStringIncludes(
+      f.output,
+      "PINS_CLI=YurtOS/yurt-sandbox@yurt-cli-pinned",
+    );
+    assertEquals(f.state.reuse, {
+      kernel_wasm: "YurtOS/yurt-sandbox@kernel-wasm-prev",
+      desktop_host: "YurtOS/yurt-sandbox@desktop-host-prev",
+      yurt_cli: "YurtOS/yurt-sandbox@yurt-cli-pinned",
+    });
+    assertEquals(f.state.steps.kernel_wasm, {
+      conclusion: "success",
+      reused: true,
+    });
+    assertEquals(f.state.steps.native.reused, true);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a train whose kernel rev is not the pinned one builds [1] and [3] as before", async () => {
+  const f = await reuseTrain({ kernel: noRev });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(dispatched(f, "release-kernel-wasm.yml"), true, f.output);
+    assertEquals(dispatched(f, "release-native.yml"), true, f.output);
+    assertEquals(f.state.reuse, undefined);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a changed sandbox rev builds [3] but reuses [1]", async () => {
+  const f = await reuseTrain({ sandbox: noRev });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(dispatched(f, "release-kernel-wasm.yml"), false, f.output);
+    assertEquals(dispatched(f, "release-native.yml"), true, f.output);
+    assertEquals(f.state.reuse, {
+      kernel_wasm: "YurtOS/yurt-sandbox@kernel-wasm-prev",
+    });
+    // [3] tests against the train's kernel wasm: the previous release.
+    assertStringIncludes(
+      f.dispatches.find((d) => d.includes("release-native.yml"))!,
+      "-f kernel_wasm_release=kernel-wasm-prev",
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a host built for another kernel, or a new ports rev, builds [3] (the image it smokes against changed)", async () => {
+  for (const over of [{ hostKernel: noRev }, { ports: noRev }]) {
+    const f = await reuseTrain(over);
+    try {
+      assertEquals(f.code, 0, f.output);
+      assertEquals(dispatched(f, "release-kernel-wasm.yml"), false);
+      assertEquals(
+        dispatched(f, "release-native.yml"),
+        true,
+        JSON.stringify(over),
+      );
+    } finally {
+      await f.cleanup();
+    }
+  }
+});
+
+Deno.test("--rebuild-native builds [1] and [3] although the pins hold them", async () => {
+  const f = await reuseTrain({}, { extraArgs: ["--rebuild-native"] });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(dispatched(f, "release-kernel-wasm.yml"), true, f.output);
+    assertEquals(dispatched(f, "release-native.yml"), true, f.output);
+    assertEquals(f.state.reuse, undefined);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a pinned release that no longer exists is built, not reused", async () => {
+  const f = await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    stopAtPins: true,
+    pins: previousTrainPins(),
+    releases: ["desktop-host-prev", "yurt-cli-pinned"],
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(dispatched(f, "release-kernel-wasm.yml"), true, f.output);
+    assertEquals(dispatched(f, "release-native.yml"), true, f.output);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a rehearsal never reuses: it exists to build", async () => {
+  const f = await imageStepFixture({
+    validate: 1,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    stopAtPins: true,
+    pins: previousTrainPins(),
+    releases: reusedReleases,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(dispatched(f, "release-kernel-wasm.yml"), true, f.output);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a resumed train keeps its recorded reuse: no dispatch of [1] or [3]", async () => {
+  // The state file records the reuse; the fixture's default pins name
+  // none of the releases.
+  const f = await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    stopAtPins: true,
+    stateReuse: {
+      kernel_wasm: "YurtOS/yurt-sandbox@kernel-wasm-prev",
+      desktop_host: "YurtOS/yurt-sandbox@desktop-host-prev",
+      yurt_cli: "YurtOS/yurt-sandbox@yurt-cli-pinned",
+    },
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(dispatched(f, "release-kernel-wasm.yml"), false, f.output);
+    assertEquals(dispatched(f, "release-native.yml"), false, f.output);
+    assertEquals(dispatched(f, "release-playground-image.yml"), true);
+    assertStringIncludes(
+      f.output,
+      "PINS_REUSE kernel=YurtOS/yurt-sandbox@kernel-wasm-prev host=YurtOS/yurt-sandbox@desktop-host-prev",
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a derived label skips one already pinned, since a reused kernel wasm leaves no kernel-wasm-<train> behind", async () => {
+  const f = await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    stopAtPins: true,
+    noTrain: true,
+    pins: (shas) =>
+      previousTrainPins({
+        train: `playground-${today}-${shas.kernel.main.slice(0, 7)}`,
+      })(shas),
+    releases: reusedReleases,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertStringIncludes(f.output, `-${f.shas.kernel.main.slice(0, 7)}.2`);
   } finally {
     await f.cleanup();
   }
