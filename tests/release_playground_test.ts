@@ -3286,6 +3286,23 @@ Deno.test("the pin PR's rerun is kept per head commit and run, and a person's re
   } finally {
     await same.cleanup();
   }
+  // One failed check was already rerun, another was not: nothing is rerun,
+  // since the first stays red whatever happens to the second.
+  const mixed = await prChecksFixture({
+    watch: [1],
+    buckets: ["fail", "fail"],
+    recorded: [{ run_id: 7, head_sha: "headsha1" }],
+  });
+  try {
+    assertEquals(mixed.code, 1, mixed.output);
+    assertEquals(mixed.reruns, []);
+    assertStringIncludes(
+      mixed.output,
+      "Not rerun automatically: run 7 already rerun",
+    );
+  } finally {
+    await mixed.cleanup();
+  }
   // The rerun was for an earlier commit's checks: this commit gets its own.
   const newer = await prChecksFixture({
     watch: [1, 0],

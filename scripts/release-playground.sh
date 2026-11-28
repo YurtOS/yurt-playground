@@ -799,17 +799,18 @@ pr_checks_runs() { # PR_URL
 # wait for every run of the PR's checks to complete, then print the run ids
 # of the failed checks that may be rerun, one per line. A cancelled check, a
 # run that is on attempt > 1 (a person reran it) and a run already in
-# pins_pr.auto_reruns for this head commit are not. Otherwise prints the
-# reason and returns 1.
+# pins_pr.auto_reruns for this head commit are not; if any failed check is
+# not, nothing is rerun (that check would keep the PR red, so a rerun of the
+# others is wasted CI). Otherwise prints the reason and returns 1.
 pr_checks_rerunnable() {
   local pr=$1 sha=$2 checks id ids="" skipped=""
   for id in $(pr_checks_runs "$pr"); do
     gh run watch "$id" --repo YurtOS/yurt-playground >/dev/null 2>&1 || true
   done
-  checks=$(gh pr checks "$pr" --repo YurtOS/yurt-playground --json name,bucket,link 2>/dev/null) || { echo "could not read the checks"; return 1; }
-  jq -e . >/dev/null 2>&1 <<<"$checks" || { echo "could not read the checks"; return 1; }
+  checks=$(gh pr checks "$pr" --repo YurtOS/yurt-playground --json name,bucket,link 2>/dev/null) || { echo " could not read the checks"; return 1; }
+  jq -e . >/dev/null 2>&1 <<<"$checks" || { echo " could not read the checks"; return 1; }
   if [ "$(jq '[.[] | select(.bucket == "cancel")] | length' <<<"$checks")" != 0 ]; then
-    echo "a check was cancelled"; return 1
+    echo " a check was cancelled"; return 1
   fi
   for id in $(jq -r '[.[] | select(.bucket == "fail") | .link | capture("/actions/runs/(?<id>[0-9]+)")? | .id] | unique | .[]' <<<"$checks"); do
     if [ "$(jq --arg sha "$sha" --argjson id "$id" '[(.steps.pins_pr.auto_reruns // [])[] | select(.run_id == $id and .head_sha == $sha)] | length' "$state")" != 0 ]; then
@@ -820,7 +821,8 @@ pr_checks_rerunnable() {
     fi
     ids="$ids $id"
   done
-  [ -n "$ids" ] || { echo "${skipped:- no failed check is a workflow run}"; return 1; }
+  [ -z "$skipped" ] || { echo "$skipped"; return 1; }
+  [ -n "$ids" ] || { echo " no failed check is a workflow run"; return 1; }
   echo $ids
 }
 
