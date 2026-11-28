@@ -122,6 +122,14 @@
 # records every step's run id and result; --resume picks up from there. The
 # publish jobs fail closed on a tag that already exists, so two operators
 # cannot both take a train.
+#
+# A workflow run that fails (conclusion failure or timed_out) is rerun once,
+# automatically (`gh run rerun --failed`), and so are the pin PR's failed
+# checks; the rerun is printed and recorded in the state file
+# (steps.<step>.auto_reruns). The train stops, as before, when the rerun
+# fails too, and never reruns a cancelled run, a deterministic refusal (inputs
+# or trust gate), a run whose publish job started, or a run already rerun
+# (also across --resume). See "one automatic rerun" below.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -699,6 +707,99 @@ elif [ "$(step_get native conclusion)" != success ]; then
   step_set native ref "\"$native_ref\""
 fi
 
+# ---- one automatic rerun of a failed run ----------------------------------
+# Most failed runs of past trains (a flaky host test, a runner lost, an image
+# smoke that passed on the next try) went green on a plain rerun, and each
+# cost 1.8-2.5 h of waiting for a person. A run that failed is rerun ONCE
+# (`gh run rerun --failed`, the same run id, attempt 2), recorded in the state
+# file and printed; a second failure stops the train as before. Never rerun:
+#   - a run that did not conclude failure or timed_out (cancelled: someone
+#     stopped it; startup_failure: the workflow file is broken);
+#   - a run with a failed step that is a deterministic refusal (the inputs
+#     gate, the trust gate, the checkout-is-the-commit gates, the release
+#     resolution, the precompiled-set check): the same inputs refuse again;
+#   - a run whose publish may have happened: a job named publish or release
+#     that was not skipped, or any step called Publish* that succeeded. The
+#     publish jobs create the train's GitHub releases, and a second attempt
+#     would race a half-published tag; the train stops and a person looks;
+#   - a run that was already rerun: attempt > 1 (by a person, or by this
+#     script before a --resume) or already in the state file's auto_reruns.
+deterministic_refusal_steps='Inputs are well-formed|Is this run trusted|requested commit|checkouts are the requested|Resolve the kernel-v|carry the precompiled set'
+step_append_rerun() { # step json
+  local tmp; tmp=$(mktemp)
+  jq --arg s "$1" --argjson v "$2" '.steps[$s].auto_reruns = ((.steps[$s].auto_reruns // []) + [$v])' "$state" > "$tmp" && mv "$tmp" "$state"
+}
+# rerun_blocker STEP REPO RUN_ID: prints why the run must not be rerun, or
+# nothing when it may be. Fails closed: an unreadable run is not rerun.
+rerun_blocker() {
+  local step=$1 repo=$2 run_id=$3 info
+  info=$(gh run view "$run_id" --repo "$repo" --json status,conclusion,attempt,jobs 2>/dev/null) || { echo "could not read the run"; return; }
+  jq -e . >/dev/null 2>&1 <<<"$info" || { echo "could not read the run"; return; }
+  if [ "$(jq --arg s "$step" --argjson id "$run_id" '[(.steps[$s].auto_reruns // [])[] | select(.run_id == $id)] | length' "$state")" != 0 ]; then
+    echo "already rerun automatically once (state file: $step.auto_reruns)"; return
+  fi
+  jq -r --arg det "$deterministic_refusal_steps" '
+    def failed: select(.conclusion == "failure" or .conclusion == "timed_out");
+    if (.status != "completed") or ((.conclusion // "") | IN("failure", "timed_out") | not) then
+      "the run concluded \(.conclusion // .status) (only failure and timed_out are rerun)"
+    elif (.attempt // 1) > 1 then
+      "attempt \(.attempt) already ran (a rerun happened before)"
+    elif ([.jobs[]? | select(.name | test("^(publish|release)$")) | select((.conclusion // "") != "skipped")] | length) > 0 then
+      "a publish job ran: a rerun could publish twice"
+    elif ([.jobs[]?.steps[]? | select((.name | startswith("Publish")) and .conclusion == "success")] | length) > 0 then
+      "a Publish step succeeded: a rerun could publish twice"
+    elif ([.jobs[]?.steps[]? | failed | select(.name | test($det))] | length) > 0 then
+      "a deterministic refusal failed (\([.jobs[]?.steps[]? | failed | select(.name | test($det)) | .name] | join(", "))): the same inputs refuse again"
+    else empty end' <<<"$info"
+}
+# rerun_once STEP REPO RUN_ID KIND: rerun the failed jobs of a run and wait
+# for the new attempt. Returns 0 when it passes. The caller has checked
+# rerun_blocker.
+rerun_once() {
+  local step=$1 repo=$2 run_id=$3 failed_jobs record
+  failed_jobs=$(gh run view "$run_id" --repo "$repo" --json jobs \
+    --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name]')
+  record=$(jq -n --argjson id "$run_id" --argjson jobs "${failed_jobs:-[]}" --arg url "https://github.com/$repo/actions/runs/$run_id/attempts/1" \
+    '{run_id: $id, attempt: 1, failed_jobs: $jobs, url: $url}')
+  # Recorded before the rerun: a --resume that finds the run mid-rerun
+  # must not rerun it a second time.
+  step_append_rerun "$step" "$record"
+  say "AUTOMATIC RERUN of $repo run $run_id (attempt 1 failed: $(jq -r 'join(", ")' <<<"${failed_jobs:-[]}")); the one rerun this run gets"
+  gh run rerun "$run_id" --repo "$repo" --failed >/dev/null \
+    || die "could not rerun $repo run $run_id (attempt 1: https://github.com/$repo/actions/runs/$run_id/attempts/1)"
+  # The rerun starts a new attempt; a watch begun before it registers would
+  # see attempt 1's failure again.
+  local tries=0 attempt
+  while :; do
+    attempt=$(gh run view "$run_id" --repo "$repo" --json attempt --jq .attempt 2>/dev/null || echo 1)
+    [ "${attempt:-1}" -ge 2 ] 2>/dev/null && break
+    tries=$((tries + 1))
+    [ "$tries" -lt 24 ] || die "the rerun of $repo run $run_id never started (attempt 1: https://github.com/$repo/actions/runs/$run_id/attempts/1)"
+    sleep "${YURT_RERUN_POLL_SECONDS:-5}"
+  done
+  say "watch the rerun (attempt $attempt): https://github.com/$repo/actions/runs/$run_id/attempts/$attempt"
+  gh run watch "$run_id" --repo "$repo" --exit-status >/dev/null
+}
+
+# pr_checks_rerunnable: the run ids of the pin PR's failed checks, one per
+# line, when they may be rerun (nothing rerun yet for this train's pin PR,
+# every failed check a plain `fail`: a cancelled check is someone's stop).
+# Otherwise prints the reason and returns 1.
+pr_checks_rerunnable() {
+  local checks ids
+  if [ "$(jq '[(.steps.pins_pr.auto_reruns // [])[]] | length' "$state")" != 0 ]; then
+    echo "the pin PR's checks were already rerun automatically once (state file: pins_pr.auto_reruns)"; return 1
+  fi
+  checks=$(gh pr checks "$1" --repo YurtOS/yurt-playground --json name,bucket,link 2>/dev/null) || { echo "could not read the checks"; return 1; }
+  jq -e . >/dev/null 2>&1 <<<"$checks" || { echo "could not read the checks"; return 1; }
+  if [ "$(jq '[.[] | select(.bucket == "cancel")] | length' <<<"$checks")" != 0 ]; then
+    echo "a check was cancelled"; return 1
+  fi
+  ids=$(jq -r '[.[] | select(.bucket == "fail") | .link | capture("/actions/runs/(?<id>[0-9]+)").id] | unique | .[]' <<<"$checks" 2>/dev/null)
+  [ -n "$ids" ] || { echo "no failed check is a workflow run"; return 1; }
+  echo "$ids"
+}
+
 # ---- dispatch + watch one workflow by correlation id ---------------------
 # gh workflow run returns nothing; the run is found by the id stamped in its
 # run-name (the workflows set run-name from the correlation_id input).
@@ -753,9 +854,19 @@ dispatch_and_watch() {
   say "watch $workflow run $run_id  (https://github.com/$repo/actions/runs/$run_id)"
   if gh run watch "$run_id" --repo "$repo" --exit-status >/dev/null; then
     step_set "$step" conclusion '"success"'
+    return
+  fi
+  local why; why=$(rerun_blocker "$step" "$repo" "$run_id")
+  if [ -n "$why" ]; then
+    step_set "$step" conclusion '"failure"'
+    die "$workflow run $run_id failed; fix it, then $(resume_command) (the step reruns). Not rerun automatically: $why"
+  fi
+  if rerun_once "$step" "$repo" "$run_id"; then
+    step_set "$step" conclusion '"success"'
+    say "$workflow run $run_id passed on its automatic rerun (recorded in $state)"
   else
     step_set "$step" conclusion '"failure"'
-    die "$workflow run $run_id failed; fix it, then $(resume_command) (the step reruns)"
+    die "$workflow run $run_id failed twice (attempt 1: https://github.com/$repo/actions/runs/$run_id/attempts/1, attempt 2: https://github.com/$repo/actions/runs/$run_id/attempts/2); fix it, then $(resume_command) (the step reruns)"
   fi
 }
 
@@ -1144,8 +1255,22 @@ if [ "$pr_state" != MERGED ]; then
   # The merge needs the PR's required checks; watch them first (a failure
   # here is the page's CI against the new pins, fix and --resume).
   say "waiting for the checks on $pr_url"
-  gh pr checks "$pr_url" --repo YurtOS/yurt-playground --watch --fail-fast >/dev/null \
-    || die "checks failed on $pr_url; fix them, then $(resume_command)"
+  if ! gh pr checks "$pr_url" --repo YurtOS/yurt-playground --watch --fail-fast >/dev/null; then
+    # One automatic rerun of the failed check runs (see rerun_blocker's
+    # rules; a CI run publishes nothing). Recorded under steps.pins_pr.
+    pr_rerun_ids=$(pr_checks_rerunnable "$pr_url") \
+      || die "checks failed on $pr_url; fix them, then $(resume_command). Not rerun automatically: ${pr_rerun_ids:-no failed check run to rerun}"
+    for id in $pr_rerun_ids; do
+      step_append_rerun pins_pr "$(jq -n --argjson id "$id" --arg url "https://github.com/YurtOS/yurt-playground/actions/runs/$id" '{run_id: $id, attempt: 1, url: $url}')"
+      say "AUTOMATIC RERUN of the failed check run $id on $pr_url (the one rerun it gets)"
+      gh run rerun "$id" --repo YurtOS/yurt-playground --failed >/dev/null \
+        || die "could not rerun check run $id of $pr_url; fix the checks, then $(resume_command)"
+    done
+    sleep "${YURT_RERUN_POLL_SECONDS:-5}" # the rerun's checks restart; do not watch the old result
+    gh pr checks "$pr_url" --repo YurtOS/yurt-playground --watch --fail-fast >/dev/null \
+      || die "checks failed on $pr_url again after the automatic rerun of run(s) $pr_rerun_ids; fix them, then $(resume_command)"
+    say "the checks passed on the automatic rerun (recorded in $state)"
+  fi
   gh pr merge "$pr_url" --repo YurtOS/yurt-playground --squash --delete-branch
 fi
 # A merge deploys nothing: the yes above asked for the deploy too. Recorded
