@@ -95,7 +95,7 @@
 #                   when a pinned release is a draft or lacks an asset [4]
 #                   reads, or when release-native.yml or a composite action
 #                   it uses has a commit on yurt-sandbox main since the
-#                   pinned host release was created (or the API says nothing) Never in a --validate rehearsal
+#                   pinned host release was created (or the API says nothing). Never in a --validate rehearsal
 #                   (it exists to build), nor when --kernel-wasm-release,
 #                   --desktop-host-release or --yurt-cli-release name
 #                   the release by hand
@@ -613,6 +613,10 @@ pin_release_ok() {
 # older workflow (a toolchain bump or fix), so [3] builds.
 native_inputs_changed() {
   local since=$1 wf=.github/workflows/release-native.yml paths path n
+  # yurt-sandbox's own local actions (./.github/actions/*). The only local
+  # action release-native.yml uses today is ./yurtos-kernel/.github/actions/
+  # setup-yurt-rust, from the kernel checkout at inputs.kernel_sha: it is pinned
+  # by the desktopHost.kernelRev == kernel sha condition, not by this check.
   paths=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$sandbox_repo/contents/$wf?ref=main" 2>/dev/null \
     | sed -n 's|.*uses: *\./\(\.github/actions/[^@ ]*\).*|\1|p' | sort -u) || return 0
   for path in $wf $paths; do
