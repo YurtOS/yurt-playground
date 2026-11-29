@@ -3765,6 +3765,8 @@ async function snapshotStep(
     rejectFirstPush?: boolean;
     /** The pins branch's artifacts/pins.json, verbatim (replaces `pins`). */
     rawPins?: string;
+    /** The first run's watch fails after a leg published its release. */
+    failFirstWatch?: boolean;
   } = {},
 ) {
   const dir = await Deno.makeTempDir({ prefix: "release-snapshot-step-" });
@@ -3821,10 +3823,18 @@ async function snapshotStep(
     `#!/bin/bash
 printf 'gh %s\\n' "$*" >> "${log}"
 case "$*" in
-  "workflow run"*) ;;
+  "workflow run"*) rm -f "${dir}/failed";;
   "run list"*) echo 77;;
-  "run watch"*) ;;
-  "run view"*) echo completed/success;;
+  "run watch"*)
+    if [ ${
+      opts.failFirstWatch ? 1 : 0
+    } = 1 ] && [ ! -e "${dir}/failed-once" ]; then
+      touch "${dir}/failed" "${dir}/failed-once"; exit 1
+    fi;;
+  "run view 77 "*"--json status,conclusion,attempt,jobs")
+    echo '{"status":"completed","conclusion":"failure","attempt":1,"jobs":[{"name":"capture go","conclusion":"failure","steps":[{"name":"Capture the go snapshot","conclusion":"failure"}]}]}';;
+  "api repos/YurtOS/yurt-playground/releases"*) echo "snapshot-goSnapshot-${train}";;
+  "run view"*) [ -e "${dir}/failed" ] && echo completed/failure || echo completed/success;;
   "run download"*) cp "${artifact}" "$(echo "$*" | sed 's/.* -D //')/snapshot-pins.json";;
   *) echo "unexpected gh call: $*" >&2; exit 1;;
 esac
@@ -4022,12 +4032,12 @@ Deno.test("a failure after the worktree was added leaves nothing registered, and
     await f.setCheckExit(0);
     const again = await f.run();
     assertEquals(again.code, 0, again.output);
-    // The refusal cleared the recorded capture, so the resume captures
-    // again (one dispatch each).
+    // The recorded capture stays: the resume downloads it again and
+    // dispatches nothing new.
     assertEquals(
       (await f.allCalls()).filter((c) => c.startsWith("gh workflow run"))
         .length,
-      2,
+      1,
     );
     assertEquals(
       (await f.pinsOnBranch()).goSnapshot.release.startsWith(
@@ -4125,7 +4135,7 @@ Deno.test('a snapshot-pins merge that fails stops the train and pushes nothing, 
   }
 });
 
-Deno.test("a refused captured pin after a recorded snapshot success clears that step and says a new --train is needed", async () => {
+Deno.test("a refused captured pin after a recorded snapshot success clears that step and keeps that step, and a resume refuses again without a dispatch", async () => {
   const held = {
     snapshot: heldPin,
     tabletSnapshot: heldPin,
@@ -4146,8 +4156,16 @@ Deno.test("a refused captured pin after a recorded snapshot success clears that 
     assertStringIncludes(f.output, "captured snapshot pin was refused");
     assertStringIncludes(f.output, "new --train");
     const steps = (await f.state()).steps;
-    assertEquals(steps.snapshots.conclusion ?? null, null);
-    assertEquals(steps.snapshots.run_id ?? null, null);
+    assertEquals(steps.snapshots.conclusion, "success");
+    assertEquals(steps.snapshots.run_id, 77);
+    const again = await f.run();
+    assertEquals(again.code, 1, again.output);
+    assertStringIncludes(again.output, "new --train");
+    assertEquals(
+      (await f.allCalls()).filter((c) => c.startsWith("gh workflow run"))
+        .length,
+      0,
+    );
     // The reminder stays: nothing was captured into the pins.
     assertEquals(steps.snapshot.dropped, "old");
     assertEquals(await f.commits(), "1");
@@ -4435,6 +4453,13 @@ echo "WHY=$(rerun_blocker snapshots YurtOS/yurt-playground 5)"
     "recapture is refused at publish",
   );
   assertStringIncludes(await run("other-tag", true), "could not list");
+  // Another train's releases (a rehearsal's, or the real one's) are not this
+  // train's.
+  assertEquals(
+    (await run(`snapshot-goSnapshot-${train}-validate`)).trim(),
+    "WHY=",
+  );
+  assertEquals((await run(`snapshot-goSnapshot-x${train}`)).trim(), "WHY=");
   assertEquals((await run("other-tag")).trim(), "WHY=");
 });
 
@@ -4510,4 +4535,34 @@ Deno.test("--allow-unverified-kernel is recorded in the state, and the pin PR sa
     source,
     '[ "$allow_unverified_kernel" = 1 ] && echo " WARNING: --allow-unverified-kernel was used',
   );
+});
+
+Deno.test("a snapshots run that failed after a leg published is not rerun; a --resume dispatches again and merges the pins", async () => {
+  const f = await snapshotStep({ snapshot: heldPin }, { failFirstWatch: true });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "Not rerun automatically");
+    assertStringIncludes(f.output, "already exists");
+    assertStringIncludes(f.output, "fix it, then RESUME");
+    assertEquals(f.calls.filter((c) => c.startsWith("gh run rerun")), []);
+    assertEquals(await f.commits(), "1");
+    const again = await f.run();
+    assertEquals(again.code, 0, again.output);
+    assertEquals(
+      (await f.allCalls()).filter((c) => c.startsWith("gh workflow run"))
+        .length,
+      2,
+    );
+    const pins = await f.pinsOnBranch();
+    for (
+      const key of [
+        "snapshot",
+        "tabletSnapshot",
+        "goSnapshot",
+        "playwrightSnapshot",
+      ]
+    ) assertEquals(pins[key].release, `snapshot-${key}-${f.train}`);
+  } finally {
+    await f.cleanup();
+  }
 });

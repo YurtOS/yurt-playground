@@ -947,7 +947,11 @@ rerun_blocker() {
   if [ "$step" = snapshots ]; then
     local tags
     tags=$(gh api "repos/$repo/releases" --paginate --jq '.[].tag_name' 2>/dev/null) || { echo "could not list the snapshot releases"; return; }
-    if grep -qE "^snapshot-.*-${train%-validate}(-validate)?$" <<<"$tags"; then
+    local kind found=0
+    for kind in snapshot tabletSnapshot goSnapshot playwrightSnapshot; do
+      grep -qxF "snapshot-$kind-$train" <<<"$tags" && found=1
+    done
+    if [ "$found" = 1 ]; then
       echo "a snapshot-*-$train release already exists: a recapture is refused at publish (it does not hold the new file)"; return
     fi
   fi
@@ -1548,10 +1552,9 @@ capture_snapshots_in_ci() {
     if [ "$snapshot_dropped" != 0 ]; then
       # The refusal is the pins branch's: it moved after the capture was
       # built from it. The snapshot-$train releases exist and hold the old
-      # capture, so a recapture under this label is refused at publish. Forget
-      # the recorded capture and stop; the next train captures fresh.
-      step_set snapshots conclusion null
-      step_set snapshots run_id null
+      # capture, so a recapture under this label is refused at publish. The
+      # recorded capture stays: a --resume of this train downloads the same
+      # artifact and refuses again at once, with no new dispatch.
       die "the captured ${kind_of%%:*} pin was refused (${snapshot_why}); the pins branch is unchanged. The pins on $branch changed after the snapshots were captured from them, and the snapshot-$train releases already exist (a recapture under this label is refused at publish): start a new train with a new --train label"
     fi
   done
