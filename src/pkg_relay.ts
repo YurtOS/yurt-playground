@@ -17,6 +17,7 @@
 import { METHOD } from "@yurt/kernel-host-interface-js";
 import {
   checkRelative,
+  formatBytes,
   INSTALL_MAX_BYTES,
   METADATA_MAX_BYTES,
   PACKAGE_REPO_URL,
@@ -191,7 +192,11 @@ export async function relayReply(
   if (typeof url !== "string") return text(403, url.refused);
   const path = request.target.slice(1);
   const cap = options.tablet ? TABLET_MAX_BYTES : INSTALL_MAX_BYTES;
-  const capName = options.tablet ? "the tablet limit" : "the install limit";
+  const archiveName = path.slice(path.lastIndexOf("/") + 1);
+  const limitText = options.tablet
+    ? `a tablet installs at most ${formatBytes(cap).replace(".0 ", " ")}`
+    : `a browser tab installs at most ${formatBytes(cap).replace(".0 ", " ")}`;
+  const advice = options.tablet ? " Use a desktop browser." : "";
   const guard = stallGuard(options.stallMs ?? STALL_MS, options.stopped);
   let response: Response;
   try {
@@ -232,7 +237,12 @@ export async function relayReply(
     if (upstreamLength > cap) {
       guard.done();
       await reader.cancel();
-      return text(502, `${url}: ${upstreamLength} bytes is over ${capName}`);
+      return text(
+        413,
+        `${archiveName} is ${formatBytes(upstreamLength)} ` +
+          `(${upstreamLength} bytes); ${limitText} ` +
+          `per package.${advice}`,
+      );
     }
     return {
       status: 200,
@@ -259,6 +269,14 @@ export async function relayReply(
       (received) => options.onFetch?.(path, received),
     );
   } catch (error) {
+    if (error instanceof OverCapError) {
+      return text(
+        413,
+        `${path.slice(path.lastIndexOf("/") + 1)} is over ${
+          formatBytes(METADATA_MAX_BYTES)
+        }, the most the relay passes for repository metadata.`,
+      );
+    }
     return text(502, `${url}: ${message(error)}`);
   } finally {
     guard.done();
@@ -275,6 +293,9 @@ export async function relayReply(
   }
   return { status: 200, headers: [["ETag", etag]], body };
 }
+
+/** A body that ran past its cap: a refusal, unlike a stall or a network error. */
+class OverCapError extends Error {}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -295,7 +316,7 @@ async function readAll(
     received += value.byteLength;
     if (received > limit) {
       await reader.cancel();
-      throw new Error(`larger than ${limit} bytes`);
+      throw new OverCapError(`larger than ${limit} bytes`);
     }
     chunks.push(value);
     onBytes(received);
@@ -349,6 +370,7 @@ const REASONS: Record<number, string> = {
   403: "Forbidden",
   404: "Not Found",
   405: "Method Not Allowed",
+  413: "Payload Too Large",
   502: "Bad Gateway",
 };
 

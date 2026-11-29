@@ -17,6 +17,7 @@ import {
 } from "../src/pkg_relay.ts";
 import {
   browserTrustedRepos,
+  formatBytes,
   INSTALL_MAX_BYTES,
   PACKAGE_REPO_URL,
   PKG_RELAY_URL,
@@ -185,7 +186,23 @@ Deno.test("relayReply refuses metadata over 4 MiB", async () => {
     tablet: false,
     fetch,
   });
-  assertEquals(reply.status, 502);
+  assertEquals(reply.status, 413);
+  assertStringIncludes(await textOf(reply), "big.json is over 4.0 MiB");
+  // A network error while reading the same body stays a 502.
+  const broken = await relayReply(get("/packages/big.json"), {
+    tablet: false,
+    fetch: () =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            pull(c) {
+              c.error(new TypeError("connection reset"));
+            },
+          }),
+        ),
+      ),
+  });
+  assertEquals(broken.status, 502);
 });
 
 Deno.test("relayReply gives the index an ETag of its bytes and a 304 for it", async () => {
@@ -252,13 +269,28 @@ Deno.test("relayReply caps an archive per device", async () => {
     tablet: true,
     fetch: over(TABLET_MAX_BYTES + 1),
   });
-  assertEquals(tablet.status, 502);
-  assertStringIncludes(await textOf(tablet), "tablet limit");
+  assertEquals(tablet.status, 413);
+  assertEquals(
+    (await textOf(tablet)).trim(),
+    `a.yurtpkg is ${formatBytes(TABLET_MAX_BYTES + 1)} ` +
+      `(${TABLET_MAX_BYTES + 1} bytes); a tablet installs at ` +
+      "most 16 MiB per package. Use a desktop browser.",
+  );
+  assertStringIncludes(
+    new TextDecoder().decode(replyHead(tablet)),
+    "413 Payload Too Large",
+  );
   const desktop = await relayReply(get("/artifacts/a.yurtpkg"), {
     tablet: false,
     fetch: over(INSTALL_MAX_BYTES + 1),
   });
-  assertEquals(desktop.status, 502);
+  assertEquals(desktop.status, 413);
+  assertEquals(
+    (await textOf(desktop)).trim(),
+    `a.yurtpkg is ${formatBytes(INSTALL_MAX_BYTES + 1)} ` +
+      `(${INSTALL_MAX_BYTES + 1} bytes); a browser tab ` +
+      "installs at most 256 MiB per package.",
+  );
   const fits = await relayReply(get("/artifacts/a.yurtpkg"), {
     tablet: false,
     fetch: over(TABLET_MAX_BYTES + 1),
