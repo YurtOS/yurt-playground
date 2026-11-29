@@ -31,7 +31,8 @@ import {
   IMAGE_CHUNKS_DIR,
   SERVED_INDEX_NAME,
 } from "../src/image_chunk_paths.ts";
-import { producePinnedImageChunks } from "./produce-image-chunks.ts";
+import { checkChunkDir } from "./produce-image-chunks.ts";
+import { keptImageChunkPins } from "./install-image-chunks.ts";
 import { AGENT_MODELS_PATH } from "../src/agent_models_config.ts";
 import {
   NETWORK_CONFIG_PATH,
@@ -113,6 +114,67 @@ async function copyFiles(
   for (const file of files) {
     await Deno.copyFile(join(sourceDir, file), join(targetDir, file));
   }
+}
+
+/**
+ * The chunked slim images the site serves (yurtos-kernel#5615), from
+ * `artifacts/image-chunks/<pin>/` (scripts/install-pinned-artifacts.sh
+ * installs them from the image release; the build never runs cargo):
+ * the pinned `browserImage.chunkIndex`, which must be there and check
+ * against its pin, and each of `keptImageChunks` that is, so a tab opened
+ * on an earlier train still reads its chunks after this deploy (one
+ * missing or bad is a warning and is left out). Each is published as
+ * `image-chunks/<pin>/chunks/<sha256>` and its index twice: as
+ * `chunk-index`, which the page fetches, and as `index`, the producer's
+ * layout a native host reads (yurt-sandbox's `.yurtchunks` source, the
+ * runtime's chunked lower). Pages serves an existing `/index` file as it
+ * is; only a path ending in `/index` with no such file redirects. Returns
+ * the pins published, the current one first.
+ */
+export async function publishImageChunks(
+  artifactsDir: string,
+  distDir: string,
+  pins: Pins,
+  warn: (message: string) => void = console.warn,
+): Promise<string[]> {
+  const current = pins.browserImage?.chunkIndex;
+  const wanted = [
+    ...(current === undefined ? [] : [current]),
+    ...keptImageChunkPins(pins.keptImageChunks, current, warn).map((k) =>
+      k.chunkIndex
+    ),
+  ];
+  const published: string[] = [];
+  for (const pin of wanted) {
+    const source = join(artifactsDir, IMAGE_CHUNKS_DIR, pin);
+    let summary;
+    try {
+      summary = await checkChunkDir(source, pin);
+    } catch (error) {
+      if (pin === current) {
+        throw new Error(
+          `the pinned image chunks ${IMAGE_CHUNKS_DIR}/${pin} are not ` +
+            `installed or do not check (scripts/install-pinned-artifacts.sh ` +
+            `installs them; scripts/produce-image-chunks.ts produces them ` +
+            `for an image no release carries): ${error}`,
+        );
+      }
+      warn(
+        `kept image chunks ${pin} left out (tabs on that train must ` +
+          `reload): ${error}`,
+      );
+      continue;
+    }
+    const served = join(distDir, IMAGE_CHUNKS_DIR, pin);
+    await copyTree(source, served);
+    await Deno.copyFile(join(served, "index"), join(served, SERVED_INDEX_NAME));
+    console.log(
+      `${IMAGE_CHUNKS_DIR}/${pin}${pin === current ? "" : " (kept)"}: ` +
+        `${summary.files} files, ${summary.bytes} bytes`,
+    );
+    published.push(pin);
+  }
+  return published;
 }
 
 async function copyTree(source: string, target: string): Promise<void> {
@@ -275,30 +337,14 @@ export async function buildStaticSite(
     () => false,
   );
   if (slim) await writeImageParts(SLIM_IMAGE_NAME);
+  // The slim image as chunks (src/image_chunks.ts), and earlier trains'.
   const pins0 = await loadPins(join(artifactsDir, "pins.json"));
-  // The slim image as chunks (src/image_chunks.ts), when the pins name the
-  // chunk index: produced from the slim image and checked against the pin,
-  // then served as plain immutable files.
   if (!slim && pins0.browserImage?.chunkIndex !== undefined) {
     throw new Error(
       `browserImage.chunkIndex is pinned but ${SLIM_IMAGE_NAME} is not here`,
     );
   }
-  if (slim) {
-    const chunks = await producePinnedImageChunks(artifactsDir);
-    if (chunks !== undefined) {
-      const served = join(distDir, IMAGE_CHUNKS_DIR, chunks.pin);
-      await copyTree(join(artifactsDir, IMAGE_CHUNKS_DIR, chunks.pin), served);
-      await Deno.rename(
-        join(served, "index"),
-        join(served, SERVED_INDEX_NAME),
-      );
-      console.log(
-        `${IMAGE_CHUNKS_DIR}/${chunks.pin}: ${chunks.summary.files} files, ` +
-          `${chunks.summary.bytes} bytes`,
-      );
-    }
-  }
+  await publishImageChunks(artifactsDir, distDir, pins0);
   // The notebook kernel's CPython, built into public/ (51 MB): the same.
   // Absent, the `yurt-snapshot` kernel says so at boot; the rest of the
   // site does not need it.

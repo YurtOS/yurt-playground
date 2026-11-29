@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 import {
   IMAGE_CHUNKS_CACHE_CONTROL,
   IMAGE_CHUNKS_DIR,
+  PRODUCER_INDEX_NAME,
   SERVED_INDEX_NAME,
 } from "./image_chunk_paths.ts";
 import {
@@ -388,7 +389,7 @@ export async function handlePlaygroundRequest(req: Request): Promise<Response> {
  * sha256-named chunks: no other path under it is served. */
 async function handleImageChunk(pathname: string): Promise<Response | null> {
   const match = new RegExp(
-    `^/${IMAGE_CHUNKS_DIR}/([0-9a-f]{64})/(${SERVED_INDEX_NAME}|chunks/[0-9a-f]{64})$`,
+    `^/${IMAGE_CHUNKS_DIR}/([0-9a-f]{64})/(${SERVED_INDEX_NAME}|${PRODUCER_INDEX_NAME}|chunks/[0-9a-f]{64})$`,
   ).exec(pathname);
   if (match === null) {
     return pathname.startsWith(`/${IMAGE_CHUNKS_DIR}/`) ? notFound() : null;
@@ -399,14 +400,18 @@ async function handleImageChunk(pathname: string): Promise<Response | null> {
         artifactsDir,
         IMAGE_CHUNKS_DIR,
         match[1],
-        match[2] === SERVED_INDEX_NAME ? "index" : match[2],
+        match[2] === SERVED_INDEX_NAME ? PRODUCER_INDEX_NAME : match[2],
       ),
     );
     return new Response(bytes, {
       headers: {
         ...ISOLATION_HEADERS,
         "Content-Type": "application/octet-stream",
-        "Cache-Control": IMAGE_CHUNKS_CACHE_CONTROL,
+        // As Pages serves them (src/csp.ts headersFile): the native
+        // hosts' `index` without the immutable rule.
+        "Cache-Control": match[2] === PRODUCER_INDEX_NAME
+          ? "no-cache"
+          : IMAGE_CHUNKS_CACHE_CONTROL,
       },
     });
   } catch {

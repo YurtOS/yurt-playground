@@ -221,12 +221,18 @@ export function headersFile(
       })
     }`,
   );
-  // The chunked slim image (src/image_chunks.ts): every file is named by
-  // its content, so it never changes under its name.
-  // The index and the chunks, by path. Whether Pages also sends these
-  // headers on its 404 page for a missing chunk is not verified: check on a
-  // preview before a pin goes live (yurtos-kernel#5615 PR 5).
-  // One splat a rule (Pages' `_headers`): the pin is a placeholder.
+  // The chunked slim images (src/image_chunks.ts): every file is named by
+  // its content, so it never changes under its name. The page's
+  // `chunk-index` and the chunks, by path; one splat a rule (Pages'
+  // `_headers`): the pin is a placeholder. A missing file's 404 does not
+  // keep these: Pages' asset server (@cloudflare/pages-shared
+  // asset-server/handler.ts, as wrangler 4.135.0 runs it) attaches the
+  // rules and then replaces any Cache-Control on a 404 with `no-store`, so
+  // a missing chunk is never cached (yurtos-kernel#5615 PR 5). The native
+  // hosts' `index` gets no rule: for a pin the site does not serve, Pages
+  // answers `.../index` with a 308 to the directory, and that redirect
+  // would carry the rule's year-long caching. Native hosts keep what they
+  // fetch themselves.
   lines.push(`/${IMAGE_CHUNKS_DIR}/:pin/${SERVED_INDEX_NAME}`);
   lines.push(`  Cache-Control: ${IMAGE_CHUNKS_CACHE_CONTROL}`);
   lines.push(`/${IMAGE_CHUNKS_DIR}/:pin/chunks/*`);

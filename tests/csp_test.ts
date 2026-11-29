@@ -148,6 +148,9 @@ Deno.test("_headers detaches the strict policy before the JupyterLite one", () =
     assertEquals(line.split("*").length <= 2, true, line);
   }
   assertEquals(lines[9], lines[7]);
+  // No rule for the native hosts' `index`: Pages' 308 for an unknown
+  // pin's `.../index` would carry it.
+  assertEquals(lines.includes("/image-chunks/:pin/index"), false);
   assertEquals(lines.length, 10);
 });
 
