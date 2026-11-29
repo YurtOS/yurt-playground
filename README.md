@@ -20,10 +20,11 @@ own.
 - **Boot.** The page restores a ready-made snapshot of a booted sandbox: a shell
   prompt in about 2 s and Jupyter ready in about 5 s on a desktop (measured in
   Chromium; WebKit, Safari's engine, takes about 8 s to Jupyter).
-- **First visit.** A desktop browser downloads about 152 MB once: the 8.5 MB
-  kernel and a 143 MB snapshot with Python and Jupyter. A tablet or phone
-  downloads about 86 MB: the kernel and a 77 MB snapshot with Python. A repeat
-  visit takes them from the browser's cache.
+- **First visit.** A desktop browser downloads about 148 MB once: a 145.8 MB
+  snapshot with Python and Jupyter, plus the kernel (9.5 MB as a file, 2.3 MB
+  compressed on the wire). A tablet or phone downloads about 87 MB on the home
+  page: an 85.1 MB snapshot with Python, plus the kernel. A repeat visit takes
+  them from the browser's cache.
 - **Phones and tablets boot too**: both get the shell and Python. On a tablet
   the Notebook and JupyterLab run too, each restoring the desktop's snapshot in
   a sandbox of its own with a 1 GiB kernel. A phone's kernel gets 512 MiB and no
@@ -32,7 +33,7 @@ own.
   sandbox comes with `go` and its standard library already compiled, so the
   first `go run` of a small program (one that imports `fmt`, `bufio`, `os`,
   `strings`) takes about 10 s instead of about 10 minutes (measured in headless
-  Chromium). It holds no Python or Jupyter, downloads about 254 MB once, and is
+  Chromium). It holds no Python or Jupyter, downloads about 240 MB once, and is
   never offered on a phone or tablet.
 
 The Notebook and JupyterLab links at the top of the page open the full Jupyter
@@ -52,7 +53,7 @@ going, in [the roadmap](docs/ROADMAP.md).
 | Go, `gh`, clang (C and C++)        | as packages, desktop (`gh` needs the desktop app's network)          | as packages                                        |
 | Runs in                            | the tab (WebAssembly, no server)                                     | the native Yurt runtime on your machine            |
 | Boots                              | the slim image, or a snapshot of it with Python installed            | the full image                                     |
-| Network from inside the sandbox    | none, by design; `pkg` reaches its repository through the page       | yes (Python verifies TLS; BusyBox `wget` does not) |
+| Network from inside the sandbox    | off until _Network_ is on, then via the relay; `pkg` always works    | yes (Python verifies TLS; BusyBox `wget` does not) |
 | Works offline                      | yes, after the sandbox is up                                         | yes                                                |
 | Needs                              | Chrome or Edge (desktop), or Safari (Mac, iPhone, iPad); not Firefox | macOS (Apple Silicon) or Debian/Ubuntu             |
 
@@ -306,14 +307,15 @@ Packages are signed and published in
   command needs root (it writes its cache and state under system directories),
   which is what the passwordless `sudo` is for. `pip install` of pure-Python
   packages and matching wheels works there too.
-- **Browser:** the sandbox has no network, so the page fetches for it.
-  `sudo pkg update`, then `sudo pkg install NAME`, works in the terminal as on
-  the desktop: the page answers `pkg` on the sandbox's loopback and downloads
-  only files of the package repository. Or press _Packages_ in the terminal's
-  bar, then _Install_ next to a package. Either way the sandbox's own `pkg`
-  checks every signature, sha256 and size before it installs, and the terminal
-  and the panel share one cache. `pip install` and `wget` still fail: programs
-  in the sandbox have no network of their own.
+- **Browser:** the sandbox has no network until you press _Network_, so the page
+  fetches packages for it. `sudo pkg update`, then `sudo pkg install NAME`,
+  works in the terminal as on the desktop: the page answers `pkg` on the
+  sandbox's loopback and downloads only files of the package repository. Or
+  press _Packages_ in the terminal's bar, then _Install_ next to a package.
+  Either way the sandbox's own `pkg` checks every signature, sha256 and size
+  before it installs, and the terminal and the panel share one cache. With
+  _Network_ off, `pip install` and `wget` fail: programs in the sandbox then
+  have no network of their own.
   - Installed packages live in the tab's memory, like every file there, and a
     reload loses them
     ([#81](https://github.com/YurtOS/yurt-playground/issues/81)), except the
@@ -349,7 +351,8 @@ phone's kernel the 1 GiB a tablet's has and lets its Notebook and JupyterLab
 restore the desktop's snapshot (the home page carries it on to those links),
 `?env=go` restores Go's snapshot on a desktop browser (and is ignored, with a
 note, anywhere else), and `?snapshot=0` boots the slim image instead of
-restoring a snapshot. Each download comes with the 8.5 MB kernel.
+restoring a snapshot. Each download comes with the kernel (9.5 MB as a file, 2.3
+MB compressed on the wire).
 
 Measured with `scripts/measure-boot.ts` (headless, served locally, so the
 download is fast) on 2026-10-29, except the phone rows: those are from
