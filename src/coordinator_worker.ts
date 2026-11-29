@@ -89,6 +89,11 @@ import {
   type SnapshotKind,
 } from "./sandbox_snapshot.ts";
 import { linuxRemark } from "./linux_remark.ts";
+import {
+  chunkedBootPin,
+  type ChunkedLowerBoot,
+  openChunkedLower,
+} from "./image_chunks.ts";
 import { baseToolsIn } from "./image_tools.ts";
 import {
   isUploadedSnapshotId,
@@ -181,6 +186,10 @@ type ToWorker =
     networkRelay?: string;
     // The tab's user had the network on before a reload: on from the start.
     networkOn?: boolean;
+    // `?snapshot=0` on a site that pins the slim image's chunk index: the
+    // page's end of the chunk fetches (src/image_chunks.ts), and `/` boots
+    // over the image's chunks.
+    chunkPort?: MessagePort;
   }
   // Install Python again after a failed install (the cell's Install), then
   // start the kernel. Answered like a boot: status, then notebook-ready or
@@ -280,6 +289,27 @@ function pageToken(): Promise<{ token: string; ttl: number }> {
 
 /** Recorded with a seal: a kernel memory means something only to its binary. */
 let runningKernelSha256: string | undefined;
+/** The image's chunked lower for an in-tab image boot the page sent the
+ * chunk port for (`?snapshot=0`), when the pins name its index; else the
+ * image is fetched whole and staged. Never for a restore or a capture:
+ * snapshots still hold the image in their memory. */
+async function chunkedLowerFor(
+  msg: { chunkPort?: MessagePort; snapshot?: "restore" | "capture" },
+  native: boolean,
+): Promise<(() => Promise<ChunkedLowerBoot>) | undefined> {
+  const port = msg.chunkPort;
+  if (port === undefined) return undefined;
+  const pin = chunkedBootPin(
+    msg,
+    native,
+    msg.snapshot === undefined && !native
+      ? (await playgroundPins().catch(() => undefined))?.browserImage
+        ?.chunkIndex
+      : undefined,
+  );
+  return pin === undefined ? undefined : () => openChunkedLower(pin, port);
+}
+
 /** The snapshot the running sandbox was restored from (or would have been,
  * when it booted the image): a seal records it. */
 let runningKind: SnapshotKind = "desktop";
@@ -1018,6 +1048,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
           ? uploadedSnapshotPath(msg.snapshotId!)
           : `./${SNAPSHOT_KINDS[restoreKind].name}`
         : undefined,
+    imageLower: await chunkedLowerFor(msg, kernelPorts !== undefined),
     snapshotKind: restoreKind,
     snapshotRequired: msg.snapshotRequired === true,
     snapshotCache: typeof caches === "undefined" ? undefined : caches,

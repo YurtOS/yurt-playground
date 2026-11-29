@@ -48,6 +48,7 @@ import {
   fetchPinnedArtifact,
 } from "./artifact_fetch.ts";
 import { partsFetch } from "./image_parts.ts";
+import type { ChunkedLowerBoot } from "./image_chunks.ts";
 import { captureLayer } from "./python_layer.ts";
 import { watchGuestMemoryRefusals } from "./memory_refused.ts";
 import {
@@ -133,6 +134,10 @@ export type PlaygroundEnv = {
   /** The image to boot ({@link browserImagePath}); the full image when
    * unset. */
   imagePath?: string;
+  /** Boot the image as a chunked lower of `/` (src/image_chunks.ts)
+   * instead of unpacking it into the kernel: `?snapshot=0` on a site that
+   * pins a chunk index. Unset, the image is fetched whole and staged. */
+  imageLower?: () => Promise<ChunkedLowerBoot>;
   /** A sealed sandbox to restore instead of booting `imagePath`
    * (src/sandbox_snapshot.ts). */
   snapshotPath?: string;
@@ -497,6 +502,8 @@ export async function loadPlaygroundKernel(
   platform?: Platform,
   fullKernelMemory = false,
   network?: TabNetwork,
+  /** The image's lower (src/image_chunks.ts): `/` is an overlay of it. */
+  lower?: ChunkedLowerBoot["hostState"],
 ): Promise<KernelHostInterface> {
   return KernelHostInterface.load(kernel, {
     ...await plannedPlaygroundHostState(
@@ -506,6 +513,9 @@ export async function loadPlaygroundKernel(
       fullKernelMemory,
     ),
     ...(network !== undefined && { tcp: network.tcp }),
+    // Fields of the JS host's that the page reaches only when the pinned
+    // kernel has them (src/image_chunks.ts chunkedLowerApi).
+    ...lower,
   });
 }
 
@@ -572,6 +582,8 @@ export async function bootPlayground(
   /** The rest of the boot on a loaded or restored kernel; a boot that
    * fails there leaves nothing running: its kernel goes (a page may boot
    * again, as a fresh sandbox after a stalled install). */
+  /** `restored`: the kernel already holds the image (a restore, or a
+   * boot over the image's chunks), so nothing is staged. */
   const start = async (mk: KernelHostInterface, restored: boolean) => {
     const stopWatchingRefusals = watchGuestMemoryRefusals(
       mk,
@@ -623,7 +635,45 @@ export async function bootPlayground(
       await env.dropSavedSession?.();
     }
   }
+  /** The image as a chunked lower of `/` (src/image_chunks.ts). */
+  const bootOverChunks = async (
+    imageLower: () => Promise<ChunkedLowerBoot>,
+  ) => {
+    env.show("loading image index");
+    const lower = await imageLower();
+    env.show("compiling kernel");
+    const mk = await loadPlaygroundKernel(
+      kernel,
+      env.platform,
+      env.fullKernelMemory,
+      env.network,
+      lower.hostState,
+    );
+    overChunks.add(mk);
+    // `start` disposes the kernel when the shell does not come up.
+    const session = await start(mk, true);
+    // Not sealable: its memory names the lower's host capability, which a
+    // restore does not bring back yet. Save sandbox and the agent's suspend
+    // see no seal and refuse before they touch the running sandbox.
+    session.seal = undefined;
+    const { fetches, fetchedBytes } = lower.lower.stats;
+    console.log(
+      `[image] / is the pinned chunk index: ${fetches} chunks, ` +
+        `${fetchedBytes} bytes fetched to the shell`,
+    );
+    return session;
+  };
   const bootImage = async () => {
+    if (env.imageLower !== undefined) {
+      try {
+        return await bootOverChunks(env.imageLower);
+      } catch (error) {
+        // The chunks only save a download: the staged image still boots.
+        console.warn(
+          `[image] not booted over the image's chunks, staging it: ${error}`,
+        );
+      }
+    }
     env.show("compiling kernel");
     return await start(
       await loadPlaygroundKernel(
@@ -970,6 +1020,11 @@ export async function prepareSeal(deps: {
   }
   await within(deadlineMs, "the guest did not stop", settle()).catch(giveUp);
 }
+
+/** Kernels whose `/` is the image's chunked lower (src/image_chunks.ts):
+ * not sealed, as a restore of one cannot reach its lower again yet
+ * (yurtos-kernel#5615). */
+const overChunks = new WeakSet<KernelHostInterface>();
 
 /** The rest of {@link bootPlayground}, on its loaded (or restored) kernel. */
 async function startPlayground(
@@ -1379,6 +1434,13 @@ async function startShell(
       // From here the page starts nothing (an exec, a process and a sweep
       // are refused): see prepareSeal.
       if (disposed) throw new Error("the sandbox is disposed");
+      if (overChunks.has(mk)) {
+        // Its memory names the lower's host capability, which a restore
+        // does not bring back yet: refused rather than saved unrestorable.
+        throw new Error(
+          "cannot seal a sandbox booted over the image's chunks (?snapshot=0) yet",
+        );
+      }
       sealing = true;
       clearSweeps();
       await prepareSeal({

@@ -135,7 +135,20 @@ Deno.test("_headers detaches the strict policy before the JupyterLite one", () =
       "https://challenges.cloudflare.com;",
     ],
   );
-  assertEquals(lines.length, 6);
+  // The chunked slim image's files (src/image_chunks.ts), immutable; not
+  // a miss.
+  assertEquals(lines[6], "/image-chunks/:pin/chunk-index");
+  assertEquals(
+    lines[7],
+    "  Cache-Control: public, max-age=31536000, immutable",
+  );
+  assertEquals(lines[8], "/image-chunks/:pin/chunks/*");
+  // Pages takes one splat a rule.
+  for (const line of lines.filter((l) => l.startsWith("/"))) {
+    assertEquals(line.split("*").length <= 2, true, line);
+  }
+  assertEquals(lines[9], lines[7]);
+  assertEquals(lines.length, 10);
 });
 
 Deno.test("the page's privacy note names whoever each connect-src source belongs to", async () => {

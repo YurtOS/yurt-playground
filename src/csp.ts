@@ -29,6 +29,11 @@
  * inline because JupyterLab sets them everywhere.
  */
 
+import {
+  IMAGE_CHUNKS_CACHE_CONTROL,
+  IMAGE_CHUNKS_DIR,
+  SERVED_INDEX_NAME,
+} from "./image_chunk_paths.ts";
 import { PACKAGE_SOURCES } from "./packages.ts";
 import { SNAPSHOT_REFS_API, SNAPSHOT_SOURCE } from "./snapshot_source.ts";
 import { BEACON_REPORT_ORIGIN, BEACON_SCRIPT_ORIGIN } from "./web_analytics.ts";
@@ -216,5 +221,15 @@ export function headersFile(
       })
     }`,
   );
+  // The chunked slim image (src/image_chunks.ts): every file is named by
+  // its content, so it never changes under its name.
+  // The index and the chunks, by path. Whether Pages also sends these
+  // headers on its 404 page for a missing chunk is not verified: check on a
+  // preview before a pin goes live (yurtos-kernel#5615 PR 5).
+  // One splat a rule (Pages' `_headers`): the pin is a placeholder.
+  lines.push(`/${IMAGE_CHUNKS_DIR}/:pin/${SERVED_INDEX_NAME}`);
+  lines.push(`  Cache-Control: ${IMAGE_CHUNKS_CACHE_CONTROL}`);
+  lines.push(`/${IMAGE_CHUNKS_DIR}/:pin/chunks/*`);
+  lines.push(`  Cache-Control: ${IMAGE_CHUNKS_CACHE_CONTROL}`);
   return lines.join("\n") + "\n";
 }

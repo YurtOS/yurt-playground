@@ -23,7 +23,15 @@ export type Pins = {
    * ships, from its pkg installed list (scripts/release-playground.sh);
    * absent, it ships none. pkg never replaces it, so the set installed
    * beside it is the one at its build. */
-  browserImage?: ArtifactPin & { python?: { version: string; build: string } };
+  browserImage?: ArtifactPin & {
+    python?: { version: string; build: string };
+    /** sha256 of the slim image's chunk index (yurtos-kernel#5615,
+     * src/image_chunks.ts): `?snapshot=0` boots `/` over the image's
+     * chunks instead of unpacking it. Derived from the image by
+     * `yurt-image-chunks produce`, which is deterministic; the static build
+     * produces the chunks and refuses an index of another sha256. */
+    chunkIndex?: string;
+  };
   /** The train's sealable CPython (the notebook kernel's interpreter),
    * built with the Python set it belongs to: what names that set here. */
   pythonSeal?: { sha256: string };
@@ -279,6 +287,19 @@ export function parsePins(raw: unknown): Pins {
         );
       }
       pins.browserImage.python = { version, build };
+    }
+    const chunkIndex = (value.browserImage as { chunkIndex?: unknown })
+      .chunkIndex;
+    if (chunkIndex !== undefined) {
+      if (
+        typeof chunkIndex !== "string" || !/^[0-9a-f]{64}$/.test(chunkIndex)
+      ) {
+        throw new PinResolutionError(
+          "browserImage.chunkIndex must be a lowercase hex sha256",
+          1,
+        );
+      }
+      pins.browserImage.chunkIndex = chunkIndex;
     }
   }
   // Read only for a snapshot's identity: an entry of another shape is

@@ -29,6 +29,11 @@ import { ensureBundle } from "../scripts/serve.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
 import { PACKAGE_REPO_URL } from "../src/packages.ts";
 import { watchCspViolations } from "./csp_watch.ts";
+import {
+  aMissingIndexStagesTheImage,
+  chunkedSlimBootsLazily,
+} from "./chunked_slim.ts";
+import { producePinnedImageChunks } from "../scripts/produce-image-chunks.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -136,6 +141,21 @@ if (import.meta.main) {
   const browser = await launchBrowser();
   try {
     await phoneInstallsNoPython(browser, server.url);
+    // `?snapshot=0` over the slim image's chunks, when the pins name them
+    // (yurtos-kernel#5615): before anything here installs into the tab.
+    if (typeof pins.browserImage.chunkIndex === "string") {
+      await producePinnedImageChunks(join(repoRoot, "artifacts"));
+      await chunkedSlimBootsLazily(
+        browser,
+        server.url,
+        pins.browserImage.chunkIndex,
+      );
+      await aMissingIndexStagesTheImage(
+        browser,
+        server.url,
+        pins.browserImage.chunkIndex,
+      );
+    }
     const context = await browser.newContext();
     // The coordinator Worker fetches the repository; a context route sees
     // a dedicated worker's requests, a page route does not.
