@@ -23,7 +23,7 @@
  *      there with the same file (a no-op);
  *   5. write the `snapshot` entry into artifacts/pins.json.
  *
- * Usage: deno run -A scripts/release-snapshot.ts [--kind K] [--dry-run] [--resume] [--tag TAG]
+ * Usage: deno run -A scripts/release-snapshot.ts [--kind K] [--dry-run] [--resume] [--tag TAG] [--pins-out FILE]
  *        deno run -A scripts/release-snapshot.ts --check-pin [--kind K] [--pins PATH]
  *
  *   --kind     desktop (default), tablet (a phone restores it too), go or
@@ -42,6 +42,12 @@
  *   --tag      the release tag (default snapshot-<train>): a second snapshot
  *              of one train, e.g. after a BOOT_SETUP bump, takes a new tag
  *              (snapshot-<train>-2); a published release is never replaced
+ *   --pins-out FILE  write the pin entry (`{"<pinKey>": {...}}`) to FILE
+ *              instead of editing artifacts/pins.json in place, and skip the
+ *              clean-checkout checks (a CI run checks out one exact commit
+ *              and hands the entry on: .github/workflows/release-snapshots.yml);
+ *              written with --dry-run too (no release is created then, so
+ *              the entry names a tag that does not exist yet)
  *   --check-pin  exit 0 when artifacts/pins.json's (or PATH's) snapshot
  *              entry may stay: well formed, this page's format, built from
  *              these pins and of the Python set the live index offers -- or
@@ -61,7 +67,7 @@
  * (the page installs Python from YurtOS/yurt-packages), and `gh` with write
  * access to YurtOS/yurt-playground releases.
  */
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureBundle, kernelRoot } from "./serve.ts";
 import { checkSnapshotFile, kernelRootIsStore } from "./lib/snapshot_file.ts";
@@ -491,6 +497,12 @@ export function releaseNotes(
   ].join("\n");
 }
 
+/** The text `--pins-out` writes: the entry under its pins.json key, so the
+ * entries of several kinds merge with `jq -s add`. */
+export function pinsOutText(pinKey: string, pin: SnapshotPin): string {
+  return `${JSON.stringify({ [pinKey]: pin }, null, 2)}\n`;
+}
+
 /** `--kind desktop|tablet|go|playwright` (default desktop), taken out of
  * `args`. */
 function kindOption(args: string[]): SnapshotKind {
@@ -547,6 +559,12 @@ async function main(): Promise<void> {
     tagArg = args[tagAt + 1] ?? die("--tag needs a tag");
     args.splice(tagAt, 2);
   }
+  let pinsOut: string | undefined;
+  const pinsOutAt = args.indexOf("--pins-out");
+  if (pinsOutAt >= 0) {
+    pinsOut = args[pinsOutAt + 1] ?? die("--pins-out needs a file");
+    args.splice(pinsOutAt, 2);
+  }
   if (args.length > 0) die(`unknown arguments: ${args.join(" ")}`);
   const raw = JSON.parse(await Deno.readTextFile(pinsPath));
   // The snapshot entry is what this script replaces: an older one (of
@@ -563,18 +581,22 @@ async function main(): Promise<void> {
   }
 
   // The page is bundled from these two checkouts: the snapshot is theirs.
-  const kernelProblem = await checkoutProblem(
-    kernelRoot(),
-    pins.kernelWasm.rev,
-    // The page's bundle writes the kernel checkout's lockfile.
-    ["deno.lock"],
-  );
-  if (kernelProblem !== undefined) die(kernelProblem);
-  // This script writes the pins.
-  const pageProblem = await checkoutProblem(root, "upstream", [
-    "artifacts/pins.json",
-  ]);
-  if (pageProblem !== undefined) die(pageProblem);
+  // --pins-out is the CI run, which checks out exactly these commits
+  // (detached, no upstream) and writes no pins here.
+  if (pinsOut === undefined) {
+    const kernelProblem = await checkoutProblem(
+      kernelRoot(),
+      pins.kernelWasm.rev,
+      // The page's bundle writes the kernel checkout's lockfile.
+      ["deno.lock"],
+    );
+    if (kernelProblem !== undefined) die(kernelProblem);
+    // This script writes the pins.
+    const pageProblem = await checkoutProblem(root, "upstream", [
+      "artifacts/pins.json",
+    ]);
+    if (pageProblem !== undefined) die(pageProblem);
+  }
 
   // A capture of this train and of the set the live index offers now,
   // that decodes in full: reused with --resume; anything else (another
@@ -697,6 +719,11 @@ async function main(): Promise<void> {
     }
 
     // Step 5.
+    if (pinsOut !== undefined) {
+      await Deno.mkdir(dirname(resolve(pinsOut)), { recursive: true });
+      await Deno.writeTextFile(pinsOut, pinsOutText(pinKey, pin));
+      return say(`wrote the ${pinKey} entry to ${pinsOut}`);
+    }
     if (dryRun) {
       say(`--dry-run: would pin\n${JSON.stringify(pin, null, 2)}`);
       return;

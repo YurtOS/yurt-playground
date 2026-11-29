@@ -1,0 +1,226 @@
+name: Release snapshots
+
+# The sealed-sandbox snapshots of a release train (desktop, tablet, go,
+# playwright), captured on hosted Linux runners instead of by hand on a Mac
+# (yurt-playground#405): each leg runs scripts/release-snapshot.ts, which
+# boots the page in Playwright's Chromium against the dev server, lets it
+# install its package set and seal the sandbox, checks the file decodes in
+# full and was built from the pins, and writes its pin entry with --pins-out.
+# The last job merges the four entries into one `snapshot-pins` artifact
+# (`{"snapshot": ..., "tabletSnapshot": ..., ...}`: `jq -s add` of the legs'
+# files, ready to merge into artifacts/pins.json).
+#
+# `publish` (default false) decides whether anything leaves the run:
+#   false  capture, verify, upload the zips and the pin entries as workflow
+#          artifacts only; no release, no tag (the entries name releases that
+#          do not exist yet);
+#   true   also create the `snapshot-<train>` prereleases (the script's own
+#          step: parts + .sha256, a no-op when the tag already holds the
+#          same file).
+#
+# Dispatch only. Memory use: a capture holds 1 GiB+ of kernel memory, so the
+# runner is the public repository's 4 vCPU / 16 GB; the legs take about 2 min
+# (desktop, tablet) and about 10 min (go, playwright) of capture on a laptop.
+#
+#   gh workflow run release-snapshots.yml \
+#     -f playground_sha=<40 hex> -f train=playground-2026.11.28-abcdef0 -f publish=false
+on:
+  workflow_dispatch:
+    inputs:
+      playground_sha:
+        description: "yurt-playground commit to capture from (full 40-hex SHA; empty: the commit this run was dispatched on)"
+        type: string
+        default: ""
+      train:
+        description: "release train label; must equal artifacts/pins.json's train at that commit (empty: not checked)"
+        type: string
+        default: ""
+      publish:
+        description: "create the snapshot-<train> prereleases (else upload the zips and pin entries as workflow artifacts only)"
+        type: boolean
+        default: false
+      correlation_id:
+        description: "the orchestrator's id for this run (shown in the run name)"
+        type: string
+        default: ""
+
+run-name: "snapshots ${{ inputs.train }} ${{ inputs.correlation_id }}"
+
+concurrency:
+  group: release-snapshots-${{ inputs.train || github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  capture:
+    name: capture ${{ matrix.kind }}
+    runs-on: ubuntu-24.04
+    # Go's capture compiles its standard library into the build cache and
+    # gets an hour (captureTimeoutMs); the others finish in minutes.
+    timeout-minutes: ${{ matrix.kind == 'go' && 90 || 40 }}
+    # Release creation (publish=true) needs contents: write (a permissions
+    # block takes no expression); with publish=false the script is run with
+    # --dry-run and never calls a write API.
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [desktop, tablet, go, playwright]
+    steps:
+      - name: Inputs are well-formed
+        env:
+          SHA: ${{ inputs.playground_sha }}
+          TRAIN: ${{ inputs.train }}
+        run: |
+          set -euo pipefail
+          [[ -z "$SHA" || "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::playground_sha must be a full 40-hex commit SHA"; exit 1; }
+          [[ -z "$TRAIN" || "$TRAIN" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::train must be a release label"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.playground_sha || github.sha }}
+          path: playground
+      - name: Read pins
+        id: pins
+        working-directory: playground
+        env:
+          TRAIN: ${{ inputs.train }}
+          REPO_READ_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "${REPO_READ_TOKEN:-}" ] || { echo "::error::REPO_READ_TOKEN is not set: the private kernel checkout and releases cannot be read"; exit 1; }
+          pinned=$(jq -r .train artifacts/pins.json)
+          if [ -n "$TRAIN" ] && [ "$TRAIN" != "$pinned" ]; then
+            echo "::error::artifacts/pins.json names the train $pinned, not $TRAIN"
+            exit 1
+          fi
+          echo "train=$pinned" >> "$GITHUB_OUTPUT"
+          echo "kernel_rev=$(jq -r .kernelWasm.rev artifacts/pins.json)" >> "$GITHUB_OUTPUT"
+      # The page is bundled from this kernel checkout, at the pinned rev.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: YurtOS/yurtos-kernel
+          token: ${{ secrets.REPO_READ_TOKEN }}
+          ref: ${{ steps.pins.outputs.kernel_rev }}
+          path: yurtos-kernel
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.7.14
+      # The pinned kernel wasm, the slim image the page boots and the sealable
+      # CPython, from their releases (verified against the pins); no cache.
+      - name: Install the pinned artifacts
+        working-directory: playground
+        env:
+          GH_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
+        run: scripts/install-pinned-artifacts.sh
+      # Playwright's Chromium, as the other workflows and scripts/release-snapshot.ts.
+      - name: Install Chromium
+        working-directory: playground
+        run: |
+          deno install
+          deno run --allow-all node_modules/playwright/cli.js install chromium
+      - name: Capture the ${{ matrix.kind }} snapshot
+        id: capture
+        working-directory: playground
+        env:
+          # The pinned private releases are read with the cross-repo token;
+          # the snapshot-<train> release is this repository's own.
+          GH_TOKEN: ${{ github.token }}
+          YURT_KERNEL_ROOT: ../yurtos-kernel
+          KIND: ${{ matrix.kind }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pins"
+          args=(--kind "$KIND" --pins-out "$RUNNER_TEMP/pins/$KIND.json")
+          # Without publish nothing is created: the script still captures,
+          # decodes and checks the file against the pins.
+          [ "$PUBLISH" = true ] || args+=(--dry-run)
+          started=$(date +%s)
+          deno run -A scripts/release-snapshot.ts "${args[@]}"
+          echo "seconds=$(( $(date +%s) - started ))" >> "$GITHUB_OUTPUT"
+      # The script already decoded the file and checked its identity; this
+      # ties the uploaded zip to the pin entry it wrote.
+      - name: The zip is the one the pin entry names
+        id: zip
+        working-directory: playground
+        env:
+          KIND: ${{ matrix.kind }}
+          SECONDS_TAKEN: ${{ steps.capture.outputs.seconds }}
+        run: |
+          set -euo pipefail
+          entry="$RUNNER_TEMP/pins/$KIND.json"
+          key=$(jq -r 'keys[0]' "$entry")
+          want=$(jq -r ".$key.sha256" "$entry")
+          size=$(jq -r ".$key.size" "$entry")
+          case "$KIND" in
+            desktop) zip=public/snapshot/sandbox.seal.zip ;;
+            *) zip=public/snapshot/$KIND.seal.zip ;;
+          esac
+          got=$(sha256sum "$zip" | cut -d' ' -f1)
+          [ "$got" = "$want" ] || { echo "::error::$zip has sha256 $got, the pin entry says $want"; exit 1; }
+          [ "$(stat -c %s "$zip")" = "$size" ] || { echo "::error::$zip is not $size bytes"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/zips"
+          cp "$zip" "$RUNNER_TEMP/zips/$KIND.seal.zip"
+          {
+            echo "### $KIND snapshot"
+            echo
+            echo "- capture: ${SECONDS_TAKEN}s (script, incl. page bundle)"
+            echo "- zip: $size bytes, sha256 \`$got\`"
+            echo "- pin key: \`$key\`, release \`$(jq -r ".$key.release" "$entry")\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshot-pin-${{ matrix.kind }}
+          path: ${{ runner.temp }}/pins/${{ matrix.kind }}.json
+          if-no-files-found: error
+          retention-days: 14
+      # Already zip-compressed inside: no further compression.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshot-zip-${{ matrix.kind }}
+          path: ${{ runner.temp }}/zips/${{ matrix.kind }}.seal.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  pins:
+    name: merge the pin entries
+    needs: capture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: snapshot-pin-*
+          path: entries
+          merge-multiple: true
+      - name: Merge
+        run: |
+          set -euo pipefail
+          ls entries
+          [ "$(ls entries | wc -l)" = 4 ] || { echo "::error::expected the four kinds' entries"; exit 1; }
+          mkdir -p out
+          jq -s 'add' entries/*.json > out/snapshot-pins.json
+          # Four distinct keys, none lost to the merge.
+          [ "$(jq 'length' out/snapshot-pins.json)" = 4 ] || { echo "::error::the merge lost an entry"; exit 1; }
+          {
+            echo "### snapshot-pins"
+            echo
+            echo '```json'
+            jq -c 'map_values({release, sha256, size})' out/snapshot-pins.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshot-pins
+          path: out/snapshot-pins.json
+          if-no-files-found: error
+          retention-days: 14

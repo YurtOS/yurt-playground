@@ -11,6 +11,7 @@ import {
   checkoutProblem,
   checkPin,
   PIN_REFUSED_EXIT,
+  pinsOutText,
   releaseNotes,
   releaseProblems,
   snapshotPinProblem,
@@ -995,4 +996,35 @@ Deno.test("a full check of a snapshot file refuses bytes its zip CRC-32 does not
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
+});
+
+Deno.test("--pins-out's entry sits under the kind's pins.json key and merges with the others", () => {
+  const pin = { release: "snapshot-t", sha256: "a".repeat(64) } as never;
+  const one = JSON.parse(pinsOutText("snapshot", pin));
+  const two = JSON.parse(pinsOutText("goSnapshot", pin));
+  assertEquals(Object.keys(one), ["snapshot"]);
+  assertEquals(one.snapshot.release, "snapshot-t");
+  assertEquals(Object.keys({ ...one, ...two }), ["snapshot", "goSnapshot"]);
+  assertEquals(pinsOutText("snapshot", pin).endsWith("}\n"), true);
+});
+
+Deno.test("release-snapshot.ts --pins-out needs a file and leaves pins.json alone", async () => {
+  const pinsFile = new URL("../artifacts/pins.json", import.meta.url);
+  const before = await Deno.readTextFile(pinsFile);
+  const out = await new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "-A",
+      new URL("../scripts/release-snapshot.ts", import.meta.url).pathname,
+      "--pins-out",
+    ],
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  assertEquals(out.code, 1);
+  assertStringIncludes(
+    new TextDecoder().decode(out.stderr),
+    "--pins-out needs a file",
+  );
+  assertEquals(await Deno.readTextFile(pinsFile), before);
 });
