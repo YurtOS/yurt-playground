@@ -10,6 +10,7 @@ import {
   captureTimeoutMs,
   checkoutProblem,
   checkPin,
+  mismatchOutcome,
   PIN_REFUSED_EXIT,
   pinsOutText,
   releaseNotes,
@@ -1027,4 +1028,25 @@ Deno.test("release-snapshot.ts --pins-out needs a file and leaves pins.json alon
     "--pins-out needs a file",
   );
   assertEquals(await Deno.readTextFile(pinsFile), before);
+});
+
+Deno.test("a release that holds another snapshot: --dry-run warns and goes on, publishing refuses", () => {
+  const problems = [
+    "sandbox.seal.zip.sha256 says " + "a".repeat(64) + ", not b",
+  ];
+  const dry = mismatchOutcome("snapshot-t", problems, "a".repeat(64), true);
+  assertEquals(dry.refuse, false);
+  assertStringIncludes(
+    dry.message,
+    `would refuse to publish: snapshot-t exists and holds sha256 ${
+      "a".repeat(64)
+    }`,
+  );
+  const live = mismatchOutcome("snapshot-t", problems, "a".repeat(64), false);
+  assertEquals(live.refuse, true);
+  assertStringIncludes(
+    live.message,
+    "snapshot-t already exists and does not hold this snapshot",
+  );
+  assertStringIncludes(live.message, "--resume");
 });

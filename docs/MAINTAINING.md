@@ -311,8 +311,23 @@ instead of downloading them again. See
 [Downloads, memory and boot times](../README.md#downloads-memory-and-boot-times)
 for each one's size and the memory it needs.
 
-A snapshot is the kernel's memory after an install in the browser, so it is
-captured locally rather than by the train:
+A train captures its snapshots in CI. After it pushes the pins branch, if the
+pins lack any of the four snapshot entries (`--check-pin` dropped it, see
+below), `scripts/release-playground.sh` dispatches `release-snapshots.yml`
+(`publish=true`, at the branch head, with the one automatic rerun; it captures
+all four kinds on hosted runners and publishes the `snapshot-<train>`
+prereleases), downloads the run's `snapshot-pins` artifact, merges its entries
+into `artifacts/pins.json`, checks each with `--check-pin` and pushes the commit
+to the pin PR's branch, before the merge prompt. When `--check-pin` keeps all
+four pins nothing is dispatched. `--local-snapshots` keeps the manual flow below
+(no dispatch; the train ends with the reminder to capture by hand). The workflow
+also runs on its own with `publish=false`: it uploads the zips and entries as
+workflow artifacts and `release-snapshot.ts --dry-run` only warns ("would refuse
+to publish") when the train's snapshot release already exists with another
+sha256; with `publish=true` that stays an error.
+
+By hand, a snapshot is the kernel's memory after an install in the browser, so
+it is captured locally:
 `deno run -A
 scripts/release-snapshot.ts --kind desktop|tablet|go|playwright`,
 from a clean checkout at its pushed head whose `artifacts/pins.json` names the

@@ -33,7 +33,7 @@
 #
 # Usage:
 #   scripts/release-playground.sh [--kernel-sha SHA] [--ports-sha SHA] \
-#       [--sandbox-sha SHA] [--train LABEL] [--validate] [--browser-only]
+#       [--sandbox-sha SHA] [--train LABEL] [--validate] [--browser-only] [--local-snapshots]
 #
 #   --kernel-sha    yurtos-kernel commit (default: origin/main of ../yurtos-kernel)
 #   --ports-sha     yurt-ports commit    (default: origin/main of ../yurt-ports)
@@ -133,6 +133,16 @@
 #                   browser-only train the "desktop app" row is BEHIND (the
 #                   desktop-<train> the download links serve is of an
 #                   older kernel), which is not stale: exit 0 stands
+#   --local-snapshots  keep the manual snapshot flow: the train dispatches no
+#                   release-snapshots.yml. Without it, after the pins branch
+#                   is pushed [4] dispatches that workflow (publish=true, at
+#                   the branch head, with the one automatic rerun) whenever
+#                   the pins lack one of the four snapshot entries (desktop,
+#                   tablet, go, playwright; a --check-pin that keeps all four
+#                   dispatches nothing), downloads its `snapshot-pins`
+#                   artifact, merges the entries into artifacts/pins.json,
+#                   checks each with --check-pin and pushes the commit to
+#                   the pin PR's branch (yurt-playground#405)
 #   --pins-only     dispatch nothing: regenerate artifacts/pins.json from
 #                   existing releases (--kernel-wasm-release, --image-release,
 #                   --desktop-host-release, --yurt-cli-release, and
@@ -184,6 +194,7 @@ resume=0
 pins_only=0
 check=0
 browser_only=0
+local_snapshots=0
 rebuild_native=0
 reuse_kernel=0
 reuse_native=0
@@ -203,6 +214,7 @@ while [ $# -gt 0 ]; do
     --pins-only) pins_only=1; shift ;;
     --check) check=1; shift ;;
     --browser-only) browser_only=1; shift ;;
+    --local-snapshots) local_snapshots=1; shift ;;
     --rebuild-native) rebuild_native=1; shift ;;
     --kernel-wasm-release) kernel_wasm_release=$2; shift 2 ;;
     --desktop-host-release) host_release=$2; shift 2 ;;
@@ -1358,6 +1370,69 @@ if [ "$pins_only" = 1 ]; then
   exit 0
 fi
 
+# ---- the train's snapshots, captured in CI (yurt-playground#405) ----------
+# capture_snapshots_in_ci BRANCH: when the pins on the pushed BRANCH lack one
+# of the four snapshot entries (--check-pin dropped it above), dispatch
+# release-snapshots.yml for the branch head (publish=true: the snapshot-<train>
+# prereleases are created by the run), merge its `snapshot-pins` artifact into
+# the pins, check every entry as a train does, and push the commit to BRANCH.
+# The workflow captures all four kinds, so all four entries are merged. The
+# commit is made in a worktree beside the checkout (the kernel sibling
+# ../yurtos-kernel resolves the same), so the caller's checkout and its
+# regenerated pins.json stay as they are.
+snapshot_pin_keys="snapshot tabletSnapshot goSnapshot playwrightSnapshot"
+capture_snapshots_in_ci() {
+  local branch=$1 head pins key missing="" run_id dl wt kind_of
+  git -C "$root" fetch -q origin "$branch" || die "cannot fetch $branch from origin"
+  head=$(git -C "$root" rev-parse FETCH_HEAD)
+  pins=$(git -C "$root" show "$head:artifacts/pins.json") || die "cannot read artifacts/pins.json of $branch"
+  for key in $snapshot_pin_keys; do
+    jq -e --arg k "$key" '.[$k] != null' <<<"$pins" >/dev/null || missing="$missing $key"
+  done
+  if [ -z "$missing" ] && [ "$(step_get snapshots conclusion)" != success ]; then
+    say "the pins keep all four snapshots: no snapshot capture dispatched"
+    return 0
+  fi
+  [ -n "$missing" ] && say "the pins on $branch lack$missing: capture the snapshots in CI"
+  dispatch_and_watch snapshots YurtOS/yurt-playground release-snapshots.yml \
+    -f "playground_sha=$head" -f "train=$train" -f "publish=true"
+  run_id=$(step_get snapshots run_id)
+  dl=$(mktemp -d)
+  gh run download "$run_id" --repo YurtOS/yurt-playground -n snapshot-pins -D "$dl" \
+    || die "cannot download the snapshot-pins artifact of run $run_id; fix that, then $(resume_command)"
+  for key in $snapshot_pin_keys; do
+    jq -e --arg k "$key" '.[$k].release != null and (.[$k].sha256 | test("^[0-9a-f]{64}$"))' "$dl/snapshot-pins.json" >/dev/null \
+      || die "run $run_id's snapshot-pins has no valid $key entry"
+  done
+  wt="$(dirname "$root")/.snapshot-pins-$train"
+  rm -rf "$wt"
+  git -C "$root" worktree add -q --detach "$wt" "$head" || die "cannot add a worktree for $branch"
+  jq -s '.[0] + .[1]' "$wt/artifacts/pins.json" "$dl/snapshot-pins.json" > "$wt/artifacts/pins.json.new" \
+    && mv "$wt/artifacts/pins.json.new" "$wt/artifacts/pins.json"
+  for kind_of in snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright; do
+    snapshot_dropped=0 snapshot_kept=0 snapshot_why=
+    keep_snapshot_pin "$wt" "${kind_of%%:*}" "${kind_of#*:}" || die "$snapshot_error"
+    [ "$snapshot_dropped" = 0 ] \
+      || die "the captured ${kind_of%%:*} pin was refused (${snapshot_why}); the pins branch is unchanged"
+  done
+  if git -C "$wt" diff --quiet -- artifacts/pins.json; then
+    say "the snapshot pins are already on $branch"
+  else
+    git -C "$wt" add artifacts/pins.json
+    git -C "$wt" commit -q -m "release: $train snapshots
+
+Captured by release-snapshots.yml run $run_id (publish=true) at ${head:0:12};
+the snapshot-pins artifact's entries merged into artifacts/pins.json."
+    git -C "$wt" push -q origin "HEAD:refs/heads/$branch" \
+      || die "cannot push the snapshot pins to $branch"
+    say "pushed the snapshot pins to $branch"
+  fi
+  git -C "$root" worktree remove --force "$wt"
+  rm -rf "$dl"
+  # The reminder to capture by hand no longer applies.
+  step_set snapshot dropped null
+}
+
 # [4] the pin PR, merged on a yes -- on a checkout with nothing else in it.
 # A --resume finds the PR an earlier run opened (or merged) for this train
 # and carries on from there rather than committing the pins again.
@@ -1401,6 +1476,9 @@ $desktop_note"
   pr_state=OPEN
   seal_release_of_train=$(jq -r .pythonSeal.release "$root/artifacts/pins.json")
   say "pin PR: $pr_url"
+fi
+if [ "$pr_state" = OPEN ] && [ "$local_snapshots" = 0 ] && [ "$validate" = 0 ]; then
+  capture_snapshots_in_ci "$branch"
 fi
 if [ "$pr_state" != MERGED ]; then
   read -r -p "merge $pr_url and deploy? [y/N] " answer

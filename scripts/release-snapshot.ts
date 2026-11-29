@@ -503,6 +503,33 @@ export function pinsOutText(pinKey: string, pin: SnapshotPin): string {
   return `${JSON.stringify({ [pinKey]: pin }, null, 2)}\n`;
 }
 
+/** What to do when the target release exists but does not hold this capture.
+ * Publishing refuses (an error); a dry run only warns, so a proving run on a
+ * train whose releases exist still ends with the new capture's pin entry. */
+export function mismatchOutcome(
+  tag: string,
+  problems: string[],
+  published: string | undefined,
+  dryRun: boolean,
+): { refuse: boolean; message: string } {
+  const holds = published === undefined
+    ? "a different snapshot"
+    : `sha256 ${published}`;
+  if (dryRun) {
+    return {
+      refuse: false,
+      message: `WARNING: would refuse to publish: ${tag} exists and holds ` +
+        `${holds} (${problems.join("; ")})`,
+    };
+  }
+  return {
+    refuse: true,
+    message: `${REPO} ${tag} already exists and does not hold this ` +
+      `snapshot: ${problems.join("; ")}. Rerun with --resume and the file it ` +
+      "was made from, or give a new --tag.",
+  };
+}
+
 /** `--kind desktop|tablet|go|playwright` (default desktop), taken out of
  * `args`. */
 function kindOption(args: string[]): SnapshotKind {
@@ -667,10 +694,11 @@ async function main(): Promise<void> {
       const sidecar = `${ASSET}.sha256`;
       const assets = JSON.parse(existing.stdout).assets;
       const problems = releaseProblems(assets, parts, sidecar);
+      let published: string | undefined;
       // A release of another file name (a train's earlier format) has no
       // such asset, and `gh release download` would die on it.
       if (assets.some((asset: { name: string }) => asset.name === sidecar)) {
-        const published = (await gh([
+        published = (await gh([
           "release",
           "download",
           tag,
@@ -686,15 +714,14 @@ async function main(): Promise<void> {
         }
       }
       if (problems.length > 0) {
-        die(
-          `${REPO} ${tag} already exists and does not hold this snapshot: ` +
-            `${problems.join("; ")}. Rerun with --resume and the file it was ` +
-            "made from, or give a new --tag.",
+        const outcome = mismatchOutcome(tag, problems, published, dryRun);
+        if (outcome.refuse) die(outcome.message);
+        say(outcome.message);
+      } else {
+        say(
+          `${tag} already holds every part of this snapshot; nothing to upload`,
         );
       }
-      say(
-        `${tag} already holds every part of this snapshot; nothing to upload`,
-      );
     } else if (dryRun) {
       say(`--dry-run: would create the prerelease ${REPO} ${tag}`);
     } else {

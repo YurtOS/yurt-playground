@@ -3694,3 +3694,206 @@ Deno.test("[1] builds when the kernel release is a draft or lacks its sidecar", 
     }
   }
 });
+
+/** [4]'s snapshot step (capture_snapshots_in_ci) run on a project whose
+ * origin has the pins branch `release/<train>` with `pins`, a `gh` that
+ * logs its calls and serves the snapshot-pins artifact, and a `deno` that
+ * answers --check-pin with `checkExit`. */
+async function snapshotStep(
+  pins: Record<string, unknown>,
+  opts: { checkExit?: number; state?: unknown } = {},
+) {
+  const dir = await Deno.makeTempDir({ prefix: "release-snapshot-step-" });
+  const train = "playground-2026.11.29-abcdef0";
+  const branch = `release/${train}`;
+  const author = ["-c", "user.name=Test", "-c", "user.email=t@example.invalid"];
+  const origin = join(dir, "origin.git");
+  await command("git", ["init", "-q", "--bare", origin]);
+  const root = join(dir, "work", "project");
+  await Deno.mkdir(join(root, "artifacts"), { recursive: true });
+  await command("git", ["init", "-q", "-b", "main", root]);
+  await Deno.writeTextFile(
+    join(root, "artifacts/pins.json"),
+    JSON.stringify({ train, ...pins }, null, 2),
+  );
+  await git(root, "add", "artifacts/pins.json");
+  await git(root, ...author, "commit", "-qm", "pins");
+  await git(root, "remote", "add", "origin", origin);
+  await git(root, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+  const head = await git(root, "rev-parse", "HEAD");
+
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  const dispatch = source.split("# ---- one automatic rerun of a failed run")[1]
+    .split("# A rehearsal publishes too")[0].replace(/^[^\n]*\n/, "");
+  const step = source.split("# ---- the train's snapshots, captured in CI")[1]
+    .split("# [4] the pin PR, merged on a yes")[0].replace(/^[^\n]*\n/, "");
+  const state = join(dir, "state.json");
+  await Deno.writeTextFile(
+    state,
+    JSON.stringify(opts.state ?? { steps: { snapshot: { dropped: "old" } } }),
+  );
+  const entry = (key: string) => ({
+    releaseRepo: "YurtOS/yurt-playground",
+    release: `snapshot-${key}-${train}`,
+    sha256: "c".repeat(64),
+    size: 1,
+  });
+  const artifact = join(dir, "artifact.json");
+  await Deno.writeTextFile(
+    artifact,
+    JSON.stringify(Object.fromEntries(
+      ["snapshot", "tabletSnapshot", "goSnapshot", "playwrightSnapshot"].map((
+        k,
+      ) => [k, entry(k)]),
+    )),
+  );
+  const log = join(dir, "calls.log");
+  const bin = join(dir, "bin");
+  await Deno.mkdir(bin);
+  await Deno.writeTextFile(
+    join(bin, "gh"),
+    `#!/bin/bash
+printf 'gh %s\\n' "$*" >> "${log}"
+case "$*" in
+  "workflow run"*) ;;
+  "run list"*) echo 77;;
+  "run watch"*) ;;
+  "run download"*) cp "${artifact}" "$(echo "$*" | sed 's/.* -D //')/snapshot-pins.json";;
+  *) echo "unexpected gh call: $*" >&2; exit 1;;
+esac
+`,
+  );
+  await Deno.writeTextFile(
+    join(bin, "deno"),
+    `#!/bin/bash
+printf 'deno %s\\n' "$*" >> "${log}"
+${
+      opts.checkExit
+        ? 'echo "snapshot pin refused: built from k0"; exit ' + opts.checkExit
+        : "exit 0"
+    }
+`,
+  );
+  await Deno.chmod(join(bin, "gh"), 0o755);
+  await Deno.chmod(join(bin, "deno"), 0o755);
+  await Deno.writeTextFile(
+    join(dir, "run.sh"),
+    `set -euo pipefail
+say() { printf '==> %s\\n' "$*" >&2; }
+die() { echo "release-playground: $*" >&2; exit 1; }
+resume_command() { echo RESUME; }
+root=${JSON.stringify(root)}
+train=${JSON.stringify(train)}
+state=${JSON.stringify(state)}
+source ${JSON.stringify(join(repoRoot, "scripts/lib/snapshot-pin.sh"))}
+${stepHelpers(source)}
+${dispatch}
+${step}
+capture_snapshots_in_ci ${JSON.stringify(branch)}
+echo DONE
+`,
+  );
+  const result = await command("bash", [join(dir, "run.sh")], {
+    env: { PATH: `${bin}:${Deno.env.get("PATH") ?? ""}` },
+  });
+  const calls = (await Deno.readTextFile(log).catch(() => ""))
+    .split("\n").filter((l) => l);
+  return {
+    code: result.code,
+    output: new TextDecoder().decode(result.stdout) +
+      new TextDecoder().decode(result.stderr),
+    calls,
+    train,
+    head,
+    pinsOnBranch: async () =>
+      JSON.parse(await git(origin, "show", `${branch}:artifacts/pins.json`)),
+    commits: () => git(origin, "rev-list", "--count", branch),
+    state: async () => JSON.parse(await Deno.readTextFile(state)),
+    cleanup: () => Deno.remove(dir, { recursive: true }),
+  };
+}
+
+const heldPin = { release: "snapshot-old", sha256: "d".repeat(64) };
+
+Deno.test("the train dispatches release-snapshots.yml for the pins branch head when a snapshot pin is missing, and pushes the merged entries", async () => {
+  const f = await snapshotStep({ snapshot: heldPin });
+  try {
+    assertEquals(f.code, 0, f.output);
+    const dispatch = f.calls.filter((c) => c.startsWith("gh workflow run"));
+    assertEquals(dispatch.length, 1, f.calls.join("\n"));
+    assertStringIncludes(dispatch[0], "release-snapshots.yml");
+    assertStringIncludes(dispatch[0], `playground_sha=${f.head}`);
+    assertStringIncludes(dispatch[0], `train=${f.train}`);
+    assertStringIncludes(dispatch[0], "publish=true");
+    assertStringIncludes(dispatch[0], "--ref main");
+    assertEquals(
+      f.calls.some((c) =>
+        c.startsWith("gh run download 77") && c.includes("-n snapshot-pins")
+      ),
+      true,
+    );
+    // Each of the four entries was checked by kind.
+    assertEquals(
+      f.calls.filter((c) => c.startsWith("deno") && c.includes("--check-pin"))
+        .length,
+      4,
+    );
+    const pins = await f.pinsOnBranch();
+    assertEquals(pins.train, f.train);
+    for (
+      const key of [
+        "snapshot",
+        "tabletSnapshot",
+        "goSnapshot",
+        "playwrightSnapshot",
+      ]
+    ) assertEquals(pins[key].release, `snapshot-${key}-${f.train}`);
+    assertEquals(await f.commits(), "2");
+    assertEquals((await f.state()).steps.snapshot.dropped, null);
+    assertEquals((await f.state()).steps.snapshots.run_id, 77);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("the train dispatches no snapshot capture when the pins keep all four snapshots", async () => {
+  const f = await snapshotStep({
+    snapshot: heldPin,
+    tabletSnapshot: heldPin,
+    goSnapshot: heldPin,
+    playwrightSnapshot: heldPin,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertStringIncludes(f.output, "no snapshot capture dispatched");
+    assertEquals(f.calls, []);
+    assertEquals(await f.commits(), "1");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("the train stops, pushing nothing, when a captured snapshot pin is refused by --check-pin", async () => {
+  const f = await snapshotStep({}, { checkExit: 3 });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "captured snapshot pin was refused");
+    assertStringIncludes(f.output, "built from k0");
+    assertEquals(await f.commits(), "1");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("release-playground.sh takes --local-snapshots, and only a train without it reaches the snapshot step", async () => {
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  assertStringIncludes(source, "--local-snapshots) local_snapshots=1; shift");
+  assertStringIncludes(
+    source,
+    'if [ "$pr_state" = OPEN ] && [ "$local_snapshots" = 0 ] && [ "$validate" = 0 ]; then\n  capture_snapshots_in_ci "$branch"',
+  );
+});
