@@ -762,7 +762,7 @@ Deno.test("deployment workflow publishes an isolated static site", async () => {
 Deno.test("every workflow restricts its token to reading the repository", async () => {
   // A public repository runs these on pull requests from strangers. The
   // cross-repo and Cloudflare credentials are named secrets, not the workflow
-  // token. A job that writes asks for it itself: the desktop release, and
+  // token. A job that writes asks for it itself: the desktop release, the snapshot capture, and
   // the GitHub Pages preview's publishing jobs, and no other.
   for (
     const entry of Deno.readDirSync(
@@ -785,6 +785,9 @@ Deno.test("every workflow restricts its token to reading the repository", async 
       ({
         "preview-gh-pages.yml": ["publish", "remove"],
         "release-desktop.yml": ["release"],
+        // Its legs create the snapshot-<train> prereleases when dispatched
+        // with publish=true (a permissions block takes no expression).
+        "release-snapshots.yml": ["capture"],
       } as Record<string, string[]>)[entry.name] ?? [],
       `${entry.name}: jobs that write to the repository`,
     );
