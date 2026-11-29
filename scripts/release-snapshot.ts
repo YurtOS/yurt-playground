@@ -503,6 +503,85 @@ export function pinsOutText(pinKey: string, pin: SnapshotPin): string {
   return `${JSON.stringify({ [pinKey]: pin }, null, 2)}\n`;
 }
 
+/** The file a complete published release holds, put back together from the
+ * parts and sidecar downloaded into `dir`, or why the release is not
+ * complete: the sidecar and every part must be there, the parts must make
+ * the file the sidecar names, and the release's own asset digests and sizes
+ * must be those of the parts (releaseProblems). */
+export async function reassemblePublished(
+  asset: string,
+  dir: string,
+  assets: { name: string; size: number; digest: string | null }[],
+): Promise<{ file: Uint8Array } | { problem: string }> {
+  const sidecar = `${asset}.sha256`;
+  let want: string;
+  try {
+    want = (await Deno.readTextFile(join(dir, sidecar))).split(/\s+/)[0];
+  } catch {
+    return { problem: `${sidecar} is missing` };
+  }
+  const indexes: number[] = [];
+  for await (const entry of Deno.readDir(dir)) {
+    const m = entry.name.startsWith(`${asset}.`)
+      ? /^(\d+)$/.exec(entry.name.slice(asset.length + 1))
+      : null;
+    if (m) indexes.push(Number(m[1]));
+  }
+  indexes.sort((a, b) => a - b);
+  if (indexes.length === 0 || indexes.some((n, i) => n !== i)) {
+    return { problem: `its parts are not ${asset}.0 to ${asset}.N in full` };
+  }
+  const chunks = await Promise.all(
+    indexes.map((n) => Deno.readFile(join(dir, `${asset}.${n}`))),
+  );
+  const file = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
+  let at = 0;
+  for (const chunk of chunks) {
+    file.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  const got = await sha256Hex(file);
+  if (got !== want) {
+    return { problem: `its parts hold sha256 ${got}, ${sidecar} says ${want}` };
+  }
+  const check = await Deno.makeTempDir({ prefix: "yurt-snapshot-check-" });
+  try {
+    const { parts } = await split(file, check, asset);
+    const problems = releaseProblems(assets, parts, sidecar);
+    if (problems.length > 0) return { problem: problems.join("; ") };
+  } finally {
+    await Deno.remove(check, { recursive: true });
+  }
+  return { file };
+}
+
+/** What to do when the target release exists but does not hold this capture.
+ * Publishing refuses (an error); a dry run only warns, so a proving run on a
+ * train whose releases exist still ends with the new capture's pin entry. */
+export function mismatchOutcome(
+  tag: string,
+  problems: string[],
+  published: string | undefined,
+  dryRun: boolean,
+): { refuse: boolean; message: string } {
+  const holds = published === undefined
+    ? "a different snapshot"
+    : `sha256 ${published}`;
+  if (dryRun) {
+    return {
+      refuse: false,
+      message: `WARNING: would refuse to publish: ${tag} exists and holds ` +
+        `${holds} (${problems.join("; ")})`,
+    };
+  }
+  return {
+    refuse: true,
+    message: `${REPO} ${tag} already exists and does not hold this ` +
+      `snapshot: ${problems.join("; ")}. Rerun with --resume and the file it ` +
+      "was made from, or give a new --tag.",
+  };
+}
+
 /** `--kind desktop|tablet|go|playwright` (default desktop), taken out of
  * `args`. */
 function kindOption(args: string[]): SnapshotKind {
@@ -613,9 +692,54 @@ async function main(): Promise<void> {
       { ...snapshotIdentity(pins), pythonSet: live! },
       { decode: true, rootStore },
     );
-  let check = resume ? await thisTrains() : undefined;
+  // Publishing: a complete release of this tag is the capture, whatever a
+  // new capture would hold (captures are not byte-reproducible), so a rerun
+  // or a resume after a partial run converges on what was published. An
+  // incomplete one is refused: deleting a release is the owner's.
+  let reused = false;
+  if (!dryRun) {
+    const view = await gh(
+      ["release", "view", tag, "--repo", REPO, "--json", "assets"],
+      { allowFailure: true },
+    );
+    if (view.ok) {
+      const downloaded = await Deno.makeTempDir({ prefix: "yurt-published-" });
+      try {
+        await gh([
+          "release",
+          "download",
+          tag,
+          "--repo",
+          REPO,
+          "--dir",
+          downloaded,
+          "--pattern",
+          `${ASSET}.*`,
+        ], { allowFailure: true });
+        const got = await reassemblePublished(
+          ASSET,
+          downloaded,
+          JSON.parse(view.stdout).assets,
+        );
+        if ("problem" in got) {
+          return die(
+            `${REPO} ${tag} exists but is incomplete (${got.problem}). ` +
+              "Delete that release and its tag by hand, then rerun: this " +
+              "script never deletes a release.",
+          );
+        }
+        await Deno.mkdir(dirname(snapshotPath), { recursive: true });
+        await Deno.writeFile(snapshotPath, got.file);
+        reused = true;
+        say(`${REPO} ${tag} is complete: reusing its snapshot, no capture`);
+      } finally {
+        await Deno.remove(downloaded, { recursive: true });
+      }
+    }
+  }
+  let check = resume || reused ? await thisTrains() : undefined;
   if (check?.ok) {
-    say(`--resume: reusing ${snapshotPath}`);
+    say(`${reused ? "published" : "--resume"}: reusing ${snapshotPath}`);
   } else {
     if (check !== undefined) say(`--resume: capturing again: ${check.problem}`);
     await capture({
@@ -667,10 +791,11 @@ async function main(): Promise<void> {
       const sidecar = `${ASSET}.sha256`;
       const assets = JSON.parse(existing.stdout).assets;
       const problems = releaseProblems(assets, parts, sidecar);
+      let published: string | undefined;
       // A release of another file name (a train's earlier format) has no
       // such asset, and `gh release download` would die on it.
       if (assets.some((asset: { name: string }) => asset.name === sidecar)) {
-        const published = (await gh([
+        published = (await gh([
           "release",
           "download",
           tag,
@@ -686,15 +811,14 @@ async function main(): Promise<void> {
         }
       }
       if (problems.length > 0) {
-        die(
-          `${REPO} ${tag} already exists and does not hold this snapshot: ` +
-            `${problems.join("; ")}. Rerun with --resume and the file it was ` +
-            "made from, or give a new --tag.",
+        const outcome = mismatchOutcome(tag, problems, published, dryRun);
+        if (outcome.refuse) die(outcome.message);
+        say(outcome.message);
+      } else {
+        say(
+          `${tag} already holds every part of this snapshot; nothing to upload`,
         );
       }
-      say(
-        `${tag} already holds every part of this snapshot; nothing to upload`,
-      );
     } else if (dryRun) {
       say(`--dry-run: would create the prerelease ${REPO} ${tag}`);
     } else {
