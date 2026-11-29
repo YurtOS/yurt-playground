@@ -67,7 +67,7 @@
  * (the page installs Python from YurtOS/yurt-packages), and `gh` with write
  * access to YurtOS/yurt-playground releases.
  */
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureBundle, kernelRoot } from "./serve.ts";
 import { checkSnapshotFile, kernelRootIsStore } from "./lib/snapshot_file.ts";
@@ -720,7 +720,7 @@ async function main(): Promise<void> {
 
     // Step 5.
     if (pinsOut !== undefined) {
-      await Deno.mkdir(dirname(join(Deno.cwd(), pinsOut)), { recursive: true });
+      await Deno.mkdir(dirname(resolve(pinsOut)), { recursive: true });
       await Deno.writeTextFile(pinsOut, pinsOutText(pinKey, pin));
       return say(`wrote the ${pinKey} entry to ${pinsOut}`);
     }
