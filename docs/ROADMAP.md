@@ -61,12 +61,12 @@ What you can use today.
   Python set reaches the page with no train
   ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068),
   [2026.10.27](https://yurtos.github.io/yurt-playground/#playground-2026.10.27-3d32068)).
-- **Go, `gh` and clang in a browser.** The `go` toolchain builds and runs
-  programs in the tab (the first `go build` compiles the standard library, which
-  takes about 17 minutes there), `gh` reaches GitHub through the relay once
-  _Network_ is on (installed with `pkg` on an iPad too, where packages over 16
-  MiB are refused), and `clang` compiles C and C++ inside the sandbox
-  ([Packages](https://yurtos.github.io/yurt-playground/#packages)).
+- **Go, `gh` and clang in a desktop browser (`gh` on a tablet too).** The `go`
+  toolchain builds and runs programs in the tab (the first `go build` compiles
+  the standard library, which takes about 17 minutes there), `gh` reaches GitHub
+  through the relay once _Network_ is on (installed with `pkg` on an iPad too,
+  where packages over 16 MiB are refused), and `clang` compiles C and C++ inside
+  the sandbox ([Packages](https://yurtos.github.io/yurt-playground/#packages)).
 - **Upload files** from your device into the browser sandbox
   ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068)).
 - **Desktop app** for macOS (Apple Silicon) and Debian/Ubuntu. The sandbox runs
