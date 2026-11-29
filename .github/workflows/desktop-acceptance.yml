@@ -8,10 +8,11 @@ name: Desktop acceptance
 # failure showed on the Linux leg, so a Linux run here would have found it
 # before the merge.
 #
-# Only for pull requests that change what the app is built from (the pins, the
-# launcher, the build and install scripts, the test itself); every other pull
-# request starts nothing here and pays nothing. One Linux x86_64 leg: the
-# macOS leg of release-desktop.yml stays the late check of the real installers
+# On every pull request except a docs-only one (see `paths-ignore`): the pins
+# pull request is the one this is for, but the app is also built from src/,
+# public/ and the build scripts, so any of them can break it. One Linux x86_64
+# leg: the macOS leg of release-desktop.yml stays the late check of the real
+# installers
 # (release-desktop.yml still builds them and runs this test on macOS and Linux).
 #
 # The pins of a browser-only train carry an older train's desktop host, which
@@ -20,16 +21,12 @@ name: Desktop acceptance
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    paths:
-      - artifacts/pins.json
-      - tests/desktop_e2e.ts
-      - scripts/build-desktop.sh
-      - scripts/install-desktop-host.sh
-      - scripts/desktop.ts
-      - src/desktop.ts
-      - src/desktop_api.ts
-      - src/desktop_host.ts
-      - .github/workflows/desktop-acceptance.yml
+    # Every pull request but a docs-only one: the app is built from the pins,
+    # src/, public/, jupyterlite/, the fetch and build scripts and deno.json /
+    # deno.lock, so a narrower list misses inputs. A few Linux minutes a PR.
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
 
 concurrency:

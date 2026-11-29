@@ -180,12 +180,11 @@ train, `playground-<YYYY.MM.DD>-<kernel rev>`, cut by
 from exact commits, generates `artifacts/pins.json` from what they published,
 verifies it, and asks before merging the pin PR that deploys the page. The pin
 PR also runs the desktop app's acceptance test
-(`.github/workflows/desktop-acceptance.yml`, one Linux x86_64 leg, only for pull
-requests that touch the pins or the desktop build) against the pinned host, so a
-broken app shows before the merge; the installers stage after the deploy still
-builds the real ones and runs the test on macOS too. `--validate` builds
-everything and publishes nothing; `--pins-only` regenerates the pins from
-releases cut by hand.
+(`.github/workflows/desktop-acceptance.yml`, one Linux x86_64 leg, on every pull
+request except docs-only ones) against the pinned host, so a broken app shows
+before the merge; the installers stage after the deploy still builds the real
+ones and runs the test on macOS too. `--validate` builds everything and
+publishes nothing; `--pins-only` regenerates the pins from releases cut by hand.
 
 `--browser-only` cuts a train for the page alone, in about 30 minutes instead of
 one to two hours: the kernel wasm, the image and the Python seal, the pin PR and
