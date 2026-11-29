@@ -3796,7 +3796,14 @@ echo DONE
 `,
   );
   const result = await command("bash", [join(dir, "run.sh")], {
-    env: { PATH: `${bin}:${Deno.env.get("PATH") ?? ""}` },
+    env: {
+      PATH: `${bin}:${Deno.env.get("PATH") ?? ""}`,
+      // The script commits in a worktree; CI has no git identity.
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "t@example.invalid",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "t@example.invalid",
+    },
   });
   const calls = (await Deno.readTextFile(log).catch(() => ""))
     .split("\n").filter((l) => l);
