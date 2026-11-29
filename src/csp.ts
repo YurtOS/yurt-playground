@@ -29,6 +29,10 @@
  * inline because JupyterLab sets them everywhere.
  */
 
+import {
+  IMAGE_CHUNKS_CACHE_CONTROL,
+  IMAGE_CHUNKS_DIR,
+} from "./image_chunk_paths.ts";
 import { PACKAGE_SOURCES } from "./packages.ts";
 import { SNAPSHOT_REFS_API, SNAPSHOT_SOURCE } from "./snapshot_source.ts";
 import { BEACON_REPORT_ORIGIN, BEACON_SCRIPT_ORIGIN } from "./web_analytics.ts";
@@ -216,5 +220,9 @@ export function headersFile(
       })
     }`,
   );
+  // The chunked slim image (src/image_chunks.ts): every file is named by
+  // its content, so it never changes under its name.
+  lines.push(`/${IMAGE_CHUNKS_DIR}/*`);
+  lines.push(`  Cache-Control: ${IMAGE_CHUNKS_CACHE_CONTROL}`);
   return lines.join("\n") + "\n";
 }

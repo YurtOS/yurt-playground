@@ -49,3 +49,5 @@ jupyterlite/yurt-kernel/yurt_jupyterlite_kernel/
 
 # The local agent's worker (#140), bundled by scripts/serve.ts
 public/llm_worker.bundle.js
+# The chunked slim image (scripts/produce-image-chunks.ts)
+artifacts/image-chunks/

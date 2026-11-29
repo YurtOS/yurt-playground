@@ -48,6 +48,7 @@ import {
   fetchPinnedArtifact,
 } from "./artifact_fetch.ts";
 import { partsFetch } from "./image_parts.ts";
+import type { ChunkedLowerBoot } from "./image_chunks.ts";
 import { captureLayer } from "./python_layer.ts";
 import { watchGuestMemoryRefusals } from "./memory_refused.ts";
 import {
@@ -133,6 +134,10 @@ export type PlaygroundEnv = {
   /** The image to boot ({@link browserImagePath}); the full image when
    * unset. */
   imagePath?: string;
+  /** Boot the image as a chunked lower of `/` (src/image_chunks.ts)
+   * instead of unpacking it into the kernel: `?snapshot=0` on a site that
+   * pins a chunk index. Unset, the image is fetched whole and staged. */
+  imageLower?: () => Promise<ChunkedLowerBoot>;
   /** A sealed sandbox to restore instead of booting `imagePath`
    * (src/sandbox_snapshot.ts). */
   snapshotPath?: string;
@@ -497,6 +502,8 @@ export async function loadPlaygroundKernel(
   platform?: Platform,
   fullKernelMemory = false,
   network?: TabNetwork,
+  /** The image's lower (src/image_chunks.ts): `/` is an overlay of it. */
+  lower?: ChunkedLowerBoot["hostState"],
 ): Promise<KernelHostInterface> {
   return KernelHostInterface.load(kernel, {
     ...await plannedPlaygroundHostState(
@@ -506,6 +513,9 @@ export async function loadPlaygroundKernel(
       fullKernelMemory,
     ),
     ...(network !== undefined && { tcp: network.tcp }),
+    // Fields of the JS host's that the page reaches only when the pinned
+    // kernel has them (src/image_chunks.ts chunkedLowerApi).
+    ...lower,
   });
 }
 
@@ -572,6 +582,8 @@ export async function bootPlayground(
   /** The rest of the boot on a loaded or restored kernel; a boot that
    * fails there leaves nothing running: its kernel goes (a page may boot
    * again, as a fresh sandbox after a stalled install). */
+  /** `restored`: the kernel already holds the image (a restore, or a
+   * boot over the image's chunks), so nothing is staged. */
   const start = async (mk: KernelHostInterface, restored: boolean) => {
     const stopWatchingRefusals = watchGuestMemoryRefusals(
       mk,
@@ -624,16 +636,28 @@ export async function bootPlayground(
     }
   }
   const bootImage = async () => {
+    const lower = env.imageLower === undefined
+      ? undefined
+      : await (async () => {
+        env.show("loading image index");
+        return await env.imageLower!();
+      })();
     env.show("compiling kernel");
-    return await start(
-      await loadPlaygroundKernel(
-        kernel,
-        env.platform,
-        env.fullKernelMemory,
-        env.network,
-      ),
-      false,
+    const mk = await loadPlaygroundKernel(
+      kernel,
+      env.platform,
+      env.fullKernelMemory,
+      env.network,
+      lower?.hostState,
     );
+    if (lower === undefined) return await start(mk, false);
+    const session = await start(mk, true);
+    const { fetches, fetchedBytes } = lower.lower.stats;
+    console.log(
+      `[image] / is the pinned chunk index: ${fetches} chunks, ` +
+        `${fetchedBytes} bytes fetched to the shell`,
+    );
+    return session;
   };
   const snapshotPath = env.snapshotPath;
   if (snapshotPath === undefined) return await bootImage();

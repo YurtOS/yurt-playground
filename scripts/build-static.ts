@@ -27,6 +27,8 @@ import {
   SLIM_IMAGE_NAME,
 } from "../src/integrity.ts";
 import { loadPins, type Pins } from "../src/pins.ts";
+import { IMAGE_CHUNKS_DIR } from "../src/image_chunk_paths.ts";
+import { producePinnedImageChunks } from "./produce-image-chunks.ts";
 import { AGENT_MODELS_PATH } from "../src/agent_models_config.ts";
 import {
   NETWORK_CONFIG_PATH,
@@ -270,6 +272,22 @@ export async function buildStaticSite(
     () => false,
   );
   if (slim) await writeImageParts(SLIM_IMAGE_NAME);
+  // The slim image as chunks (src/image_chunks.ts), when the pins name the
+  // chunk index: produced from the slim image and checked against the pin,
+  // then served as plain immutable files.
+  if (slim) {
+    const chunks = await producePinnedImageChunks(artifactsDir);
+    if (chunks !== undefined) {
+      await copyTree(
+        join(artifactsDir, IMAGE_CHUNKS_DIR, chunks.pin),
+        join(distDir, IMAGE_CHUNKS_DIR, chunks.pin),
+      );
+      console.log(
+        `${IMAGE_CHUNKS_DIR}/${chunks.pin}: ${chunks.summary.files} files, ` +
+          `${chunks.summary.bytes} bytes`,
+      );
+    }
+  }
   // The notebook kernel's CPython, built into public/ (51 MB): the same.
   // Absent, the `yurt-snapshot` kernel says so at boot; the rest of the
   // site does not need it.

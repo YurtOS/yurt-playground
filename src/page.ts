@@ -1,4 +1,5 @@
 import { AGENT_CHAT_STORAGE } from "./snapshot_store.ts";
+import { isChunkIndexPin, serveImageChunks } from "./image_chunks.ts";
 import { BRIDGE_ZIP, setUpPlaywright } from "./playwright_demo.ts";
 import {
   bridgeAnswers,
@@ -795,8 +796,16 @@ function boot(
         `[snapshot] ?snapshot=${asked} is not 0, 1, capture, capture-tablet, capture-go, capture-playwright or an uploaded snapshot's 40-digit commit sha; booting the image`,
       );
     }
+    // `?snapshot=0` boots the slim image over its chunks when the pins name
+    // its index: this page fetches them for the kernel's worker.
+    const chunkIndex = pins?.browserImage?.chunkIndex;
+    const chunkPort = desktop === undefined && snapshotMode() === undefined &&
+        isChunkIndexPin(chunkIndex)
+      ? serveImageChunks(chunkIndex)
+      : undefined;
     worker.postMessage({
       type: "start",
+      chunkPort,
       cdpBridge: cdpRelay !== undefined,
       // Only the agent's sandbox is sealed; the shell's never reads that seal.
       resumeSession: agentOnly && savedAgentChat(),
@@ -853,7 +862,7 @@ function boot(
       capturePackages: extra,
       networkRelay: relay?.relay,
       networkOn,
-    });
+    }, chunkPort === undefined ? [] : [chunkPort]);
     if (relay !== undefined) {
       networkControls = wireNetworkToggle(
         {
