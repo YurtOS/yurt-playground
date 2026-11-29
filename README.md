@@ -50,7 +50,7 @@ going, in [the roadmap](docs/ROADMAP.md).
 | NumPy                              | ✓ desktop                                                            | ✓                                                  |
 | Jupyter Notebook and JupyterLab    | ✓ desktop                                                            | ✓                                                  |
 | Node.js 22, Gemini CLI             | as packages (Gemini CLI needs the desktop app's network for its API) | ✓ in the image                                     |
-| Go, `gh`, clang (C and C++)        | as packages, desktop (`gh` needs the desktop app's network)          | as packages                                        |
+| Go, `gh`, clang (C and C++)        | as packages, desktop; `gh` on a tablet too (under the 16 MiB cap)    | as packages                                        |
 | Runs in                            | the tab (WebAssembly, no server)                                     | the native Yurt runtime on your machine            |
 | Boots                              | the slim image, or a snapshot of it with Python installed            | the full image                                     |
 | Network from inside the sandbox    | off until _Network_ is on, then via the relay; `pkg` always works    | yes (Python verifies TLS; BusyBox `wget` does not) |
