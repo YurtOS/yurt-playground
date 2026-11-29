@@ -652,6 +652,10 @@ export async function bootPlayground(
     overChunks.add(mk);
     // `start` disposes the kernel when the shell does not come up.
     const session = await start(mk, true);
+    // Not sealable: its memory names the lower's host capability, which a
+    // restore does not bring back yet. Save sandbox and the agent's suspend
+    // see no seal and refuse before they touch the running sandbox.
+    session.seal = undefined;
     const { fetches, fetchedBytes } = lower.lower.stats;
     console.log(
       `[image] / is the pinned chunk index: ${fetches} chunks, ` +

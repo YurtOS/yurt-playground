@@ -5,7 +5,7 @@
  *
  * The site serves the pinned slim image cut into chunks
  * (`yurt-image-chunks produce`, scripts/produce-image-chunks.ts) as plain
- * immutable files: `image-chunks/<index sha256>/index` and
+ * immutable files: `image-chunks/<index sha256>/chunk-index` and
  * `image-chunks/<index sha256>/chunks/<chunk sha256>`. `browserImage.chunkIndex`
  * in the pins is the index's sha256: the root of trust the kernel checks the
  * index against before it reads any of it, and each chunk against the index
@@ -56,7 +56,11 @@ export type ChunkedLowerApi = {
   atomicsChunkFetcher(
     port: { postMessage(message: unknown): void },
   ): ChunkFetcher;
-  serveChunkFetches(port: MessagePort, base: string | URL): () => void;
+  serveChunkFetches(
+    port: MessagePort,
+    base: string | URL,
+    fetchImpl?: typeof fetch,
+  ): () => void;
   imageLowerMount(mountId: bigint, backing: unknown): unknown;
   IMAGE_LOWER_KIND_CHUNK_INDEX: number;
 };
@@ -82,13 +86,24 @@ export function chunkedLowerApi(
  * fetches; the coordinator waits. `undefined` when the pinned kernel has no
  * chunked lower.
  */
-export function serveImageChunks(pin: string): MessagePort | undefined {
+export function serveImageChunks(
+  pin: string,
+  /** A chunk the site no longer has: a deploy replaced the site under an
+   * open tab, and only a reload brings its files back. */
+  onMissing: () => void = () => {},
+  fetchImpl: typeof fetch = fetch,
+): MessagePort | undefined {
   const api = chunkedLowerApi();
   if (api === undefined) return undefined;
   const channel = new MessageChannel();
   api.serveChunkFetches(
     channel.port1,
     siteUrl(`./${imageChunkPaths(pin).chunks}`),
+    (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await fetchImpl(input, init);
+      if (response.status === 404) onMissing();
+      return response;
+    }) as typeof fetch,
   );
   channel.port1.start();
   return channel.port2;

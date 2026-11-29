@@ -801,7 +801,11 @@ function boot(
     const chunkIndex = pins?.browserImage?.chunkIndex;
     const chunkPort = desktop === undefined && snapshotMode() === undefined &&
         isChunkIndexPin(chunkIndex)
-      ? serveImageChunks(chunkIndex)
+      ? serveImageChunks(chunkIndex, () =>
+        status.notice(
+          "this site was updated since the page loaded: reload to keep reading the sandbox's files",
+          { error: true },
+        ))
       : undefined;
     worker.postMessage({
       type: "start",

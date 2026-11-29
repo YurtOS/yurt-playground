@@ -165,9 +165,14 @@ Deno.test("a chunk not named by its sha256 fails the check", async () => {
 Deno.test("Pages serves the chunks immutable", () => {
   const headers = headersFile({}, [], []);
   const lines = headers.split("\n");
-  const at = lines.indexOf(`/${IMAGE_CHUNKS_DIR}/*`);
-  assert(at >= 0, headers);
-  assertEquals(lines[at + 1], `  Cache-Control: ${IMAGE_CHUNKS_CACHE_CONTROL}`);
+  for (const rule of ["chunk-index", "chunks/*"]) {
+    const at = lines.indexOf(`/${IMAGE_CHUNKS_DIR}/*/${rule}`);
+    assert(at >= 0, headers);
+    assertEquals(
+      lines[at + 1],
+      `  Cache-Control: ${IMAGE_CHUNKS_CACHE_CONTROL}`,
+    );
+  }
   assert(IMAGE_CHUNKS_CACHE_CONTROL.includes("immutable"));
 });
 

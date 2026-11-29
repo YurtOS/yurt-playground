@@ -32,6 +32,7 @@
 import {
   IMAGE_CHUNKS_CACHE_CONTROL,
   IMAGE_CHUNKS_DIR,
+  SERVED_INDEX_NAME,
 } from "./image_chunk_paths.ts";
 import { PACKAGE_SOURCES } from "./packages.ts";
 import { SNAPSHOT_REFS_API, SNAPSHOT_SOURCE } from "./snapshot_source.ts";
@@ -222,7 +223,10 @@ export function headersFile(
   );
   // The chunked slim image (src/image_chunks.ts): every file is named by
   // its content, so it never changes under its name.
-  lines.push(`/${IMAGE_CHUNKS_DIR}/*`);
+  // Only the files themselves: a miss (Pages' 404 page) is not cached.
+  lines.push(`/${IMAGE_CHUNKS_DIR}/*/${SERVED_INDEX_NAME}`);
+  lines.push(`  Cache-Control: ${IMAGE_CHUNKS_CACHE_CONTROL}`);
+  lines.push(`/${IMAGE_CHUNKS_DIR}/*/chunks/*`);
   lines.push(`  Cache-Control: ${IMAGE_CHUNKS_CACHE_CONTROL}`);
   return lines.join("\n") + "\n";
 }

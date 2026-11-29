@@ -163,17 +163,33 @@ export async function aMissingIndexStagesTheImage(
     await context.route(`${PACKAGE_REPO_URL}**`, (route) => route.abort());
     await context.route(
       `${url}/${imageChunkPaths(pin).index}`,
-      (route) => route.fulfill({ status: 404 }),
+      (route) => {
+        indexAsked++;
+        return route.fulfill({ status: 404 });
+      },
     );
+    let indexAsked = 0;
+    const warned: string[] = [];
     const staged: string[] = [];
     context.on("requestfinished", (request) => {
       if (request.url().includes(SLIM_IMAGE_NAME)) staged.push(request.url());
     });
     const page = await context.newPage();
+    page.on("console", (message) => {
+      if (message.text().startsWith("[image] not booted")) {
+        warned.push(message.text());
+      }
+    });
     await page.goto(`${url}/?start&snapshot=0`, {
       waitUntil: "domcontentloaded",
     });
     await waitForPrompt(page);
+    // It tried the chunks first, and said why it staged.
+    if (indexAsked === 0 || warned.length === 0) {
+      throw new Error(
+        `no chunked boot was tried (index asked ${indexAsked}, warnings ${warned.length})`,
+      );
+    }
     const screen = await typeInTerminal(page, "ls /");
     if (!/\bbin\b/.test(screen)) throw new Error(`ls / failed:\n${screen}`);
     if (staged.length === 0) {
