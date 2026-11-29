@@ -33,7 +33,7 @@
 #
 # Usage:
 #   scripts/release-playground.sh [--kernel-sha SHA] [--ports-sha SHA] \
-#       [--sandbox-sha SHA] [--train LABEL] [--validate] [--browser-only] [--local-snapshots]
+#       [--sandbox-sha SHA] [--train LABEL] [--validate] [--browser-only] [--local-snapshots] [--allow-unverified-kernel]
 #
 #   --kernel-sha    yurtos-kernel commit (default: origin/main of ../yurtos-kernel)
 #   --ports-sha     yurt-ports commit    (default: origin/main of ../yurt-ports)
@@ -84,8 +84,11 @@
 #                         this train's sandbox sha, desktopHost.kernelRev ==
 #                         the kernel sha, the ports sha == image.rev (a new
 #                         ports rev changes the image [3] smokes the host
-#                         and CLI against, so it builds) and both releases
-#                         exist.
+#                         and CLI against, so it builds), the image's inputs
+#                         (ports rev, yurt-packages head, jupyter payload)
+#                         == the desktopHost.testedImage the host was tested
+#                         with (a pin without it is not reusable) and both
+#                         releases exist.
 #                   The pins then name the previous releases (releaseRepo +
 #                   tag; desktopHost.train stays the host's own train), and
 #                   the decision is recorded in the state file (reuse), so
@@ -99,6 +102,14 @@
 #                   (it exists to build), nor when --kernel-wasm-release,
 #                   --desktop-host-release or --yurt-cli-release name
 #                   the release by hand
+#   --allow-unverified-kernel  skip the full-CI-tier proof for the kernel commit,
+#                   as release-kernel-wasm.yml's allow_unverified_kernel input
+#                   does for [1]: passed to that dispatch, and accepted for a
+#                   REUSED kernel wasm. Without it, a reused kernel wasm is
+#                   checked with yurtos-kernel's scripts/verify-full-tier.sh
+#                   at the kernel sha (fetched and run as the workflow does),
+#                   and the train stops when it refuses: build with
+#                   --rebuild-native, or pass this flag
 #   --validate      a rehearsal: the train is labelled <TRAIN>-validate and
 #                   published like any other -- as prereleases in the
 #                   builders' repositories, so every step tests against
@@ -196,6 +207,7 @@ check=0
 browser_only=0
 local_snapshots=0
 rebuild_native=0
+allow_unverified_kernel=0
 reuse_kernel=0
 reuse_native=0
 kernel_wasm_release=""
@@ -216,6 +228,7 @@ while [ $# -gt 0 ]; do
     --browser-only) browser_only=1; shift ;;
     --local-snapshots) local_snapshots=1; shift ;;
     --rebuild-native) rebuild_native=1; shift ;;
+    --allow-unverified-kernel) allow_unverified_kernel=1; shift ;;
     --kernel-wasm-release) kernel_wasm_release=$2; shift 2 ;;
     --desktop-host-release) host_release=$2; shift 2 ;;
     --yurt-cli-release) cli_release=$2; shift 2 ;;
@@ -637,10 +650,51 @@ native_inputs_changed() {
   done
   return 1
 }
+# verify_kernel_full_tier: what release-kernel-wasm.yml's "Require the full CI
+# tier" step does for a kernel it builds, for one it would REUSE: fetch
+# yurtos-kernel's scripts/verify-full-tier.sh at the kernel sha and run it
+# (fails closed: a missing script, an empty one or a refusal stops the train).
+# A reused wasm skips that workflow, so without this a kernel cut before the
+# gate (or with allow_unverified_kernel) would be reused unverified forever.
+verify_kernel_full_tier() {
+  local verifier
+  if [ "$allow_unverified_kernel" = 1 ]; then
+    say "WARNING --allow-unverified-kernel: reusing $kernel_sha WITHOUT proof that its full CI tier ran green"
+    return 0
+  fi
+  verifier=$(mktemp)
+  gh api -H "Accept: application/vnd.github.raw" \
+    "repos/YurtOS/yurtos-kernel/contents/scripts/verify-full-tier.sh?ref=$kernel_sha" > "$verifier" \
+    && [ -s "$verifier" ] \
+    || { rm -f "$verifier"; die "scripts/verify-full-tier.sh is missing, empty or unreadable at kernel $kernel_sha, so the pinned kernel wasm cannot be reused as verified. Build it (--rebuild-native), or accept it unverified (--allow-unverified-kernel)"; }
+  GITHUB_REPOSITORY=YurtOS/yurtos-kernel bash "$verifier" "$kernel_sha" >&2 \
+    || { rm -f "$verifier"; die "yurtos-kernel's verify-full-tier.sh refused $kernel_sha (its full CI tier did not run green): the pinned kernel wasm cannot be reused. Build it (--rebuild-native, which runs the same check in release-kernel-wasm.yml) or accept it unverified (--allow-unverified-kernel)"; }
+  rm -f "$verifier"
+}
+# Everything the image [2] builds from, besides the kernel: the ports rev, the
+# yurt-packages commit its packages come from (resolved now and passed to [2]
+# as packages_sha, so the image is built from exactly it) and the jupyter
+# payload release. [3] tests the host against that image; a reused [3] must
+# have been tested against the same one (pins desktopHost.testedImage).
+packages_sha=""
+jupyter_payload=""
+image_identity=""
+resolve_image_inputs() {
+  packages_sha=$(gh api "repos/$packages_repo/commits/main" --jq .sha 2>/dev/null) || packages_sha=""
+  [[ "$packages_sha" =~ ^[0-9a-f]{40}$ ]] || die "cannot read $packages_repo main's head to pin the image's packages"
+  jupyter_payload=$(gh api "repos/$packages_repo/releases" --paginate \
+    --jq '[.[] | select(.draft | not) | select(.tag_name | startswith("jupyter-payload"))] | first | .tag_name' 2>/dev/null) || jupyter_payload=""
+  [ -n "$jupyter_payload" ] && [ "$jupyter_payload" != null ] || die "no jupyter-payload release in $packages_repo"
+  image_identity="ports=$ports_sha packages=$packages_sha jupyter=$jupyter_payload"
+}
 reuse_native_why=""
+if [ "$pins_only" = 0 ] && [ "$resume" = 0 ] && [ "$validate" = 0 ] && [ -z "$image_release" ]; then
+  resolve_image_inputs
+fi
 if [ "$pins_only" = 0 ] && [ "$resume" = 0 ] && [ "$validate" = 0 ] && [ "$rebuild_native" = 0 ]; then
   reuse_note=""
   if [ -z "$kernel_wasm_release" ] && [ "$(pin_of .kernelWasm.rev)" = "$kernel_sha" ] && pin_release_ok .kernelWasm kernel-wasm.wasm kernel-wasm.wasm.sha256; then
+    verify_kernel_full_tier
     kernel_wasm_release="$(pin_of .kernelWasm.releaseRepo)@$(pin_of .kernelWasm.release)"
     reuse_kernel=1
     reuse_note="kernel wasm $kernel_wasm_release"
@@ -653,6 +707,7 @@ if [ "$pins_only" = 0 ] && [ "$resume" = 0 ] && [ "$validate" = 0 ] && [ "$rebui
     if [ "$browser_only" = 0 ] && [ -z "$host_release" ] && [ -z "$cli_release" ] && [ -z "$image_release" ] \
       && [ "$(pin_of .desktopHost.rev)" = "$sandbox_sha" ] && [ "$(pin_of .yurtCli.rev)" = "$sandbox_sha" ] \
       && [ "$(pin_of .desktopHost.kernelRev)" = "$kernel_sha" ] && [ "$(pin_of .image.rev)" = "$ports_sha" ] \
+      && [ -n "$image_identity" ] && [ "$(pin_of .desktopHost.testedImage)" = "$image_identity" ] \
       && pin_release_ok .yurtCli $cli_assets_pinned && pin_release_ok .desktopHost $host_assets \
       && ! native_inputs_changed "$pin_release_created"; then
       host_release="$(pin_of .desktopHost.releaseRepo)@$(pin_of .desktopHost.release)"
@@ -660,7 +715,7 @@ if [ "$pins_only" = 0 ] && [ "$resume" = 0 ] && [ "$validate" = 0 ] && [ "$rebui
       reuse_native=1
       reuse_note="$reuse_note, host $host_release, CLI $cli_release"
     else
-      reuse_native_why="[3] builds: the pins, the image or its releases differ, or release-native.yml or an action it uses changed since the host was built (or could not be read)"
+      reuse_native_why="[3] builds: the pins, the image (its inputs, or the ones the host was tested with) or its releases differ, or release-native.yml or an action it uses changed since the host was built (or could not be read)"
       say "reuse   $reuse_native_why"
     fi
   fi
@@ -804,15 +859,22 @@ else
     --arg reuse_kernel "$([ "$reuse_kernel" = 1 ] && echo "$kernel_wasm_repo@$kernel_wasm_release")" \
     --arg reuse_host "$([ "$reuse_native" = 1 ] && echo "$host_repo@$host_release")" \
     --arg native_why "$reuse_native_why" \
+    --arg packages_sha "$packages_sha" --arg jupyter "$jupyter_payload" --arg tested_image "$image_identity" \
+    --argjson unverified "$allow_unverified_kernel" \
     --arg reuse_cli "$([ "$reuse_native" = 1 ] && echo "$cli_repo@$cli_release")" \
     '{train:$train, kernel_sha:$kernel, ports_sha:$ports, sandbox_sha:$sandbox, image_release:$image, image_repo:$image_repo,
       seal_release:$seal, seal_repo:$seal_repo, build_image:($build_image == 1), validate:$validate,
-      browser_only:($browser_only == 1), steps:{}}
+      browser_only:($browser_only == 1),
+      steps:(if $jupyter == "" then {} else {image: {jupyter_payload_release: $jupyter}} end)}
+      + (if $unverified == 1 then {allow_unverified_kernel: true} else {} end)
+      + (if $packages_sha == "" then {} else {packages_sha: $packages_sha, tested_image: $tested_image} end)
       + (if $reuse_kernel == "" then {} else {reuse: ({kernel_wasm: $reuse_kernel}
           + (if $native_why == "" then {} else {native_built_because: $native_why} end)
           + (if $reuse_host == "" then {} else {desktop_host: $reuse_host, yurt_cli: $reuse_cli} end))} end)' \
     > "$state"
 fi
+# The opt-out is part of the train: a --resume keeps it (and says so in the PR).
+[ "$(jq -r '.allow_unverified_kernel // false' "$state")" != true ] || allow_unverified_kernel=1
 step_get() { jq -r ".steps[\"$1\"].$2 // empty" "$state"; }
 step_set() { local tmp; tmp=$(mktemp); jq ".steps[\"$1\"].$2 = $3" "$state" > "$tmp" && mv "$tmp" "$state"; }
 # The image's ref: a new train's, decided above; a resumed train's, the one
@@ -864,7 +926,7 @@ fi
 #     script before a --resume) or already in the state file's auto_reruns.
 # Also the steps that fetch a release by name (a missing release or asset is
 # the same on every attempt) and the kernel tier gate.
-deterministic_refusal_steps='Inputs are well-formed|Is this run trusted|requested commit|checkouts are the requested|Resolve the kernel-v|carry the precompiled set|Require the full CI tier|Download yurt_kernel.wasm|Fetch the kernel wasm and playground image|Fetch the playground image of this train|Fetch the pinned|Install the yurt CLI the image is smoked with'
+deterministic_refusal_steps='Inputs are well-formed|Is this run trusted|requested commit|checkouts are the requested|Resolve the kernel-v|carry the precompiled set|Require the full CI tier|Download yurt_kernel.wasm|Fetch the kernel wasm and playground image|Fetch the playground image of this train|Fetch the pinned|Install the yurt CLI the image is smoked with|Read pins'
 step_append_rerun() { # step json
   local tmp; tmp=$(mktemp)
   jq --arg s "$1" --argjson v "$2" '.steps[$s].auto_reruns = ((.steps[$s].auto_reruns // []) + [$v])' "$state" > "$tmp" && mv "$tmp" "$state"
@@ -877,6 +939,23 @@ rerun_blocker() {
   jq -e . >/dev/null 2>&1 <<<"$info" || { echo "could not read the run"; return; }
   if [ "$(jq --arg s "$step" --argjson id "$run_id" '[(.steps[$s].auto_reruns // [])[] | select(.run_id == $id)] | length' "$state")" != 0 ]; then
     echo "already rerun automatically once (state file: $step.auto_reruns)"; return
+  fi
+  # A capture whose snapshot-<kind>-<train> release already exists would
+  # publish a different file under a tag that holds another ("already exists
+  # and does not hold this snapshot"): the rerun is refused at publish too.
+  # Fail closed: an unreadable release list is not rerun.
+  if [ "$step" = snapshots ]; then
+    local tags
+    tags=$(gh api "repos/$repo/releases" --paginate --jq '.[].tag_name' 2>/dev/null) || { echo "could not list the snapshot releases"; return; }
+    local prefix found=0
+    # The tags release-snapshot.ts publishes: SNAPSHOT_KINDS' tagPrefix, then
+    # the train (tests/release_playground_test.ts keeps this list equal to it).
+    for prefix in snapshot- snapshot-tablet- snapshot-go- snapshot-playwright-; do
+      grep -qxF "$prefix$train" <<<"$tags" && found=1
+    done
+    if [ "$found" = 1 ]; then
+      echo "a snapshot-*-$train release already exists: a recapture is refused at publish (it does not hold the new file)"; return
+    fi
   fi
   jq -r --arg det "$deterministic_refusal_steps" '
     def failed: select(.conclusion == "failure" or .conclusion == "timed_out");
@@ -931,6 +1010,27 @@ rerun_once() {
 pr_checks_runs() { # PR_URL
   gh pr checks "$1" --repo YurtOS/yurt-playground --json name,bucket,link 2>/dev/null \
     | jq -r '[.[] | .link | capture("/actions/runs/(?<id>[0-9]+)")? | .id] | unique | .[]'
+}
+# wait_pr_checks_rerun PR_URL RUN_ID...: after the rerun of these runs began
+# (wait_attempt saw attempt 2), wait until none of their checks on the PR
+# still reports attempt 1's failure: the PR's check list lags the run's, and
+# a `gh pr checks --watch --fail-fast` begun in that gap exits at once on the
+# stale failure. Bounded; returns 1 when they never left the failed state.
+wait_pr_checks_rerun() {
+  local pr=$1 tries=0 checks stale; shift
+  while :; do
+    # A gh error is not an answer: still stale, keep polling (bounded).
+    if checks=$(gh pr checks "$pr" --repo YurtOS/yurt-playground --json name,bucket,link 2>/dev/null); then
+      stale=$(jq -r --arg ids " $* " '[.[]? | select(.bucket == "fail")
+        | select((.link | capture("/actions/runs/(?<id>[0-9]+)")? | .id) as $r | $r != null and ($ids | contains(" \($r) ")))] | length' <<<"$checks" 2>/dev/null) || stale=1
+    else
+      stale=1
+    fi
+    [ "${stale:-1}" = 0 ] && return 0
+    tries=$((tries + 1))
+    [ "$tries" -lt 24 ] || return 1
+    sleep "${YURT_RERUN_POLL_SECONDS:-5}"
+  done
 }
 # pr_checks_rerunnable PR_URL HEAD_SHA: after the first failure (--fail-fast
 # returns at the first failed check, with the PR's other runs still going),
@@ -1039,13 +1139,16 @@ dispatch_and_watch() {
 
 
 # [1] the kernel wasm (reused: nothing to build)
+kernel_unverified_args=()
+[ "$allow_unverified_kernel" = 0 ] || kernel_unverified_args=(-f allow_unverified_kernel=true)
 if [ "$reuse_kernel" = 1 ]; then
   step_set kernel_wasm conclusion '"success"'
   step_set kernel_wasm reused true
 fi
 if [ "$(step_get kernel_wasm conclusion)" != success ]; then
   dispatch_and_watch kernel_wasm "$sandbox_repo" release-kernel-wasm.yml \
-    --resolve-kernel-release "$kernel_sha" -f "train=$train" -f "publish=true"
+    --resolve-kernel-release "$kernel_sha" -f "train=$train" -f "publish=true" \
+    ${kernel_unverified_args[@]+"${kernel_unverified_args[@]}"}
 fi
 
 # [2] the image and the sealable cpython, one run. The Jupyter payload the
@@ -1062,6 +1165,7 @@ if [ "$build_image" = 1 ] && [ "$(step_get image conclusion)" != success ]; then
     decide_image_ref
     step_set image ref "\"$image_ref\""
   fi
+  recorded_packages_sha=$(jq -r '.packages_sha // empty' "$state")
   jupyter_payload=$(step_get image jupyter_payload_release)
   if [ -z "$jupyter_payload" ]; then
     jupyter_payload=$(gh api "repos/$packages_repo/releases" --paginate \
@@ -1081,6 +1185,7 @@ if [ "$build_image" = 1 ] && [ "$(step_get image conclusion)" != success ]; then
     -f "yurt_cli_release=$smoke_cli_release" -f "yurt_cli_repo=$smoke_cli_repo" \
     -f "yurt_cli_sha256=$smoke_cli_sha256" \
     -f "jupyter_payload_release=$jupyter_payload" \
+    ${recorded_packages_sha:+-f "packages_sha=$recorded_packages_sha"} \
     -f "train=$train" -f "publish=$image_publish"
 fi
 # An image built off main publishes nothing: [3] tests the train's host and
@@ -1200,6 +1305,15 @@ if grep -qx 'playground-slim.yurtimg' <<< "$image_assets"; then
     say "slim image: the newest Python set complete with its seal is $(tail -1 <<< "$common")"
   fi
 fi
+# What [3]'s host was tested against (a reused one: what it was tested
+# against, equal to this train's by the reuse rule); pinned as
+# desktopHost.testedImage. A train from before this record, or a host named
+# by hand, leaves it out, and the next train cannot reuse it.
+tested_image=""
+if [ "$pins_only" = 0 ] && { [ "$host_release" = "desktop-host-$train" ] \
+    || [ -n "$(jq -r '.reuse.desktop_host // empty' "$state")" ]; }; then
+  tested_image=$(jq -r '.tested_image // empty' "$state")
+fi
 # The desktop part of the pins: the host and the CLI, with the kernel rev
 # and the train they were built for (desktopHost.kernelRev and .train). The
 # host can boot only a kernel wasm of its own kernel rev, so the record is
@@ -1268,10 +1382,12 @@ else
       '. + {($t): {asset: $a, sha256: $s}}' <<< "$cli_json")
   done
   desktop_json=$(jq -nc --arg train "$host_train" --arg kernel_sha "$host_kernel_rev" --arg sandbox_sha "$sandbox_sha" \
+    --arg tested_image "${tested_image:-}" \
     --arg host_release "$host_release" --arg host_repo "$host_repo" --arg cli_release "$cli_release" --arg cli_repo "$cli_repo" \
     --argjson host "$host_json" --argjson cli "$cli_json" '{
-      desktopHost: {repo: "YurtOS/yurt-sandbox", rev: $sandbox_sha, releaseRepo: $host_repo, release: $host_release,
-        build: "scripts/build-desktop-host.sh", sha256: $host, kernelRev: $kernel_sha, train: $train},
+      desktopHost: ({repo: "YurtOS/yurt-sandbox", rev: $sandbox_sha, releaseRepo: $host_repo, release: $host_release,
+        build: "scripts/build-desktop-host.sh", sha256: $host, kernelRev: $kernel_sha, train: $train}
+        + (if $tested_image == "" then {} else {testedImage: $tested_image} end)),
       yurtCli: {repo: "YurtOS/yurt-sandbox", rev: $sandbox_sha, releaseRepo: $cli_repo, release: $cli_release,
         build: "scripts/build-yurt-cli.sh",
         assets: ($cli | with_entries(.value = .value.asset)),
@@ -1422,13 +1538,27 @@ capture_snapshots_in_ci() {
   rm -rf "$wt"
   git -C "$root" worktree prune
   git -C "$root" worktree add -q --detach "$wt" "$head" || die "cannot add a worktree for $branch"
+  # Fails closed: a merge that did not run (jq failed) must not leave the
+  # pins as they were and look like "already on the branch".
   jq -s '.[0] + .[1]' "$wt/artifacts/pins.json" "$dl/snapshot-pins.json" > "$wt/artifacts/pins.json.new" \
-    && mv "$wt/artifacts/pins.json.new" "$wt/artifacts/pins.json"
+    || die "cannot merge run $run_id's snapshot-pins into the pins of $branch; nothing was pushed, and $(resume_command) tries again"
+  mv "$wt/artifacts/pins.json.new" "$wt/artifacts/pins.json" \
+    || die "cannot write the merged pins of $branch; nothing was pushed"
+  for key in $snapshot_pin_keys; do
+    jq -e --arg k "$key" '.[$k] != null' "$wt/artifacts/pins.json" >/dev/null \
+      || die "the merged pins of $branch lack $key after merging run $run_id's snapshot-pins; nothing was pushed"
+  done
   for kind_of in snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright; do
     snapshot_dropped=0 snapshot_kept=0 snapshot_why=
     keep_snapshot_pin "$wt" "${kind_of%%:*}" "${kind_of#*:}" || die "$snapshot_error"
-    [ "$snapshot_dropped" = 0 ] \
-      || die "the captured ${kind_of%%:*} pin was refused (${snapshot_why}); the pins branch is unchanged"
+    if [ "$snapshot_dropped" != 0 ]; then
+      # The refusal is the pins branch's: it moved after the capture was
+      # built from it. The snapshot-$train releases exist and hold the old
+      # capture, so a recapture under this label is refused at publish. The
+      # recorded capture stays: a --resume of this train downloads the same
+      # artifact and refuses again at once, with no new dispatch.
+      die "the captured ${kind_of%%:*} pin was refused (${snapshot_why}); the pins branch is unchanged. The pins on $branch changed after the snapshots were captured from them, and the snapshot-$train releases already exist (a recapture under this label is refused at publish): start a new train with a new --train label"
+    fi
   done
   if git -C "$wt" diff --quiet -- artifacts/pins.json; then
     say "the snapshot pins are already on $branch"
@@ -1501,7 +1631,7 @@ $desktop_note"
   git -C "$root" push -q -u origin "$branch"
   pr_url=$(gh pr create --repo YurtOS/yurt-playground --base main --head "$branch" \
     --title "release: $train$( [ "$browser_only" = 1 ] && echo ' (browser-only)')" \
-    --body "Pins generated by scripts/release-playground.sh from the train's releases (yurtos-kernel \`$kernel_sha\`, yurt-ports \`$ports_sha\`, yurt-sandbox \`$sandbox_sha\`).$( [ "$browser_only" = 1 ] && echo " A browser-only train: the desktop host and CLI are carried through from \`$desktop_train\`, whose desktop app the download links keep serving; no desktop app is built from these pins until a full train.") Merging deploys nothing; the release script dispatches the deploy after it.")
+    --body "Pins generated by scripts/release-playground.sh from the train's releases (yurtos-kernel \`$kernel_sha\`, yurt-ports \`$ports_sha\`, yurt-sandbox \`$sandbox_sha\`).$( [ "$browser_only" = 1 ] && echo " A browser-only train: the desktop host and CLI are carried through from \`$desktop_train\`, whose desktop app the download links keep serving; no desktop app is built from these pins until a full train.") $( [ "$allow_unverified_kernel" = 1 ] && echo " WARNING: --allow-unverified-kernel was used: the kernel \`$kernel_sha\` was released without proof that its full CI tier ran green.") Merging deploys nothing; the release script dispatches the deploy after it.")
   pr_state=OPEN
   seal_release_of_train=$(jq -r .pythonSeal.release "$root/artifacts/pins.json")
   say "pin PR: $pr_url"
@@ -1541,6 +1671,10 @@ if [ "$pr_state" != MERGED ]; then
       wait_attempt YurtOS/yurt-playground "$id" >/dev/null \
         || die "the rerun of check run $id never started; fix the checks, then $(resume_command)"
     done
+    # Wait for the PR's list to show the rerun's checks (not attempt 1's
+    # failure) before watching it.
+    wait_pr_checks_rerun "$pr_url" $pr_rerun_ids \
+      || die "the checks of the rerun of run(s)$pr_rerun_ids on $pr_url still showed attempt 1's failure after waiting; look at the PR, then $(resume_command)"
     gh pr checks "$pr_url" --repo YurtOS/yurt-playground --watch --fail-fast >/dev/null \
       || die "checks failed on $pr_url again after the automatic rerun of run(s)$pr_rerun_ids; fix them, then $(resume_command)"
     say "the checks passed on the automatic rerun (recorded in $state)"

@@ -645,6 +645,10 @@ type KernelRelease =
   | "slow"
   | "error";
 const kernelRun = "https://github.com/YurtOS/yurtos-kernel/actions/runs/9";
+const packagesSha = "c".repeat(40);
+/** The image inputs identity the script records for a train at these shas. */
+const imageIdentity = (ports: string, packages = packagesSha) =>
+  `ports=${ports} packages=${packages} jupyter=jupyter-payload-x`;
 
 /** What `gh release view --json isDraft,assets,createdAt` says of a
  * reused release: the assets [4] reads from it. */
@@ -721,6 +725,9 @@ async function imageStepFixture(
     stateReuse?: unknown;
     /** No --train: the script derives the label. */
     noTrain?: boolean;
+    /** What yurtos-kernel's scripts/verify-full-tier.sh does for a reused
+     * kernel: passes (the default), refuses, or cannot be fetched. */
+    verifier?: "pass" | "refuse" | "missing";
   },
 ) {
   const sandbox = opts.sandbox ?? "main";
@@ -867,6 +874,13 @@ ${
   "api repos/YurtOS/yurt-ports/commits/main --jq .sha") echo ${shas.ports.main};;
   "api repos/YurtOS/yurt-sandbox/commits/main --jq .sha") echo ${shas.sandbox.main};;
   "api repos/YurtOS/yurt-packages/releases --paginate"*) echo jupyter-payload-x;;
+  "api repos/YurtOS/yurt-packages/commits/main --jq .sha") echo ${packagesSha};;
+  "api -H Accept: application/vnd.github.raw repos/YurtOS/yurtos-kernel/contents/scripts/verify-full-tier.sh?ref="*)
+    case ${opts.verifier ?? "pass"} in
+      pass) echo 'echo "verified $1" >&2; exit 0';;
+      refuse) echo 'echo "full CI tier not green for $1" >&2; exit 1';;
+      *) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+    esac;;
   "api -X POST repos/YurtOS/"*"/git/refs -f ref=refs/heads/"*)
     repo=\${4#repos/YurtOS/}; repo=\${repo%%/*}
     ref=\${6#ref=refs/heads/}; mkdir -p "${refs}/\$repo/\$ref";;
@@ -1711,6 +1725,7 @@ async function desktopPins(
     kernelSha = "k-new",
     // A browser-only train's is the carried host's, recorded at its start.
     sandboxSha = browserOnly ? pins.desktopHost?.rev ?? "s-new" : "s-new",
+    testedImage = "",
   }: {
     pinsOnly?: 0 | 1;
     train?: string;
@@ -1718,6 +1733,7 @@ async function desktopPins(
     kernelWasmRelease?: string;
     kernelSha?: string;
     sandboxSha?: string;
+    testedImage?: string;
   } = {},
 ): Promise<{ code: number; output: string; desktop?: Json }> {
   const dir = await Deno.makeTempDir({ prefix: "release-desktop-pins-" });
@@ -1761,7 +1777,9 @@ die() { echo "release-playground: $*" >&2; exit 1; }
 sidecar_sha() { echo "sha-$3"; }
 ${source.split("\n").find((l) => l.startsWith("release_tag() {"))}
 root=${JSON.stringify(root)}
-browser_only=${browserOnly} pins_only=${pinsOnly}
+browser_only=${browserOnly} pins_only=${pinsOnly} tested_image=${
+        JSON.stringify(testedImage)
+      }
 packages_repo=YurtOS/yurt-packages
 train=${train} kernel_sha=${kernelSha} sandbox_sha=${sandboxSha}
 kernel_wasm_release=${kernelWasmRelease}
@@ -3090,6 +3108,8 @@ Deno.test("a deterministic refusal, a cancelled run and a startup failure are no
     "Install the yurt CLI the image is smoked with",
     "The packages carry the precompiled set",
     "Require the full CI tier on the kernel commit",
+    // release-snapshots.yml: a wrong train or a missing REPO_READ_TOKEN.
+    "Read pins",
   ];
   const cases: Parameters<typeof rerunFixture>[0][] = refusalSteps.map((
     name,
@@ -3190,6 +3210,11 @@ async function prChecksFixture(
     humanRerun?: number[];
     /** `gh run rerun` is refused by the API. */
     rerunRefused?: boolean;
+    /** After a rerun, the PR's check list keeps showing attempt 1's failure
+     * for this many more looks (the lag of the PR's check list). */
+    staleLooks?: number;
+    /** After a rerun, this many looks at the check list fail (a gh error). */
+    errorLooks?: number;
   },
 ) {
   const dir = await Deno.makeTempDir({ prefix: "release-pr-rerun-" });
@@ -3227,13 +3252,29 @@ printf 'MERGE_REACHED\\n'
   );
   const log = join(dir, "gh.log");
   await Deno.writeTextFile(join(dir, "watch"), opts.watch.join("\n") + "\n");
-  const checks = JSON.stringify(opts.buckets.map((bucket, i) => ({
-    name: `check ${i}`,
-    bucket,
-    link: `https://github.com/YurtOS/yurt-playground/actions/runs/${
-      7 + i
-    }/job/1`,
-  })));
+  // The check list as `gh pr checks --json` prints it: a rerun check shows
+  // attempt 1's bucket for staleLooks more looks, then passes.
+  const checkLines = opts.buckets.map((bucket, i) => {
+    const id = 7 + i;
+    const entry = (b: string) =>
+      JSON.stringify({
+        name: `check ${i}`,
+        bucket: b,
+        link:
+          `https://github.com/YurtOS/yurt-playground/actions/runs/${id}/job/1`,
+      });
+    return `  if [ -e "${dir}/rerun-${id}" ]; then
+    n=$(cat "${dir}/looks-${id}" 2>/dev/null || echo 0); echo $((n + 1)) > "${dir}/looks-${id}"
+    if [ "$n" -lt ${opts.staleLooks ?? 0} ]; then echo '${
+      entry(bucket)
+    }'; else echo '${entry("pass")}'; fi
+  else echo '${entry(bucket)}'; fi`;
+  });
+  const checksScript = `checks_json() {
+  {
+${checkLines.join("\n")}
+  } | jq -s .
+}`;
   const human = (opts.humanRerun ?? []).join(" ");
   const bin = join(dir, "bin");
   await Deno.mkdir(bin);
@@ -3241,9 +3282,17 @@ printf 'MERGE_REACHED\\n'
     join(bin, "gh"),
     `#!/bin/bash
 printf '%s\\n' "$*" >> "${log}"
+${checksScript}
 case "$*" in
   "pr view "*"--json headRefOid"*) echo headsha1;;
-  *"--json name,bucket,link"*) echo '${checks}';;
+  *"--json name,bucket,link"*)
+    if ls "${dir}"/rerun-* >/dev/null 2>&1; then
+      e=$(cat "${dir}/errs" 2>/dev/null || echo 0)
+      if [ "$e" -lt ${
+      opts.errorLooks ?? 0
+    } ]; then echo $((e + 1)) > "${dir}/errs"; echo "gh: HTTP 502" >&2; exit 1; fi
+    fi
+    checks_json;;
   "pr checks"*)
     next=$(head -1 "${dir}/watch"); sed -i.bak 1d "${dir}/watch"; exit "\${next:-0}";;
   "run watch "*) touch "${dir}/done-$3";;
@@ -3423,6 +3472,9 @@ function previousTrainPins(
     hostKernel?: string;
     ports?: string;
     train?: string;
+    /** desktopHost.testedImage: the default is this train's image
+     * identity; null leaves it out (a pin from before the record). */
+    tested?: string | null;
   } = {},
 ) {
   return (shas: Record<string, { main: string; pr: string }>) => ({
@@ -3443,6 +3495,9 @@ function previousTrainPins(
       train: "playground-2026.01.01-bbbbbbb",
       releaseRepo: "YurtOS/yurt-sandbox",
       release: "desktop-host-prev",
+      ...(over.tested === null ? {} : {
+        testedImage: over.tested ?? imageIdentity(shas.ports.main),
+      }),
     },
     yurtCli: { ...pinnedCli, rev: over.sandbox ?? shas.sandbox.main },
   });
@@ -3708,6 +3763,10 @@ async function snapshotStep(
     state?: unknown;
     /** The origin refuses the first push, having moved the branch. */
     rejectFirstPush?: boolean;
+    /** The pins branch's artifacts/pins.json, verbatim (replaces `pins`). */
+    rawPins?: string;
+    /** The first run's watch fails after a leg published its release. */
+    failFirstWatch?: boolean;
   } = {},
 ) {
   const dir = await Deno.makeTempDir({ prefix: "release-snapshot-step-" });
@@ -3721,7 +3780,7 @@ async function snapshotStep(
   await command("git", ["init", "-q", "-b", "main", root]);
   await Deno.writeTextFile(
     join(root, "artifacts/pins.json"),
-    JSON.stringify({ train, ...pins }, null, 2),
+    opts.rawPins ?? JSON.stringify({ train, ...pins }, null, 2),
   );
   await git(root, "add", "artifacts/pins.json");
   await git(root, ...author, "commit", "-qm", "pins");
@@ -3764,10 +3823,18 @@ async function snapshotStep(
     `#!/bin/bash
 printf 'gh %s\\n' "$*" >> "${log}"
 case "$*" in
-  "workflow run"*) ;;
+  "workflow run"*) rm -f "${dir}/failed";;
   "run list"*) echo 77;;
-  "run watch"*) ;;
-  "run view"*) echo completed/success;;
+  "run watch"*)
+    if [ ${
+      opts.failFirstWatch ? 1 : 0
+    } = 1 ] && [ ! -e "${dir}/failed-once" ]; then
+      touch "${dir}/failed" "${dir}/failed-once"; exit 1
+    fi;;
+  "run view 77 "*"--json status,conclusion,attempt,jobs")
+    echo '{"status":"completed","conclusion":"failure","attempt":1,"jobs":[{"name":"capture go","conclusion":"failure","steps":[{"name":"Capture the go snapshot","conclusion":"failure"}]}]}';;
+  "api repos/YurtOS/yurt-playground/releases"*) echo "snapshot-go-${train}";;
+  "run view"*) [ -e "${dir}/failed" ] && echo completed/failure || echo completed/success;;
   "run download"*) cp "${artifact}" "$(echo "$*" | sed 's/.* -D //')/snapshot-pins.json";;
   *) echo "unexpected gh call: $*" >&2; exit 1;;
 esac
@@ -3965,7 +4032,8 @@ Deno.test("a failure after the worktree was added leaves nothing registered, and
     await f.setCheckExit(0);
     const again = await f.run();
     assertEquals(again.code, 0, again.output);
-    // The recorded run is watched, not dispatched again.
+    // The recorded capture stays: the resume downloads it again and
+    // dispatches nothing new.
     assertEquals(
       (await f.allCalls()).filter((c) => c.startsWith("gh workflow run"))
         .length,
@@ -4049,4 +4117,473 @@ Deno.test("a complete published snapshot release is the capture; an incomplete o
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
+});
+
+Deno.test('a snapshot-pins merge that fails stops the train and pushes nothing, instead of passing for "already on the branch"', async () => {
+  // A pins.json jq cannot merge an object into.
+  const f = await snapshotStep({}, { rawPins: "[]" });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "cannot merge");
+    assertEquals(f.output.includes("already on"), false, f.output);
+    assertEquals(f.output.includes("DONE"), false, f.output);
+    assertEquals(await f.commits(), "1");
+    // The reminder to capture by hand was not cleared.
+    assertEquals((await f.state()).steps.snapshot.dropped, "old");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a refused captured pin after a recorded snapshot success keeps that step, and a resume refuses again without a dispatch", async () => {
+  const held = {
+    snapshot: heldPin,
+    tabletSnapshot: heldPin,
+    goSnapshot: heldPin,
+    playwrightSnapshot: heldPin,
+  };
+  const f = await snapshotStep(held, {
+    checkExit: 3,
+    state: {
+      steps: {
+        snapshot: { dropped: "old" },
+        snapshots: { conclusion: "success", run_id: 77 },
+      },
+    },
+  });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "captured snapshot pin was refused");
+    assertStringIncludes(f.output, "new --train");
+    const steps = (await f.state()).steps;
+    assertEquals(steps.snapshots.conclusion, "success");
+    assertEquals(steps.snapshots.run_id, 77);
+    const again = await f.run();
+    assertEquals(again.code, 1, again.output);
+    assertStringIncludes(again.output, "new --train");
+    assertEquals(
+      (await f.allCalls()).filter((c) => c.startsWith("gh workflow run"))
+        .length,
+      0,
+    );
+    // The reminder stays: nothing was captured into the pins.
+    assertEquals(steps.snapshot.dropped, "old");
+    assertEquals(await f.commits(), "1");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("the pin PR's checks are watched only once the PR's check list shows the rerun, not attempt 1's failure", async () => {
+  const f = await prChecksFixture({
+    watch: [1, 0],
+    buckets: ["fail", "pass"],
+    staleLooks: 3,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertStringIncludes(f.output, "MERGE_REACHED");
+    const rerunAt = f.calls.findIndex((c) => c.startsWith("run rerun 7"));
+    const after = f.calls.slice(rerunAt);
+    const lastLook = after.map((c, i) => [c, i] as const)
+      .filter(([c]) => c.includes("--json name,bucket,link")).pop()![1];
+    const watchAt = after.findIndex((c) =>
+      c.startsWith("pr checks") && c.includes("--watch")
+    );
+    // Three stale looks, then one that shows the rerun, all before the watch.
+    assertEquals(
+      after.slice(0, watchAt).filter((c) =>
+        c.includes("--json name,bucket,link")
+      ).length >= 4,
+      true,
+      f.calls.join("\n"),
+    );
+    assertEquals(lastLook < watchAt, true, f.calls.join("\n"));
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("the pin PR's checks that never leave attempt 1's failure stop the train without a watch", async () => {
+  const f = await prChecksFixture({
+    watch: [1, 0],
+    buckets: ["fail", "pass"],
+    staleLooks: 1000,
+  });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "still showed attempt 1's failure");
+    assertEquals(f.output.includes("MERGE_REACHED"), false);
+    assertEquals(
+      f.calls.filter((c) => c.startsWith("pr checks") && c.includes("--watch"))
+        .length,
+      1,
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a reused kernel wasm is verified with the kernel's verify-full-tier.sh at its sha, as the workflow does", async () => {
+  const f = await reuseTrain();
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(dispatched(f, "release-kernel-wasm.yml"), false);
+    assertEquals(
+      f.calls.some((c) =>
+        c.includes("scripts/verify-full-tier.sh?ref=" + f.shas.kernel.main)
+      ),
+      true,
+      f.calls.join("\n"),
+    );
+    // The script ran with the kernel sha as its argument.
+    assertStringIncludes(f.output, `verified ${f.shas.kernel.main}`);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a reused kernel wasm whose full CI tier is not proven stops the train before any dispatch", async () => {
+  for (const verifier of ["refuse", "missing"] as const) {
+    const f = await reuseTrain({}, { verifier });
+    try {
+      assertEquals(f.code, 1, f.output);
+      assertEquals(f.dispatches, [], f.output);
+      assertStringIncludes(f.output, "--allow-unverified-kernel");
+      assertStringIncludes(f.output, "--rebuild-native");
+      assertEquals(f.stateLeft, false);
+    } finally {
+      await f.cleanup();
+    }
+  }
+});
+
+Deno.test("--allow-unverified-kernel reuses the kernel wasm without the check, and is passed to a build of [1]", async () => {
+  const reused = await reuseTrain({}, {
+    verifier: "refuse",
+    extraArgs: ["--allow-unverified-kernel"],
+  });
+  try {
+    assertEquals(reused.code, 0, reused.output);
+    assertEquals(dispatched(reused, "release-kernel-wasm.yml"), false);
+    assertEquals(
+      reused.calls.some((c) => c.includes("verify-full-tier")),
+      false,
+    );
+    assertStringIncludes(reused.output, "WITHOUT proof");
+  } finally {
+    await reused.cleanup();
+  }
+  const built = await reuseTrain({}, {
+    extraArgs: ["--rebuild-native", "--allow-unverified-kernel"],
+  });
+  try {
+    assertEquals(built.code, 0, built.output);
+    assertStringIncludes(
+      built.dispatches.find((d) => d.includes("release-kernel-wasm.yml"))!,
+      "-f allow_unverified_kernel=true",
+    );
+  } finally {
+    await built.cleanup();
+  }
+  // Without the flag a build passes nothing: the workflow's own gate runs.
+  const plain = await reuseTrain({ kernel: noRev });
+  try {
+    assertEquals(
+      plain.dispatches.find((d) => d.includes("release-kernel-wasm.yml"))!
+        .includes("allow_unverified_kernel"),
+      false,
+    );
+    assertEquals(
+      plain.calls.some((c) => c.includes("verify-full-tier")),
+      false,
+    );
+  } finally {
+    await plain.cleanup();
+  }
+});
+
+Deno.test("[3] is not reused for a host tested against another image, or one pinned without that record", async () => {
+  const cases = [
+    { tested: null }, // a pin from before the record
+    { tested: imageIdentity("0".repeat(40)) }, // another ports rev
+    { tested: imageIdentity("0".repeat(40), "d".repeat(40)) },
+  ];
+  for (const over of cases) {
+    const f = await reuseTrain(over);
+    try {
+      assertEquals(f.code, 0, f.output);
+      // [1] stays reused; [3] builds, since the image it tests changed.
+      assertEquals(dispatched(f, "release-kernel-wasm.yml"), false);
+      assertEquals(
+        dispatched(f, "release-native.yml"),
+        true,
+        JSON.stringify(over),
+      );
+      assertEquals(f.state.reuse.desktop_host, undefined);
+    } finally {
+      await f.cleanup();
+    }
+  }
+  // Another yurt-packages head under the same ports rev is another image.
+  const f = await reuseTrain({
+    tested: `ports=${"a".repeat(40)} packages=${
+      "d".repeat(40)
+    } jupyter=jupyter-payload-x`,
+  });
+  try {
+    assertEquals(dispatched(f, "release-native.yml"), true, f.output);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a train records the image inputs, builds [2] from that packages commit and pins them as the host's testedImage", async () => {
+  const f = await reuseTrain({ kernel: noRev });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(f.state.packages_sha, packagesSha);
+    assertEquals(f.state.tested_image, imageIdentity(f.shas.ports.main));
+    assertStringIncludes(
+      f.dispatches.find((d) => d.includes("release-playground-image.yml"))!,
+      `-f packages_sha=${packagesSha}`,
+    );
+  } finally {
+    await f.cleanup();
+  }
+  const run = await desktopPins(0, {
+    train: "playground-old",
+    kernelWasm: { rev: "k-old" },
+    desktopHost: oldDesktopHost,
+    yurtCli: pinnedCli,
+  }, { testedImage: "ports=p packages=q jupyter=j" });
+  assertEquals(run.code, 0, run.output);
+  assertEquals(
+    run.desktop?.desktopHost.testedImage,
+    "ports=p packages=q jupyter=j",
+  );
+  // Without the record (an old state, a host named by hand) nothing is pinned.
+  const none = await desktopPins(0, {
+    train: "playground-old",
+    kernelWasm: { rev: "k-old" },
+    desktopHost: oldDesktopHost,
+    yurtCli: pinnedCli,
+  });
+  assertEquals("testedImage" in none.desktop!.desktopHost, false);
+});
+
+Deno.test("a gh error while waiting for the rerun's checks is not an answer: the poll goes on", async () => {
+  const f = await prChecksFixture({
+    watch: [1, 0],
+    buckets: ["fail", "pass"],
+    errorLooks: 3,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    const rerunAt = f.calls.findIndex((c) => c.startsWith("run rerun 7"));
+    const after = f.calls.slice(rerunAt);
+    const watchAt = after.findIndex((c) =>
+      c.startsWith("pr checks") && c.includes("--watch")
+    );
+    // Three failed looks, then one that answers, all before the watch.
+    assertEquals(
+      after.slice(0, watchAt).filter((c) =>
+        c.includes("--json name,bucket,link")
+      ).length >= 4,
+      true,
+      f.calls.join("\n"),
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a snapshot capture is not rerun once its snapshot-*-<train> releases exist, and is when none does", async () => {
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  const functions = source.split(
+    "# ---- one automatic rerun of a failed run",
+  )[1]
+    .split("# ---- dispatch + watch one workflow")[0]
+    .replace(/^[^\n]*\n/, "");
+  const train = "playground-2026.11.29-abcdef0";
+  const run = async (tags: string, listFails = false) => {
+    const dir = await Deno.makeTempDir({ prefix: "release-snap-blocker-" });
+    try {
+      const bin = join(dir, "bin");
+      await Deno.mkdir(bin);
+      await Deno.writeTextFile(
+        join(bin, "gh"),
+        `#!/bin/bash
+case "$*" in
+  "run view 5 "*) echo '{"status":"completed","conclusion":"failure","attempt":1,"jobs":[{"name":"capture go","conclusion":"failure","steps":[{"name":"Capture the go snapshot","conclusion":"failure"}]}]}';;
+  "api repos/YurtOS/yurt-playground/releases"*) ${
+          listFails ? "exit 1" : `printf '%s\\n' ${tags}`
+        };;
+  *) echo "unexpected gh call: $*" >&2; exit 1;;
+esac
+`,
+      );
+      await Deno.chmod(join(bin, "gh"), 0o755);
+      await Deno.writeTextFile(join(dir, "state.json"), "{}");
+      await Deno.writeTextFile(
+        join(dir, "run.sh"),
+        `set -euo pipefail
+say() { :; }
+die() { echo "$*" >&2; exit 1; }
+resume_command() { echo RESUME; }
+state=${JSON.stringify(join(dir, "state.json"))}
+train=${train}
+${functions}
+echo "WHY=$(rerun_blocker snapshots YurtOS/yurt-playground 5)"
+`,
+      );
+      const r = await command("bash", [join(dir, "run.sh")], {
+        env: { PATH: `${bin}:${Deno.env.get("PATH") ?? ""}` },
+      });
+      return new TextDecoder().decode(r.stdout) +
+        new TextDecoder().decode(r.stderr);
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  };
+  assertStringIncludes(
+    await run(`snapshot-go-${train} other-tag`),
+    "recapture is refused at publish",
+  );
+  assertStringIncludes(await run("other-tag", true), "could not list");
+  assertStringIncludes(
+    await run(`snapshot-${train}`),
+    "recapture is refused at publish",
+  );
+  // Another train's releases (a rehearsal's, or another's) are not this
+  // train's.
+  for (
+    const tag of [
+      "snapshot-go-other-train",
+      `snapshot-${train}-validate`,
+      `snapshot-go-${train}-validate`,
+      `snapshot-goSnapshot-${train}`,
+    ]
+  ) assertEquals((await run(tag)).trim(), "WHY=", tag);
+});
+
+Deno.test("a hand-named host is not pinned as tested against this train's image; this train's own is", async () => {
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  const marker = "# What [3]'s host was tested against";
+  const block = marker + source.split(marker)[1]
+    .split("# The desktop part of the pins")[0];
+  const train = "playground-2026.11.29-abcdef0";
+  const run = async (hostRelease: string, reuse: boolean) => {
+    const dir = await Deno.makeTempDir({ prefix: "release-tested-image-" });
+    try {
+      const state = join(dir, "state.json");
+      await Deno.writeTextFile(
+        state,
+        JSON.stringify({
+          tested_image: "ports=p packages=q jupyter=j",
+          ...(reuse
+            ? { reuse: { desktop_host: "YurtOS/yurt-sandbox@h" } }
+            : {}),
+        }),
+      );
+      await Deno.writeTextFile(
+        join(dir, "run.sh"),
+        `set -euo pipefail
+pins_only=0 train=${train} host_release=${hostRelease} state=${
+          JSON.stringify(state)
+        }
+${block}
+echo "TESTED=$tested_image"
+`,
+      );
+      const r = await command("bash", [join(dir, "run.sh")]);
+      return new TextDecoder().decode(r.stdout);
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  };
+  assertStringIncludes(
+    await run(`desktop-host-${train}`, false),
+    "TESTED=ports=p packages=q jupyter=j",
+  );
+  assertStringIncludes(
+    await run("desktop-host-prev", true),
+    "TESTED=ports=p packages=q jupyter=j",
+  );
+  assertEquals((await run("desktop-host-by-hand", false)).trim(), "TESTED=");
+});
+
+Deno.test("--allow-unverified-kernel is recorded in the state, and the pin PR says it was used", async () => {
+  const f = await reuseTrain({}, {
+    verifier: "refuse",
+    extraArgs: ["--allow-unverified-kernel"],
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(f.state.allow_unverified_kernel, true);
+  } finally {
+    await f.cleanup();
+  }
+  const plain = await reuseTrain();
+  try {
+    assertEquals(plain.state.allow_unverified_kernel, undefined);
+  } finally {
+    await plain.cleanup();
+  }
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  assertStringIncludes(
+    source,
+    '[ "$allow_unverified_kernel" = 1 ] && echo " WARNING: --allow-unverified-kernel was used',
+  );
+});
+
+Deno.test("a snapshots run that failed after a leg published is not rerun; a --resume dispatches again and merges the pins", async () => {
+  const f = await snapshotStep({ snapshot: heldPin }, { failFirstWatch: true });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "Not rerun automatically");
+    assertStringIncludes(f.output, "already exists");
+    assertStringIncludes(f.output, "fix it, then RESUME");
+    assertEquals(f.calls.filter((c) => c.startsWith("gh run rerun")), []);
+    assertEquals(await f.commits(), "1");
+    const again = await f.run();
+    assertEquals(again.code, 0, again.output);
+    assertEquals(
+      (await f.allCalls()).filter((c) => c.startsWith("gh workflow run"))
+        .length,
+      2,
+    );
+    const pins = await f.pinsOnBranch();
+    for (
+      const key of [
+        "snapshot",
+        "tabletSnapshot",
+        "goSnapshot",
+        "playwrightSnapshot",
+      ]
+    ) assertEquals(pins[key].release, `snapshot-${key}-${f.train}`);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("the rerun blocker's snapshot tag prefixes are release-snapshot.ts's (SNAPSHOT_KINDS)", async () => {
+  const { SNAPSHOT_KINDS } = await import("../src/snapshot_pin.ts");
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  const listed = source.match(/for prefix in ([^;]+); do/)![1].split(" ");
+  assertEquals(
+    listed.sort(),
+    Object.values(SNAPSHOT_KINDS).map((k) =>
+      (k as { tagPrefix: string }).tagPrefix
+    )
+      .sort(),
+  );
 });
