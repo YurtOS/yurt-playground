@@ -5,7 +5,7 @@ train, hardware and command; nothing here is an average over time. Where a
 number is older than the train `playground-2026.11.24-d1b6f29` (the one
 `artifacts/pins.json` names), the row says so._
 
-These are single runs on the machines named, not guarantees. They are not
+These are measurements on the machines named, not guarantees. They are not
 compared with any other system: no row here was measured against Unikraft,
 Unkernel, Firecracker or a container runtime. What does not work yet is in
 [Known limits](KNOWN_LIMITS.md).
@@ -22,7 +22,10 @@ M4 Mac with 32 GB, headless Playwright Chromium 140.0.7339.16 and WebKit 26.0.
 Each row is the median of 5 runs, with the minimum-maximum range in brackets.
 Before each run the 1-minute load average was 1.9-3.0 (the Mac's usual idle load
 that day, with other background processes) and no `cargo` or `rustc` process was
-running; the runner waited whenever one was.
+running; the runner waited whenever one was. A second set of 5 desktop Chromium
+runs later that day, with no build running at all, gave the same result: a cold
+prompt in 4.46 s (3.97-4.69), warm 3.65 s, Jupyter 6.8 / 6.3 s. The earlier
+2026-10-29 run below was about twice as fast; the cause is not yet known.
 
 | Platform                       | Engine   | Time to a prompt, cold | Time to a prompt, warm | Jupyter ready, cold / warm         | Peak renderer memory, cold / warm           |
 | ------------------------------ | -------- | ---------------------- | ---------------------- | ---------------------------------- | ------------------------------------------- |
