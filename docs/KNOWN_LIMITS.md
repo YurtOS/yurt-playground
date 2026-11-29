@@ -32,9 +32,10 @@ it applies to and links its issue when one is public. What does work is in the
 - **The first visit is a large download.** Measured as bytes transferred: a
   desktop browser downloads about 148 MB (a 145.8 MB snapshot with Python and
   Jupyter, plus the kernel, 9.5 MB as a file but 2.3 MB compressed on the wire),
-  and a tablet or phone about 87 MB (an 85.1 MB snapshot plus the kernel). Go's
-  environment (`?env=go`) downloads about 240 MB. Later visits load these from
-  the browser's cache.
+  and a tablet or phone about 87 MB on the home page (an 85.1 MB snapshot plus
+  the kernel); a tablet's Notebook and JupyterLab pages restore the desktop
+  snapshot instead. Go's environment (`?env=go`) downloads about 240 MB. Later
+  visits load these from the browser's cache.
 - **Firefox is not supported.** Use Chrome or Edge on a desktop, or Safari on a
   Mac, iPhone or iPad.
 - **Tablets and phones have little memory for one tab.**
