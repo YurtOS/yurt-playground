@@ -1381,6 +1381,14 @@ fi
 # ../yurtos-kernel resolves the same), so the caller's checkout and its
 # regenerated pins.json stay as they are.
 snapshot_pin_keys="snapshot tabletSnapshot goSnapshot playwrightSnapshot"
+snapshot_wt="" snapshot_dl=""
+snapshot_step_cleanup() {
+  [ -z "$snapshot_wt" ] || git -C "$root" worktree remove --force "$snapshot_wt" 2>/dev/null || true
+  [ -z "$snapshot_wt" ] || rm -rf "$snapshot_wt"
+  [ -z "$snapshot_dl" ] || rm -rf "$snapshot_dl"
+  git -C "$root" worktree prune 2>/dev/null || true
+  snapshot_wt="" snapshot_dl=""
+}
 capture_snapshots_in_ci() {
   local branch=$1 head pins key missing="" run_id dl wt kind_of
   git -C "$root" fetch -q origin "$branch" || die "cannot fetch $branch from origin"
@@ -1398,6 +1406,8 @@ capture_snapshots_in_ci() {
     -f "playground_sha=$head" -f "train=$train" -f "publish=true"
   run_id=$(step_get snapshots run_id)
   dl=$(mktemp -d)
+  snapshot_dl=$dl
+  trap snapshot_step_cleanup EXIT
   gh run download "$run_id" --repo YurtOS/yurt-playground -n snapshot-pins -D "$dl" \
     || die "cannot download the snapshot-pins artifact of run $run_id; fix that, then $(resume_command)"
   for key in $snapshot_pin_keys; do
@@ -1405,7 +1415,12 @@ capture_snapshots_in_ci() {
       || die "run $run_id's snapshot-pins has no valid $key entry"
   done
   wt="$(dirname "$root")/.snapshot-pins-$train"
+  # Every exit path -- a die included -- drops the worktree (a registered
+  # one left behind makes the next `worktree add` of the same path fail on
+  # a --resume) and the download.
+  snapshot_wt=$wt
   rm -rf "$wt"
+  git -C "$root" worktree prune
   git -C "$root" worktree add -q --detach "$wt" "$head" || die "cannot add a worktree for $branch"
   jq -s '.[0] + .[1]' "$wt/artifacts/pins.json" "$dl/snapshot-pins.json" > "$wt/artifacts/pins.json.new" \
     && mv "$wt/artifacts/pins.json.new" "$wt/artifacts/pins.json"
@@ -1423,12 +1438,26 @@ capture_snapshots_in_ci() {
 
 Captured by release-snapshots.yml run $run_id (publish=true) at ${head:0:12};
 the snapshot-pins artifact's entries merged into artifacts/pins.json."
-    git -C "$wt" push -q origin "HEAD:refs/heads/$branch" \
-      || die "cannot push the snapshot pins to $branch"
+    # The branch may have moved since the dispatch (a push of the pins PR's
+    # own): put the commit on its new head and push again, a few times; never
+    # a force push. The releases are published by now, and a --resume reuses
+    # them (release-snapshot.ts takes a complete release as the capture).
+    local attempt=0 pushed=0
+    while [ "$attempt" -lt 4 ]; do
+      attempt=$((attempt + 1))
+      if git -C "$wt" push -q origin "HEAD:refs/heads/$branch"; then pushed=1; break; fi
+      say "the push to $branch was rejected (attempt $attempt of 4); rebasing onto its new head"
+      git -C "$wt" fetch -q origin "$branch" \
+        && git -C "$wt" rebase -q FETCH_HEAD \
+        || { git -C "$wt" rebase --abort 2>/dev/null || true
+             die "the snapshot pins could not be rebased onto $branch; the snapshot releases are published, and $(resume_command) reuses them"; }
+    done
+    [ "$pushed" = 1 ] \
+      || die "cannot push the snapshot pins to $branch after 4 attempts; the snapshot releases are published, and $(resume_command) reuses them"
     say "pushed the snapshot pins to $branch"
   fi
-  git -C "$root" worktree remove --force "$wt"
-  rm -rf "$dl"
+  trap - EXIT
+  snapshot_step_cleanup
   # The reminder to capture by hand no longer applies.
   step_set snapshot dropped null
 }

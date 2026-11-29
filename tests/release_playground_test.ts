@@ -1,6 +1,8 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { reassemblePublished, split } from "../scripts/release-snapshot.ts";
+import { sha256Hex } from "../src/integrity.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -3701,7 +3703,12 @@ Deno.test("[1] builds when the kernel release is a draft or lacks its sidecar", 
  * answers --check-pin with `checkExit`. */
 async function snapshotStep(
   pins: Record<string, unknown>,
-  opts: { checkExit?: number; state?: unknown } = {},
+  opts: {
+    checkExit?: number;
+    state?: unknown;
+    /** The origin refuses the first push, having moved the branch. */
+    rejectFirstPush?: boolean;
+  } = {},
 ) {
   const dir = await Deno.makeTempDir({ prefix: "release-snapshot-step-" });
   const train = "playground-2026.11.29-abcdef0";
@@ -3760,22 +3767,43 @@ case "$*" in
   "workflow run"*) ;;
   "run list"*) echo 77;;
   "run watch"*) ;;
+  "run view"*) echo completed/success;;
   "run download"*) cp "${artifact}" "$(echo "$*" | sed 's/.* -D //')/snapshot-pins.json";;
   *) echo "unexpected gh call: $*" >&2; exit 1;;
 esac
 `,
   );
+  await Deno.writeTextFile(join(dir, "deno-exit"), `${opts.checkExit ?? 0}`);
   await Deno.writeTextFile(
     join(bin, "deno"),
     `#!/bin/bash
 printf 'deno %s\\n' "$*" >> "${log}"
-${
-      opts.checkExit
-        ? 'echo "snapshot pin refused: built from k0"; exit ' + opts.checkExit
-        : "exit 0"
-    }
+code=$(cat "${dir}/deno-exit")
+[ "$code" = 0 ] || echo "snapshot pin refused: built from k0"
+exit "$code"
 `,
   );
+  if (opts.rejectFirstPush) {
+    const hook = join(origin, "hooks/pre-receive");
+    await Deno.writeTextFile(
+      hook,
+      `#!/bin/sh
+# The push's objects are quarantined and dropped on a refusal: write ours
+# to the repository itself.
+unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+c="${dir}/rejected"
+[ -e "$c" ] && exit 0
+touch "$c"
+cur=$(git rev-parse refs/heads/${branch})
+blob=$(echo moved | git hash-object -w --stdin)
+tree=$( { git ls-tree "$cur^{tree}"; printf '100644 blob %s\\tmoved.txt\\n' "$blob"; } | git mktree)
+new=$(GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@x GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@x git commit-tree "$tree" -p "$cur" -m moved)
+git update-ref refs/heads/${branch} "$new"
+exit 1
+`,
+    );
+    await Deno.chmod(hook, 0o755);
+  }
   await Deno.chmod(join(bin, "gh"), 0o755);
   await Deno.chmod(join(bin, "deno"), 0o755);
   await Deno.writeTextFile(
@@ -3795,28 +3823,51 @@ capture_snapshots_in_ci ${JSON.stringify(branch)}
 echo DONE
 `,
   );
-  const result = await command("bash", [join(dir, "run.sh")], {
-    env: {
-      PATH: `${bin}:${Deno.env.get("PATH") ?? ""}`,
-      // The script commits in a worktree; CI has no git identity.
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "t@example.invalid",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "t@example.invalid",
-    },
-  });
-  const calls = (await Deno.readTextFile(log).catch(() => ""))
-    .split("\n").filter((l) => l);
+  const run = async () => {
+    const result = await command("bash", [join(dir, "run.sh")], {
+      env: {
+        PATH: `${bin}:${Deno.env.get("PATH") ?? ""}`,
+        // The script commits in a worktree; CI has no git identity.
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "t@example.invalid",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "t@example.invalid",
+      },
+    });
+    return {
+      code: result.code,
+      output: new TextDecoder().decode(result.stdout) +
+        new TextDecoder().decode(result.stderr),
+    };
+  };
+  const first = await run();
+  const calls = async () =>
+    (await Deno.readTextFile(log).catch(() => ""))
+      .split("\n").filter((l) => l);
   return {
-    code: result.code,
-    output: new TextDecoder().decode(result.stdout) +
-      new TextDecoder().decode(result.stderr),
-    calls,
+    ...first,
+    calls: await calls(),
+    allCalls: calls,
+    run,
+    setCheckExit: (code: number) =>
+      Deno.writeTextFile(join(dir, "deno-exit"), `${code}`),
+    worktrees: () => git(root, "worktree", "list"),
+    leftovers: async () => {
+      const names: string[] = [];
+      for await (const e of Deno.readDir(join(dir, "work"))) {
+        names.push(e.name);
+      }
+      return names.filter((n) => n.startsWith(".snapshot-pins"));
+    },
     train,
     head,
     pinsOnBranch: async () =>
       JSON.parse(await git(origin, "show", `${branch}:artifacts/pins.json`)),
     commits: () => git(origin, "rev-list", "--count", branch),
+    hasFile: (name: string) =>
+      git(origin, "ls-tree", "--name-only", branch).then((o) =>
+        o.split("\n").includes(name)
+      ),
     state: async () => JSON.parse(await Deno.readTextFile(state)),
     cleanup: () => Deno.remove(dir, { recursive: true }),
   };
@@ -3903,4 +3954,99 @@ Deno.test("release-playground.sh takes --local-snapshots, and only a train witho
     source,
     'if [ "$pr_state" = OPEN ] && [ "$local_snapshots" = 0 ] && [ "$validate" = 0 ]; then\n  capture_snapshots_in_ci "$branch"',
   );
+});
+
+Deno.test("a failure after the worktree was added leaves nothing registered, and a --resume succeeds", async () => {
+  const f = await snapshotStep({ snapshot: heldPin }, { checkExit: 3 });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertEquals(await f.leftovers(), []);
+    assertEquals((await f.worktrees()).includes(".snapshot-pins"), false);
+    await f.setCheckExit(0);
+    const again = await f.run();
+    assertEquals(again.code, 0, again.output);
+    // The recorded run is watched, not dispatched again.
+    assertEquals(
+      (await f.allCalls()).filter((c) => c.startsWith("gh workflow run"))
+        .length,
+      1,
+    );
+    assertEquals(
+      (await f.pinsOnBranch()).goSnapshot.release.startsWith(
+        "snapshot-goSnapshot-",
+      ),
+      true,
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a push rejected because the branch moved is rebased and pushed again, never forced", async () => {
+  const f = await snapshotStep({ snapshot: heldPin }, {
+    rejectFirstPush: true,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertStringIncludes(f.output, "rebasing onto its new head");
+    assertEquals(await f.hasFile("moved.txt"), true);
+    assertEquals(
+      (await f.pinsOnBranch()).tabletSnapshot.release.length > 0,
+      true,
+    );
+    // pins, the move, the snapshots commit.
+    assertEquals(await f.commits(), "3");
+    assertEquals(
+      (await f.allCalls()).some((c) => c.includes("--force")),
+      false,
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a complete published snapshot release is the capture; an incomplete one is refused", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "reassemble-" });
+  try {
+    const file = new Uint8Array(300).map((_, i) => i % 251);
+    const made = join(dir, "made");
+    await Deno.mkdir(made);
+    const { parts } = await split(file, made, "go.seal.zip");
+    const assets = [
+      ...parts.map((p) => ({
+        name: p.name,
+        size: p.size,
+        digest: `sha256:${p.sha256}`,
+      })),
+      { name: "go.seal.zip.sha256", size: 1, digest: null },
+    ];
+    const whole = await reassemblePublished("go.seal.zip", made, assets);
+    assertEquals("file" in whole && whole.file.byteLength, 300);
+    assertEquals(
+      "file" in whole && await sha256Hex(whole.file),
+      await sha256Hex(file),
+    );
+    // A part gone: not complete.
+    await Deno.remove(join(made, "go.seal.zip.0"));
+    const missing = await reassemblePublished("go.seal.zip", made, assets);
+    assertEquals("problem" in missing, true);
+    // No sidecar: not complete.
+    await Deno.writeTextFile(join(made, "go.seal.zip.0"), "x");
+    await Deno.remove(join(made, "go.seal.zip.sha256"));
+    const bare = await reassemblePublished("go.seal.zip", made, assets);
+    assertEquals("problem" in bare, true);
+    assertStringIncludes(
+      "problem" in bare ? bare.problem : "",
+      "sha256 is missing",
+    );
+    // Parts that are not the file the sidecar names.
+    await Deno.writeTextFile(
+      join(made, "go.seal.zip.sha256"),
+      `${"0".repeat(64)}  go.seal.zip\n`,
+    );
+    const wrong = await reassemblePublished("go.seal.zip", made, assets);
+    assertEquals("problem" in wrong, true);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
