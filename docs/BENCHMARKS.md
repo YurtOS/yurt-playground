@@ -18,21 +18,24 @@ nothing cached; warm is a second load in the same profile. The page is served
 from a local server, so the download itself is fast.
 
 **Re-measured 2026-11-29**, train `playground-2026.11.24-d1b6f29`, on an Apple
-M4 Mac with 32 GB, headless Playwright Chromium 140 and WebKit 26, with other
-work running on the machine (load average about 2). Single run each.
+M4 Mac with 32 GB, headless Playwright Chromium 140.0.7339.16 and WebKit 26.0.
+Each row is the median of 5 runs, with the minimum-maximum range in brackets.
+Before each run the 1-minute load average was 1.9-3.0 (the Mac's usual idle load
+that day, with other background processes) and no `cargo` or `rustc` process was
+running; the runner waited whenever one was.
 
-| Platform                       | Engine   | Time to a prompt, cold / warm | Jupyter ready, cold / warm | Peak renderer memory, cold / warm |
-| ------------------------------ | -------- | ----------------------------- | -------------------------- | --------------------------------- |
-| desktop                        | Chromium | 4.14 s / 3.95 s               | 6.9 s / 6.2 s              | 1760 MiB / 2055 MiB               |
-| desktop                        | WebKit   | 3.65 s / 3.66 s               | 9.3 s / 9.3 s              | not measured                      |
-| desktop, Go (`?env=go`)        | Chromium | 4.95 s / 4.36 s               | none                       | 2119 MiB / 2224 MiB               |
-| tablet (iPad Pro 11 emulation) | Chromium | 3.19 s / 2.82 s               | none                       | 973 MiB / 767 MiB                 |
-| phone (iPhone 13 emulation)    | Chromium | 3.14 s / 2.90 s               | none                       | 1011 MiB / 1062 MiB               |
+| Platform                       | Engine   | Time to a prompt, cold | Time to a prompt, warm | Jupyter ready, cold / warm         | Peak renderer memory, cold / warm           |
+| ------------------------------ | -------- | ---------------------- | ---------------------- | ---------------------------------- | ------------------------------------------- |
+| desktop                        | Chromium | 4.37 s (3.91-4.60)     | 3.55 s (3.50-4.06)     | 6.6 s (6.5-6.9) / 6.1 s (6.1-6.3)  | 1734 MiB (1697-1741) / 1879 MiB (1861-2186) |
+| desktop                        | WebKit   | 3.82 s (3.53-4.13)     | 3.61 s (3.61-4.15)     | 9.0 s (9.0-9.8) / 9.1 s (9.0-12.7) | not measured                                |
+| desktop, Go (`?env=go`)        | Chromium | 4.96 s (4.92-4.98)     | 4.37 s (4.37-4.38)     | none                               | 2102 MiB (2045-2130) / 2113 MiB (2058-2165) |
+| tablet (iPad Pro 11 emulation) | Chromium | 3.31 s (3.24-3.48)     | 2.85 s (2.82-2.92)     | none                               | 874 MiB (867-960) / 1016 MiB (921-1072)     |
+| phone (iPhone 13 emulation)    | Chromium | 3.29 s (3.23-3.31)     | 2.85 s (2.80-2.85)     | none                               | 895 MiB (850-1042) / 1041 MiB (1010-1053)   |
 
-These are slower than the earlier run below. The snapshots have grown since (the
-desktop one restores 601.6 MiB of kernel memory), and this run shared the Mac
-with other work, so treat the difference as a reason to re-measure on a quiet
-machine, not as a measured regression.
+No run fell back to booting the image. These are slower than the earlier run
+below on desktop and tablet. The snapshots have grown since (the desktop one
+restores 601.6 MiB of kernel memory), and the earlier run's hardware was not
+recorded, so the difference is not attributed to a cause here.
 
 Reproduce, from a checkout of this repository with the pinned artifacts and
 snapshots installed:
