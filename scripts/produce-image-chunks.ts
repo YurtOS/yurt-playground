@@ -102,6 +102,30 @@ export async function checkChunkDir(
       `chunk index sha256 ${actual} is not the pinned browserImage.chunkIndex ${pin}`,
     );
   }
+  // Every chunk the index names must be here: a site missing one would
+  // answer it with a 404 mid-session.
+  const named = new Set<string>();
+  const view = new DataView(index.buffer, index.byteOffset, index.byteLength);
+  if (index.byteLength < 80) throw new Error("the index has no header");
+  const count = view.getUint32(56, true);
+  if (80 + count * 48 > index.byteLength) {
+    throw new Error(`the index is too short for its ${count} chunk rows`);
+  }
+  for (let i = 0; i < count; i++) {
+    const at = 80 + i * 48 + 16;
+    named.add(
+      [...index.subarray(at, at + 32)].map((b) =>
+        b.toString(16).padStart(2, "0")
+      ).join(""),
+    );
+  }
+  for (const name of named) {
+    try {
+      await Deno.stat(join(dir, "chunks", name));
+    } catch {
+      throw new Error(`chunks/${name} is named by the index but missing`);
+    }
+  }
   let files = 1;
   let bytes = index.byteLength;
   let largest = index.byteLength;

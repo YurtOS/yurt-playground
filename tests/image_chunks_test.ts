@@ -24,8 +24,22 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   ].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-const INDEX = new TextEncoder().encode("YURTCHNK a test index");
 const CHUNK = new TextEncoder().encode("a chunk's bytes");
+
+/** An index shaped as the producer's: an 80-byte header naming `names`
+ * as its chunk rows. Only the framing this site checks is real. */
+function indexNaming(names: Uint8Array[]): Uint8Array {
+  const index = new Uint8Array(80 + names.length * 48);
+  index.set(new TextEncoder().encode("YURTCHNK"));
+  new DataView(index.buffer).setUint32(56, names.length, true);
+  names.forEach((name, i) => index.set(name, 80 + i * 48 + 16));
+  return index;
+}
+
+const CHUNK_DIGEST = new Uint8Array(
+  await crypto.subtle.digest("SHA-256", CHUNK as Uint8Array<ArrayBuffer>),
+);
+const INDEX = indexNaming([CHUNK_DIGEST]);
 
 /** A producer that writes INDEX and CHUNK, and prints `printed` as the
  * index's digest (the real one unless told otherwise). */
@@ -38,10 +52,11 @@ function fakeProducer(
     calls.push(image);
     await Deno.mkdir(join(out, "chunks"), { recursive: true });
     await Deno.writeFile(join(out, "index"), INDEX);
-    await Deno.writeFile(
-      join(out, "chunks", chunkName ?? await sha256Hex(CHUNK)),
-      CHUNK,
-    );
+    await Deno.writeFile(join(out, "chunks", await sha256Hex(CHUNK)), CHUNK);
+    // A stray file beside the real chunk, under a name not its sha256.
+    if (chunkName !== undefined) {
+      await Deno.writeFile(join(out, "chunks", chunkName), CHUNK);
+    }
     return `index_sha256 ${printed ?? await sha256Hex(INDEX)}\nchunks 1\n`;
   };
 }
@@ -162,11 +177,40 @@ Deno.test("a chunk not named by its sha256 fails the check", async () => {
   }
 });
 
+Deno.test("a chunk the index names but the directory lacks fails the check", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const missing = new Uint8Array(32).fill(7);
+    const index = indexNaming([CHUNK_DIGEST, missing]);
+    const pin = await sha256Hex(index);
+    const dir = join(root, pin);
+    await Deno.mkdir(join(dir, "chunks"), { recursive: true });
+    await Deno.writeFile(join(dir, "index"), index);
+    await Deno.writeFile(join(dir, "chunks", await sha256Hex(CHUNK)), CHUNK);
+    await assertRejects(
+      () => checkChunkDir(dir, pin),
+      Error,
+      "named by the index but missing",
+    );
+    // An index shorter than its rows is refused, not read short.
+    const short = index.subarray(0, 100);
+    const shortPin = await sha256Hex(short);
+    await Deno.writeFile(join(dir, "index"), short);
+    await assertRejects(
+      () => checkChunkDir(dir, shortPin),
+      Error,
+      "too short",
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
 Deno.test("Pages serves the chunks immutable", () => {
   const headers = headersFile({}, [], []);
   const lines = headers.split("\n");
   for (const rule of ["chunk-index", "chunks/*"]) {
-    const at = lines.indexOf(`/${IMAGE_CHUNKS_DIR}/*/${rule}`);
+    const at = lines.indexOf(`/${IMAGE_CHUNKS_DIR}/:pin/${rule}`);
     assert(at >= 0, headers);
     assertEquals(
       lines[at + 1],

@@ -96,12 +96,16 @@ export function serveImageChunks(
   const api = chunkedLowerApi();
   if (api === undefined) return undefined;
   const channel = new MessageChannel();
+  let missing = false;
   api.serveChunkFetches(
     channel.port1,
     siteUrl(`./${imageChunkPaths(pin).chunks}`),
     (async (input: RequestInfo | URL, init?: RequestInit) => {
       const response = await fetchImpl(input, init);
-      if (response.status === 404) onMissing();
+      if (response.status === 404 && !missing) {
+        missing = true;
+        onMissing();
+      }
       return response;
     }) as typeof fetch,
   );
