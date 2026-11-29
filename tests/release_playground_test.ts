@@ -3213,6 +3213,8 @@ async function prChecksFixture(
     /** After a rerun, the PR's check list keeps showing attempt 1's failure
      * for this many more looks (the lag of the PR's check list). */
     staleLooks?: number;
+    /** After a rerun, this many looks at the check list fail (a gh error). */
+    errorLooks?: number;
   },
 ) {
   const dir = await Deno.makeTempDir({ prefix: "release-pr-rerun-" });
@@ -3283,7 +3285,14 @@ printf '%s\\n' "$*" >> "${log}"
 ${checksScript}
 case "$*" in
   "pr view "*"--json headRefOid"*) echo headsha1;;
-  *"--json name,bucket,link"*) checks_json;;
+  *"--json name,bucket,link"*)
+    if ls "${dir}"/rerun-* >/dev/null 2>&1; then
+      e=$(cat "${dir}/errs" 2>/dev/null || echo 0)
+      if [ "$e" -lt ${
+      opts.errorLooks ?? 0
+    } ]; then echo $((e + 1)) > "${dir}/errs"; echo "gh: HTTP 502" >&2; exit 1; fi
+    fi
+    checks_json;;
   "pr checks"*)
     next=$(head -1 "${dir}/watch"); sed -i.bak 1d "${dir}/watch"; exit "\${next:-0}";;
   "run watch "*) touch "${dir}/done-$3";;
@@ -4343,4 +4352,162 @@ Deno.test("a train records the image inputs, builds [2] from that packages commi
     yurtCli: pinnedCli,
   });
   assertEquals("testedImage" in none.desktop!.desktopHost, false);
+});
+
+Deno.test("a gh error while waiting for the rerun's checks is not an answer: the poll goes on", async () => {
+  const f = await prChecksFixture({
+    watch: [1, 0],
+    buckets: ["fail", "pass"],
+    errorLooks: 3,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    const rerunAt = f.calls.findIndex((c) => c.startsWith("run rerun 7"));
+    const after = f.calls.slice(rerunAt);
+    const watchAt = after.findIndex((c) =>
+      c.startsWith("pr checks") && c.includes("--watch")
+    );
+    // Three failed looks, then one that answers, all before the watch.
+    assertEquals(
+      after.slice(0, watchAt).filter((c) =>
+        c.includes("--json name,bucket,link")
+      ).length >= 4,
+      true,
+      f.calls.join("\n"),
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a snapshot capture is not rerun once its snapshot-*-<train> releases exist, and is when none does", async () => {
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  const functions = source.split(
+    "# ---- one automatic rerun of a failed run",
+  )[1]
+    .split("# ---- dispatch + watch one workflow")[0]
+    .replace(/^[^\n]*\n/, "");
+  const train = "playground-2026.11.29-abcdef0";
+  const run = async (tags: string, listFails = false) => {
+    const dir = await Deno.makeTempDir({ prefix: "release-snap-blocker-" });
+    try {
+      const bin = join(dir, "bin");
+      await Deno.mkdir(bin);
+      await Deno.writeTextFile(
+        join(bin, "gh"),
+        `#!/bin/bash
+case "$*" in
+  "run view 5 "*) echo '{"status":"completed","conclusion":"failure","attempt":1,"jobs":[{"name":"capture go","conclusion":"failure","steps":[{"name":"Capture the go snapshot","conclusion":"failure"}]}]}';;
+  "api repos/YurtOS/yurt-playground/releases"*) ${
+          listFails ? "exit 1" : `printf '%s\\n' ${tags}`
+        };;
+  *) echo "unexpected gh call: $*" >&2; exit 1;;
+esac
+`,
+      );
+      await Deno.chmod(join(bin, "gh"), 0o755);
+      await Deno.writeTextFile(join(dir, "state.json"), "{}");
+      await Deno.writeTextFile(
+        join(dir, "run.sh"),
+        `set -euo pipefail
+say() { :; }
+die() { echo "$*" >&2; exit 1; }
+resume_command() { echo RESUME; }
+state=${JSON.stringify(join(dir, "state.json"))}
+train=${train}
+${functions}
+echo "WHY=$(rerun_blocker snapshots YurtOS/yurt-playground 5)"
+`,
+      );
+      const r = await command("bash", [join(dir, "run.sh")], {
+        env: { PATH: `${bin}:${Deno.env.get("PATH") ?? ""}` },
+      });
+      return new TextDecoder().decode(r.stdout) +
+        new TextDecoder().decode(r.stderr);
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  };
+  assertStringIncludes(
+    await run(`snapshot-goSnapshot-${train} other-tag`),
+    "recapture is refused at publish",
+  );
+  assertStringIncludes(await run("other-tag", true), "could not list");
+  assertEquals((await run("other-tag")).trim(), "WHY=");
+});
+
+Deno.test("a hand-named host is not pinned as tested against this train's image; this train's own is", async () => {
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  const marker = "# What [3]'s host was tested against";
+  const block = marker + source.split(marker)[1]
+    .split("# The desktop part of the pins")[0];
+  const train = "playground-2026.11.29-abcdef0";
+  const run = async (hostRelease: string, reuse: boolean) => {
+    const dir = await Deno.makeTempDir({ prefix: "release-tested-image-" });
+    try {
+      const state = join(dir, "state.json");
+      await Deno.writeTextFile(
+        state,
+        JSON.stringify({
+          tested_image: "ports=p packages=q jupyter=j",
+          ...(reuse
+            ? { reuse: { desktop_host: "YurtOS/yurt-sandbox@h" } }
+            : {}),
+        }),
+      );
+      await Deno.writeTextFile(
+        join(dir, "run.sh"),
+        `set -euo pipefail
+pins_only=0 train=${train} host_release=${hostRelease} state=${
+          JSON.stringify(state)
+        }
+${block}
+echo "TESTED=$tested_image"
+`,
+      );
+      const r = await command("bash", [join(dir, "run.sh")]);
+      return new TextDecoder().decode(r.stdout);
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  };
+  assertStringIncludes(
+    await run(`desktop-host-${train}`, false),
+    "TESTED=ports=p packages=q jupyter=j",
+  );
+  assertStringIncludes(
+    await run("desktop-host-prev", true),
+    "TESTED=ports=p packages=q jupyter=j",
+  );
+  assertEquals((await run("desktop-host-by-hand", false)).trim(), "TESTED=");
+});
+
+Deno.test("--allow-unverified-kernel is recorded in the state, and the pin PR says it was used", async () => {
+  const f = await reuseTrain({}, {
+    verifier: "refuse",
+    extraArgs: ["--allow-unverified-kernel"],
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(f.state.allow_unverified_kernel, true);
+  } finally {
+    await f.cleanup();
+  }
+  const plain = await reuseTrain();
+  try {
+    assertEquals(plain.state.allow_unverified_kernel, undefined);
+  } finally {
+    await plain.cleanup();
+  }
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  assertStringIncludes(
+    source,
+    '[ "$allow_unverified_kernel" = 1 ] && echo " WARNING: --allow-unverified-kernel was used',
+  );
 });

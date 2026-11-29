@@ -664,7 +664,7 @@ verify_kernel_full_tier() {
   fi
   verifier=$(mktemp)
   gh api -H "Accept: application/vnd.github.raw" \
-    "repos/YurtOS/yurtos-kernel/contents/scripts/verify-full-tier.sh?ref=$kernel_sha" > "$verifier" 2>/dev/null \
+    "repos/YurtOS/yurtos-kernel/contents/scripts/verify-full-tier.sh?ref=$kernel_sha" > "$verifier" \
     && [ -s "$verifier" ] \
     || { rm -f "$verifier"; die "scripts/verify-full-tier.sh is missing, empty or unreadable at kernel $kernel_sha, so the pinned kernel wasm cannot be reused as verified. Build it (--rebuild-native), or accept it unverified (--allow-unverified-kernel)"; }
   GITHUB_REPOSITORY=YurtOS/yurtos-kernel bash "$verifier" "$kernel_sha" >&2 \
@@ -860,17 +860,21 @@ else
     --arg reuse_host "$([ "$reuse_native" = 1 ] && echo "$host_repo@$host_release")" \
     --arg native_why "$reuse_native_why" \
     --arg packages_sha "$packages_sha" --arg jupyter "$jupyter_payload" --arg tested_image "$image_identity" \
+    --argjson unverified "$allow_unverified_kernel" \
     --arg reuse_cli "$([ "$reuse_native" = 1 ] && echo "$cli_repo@$cli_release")" \
     '{train:$train, kernel_sha:$kernel, ports_sha:$ports, sandbox_sha:$sandbox, image_release:$image, image_repo:$image_repo,
       seal_release:$seal, seal_repo:$seal_repo, build_image:($build_image == 1), validate:$validate,
       browser_only:($browser_only == 1),
       steps:(if $jupyter == "" then {} else {image: {jupyter_payload_release: $jupyter}} end)}
+      + (if $unverified == 1 then {allow_unverified_kernel: true} else {} end)
       + (if $packages_sha == "" then {} else {packages_sha: $packages_sha, tested_image: $tested_image} end)
       + (if $reuse_kernel == "" then {} else {reuse: ({kernel_wasm: $reuse_kernel}
           + (if $native_why == "" then {} else {native_built_because: $native_why} end)
           + (if $reuse_host == "" then {} else {desktop_host: $reuse_host, yurt_cli: $reuse_cli} end))} end)' \
     > "$state"
 fi
+# The opt-out is part of the train: a --resume keeps it (and says so in the PR).
+[ "$(jq -r '.allow_unverified_kernel // false' "$state")" != true ] || allow_unverified_kernel=1
 step_get() { jq -r ".steps[\"$1\"].$2 // empty" "$state"; }
 step_set() { local tmp; tmp=$(mktemp); jq ".steps[\"$1\"].$2 = $3" "$state" > "$tmp" && mv "$tmp" "$state"; }
 # The image's ref: a new train's, decided above; a resumed train's, the one
@@ -936,6 +940,17 @@ rerun_blocker() {
   if [ "$(jq --arg s "$step" --argjson id "$run_id" '[(.steps[$s].auto_reruns // [])[] | select(.run_id == $id)] | length' "$state")" != 0 ]; then
     echo "already rerun automatically once (state file: $step.auto_reruns)"; return
   fi
+  # A capture whose snapshot-<kind>-<train> release already exists would
+  # publish a different file under a tag that holds another ("already exists
+  # and does not hold this snapshot"): the rerun is refused at publish too.
+  # Fail closed: an unreadable release list is not rerun.
+  if [ "$step" = snapshots ]; then
+    local tags
+    tags=$(gh api "repos/$repo/releases" --paginate --jq '.[].tag_name' 2>/dev/null) || { echo "could not list the snapshot releases"; return; }
+    if grep -qE "^snapshot-.*-${train%-validate}(-validate)?$" <<<"$tags"; then
+      echo "a snapshot-*-$train release already exists: a recapture is refused at publish (it does not hold the new file)"; return
+    fi
+  fi
   jq -r --arg det "$deterministic_refusal_steps" '
     def failed: select(.conclusion == "failure" or .conclusion == "timed_out");
     if (.status != "completed") or ((.conclusion // "") | IN("failure", "timed_out") | not) then
@@ -998,9 +1013,13 @@ pr_checks_runs() { # PR_URL
 wait_pr_checks_rerun() {
   local pr=$1 tries=0 checks stale; shift
   while :; do
-    checks=$(gh pr checks "$pr" --repo YurtOS/yurt-playground --json name,bucket,link 2>/dev/null) || checks="[]"
-    stale=$(jq -r --arg ids " $* " '[.[]? | select(.bucket == "fail")
-      | select((.link | capture("/actions/runs/(?<id>[0-9]+)")? | .id) as $r | $r != null and ($ids | contains(" \($r) ")))] | length' <<<"$checks" 2>/dev/null) || stale=1
+    # A gh error is not an answer: still stale, keep polling (bounded).
+    if checks=$(gh pr checks "$pr" --repo YurtOS/yurt-playground --json name,bucket,link 2>/dev/null); then
+      stale=$(jq -r --arg ids " $* " '[.[]? | select(.bucket == "fail")
+        | select((.link | capture("/actions/runs/(?<id>[0-9]+)")? | .id) as $r | $r != null and ($ids | contains(" \($r) ")))] | length' <<<"$checks" 2>/dev/null) || stale=1
+    else
+      stale=1
+    fi
     [ "${stale:-1}" = 0 ] && return 0
     tries=$((tries + 1))
     [ "$tries" -lt 24 ] || return 1
@@ -1285,7 +1304,10 @@ fi
 # desktopHost.testedImage. A train from before this record, or a host named
 # by hand, leaves it out, and the next train cannot reuse it.
 tested_image=""
-[ "$pins_only" = 1 ] || tested_image=$(jq -r '.tested_image // empty' "$state")
+if [ "$pins_only" = 0 ] && { [ "$host_release" = "desktop-host-$train" ] \
+    || [ -n "$(jq -r '.reuse.desktop_host // empty' "$state")" ]; }; then
+  tested_image=$(jq -r '.tested_image // empty' "$state")
+fi
 # The desktop part of the pins: the host and the CLI, with the kernel rev
 # and the train they were built for (desktopHost.kernelRev and .train). The
 # host can boot only a kernel wasm of its own kernel rev, so the record is
@@ -1525,12 +1547,12 @@ capture_snapshots_in_ci() {
     keep_snapshot_pin "$wt" "${kind_of%%:*}" "${kind_of#*:}" || die "$snapshot_error"
     if [ "$snapshot_dropped" != 0 ]; then
       # The refusal is the pins branch's: it moved after the capture was
-      # built from it. A recorded success would make every --resume read the
-      # same capture and refuse again: forget the step, so a --resume captures
-      # anew.
+      # built from it. The snapshot-$train releases exist and hold the old
+      # capture, so a recapture under this label is refused at publish. Forget
+      # the recorded capture and stop; the next train captures fresh.
       step_set snapshots conclusion null
       step_set snapshots run_id null
-      die "the captured ${kind_of%%:*} pin was refused (${snapshot_why}); the pins branch is unchanged. The pins on $branch changed after the snapshots were captured from them. The recorded capture was cleared, so $(resume_command) captures again; but the snapshot-$train releases already exist, so if that is refused too, start a new train with a new --train label"
+      die "the captured ${kind_of%%:*} pin was refused (${snapshot_why}); the pins branch is unchanged. The pins on $branch changed after the snapshots were captured from them, and the snapshot-$train releases already exist (a recapture under this label is refused at publish): start a new train with a new --train label"
     fi
   done
   if git -C "$wt" diff --quiet -- artifacts/pins.json; then
@@ -1604,7 +1626,7 @@ $desktop_note"
   git -C "$root" push -q -u origin "$branch"
   pr_url=$(gh pr create --repo YurtOS/yurt-playground --base main --head "$branch" \
     --title "release: $train$( [ "$browser_only" = 1 ] && echo ' (browser-only)')" \
-    --body "Pins generated by scripts/release-playground.sh from the train's releases (yurtos-kernel \`$kernel_sha\`, yurt-ports \`$ports_sha\`, yurt-sandbox \`$sandbox_sha\`).$( [ "$browser_only" = 1 ] && echo " A browser-only train: the desktop host and CLI are carried through from \`$desktop_train\`, whose desktop app the download links keep serving; no desktop app is built from these pins until a full train.") Merging deploys nothing; the release script dispatches the deploy after it.")
+    --body "Pins generated by scripts/release-playground.sh from the train's releases (yurtos-kernel \`$kernel_sha\`, yurt-ports \`$ports_sha\`, yurt-sandbox \`$sandbox_sha\`).$( [ "$browser_only" = 1 ] && echo " A browser-only train: the desktop host and CLI are carried through from \`$desktop_train\`, whose desktop app the download links keep serving; no desktop app is built from these pins until a full train.") $( [ "$allow_unverified_kernel" = 1 ] && echo " WARNING: --allow-unverified-kernel was used: the kernel \`$kernel_sha\` was released without proof that its full CI tier ran green.") Merging deploys nothing; the release script dispatches the deploy after it.")
   pr_state=OPEN
   seal_release_of_train=$(jq -r .pythonSeal.release "$root/artifacts/pins.json")
   say "pin PR: $pr_url"
