@@ -159,10 +159,11 @@ Bigger directions. Each needs design work, and the order is not fixed.
 
 ## Known limits today
 
-- **No network inside the browser sandbox**, by design. The page fetches
-  packages for `pkg`, from the package repository only, but `pip install`
-  (pure-Python packages and matching wheels) and other downloads from inside the
-  sandbox work only in the desktop app.
+- **The browser sandbox's network is off until you turn it on.** The page
+  fetches packages for `pkg` either way, from the package repository only. With
+  _Network_ off, `pip install` and other downloads from inside the sandbox fail;
+  with it on, they go out through Yurt's relay, only to ports 80, 443 and 9418
+  at public addresses ([known limits](KNOWN_LIMITS.md)).
 - **Installed packages in the browser are lost on reload**, like every other
   file there ([#81](https://github.com/YurtOS/yurt-playground/issues/81)),
   except the Python set: it comes back with the snapshot, or, when the page
@@ -186,10 +187,10 @@ Bigger directions. Each needs design work, and the order is not fixed.
   `go build` takes about 17 minutes.
 - **Gemini CLI is slow to start the first time in the browser**, after it is
   installed; it starts faster in the desktop app.
-- **The first visit downloads a lot**: about 152 MB on a desktop (the kernel and
-  the snapshot with Python and Jupyter), and about 86 MB on a tablet or phone
-  (the kernel and the snapshot with Python). A later visit takes them from the
-  browser's cache.
+- **The first visit downloads a lot**: about 148 MB on a desktop (the kernel and
+  the snapshot with Python and Jupyter), and about 87 MB on a tablet or phone
+  (the kernel and the snapshot with Python), counted as bytes transferred. A
+  later visit takes them from the browser's cache.
 
 ## How it ships
 
