@@ -26,13 +26,13 @@ What you can use today.
   ([first train](https://yurtos.github.io/yurt-playground/#playground-2026.09.21-7eb03a7)).
 - **Python and Jupyter.** CPython 3.14, pip and NumPy, and Jupyter Notebook and
   JupyterLab on a real `ipykernel` running inside the sandbox.
-- **A ready sandbox in about two seconds, on every device.** Since 2026-10-29
-  the page restores a snapshot of a booted sandbox made for its device instead
-  of booting and installing: a desktop browser gets the shell, Python and
-  Jupyter (a prompt in about 2 s, Jupyter in about 5 s once the 131 MB snapshot
-  is downloaded), a tablet or phone the shell and Python. The first visit
-  downloads the snapshot once; later visits take it from the browser's cache.
-  `?snapshot=0` boots the slim image instead.
+- **A ready sandbox in seconds, on every device.** Since 2026-10-29 the page
+  restores a snapshot of a booted sandbox made for its device instead of booting
+  and installing: a desktop browser gets the shell, Python and Jupyter (a prompt
+  in about 4 s, Jupyter in about 7 s once the 145.8 MB snapshot is downloaded;
+  see [Benchmarks](BENCHMARKS.md)), a tablet or phone the shell and Python. The
+  first visit downloads the snapshot once; later visits take it from the
+  browser's cache. `?snapshot=0` boots the slim image instead.
 - **Phones and tablets boot.** Both get the tablet's snapshot, sized for their
   memory (the shell and Python), and a key bar under the terminal adds Esc, Tab,
   a sticky Ctrl, history and cursor keys and Paste, which the on-screen keyboard
