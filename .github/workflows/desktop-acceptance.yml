@@ -12,8 +12,8 @@ name: Desktop acceptance
 # pull request is the one this is for, but the app is also built from src/,
 # public/ and the build scripts, so any of them can break it. One Linux x86_64
 # leg: the macOS leg of release-desktop.yml stays the late check of the real
-# installers
-# (release-desktop.yml still builds them and runs this test on macOS and Linux).
+# installers (release-desktop.yml still builds them and runs this test on macOS
+# and Linux).
 #
 # The pins of a browser-only train carry an older train's desktop host, which
 # cannot boot the new kernel wasm: no app is built from those pins
@@ -27,6 +27,8 @@ on:
     paths-ignore:
       - "docs/**"
       - "**/*.md"
+      # public/ is the site the app serves; its .md files ship.
+      - "!public/**"
   workflow_dispatch:
 
 concurrency:
