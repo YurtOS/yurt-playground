@@ -28,10 +28,21 @@ export type Pins = {
     /** sha256 of the slim image's chunk index (yurtos-kernel#5615,
      * src/image_chunks.ts): `?snapshot=0` boots `/` over the image's
      * chunks instead of unpacking it. Derived from the image by
-     * `yurt-image-chunks produce`, which is deterministic; the static build
-     * produces the chunks and refuses an index of another sha256. */
+     * `yurt-image-chunks produce`, which is deterministic. The image
+     * release publishes the chunks (`playground-slim.chunks.tar`, whose
+     * sha256 sidecar the train pins here); scripts/install-pinned-artifacts.sh
+     * fetches them and the static build refuses an index of another
+     * sha256. */
     chunkIndex?: string;
   };
+  /** Earlier trains' chunked slim images the site keeps serving, so a tab
+   * opened before a deploy still reads its chunks (yurtos-kernel#5615):
+   * `[{chunkIndex, releaseRepo, release}]`, newest first, written by
+   * scripts/release-playground.sh. Kept as written, like `snapshot`: only
+   * the install script and the static build read it
+   * (scripts/install-image-chunks.ts keptImageChunkPins), and an entry of
+   * another shape is left out, never a failed boot or deploy. */
+  keptImageChunks?: unknown;
   /** The train's sealable CPython (the notebook kernel's interpreter),
    * built with the Python set it belongs to: what names that set here. */
   pythonSeal?: { sha256: string };
@@ -259,6 +270,7 @@ export function parsePins(raw: unknown): Pins {
     tabletSnapshot?: unknown;
     goSnapshot?: unknown;
     playwrightSnapshot?: unknown;
+    keptImageChunks?: unknown;
   };
   const pins: Pins = {
     kernelWasm: parsePin(value.kernelWasm, "kernelWasm"),
@@ -316,6 +328,9 @@ export function parsePins(raw: unknown): Pins {
   if (value.goSnapshot !== undefined) pins.goSnapshot = value.goSnapshot;
   if (value.playwrightSnapshot !== undefined) {
     pins.playwrightSnapshot = value.playwrightSnapshot;
+  }
+  if (value.keptImageChunks !== undefined) {
+    pins.keptImageChunks = value.keptImageChunks;
   }
   return pins;
 }

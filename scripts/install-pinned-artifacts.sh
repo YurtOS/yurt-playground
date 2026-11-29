@@ -11,7 +11,8 @@
 # verified against the sha256 recorded in artifacts/pins.json before it is
 # moved into place; a mismatch is an error, never a fallback.
 #
-# Needs `gh` authenticated for YurtOS/yurt-packages (GH_TOKEN in CI) and `jq`.
+# Needs `gh` authenticated for YurtOS/yurt-packages (GH_TOKEN in CI) and `jq`,
+# and `deno` when the pins name image chunks.
 set -euo pipefail
 default_repo=${YURT_PACKAGES_REPO:-YurtOS/yurt-packages}
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -81,6 +82,49 @@ else
   # One from earlier pins would be shipped and listed by the static build.
   rm -f "$root/artifacts/playground-slim.yurtimg"
 fi
+# The slim image as verified chunks (yurtos-kernel#5615), when the train
+# pins their index: the image release's playground-slim.chunks.tar,
+# unpacked into artifacts/image-chunks/<pin>/ and checked against the pin
+# there (scripts/install-image-chunks.ts), so the static build serves them
+# with no cargo; nothing is downloaded when that directory is already
+# installed and checks. Then, for the deploy only
+# (YURT_INSTALL_KEPT_IMAGE_CHUNKS=1, deploy-pages.yml), each earlier train's
+# in keptImageChunks, so a tab opened before a deploy still reads its
+# chunks: any problem with one of those is a warning (the site ships
+# without it), never a failed install.
+# install_image_chunks REPO TAG PIN
+install_image_chunks() (
+  repo=$1 tag=$2 pin=$3
+  [[ "$pin" =~ ^[0-9a-f]{64}$ ]] || { echo "not a chunk index pin: $pin" >&2; exit 1; }
+  command -v deno >/dev/null 2>&1 || { echo "install-pinned-artifacts: deno is required for the image chunks" >&2; exit 1; }
+  if deno run --allow-read "$root/scripts/install-image-chunks.ts" --check "$pin" "$root/artifacts/image-chunks"; then
+    echo "artifacts/image-chunks/$pin is installed and checks" >&2
+    exit 0
+  fi
+  mkdir -p "$cache/chunks-$pin" || exit 1
+  echo "fetching playground-slim.chunks.tar from $repo $tag" >&2
+  download "$tag" "$repo" playground-slim.chunks.tar "$cache/chunks-$pin" || exit 1
+  deno run --allow-read --allow-write "$root/scripts/install-image-chunks.ts" \
+    "$cache/chunks-$pin/playground-slim.chunks.tar" "$pin" "$root/artifacts/image-chunks" || exit 1
+  rm -rf "$cache/chunks-$pin"
+  echo "installed $tag/playground-slim.chunks.tar as artifacts/image-chunks/$pin" >&2
+)
+chunk_pin=$(jq -r '.browserImage.chunkIndex // empty' "$pins")
+if [[ -n "$chunk_pin" ]]; then
+  install_image_chunks "$(jq -r ".browserImage.releaseRepo // \"$default_repo\"" "$pins")" \
+    "$(jq -r '.browserImage.release' "$pins")" "$chunk_pin"
+fi
+while IFS= read -r kept; do
+  kept_pin=$(jq -r '.chunkIndex // empty | strings' <<< "$kept" 2>/dev/null || true)
+  kept_repo=$(jq -r '.releaseRepo // empty | strings' <<< "$kept" 2>/dev/null || true)
+  kept_tag=$(jq -r '.release // empty | strings' <<< "$kept" 2>/dev/null || true)
+  [[ -n "$kept_pin" && "$kept_pin" != "$chunk_pin" ]] || continue
+  if [[ -z "$kept_repo" || -z "$kept_tag" ]] || ! install_image_chunks "$kept_repo" "$kept_tag" "$kept_pin"; then
+    echo "WARNING: the kept image chunks $kept_pin were not installed; the site ships without them (tabs opened on that train must reload)" >&2
+  fi
+done < <(if [[ "${YURT_INSTALL_KEPT_IMAGE_CHUNKS:-}" == 1 ]]; then
+  jq -c '.keptImageChunks // [] | if type == "array" then .[] else empty end' "$pins"
+fi)
 fetch pythonSeal python3-seal.wasm public/demo/python3-seal.wasm
 # Each device's sealed sandbox (src/snapshot_pin.ts SNAPSHOT_KINDS:
 # `snapshot` the desktop's, `tabletSnapshot` (a phone's too),

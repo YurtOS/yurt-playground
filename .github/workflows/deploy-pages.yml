@@ -118,6 +118,10 @@ jobs:
       # The site publishes every pinned sandbox snapshot. Only CI's
       # jupyterlite scene fetches one too (the desktop's).
       YURT_INSTALL_SNAPSHOT: "1"
+      # The deploy also serves earlier trains' chunked slim images
+      # (pins.json keptImageChunks), so a tab opened before it keeps
+      # reading its chunks; no other job fetches them.
+      YURT_INSTALL_KEPT_IMAGE_CHUNKS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -237,24 +237,26 @@ Deno.test("the local server serves the index and chunks, immutable, and nothing 
     const get = (path: string) =>
       handlePlaygroundRequest(new Request(`http://127.0.0.1${path}`));
     for (
-      const [path, bytes] of [
-        [`/${imageChunkPaths(pin).index}`, INDEX],
-        [`/${imageChunkPaths(pin).chunks}${chunk}`, CHUNK],
+      const [path, bytes, cache] of [
+        [`/${imageChunkPaths(pin).index}`, INDEX, IMAGE_CHUNKS_CACHE_CONTROL],
+        // The producer's name, which native hosts read: not immutable, as
+        // Pages serves it (src/csp.ts headersFile).
+        [`/${IMAGE_CHUNKS_DIR}/${pin}/index`, INDEX, "no-cache"],
+        [
+          `/${imageChunkPaths(pin).chunks}${chunk}`,
+          CHUNK,
+          IMAGE_CHUNKS_CACHE_CONTROL,
+        ],
       ] as const
     ) {
       const response = await get(path);
       assertEquals(response.status, 200, path);
-      assertEquals(
-        response.headers.get("cache-control"),
-        IMAGE_CHUNKS_CACHE_CONTROL,
-      );
+      assertEquals(response.headers.get("cache-control"), cache, path);
       assertEquals(new Uint8Array(await response.arrayBuffer()), bytes);
     }
     for (
       const path of [
-        // The producer's own name is not the served one (Pages redirects
-        // a path ending in /index).
-        `/${IMAGE_CHUNKS_DIR}/${pin}/index`,
+        `/${IMAGE_CHUNKS_DIR}/${pin}/index.html`,
         `/${IMAGE_CHUNKS_DIR}/${pin}/other`,
         `/${IMAGE_CHUNKS_DIR}/${pin}/chunks/not-a-digest`,
         `/${IMAGE_CHUNKS_DIR}/short/chunk-index`,

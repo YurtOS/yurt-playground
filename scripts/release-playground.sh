@@ -266,6 +266,7 @@ refuse_desktop_inputs
 source "$root/scripts/lib/kernel-release.sh"
 source "$root/scripts/lib/snapshot-pin.sh"
 source "$root/scripts/lib/python-set.sh"
+source "$root/scripts/lib/image-chunks-pin.sh"
 
 for tool in gh jq git deno; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
@@ -1305,6 +1306,21 @@ if grep -qx 'playground-slim.yurtimg' <<< "$image_assets"; then
     say "slim image: the newest Python set complete with its seal is $(tail -1 <<< "$common")"
   fi
 fi
+# The slim image as verified chunks (yurtos-kernel#5615), when the image
+# release carries them: its index's pin from its own sidecar, and the
+# previous trains' chunked images kept (scripts/lib/image-chunks-pin.sh).
+chunk_index=""
+if [ "$slim_json" != null ] && grep -qx 'playground-slim.chunks.tar' <<< "$image_assets" &&
+  grep -qx 'playground-slim.chunk-index.sha256' <<< "$image_assets"; then
+  chunk_index=$(sidecar_sha "$image_repo" "$image_release" playground-slim.chunk-index)
+  [[ "$chunk_index" =~ ^[0-9a-f]{64}$ ]] ||
+    die "playground-slim.chunk-index.sha256 in $image_release is not a sha256"
+  say "slim image: chunk index $chunk_index"
+fi
+chunk_pins=$(image_chunks_pins "$root/artifacts/pins.json" "$slim_json" "$chunk_index") ||
+  die "cannot read the chunked slim images of artifacts/pins.json"
+slim_json=$(jq -c .browserImage <<< "$chunk_pins")
+kept_chunks_json=$(jq -c .keptImageChunks <<< "$chunk_pins")
 # What [3]'s host was tested against (a reused one: what it was tested
 # against, equal to this train's by the reuse rule); pinned as
 # desktopHost.testedImage. A train from before this record, or a host named
@@ -1416,6 +1432,7 @@ jq -n --arg train "$train" --arg kernel_sha "$kernel_sha" \
   --arg image_release "$image_release" --arg image_repo "$image_repo" --arg image_sha256 "$image_sha256" --arg ports_sha "$ports_sha" \
   --argjson desktop "$desktop_json" --argjson python_seal "$python_seal_json" \
   --argjson slim "$slim_json" --argjson snapshots "$snapshots_json" \
+  --argjson kept_chunks "${kept_chunks_json:-[]}" \
   --argjson kernel_root_store "$kernel_root_store" '{
     train: $train,
     kernelWasm: ({repo: "YurtOS/yurtos-kernel", rev: $kernel_sha, releaseRepo: $kernel_repo, release: $kernel_release,
@@ -1425,6 +1442,7 @@ jq -n --arg train "$train" --arg kernel_sha "$kernel_sha" \
       build: "scripts/build-playground-image.sh", path: "ports/playground-image/build/dist/playground.yurtimg", sha256: $image_sha256}
   } + $desktop + {pythonSeal: $python_seal}
     + (if $slim == null then {} else {browserImage: $slim} end)
+    + (if ($kept_chunks | length) == 0 then {} else {keptImageChunks: $kept_chunks} end)
     + $snapshots' > "$root/artifacts/pins.json"
 # One verdict per kind. The train's record of dropped pins is one line per
 # pin -- the desktop's reason as it was, the others as "<key>: <reason>"

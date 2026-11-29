@@ -3,7 +3,11 @@
  * Cut the pinned slim image into the chunked image the site serves
  * (yurtos-kernel#5615, src/image_chunks.ts): `yurt-image-chunks produce`,
  * from the kernel checkout the site is built against, into
- * `artifacts/image-chunks/<index sha256>/`.
+ * `artifacts/image-chunks/<index sha256>/`. A local tool: the deploy and CI
+ * install the image release's chunks instead
+ * (scripts/install-pinned-artifacts.sh, scripts/install-image-chunks.ts),
+ * and the static build only checks what is there. When the directory is
+ * already there and checks, nothing is produced.
  *
  * The producer is deterministic (no times, paths or tool versions in the
  * index; one zstd level), so the index's sha256 follows from the slim
@@ -148,15 +152,15 @@ export async function checkChunkDir(
 }
 
 /**
- * `artifacts/image-chunks/<pin>/` for the slim image `image`: kept when it
- * is already there and checks, else produced afresh, checked, and moved
- * into place. Nothing is left behind on a failure.
+ * `outRoot/<pin>/`: kept when it is already there and checks, else written
+ * afresh by `write` into a temporary directory, checked, and moved into
+ * place. Nothing is left behind on a failure. Shared by the producer
+ * (below) and the release's archive (scripts/install-image-chunks.ts).
  */
-export async function produceImageChunks(options: {
-  image: string;
+export async function placeChunkDir(options: {
   pin: string;
   outRoot: string;
-  run: RunProducer;
+  write: (out: string) => Promise<void>;
 }): Promise<ChunkDirSummary> {
   if (!isChunkIndexPin(options.pin)) {
     throw new Error(`not a chunk index pin: ${options.pin}`);
@@ -171,22 +175,43 @@ export async function produceImageChunks(options: {
   const tmp = await Deno.makeTempDir({ dir: options.outRoot, prefix: ".tmp-" });
   try {
     const out = join(tmp, "out");
-    const printed = await options.run(options.image, out);
-    const produced = /^index_sha256 ([0-9a-f]{64})$/m.exec(printed)?.[1];
-    if (produced !== options.pin) {
-      throw new Error(
-        `the producer made index ${
-          produced ?? "(none printed)"
-        } from ${options.image}, ` +
-          `not the pinned browserImage.chunkIndex ${options.pin}`,
-      );
-    }
+    await options.write(out);
     const summary = await checkChunkDir(out, options.pin);
     await Deno.rename(out, target);
     return summary;
   } finally {
     await Deno.remove(tmp, { recursive: true }).catch(() => {});
   }
+}
+
+/**
+ * `artifacts/image-chunks/<pin>/` for the slim image `image`, produced
+ * locally with `run` ({@link placeChunkDir}). The deploy and CI fetch the
+ * release's chunks instead (scripts/install-pinned-artifacts.sh); this is
+ * for an image no release carries yet.
+ */
+export function produceImageChunks(options: {
+  image: string;
+  pin: string;
+  outRoot: string;
+  run: RunProducer;
+}): Promise<ChunkDirSummary> {
+  return placeChunkDir({
+    pin: options.pin,
+    outRoot: options.outRoot,
+    write: async (out) => {
+      const printed = await options.run(options.image, out);
+      const produced = /^index_sha256 ([0-9a-f]{64})$/m.exec(printed)?.[1];
+      if (produced !== options.pin) {
+        throw new Error(
+          `the producer made index ${
+            produced ?? "(none printed)"
+          } from ${options.image}, ` +
+            `not the pinned browserImage.chunkIndex ${options.pin}`,
+        );
+      }
+    },
+  });
 }
 
 /** The pinned slim image's chunks, when the pins name an index; `undefined`
