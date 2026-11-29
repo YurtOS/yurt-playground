@@ -61,7 +61,8 @@ In the browser, files live in the tab's memory: a reload starts a fresh sandbox
 (_Download home_ saves your home directory first). Planned, not done yet: files
 that survive a reload, Python native extensions loaded at run time, and Jupyter
 on phones by default. The [roadmap](docs/ROADMAP.md) has the rest, and
-[Known limits](docs/KNOWN_LIMITS.md) lists what does not work yet in one place.
+[Known limits](docs/KNOWN_LIMITS.md) lists what does not work yet in one place,
+and [Benchmarks](docs/BENCHMARKS.md) has the dated numbers.
 
 ### What is in the sandbox
 
