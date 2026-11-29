@@ -17,6 +17,7 @@ import {
 } from "../src/pkg_relay.ts";
 import {
   browserTrustedRepos,
+  formatBytes,
   INSTALL_MAX_BYTES,
   PACKAGE_REPO_URL,
   PKG_RELAY_URL,
@@ -252,13 +253,26 @@ Deno.test("relayReply caps an archive per device", async () => {
     tablet: true,
     fetch: over(TABLET_MAX_BYTES + 1),
   });
-  assertEquals(tablet.status, 502);
-  assertStringIncludes(await textOf(tablet), "tablet limit");
+  assertEquals(tablet.status, 413);
+  assertEquals(
+    (await textOf(tablet)).trim(),
+    `a.yurtpkg is ${formatBytes(TABLET_MAX_BYTES + 1)}; a tablet installs at ` +
+      "most 16 MiB per package. Use a desktop browser.",
+  );
+  assertStringIncludes(
+    new TextDecoder().decode(replyHead(tablet)),
+    "413 Payload Too Large",
+  );
   const desktop = await relayReply(get("/artifacts/a.yurtpkg"), {
     tablet: false,
     fetch: over(INSTALL_MAX_BYTES + 1),
   });
-  assertEquals(desktop.status, 502);
+  assertEquals(desktop.status, 413);
+  assertEquals(
+    (await textOf(desktop)).trim(),
+    `a.yurtpkg is ${formatBytes(INSTALL_MAX_BYTES + 1)}; a browser tab ` +
+      "installs at most 256 MiB per package.",
+  );
   const fits = await relayReply(get("/artifacts/a.yurtpkg"), {
     tablet: false,
     fetch: over(TABLET_MAX_BYTES + 1),
@@ -409,8 +423,9 @@ Deno.test("relayReply refuses an archive with no Content-Length", async () => {
     tablet: false,
     fetch,
   });
-  assertEquals(reply.status, 502);
-  assertStringIncludes(await textOf(reply), "no Content-Length");
+  assertEquals(reply.status, 413);
+  assertStringIncludes(await textOf(reply), "a.yurtpkg cannot be installed");
+  assertStringIncludes(await textOf(reply), "its size is not known");
 });
 
 /** A fetch that answers only when aborted, with the abort's reason. */

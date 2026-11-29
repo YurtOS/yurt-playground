@@ -17,6 +17,7 @@
 import { METHOD } from "@yurt/kernel-host-interface-js";
 import {
   checkRelative,
+  formatBytes,
   INSTALL_MAX_BYTES,
   METADATA_MAX_BYTES,
   PACKAGE_REPO_URL,
@@ -191,7 +192,11 @@ export async function relayReply(
   if (typeof url !== "string") return text(403, url.refused);
   const path = request.target.slice(1);
   const cap = options.tablet ? TABLET_MAX_BYTES : INSTALL_MAX_BYTES;
-  const capName = options.tablet ? "the tablet limit" : "the install limit";
+  const archiveName = path.slice(path.lastIndexOf("/") + 1);
+  const limitText = options.tablet
+    ? `a tablet installs at most ${formatBytes(cap).replace(".0 ", " ")}`
+    : `a browser tab installs at most ${formatBytes(cap).replace(".0 ", " ")}`;
+  const advice = options.tablet ? " Use a desktop browser." : "";
   const guard = stallGuard(options.stallMs ?? STALL_MS, options.stopped);
   let response: Response;
   try {
@@ -227,12 +232,20 @@ export async function relayReply(
     if (!Number.isSafeInteger(upstreamLength) || upstreamLength <= 0) {
       guard.done();
       await reader.cancel();
-      return text(502, `${url}: no Content-Length for an archive`);
+      return text(
+        413,
+        `${archiveName} cannot be installed: its size is not known, and ` +
+          `${limitText} per package.${advice}`,
+      );
     }
     if (upstreamLength > cap) {
       guard.done();
       await reader.cancel();
-      return text(502, `${url}: ${upstreamLength} bytes is over ${capName}`);
+      return text(
+        413,
+        `${archiveName} is ${formatBytes(upstreamLength)}; ${limitText} ` +
+          `per package.${advice}`,
+      );
     }
     return {
       status: 200,
@@ -349,6 +362,7 @@ const REASONS: Record<number, string> = {
   403: "Forbidden",
   404: "Not Found",
   405: "Method Not Allowed",
+  413: "Payload Too Large",
   502: "Bad Gateway",
 };
 
