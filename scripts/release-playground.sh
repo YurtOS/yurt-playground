@@ -947,9 +947,11 @@ rerun_blocker() {
   if [ "$step" = snapshots ]; then
     local tags
     tags=$(gh api "repos/$repo/releases" --paginate --jq '.[].tag_name' 2>/dev/null) || { echo "could not list the snapshot releases"; return; }
-    local kind found=0
-    for kind in snapshot tabletSnapshot goSnapshot playwrightSnapshot; do
-      grep -qxF "snapshot-$kind-$train" <<<"$tags" && found=1
+    local prefix found=0
+    # The tags release-snapshot.ts publishes: SNAPSHOT_KINDS' tagPrefix, then
+    # the train (tests/release_playground_test.ts keeps this list equal to it).
+    for prefix in snapshot- snapshot-tablet- snapshot-go- snapshot-playwright-; do
+      grep -qxF "$prefix$train" <<<"$tags" && found=1
     done
     if [ "$found" = 1 ]; then
       echo "a snapshot-*-$train release already exists: a recapture is refused at publish (it does not hold the new file)"; return

@@ -3833,7 +3833,7 @@ case "$*" in
     fi;;
   "run view 77 "*"--json status,conclusion,attempt,jobs")
     echo '{"status":"completed","conclusion":"failure","attempt":1,"jobs":[{"name":"capture go","conclusion":"failure","steps":[{"name":"Capture the go snapshot","conclusion":"failure"}]}]}';;
-  "api repos/YurtOS/yurt-playground/releases"*) echo "snapshot-goSnapshot-${train}";;
+  "api repos/YurtOS/yurt-playground/releases"*) echo "snapshot-go-${train}";;
   "run view"*) [ -e "${dir}/failed" ] && echo completed/failure || echo completed/success;;
   "run download"*) cp "${artifact}" "$(echo "$*" | sed 's/.* -D //')/snapshot-pins.json";;
   *) echo "unexpected gh call: $*" >&2; exit 1;;
@@ -4135,7 +4135,7 @@ Deno.test('a snapshot-pins merge that fails stops the train and pushes nothing, 
   }
 });
 
-Deno.test("a refused captured pin after a recorded snapshot success clears that step and keeps that step, and a resume refuses again without a dispatch", async () => {
+Deno.test("a refused captured pin after a recorded snapshot success keeps that step, and a resume refuses again without a dispatch", async () => {
   const held = {
     snapshot: heldPin,
     tabletSnapshot: heldPin,
@@ -4449,18 +4449,24 @@ echo "WHY=$(rerun_blocker snapshots YurtOS/yurt-playground 5)"
     }
   };
   assertStringIncludes(
-    await run(`snapshot-goSnapshot-${train} other-tag`),
+    await run(`snapshot-go-${train} other-tag`),
     "recapture is refused at publish",
   );
   assertStringIncludes(await run("other-tag", true), "could not list");
-  // Another train's releases (a rehearsal's, or the real one's) are not this
-  // train's.
-  assertEquals(
-    (await run(`snapshot-goSnapshot-${train}-validate`)).trim(),
-    "WHY=",
+  assertStringIncludes(
+    await run(`snapshot-${train}`),
+    "recapture is refused at publish",
   );
-  assertEquals((await run(`snapshot-goSnapshot-x${train}`)).trim(), "WHY=");
-  assertEquals((await run("other-tag")).trim(), "WHY=");
+  // Another train's releases (a rehearsal's, or another's) are not this
+  // train's.
+  for (
+    const tag of [
+      "snapshot-go-other-train",
+      `snapshot-${train}-validate`,
+      `snapshot-go-${train}-validate`,
+      `snapshot-goSnapshot-${train}`,
+    ]
+  ) assertEquals((await run(tag)).trim(), "WHY=", tag);
 });
 
 Deno.test("a hand-named host is not pinned as tested against this train's image; this train's own is", async () => {
@@ -4565,4 +4571,19 @@ Deno.test("a snapshots run that failed after a leg published is not rerun; a --r
   } finally {
     await f.cleanup();
   }
+});
+
+Deno.test("the rerun blocker's snapshot tag prefixes are release-snapshot.ts's (SNAPSHOT_KINDS)", async () => {
+  const { SNAPSHOT_KINDS } = await import("../src/snapshot_pin.ts");
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  const listed = source.match(/for prefix in ([^;]+); do/)![1].split(" ");
+  assertEquals(
+    listed.sort(),
+    Object.values(SNAPSHOT_KINDS).map((k) =>
+      (k as { tagPrefix: string }).tagPrefix
+    )
+      .sort(),
+  );
 });
