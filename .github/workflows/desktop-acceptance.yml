@@ -1,0 +1,117 @@
+name: Desktop acceptance
+
+# The desktop app's acceptance test (tests/desktop_e2e.ts) on the pins pull
+# request, before the merge and the deploy, instead of only as the last step of
+# the release train (release-desktop.yml, dispatched after the merge). On
+# 2026-11-17 the train's desktop stage found a broken app (Jupyter did not
+# start in the native sandbox) after the pins had merged and deployed; the same
+# failure showed on the Linux leg, so a Linux run here would have found it
+# before the merge.
+#
+# On every pull request except a docs-only one (see `paths-ignore`): the pins
+# pull request is the one this is for, but the app is also built from src/,
+# public/ and the build scripts, so any of them can break it. One Linux x86_64
+# leg: the macOS leg of release-desktop.yml stays the late check of the real
+# installers (release-desktop.yml still builds them and runs this test on macOS
+# and Linux).
+#
+# The pins of a browser-only train carry an older train's desktop host, which
+# cannot boot the new kernel wasm: no app is built from those pins
+# (scripts/install-desktop-host.sh refuses), so the run says so and passes.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    # Every pull request but a docs-only one: the app is built from the pins,
+    # src/, public/, jupyterlite/, the fetch and build scripts and deno.json /
+    # deno.lock, so a narrower list misses inputs. A few Linux minutes a PR.
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      # public/ is the site the app serves; its .md files ship.
+      - "!public/**"
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-acceptance-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  desktop:
+    name: desktop app (linux x86_64)
+    runs-on: ubuntu-24.04
+    # Site inputs ~1.5 min, the release's own legs took 2-3.5 min after them.
+    timeout-minutes: 20
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: playground
+      # Say why the run does nothing, rather than going green silently.
+      - name: Can an app be built from these pins?
+        id: gate
+        working-directory: playground
+        env:
+          REPO_READ_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          run=true
+          if [ -z "${REPO_READ_TOKEN:-}" ]; then
+            run=false
+            msg="REPO_READ_TOKEN is not set (a fork's pull request): the private releases cannot be read."
+          fi
+          host_kernel=$(jq -r '.desktopHost.kernelRev // empty' artifacts/pins.json)
+          kernel_rev=$(jq -r '.kernelWasm.rev // empty' artifacts/pins.json)
+          if [ -n "$host_kernel" ] && [ "$host_kernel" != "$kernel_rev" ]; then
+            run=false
+            msg="the pinned desktop host was built for kernel ${host_kernel:0:12}, not the pinned ${kernel_rev:0:12} (a browser-only train): no desktop app is built from these pins."
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ "$run" = false ]; then
+            echo "### Desktop acceptance: not run" >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Desktop acceptance did not run::$msg"
+          fi
+      - uses: ./playground/.github/actions/site-inputs
+        if: steps.gate.outputs.run == 'true'
+        with:
+          token: ${{ secrets.REPO_READ_TOKEN }}
+      - name: Build static site
+        if: steps.gate.outputs.run == 'true'
+        working-directory: playground
+        env:
+          YURT_KERNEL_ROOT: ../yurtos-kernel
+        run: deno task build-static
+      - name: Install the pinned desktop host
+        if: steps.gate.outputs.run == 'true'
+        working-directory: playground
+        env:
+          GH_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
+        run: scripts/install-desktop-host.sh --target "$TARGET"
+      - name: Build the bundle
+        if: steps.gate.outputs.run == 'true'
+        working-directory: playground
+        timeout-minutes: 5
+        run: scripts/build-desktop.sh --target "$TARGET"
+      - name: Install Chromium for the app acceptance
+        if: steps.gate.outputs.run == 'true'
+        working-directory: playground
+        run: |
+          deno install
+          deno run --allow-all node_modules/playwright/cli.js install chromium
+      # Playwright's Chromium, as in release-desktop.yml.
+      - name: App acceptance
+        if: steps.gate.outputs.run == 'true'
+        working-directory: playground
+        timeout-minutes: 8
+        env:
+          PLAYGROUND_BROWSER: chromium
+        run: deno run --allow-all tests/desktop_e2e.ts
