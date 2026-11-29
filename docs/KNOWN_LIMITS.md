@@ -10,6 +10,8 @@ it applies to and links its issue when one is public. What does work is in the
 
 ## Everywhere
 
+- **Yurt is not yet a security boundary.** Yurt is not yet a supported security
+  boundary for running untrusted or hostile guest programs.
 - **Programs must be compiled for Yurt.** Yurt implements the Linux system-call
   interface, but it runs WebAssembly. A program runs only when it has been built
   from source for Yurt, as BusyBox, CPython, git and the packages in
@@ -27,10 +29,12 @@ it applies to and links its issue when one is public. What does work is in the
   stuck terminal ([#81](https://github.com/YurtOS/yurt-playground/issues/81)).
   The exception is the Python set, which comes back with the snapshot. Use
   _Download home_ first to keep your home directory.
-- **The first visit is a large download.** A desktop browser downloads about 152
-  MB (the kernel and a snapshot with Python and Jupyter), and a tablet or phone
-  about 86 MB. Go's environment (`?env=go`) downloads about 254 MB. Later visits
-  load these from the browser's cache.
+- **The first visit is a large download.** Measured as bytes transferred: a
+  desktop browser downloads about 148 MB (a 145.8 MB snapshot with Python and
+  Jupyter, plus the kernel, 9.5 MB as a file but 2.3 MB compressed on the wire),
+  and a tablet or phone about 87 MB (an 85.1 MB snapshot plus the kernel). Go's
+  environment (`?env=go`) downloads about 240 MB. Later visits load these from
+  the browser's cache.
 - **Firefox is not supported.** Use Chrome or Edge on a desktop, or Safari on a
   Mac, iPhone or iPad.
 - **Tablets and phones have little memory for one tab.**
