@@ -232,18 +232,15 @@ export async function relayReply(
     if (!Number.isSafeInteger(upstreamLength) || upstreamLength <= 0) {
       guard.done();
       await reader.cancel();
-      return text(
-        413,
-        `${archiveName} cannot be installed: its size is not known, and ` +
-          `${limitText} per package.${advice}`,
-      );
+      return text(502, `${url}: no Content-Length for an archive`);
     }
     if (upstreamLength > cap) {
       guard.done();
       await reader.cancel();
       return text(
         413,
-        `${archiveName} is ${formatBytes(upstreamLength)}; ${limitText} ` +
+        `${archiveName} is ${formatBytes(upstreamLength)} ` +
+          `(${upstreamLength} bytes); ${limitText} ` +
           `per package.${advice}`,
       );
     }
@@ -272,6 +269,14 @@ export async function relayReply(
       (received) => options.onFetch?.(path, received),
     );
   } catch (error) {
+    if (error instanceof OverCapError) {
+      return text(
+        413,
+        `${path.slice(path.lastIndexOf("/") + 1)} is over ${
+          formatBytes(METADATA_MAX_BYTES)
+        }, the most the relay passes for repository metadata.`,
+      );
+    }
     return text(502, `${url}: ${message(error)}`);
   } finally {
     guard.done();
@@ -288,6 +293,9 @@ export async function relayReply(
   }
   return { status: 200, headers: [["ETag", etag]], body };
 }
+
+/** A body that ran past its cap: a refusal, unlike a stall or a network error. */
+class OverCapError extends Error {}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -308,7 +316,7 @@ async function readAll(
     received += value.byteLength;
     if (received > limit) {
       await reader.cancel();
-      throw new Error(`larger than ${limit} bytes`);
+      throw new OverCapError(`larger than ${limit} bytes`);
     }
     chunks.push(value);
     onBytes(received);

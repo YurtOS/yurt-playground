@@ -113,9 +113,9 @@ does as `KERNEL_PID`.
      (`raw.githubusercontent.com` answers a preflight with 403 and exposes no
      `ETag`.) `signal` aborts after 30 s without a byte.
    - Upstream 404 passes through as 404. Any other non-OK status, a redirect, a
-     network or CSP error, a stall or an oversized body becomes 502, with a
-     one-line `text/plain` reason when no header has been sent yet. Only a
-     streamed archive can fail after its header has been sent, and then the
+     network or CSP error or a stall becomes 502, and a body over its cap 413,
+     with a one-line `text/plain` reason when no header has been sent yet. Only
+     a streamed archive can fail after its header has been sent, and then the
      relay closes the connection early instead, and pkg reports a short body.
    - **The index and its signature** (`index.json`, `index.json.bundle`, at most
      4 MiB each) are the only files pkg asks for conditionally (`update.rs`;
@@ -137,11 +137,11 @@ does as `KERNEL_PID`.
      keeps pkg's 60 s ureq budget close to the desktop's, and keeps only one
      chunk in the page's memory.
    - **Size caps.** Each response is capped at `INSTALL_MAX_BYTES`, and at
-     `TABLET_MAX_BYTES` on a tablet; a 502 says which limit it hit. On a tablet,
-     the total across one terminal install is not capped. The panel keeps its
-     own per-install estimate (`sizeRefusal`), and a terminal user who passes it
-     meets the same out-of-memory risk as #200. This is documented, not
-     enforced.
+     `TABLET_MAX_BYTES` on a tablet; a 413 says which limit it hit. Metadata
+     over `METADATA_MAX_BYTES` is a 413 too. On a tablet, the total across one
+     terminal install is not capped. The panel keeps its own per-install
+     estimate (`sizeRefusal`), and a terminal user who passes it meets the same
+     out-of-memory risk as #200. This is documented, not enforced.
 4. **Progress.** `onFetch(path, received, total)` posts to the page. PR 3's
    panel uses it.
 5. **Stop.** The relay lives exactly as long as the session's `mk`. `stop()`

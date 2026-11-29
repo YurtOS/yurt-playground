@@ -186,7 +186,23 @@ Deno.test("relayReply refuses metadata over 4 MiB", async () => {
     tablet: false,
     fetch,
   });
-  assertEquals(reply.status, 502);
+  assertEquals(reply.status, 413);
+  assertStringIncludes(await textOf(reply), "big.json is over 4.0 MiB");
+  // A network error while reading the same body stays a 502.
+  const broken = await relayReply(get("/packages/big.json"), {
+    tablet: false,
+    fetch: () =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            pull(c) {
+              c.error(new TypeError("connection reset"));
+            },
+          }),
+        ),
+      ),
+  });
+  assertEquals(broken.status, 502);
 });
 
 Deno.test("relayReply gives the index an ETag of its bytes and a 304 for it", async () => {
@@ -256,7 +272,8 @@ Deno.test("relayReply caps an archive per device", async () => {
   assertEquals(tablet.status, 413);
   assertEquals(
     (await textOf(tablet)).trim(),
-    `a.yurtpkg is ${formatBytes(TABLET_MAX_BYTES + 1)}; a tablet installs at ` +
+    `a.yurtpkg is ${formatBytes(TABLET_MAX_BYTES + 1)} ` +
+      `(${TABLET_MAX_BYTES + 1} bytes); a tablet installs at ` +
       "most 16 MiB per package. Use a desktop browser.",
   );
   assertStringIncludes(
@@ -270,7 +287,8 @@ Deno.test("relayReply caps an archive per device", async () => {
   assertEquals(desktop.status, 413);
   assertEquals(
     (await textOf(desktop)).trim(),
-    `a.yurtpkg is ${formatBytes(INSTALL_MAX_BYTES + 1)}; a browser tab ` +
+    `a.yurtpkg is ${formatBytes(INSTALL_MAX_BYTES + 1)} ` +
+      `(${INSTALL_MAX_BYTES + 1} bytes); a browser tab ` +
       "installs at most 256 MiB per package.",
   );
   const fits = await relayReply(get("/artifacts/a.yurtpkg"), {
@@ -423,9 +441,8 @@ Deno.test("relayReply refuses an archive with no Content-Length", async () => {
     tablet: false,
     fetch,
   });
-  assertEquals(reply.status, 413);
-  assertStringIncludes(await textOf(reply), "a.yurtpkg cannot be installed");
-  assertStringIncludes(await textOf(reply), "its size is not known");
+  assertEquals(reply.status, 502);
+  assertStringIncludes(await textOf(reply), "no Content-Length");
 });
 
 /** A fetch that answers only when aborted, with the abort's reason. */
