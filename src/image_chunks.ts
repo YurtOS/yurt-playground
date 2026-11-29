@@ -23,7 +23,7 @@
  */
 import * as kernelHost from "@yurt/kernel-host-interface-js";
 import { siteUrl } from "./site_url.ts";
-import { imageChunkPaths } from "./image_chunk_paths.ts";
+import { imageChunkPaths, isChunkIndexPin } from "./image_chunk_paths.ts";
 export {
   IMAGE_CHUNKS_CACHE_CONTROL,
   IMAGE_CHUNKS_DIR,
@@ -174,4 +174,22 @@ function hexBytes(hex: string): Uint8Array {
     hex.match(/../g)!,
     (byte) => parseInt(byte, 16),
   );
+}
+
+/**
+ * Whether a boot takes the chunked lower: the page sent its chunk port,
+ * the boot is the in-tab image boot (`?snapshot=0`), not a restore, a
+ * capture or the desktop app's native sandbox, and the pins name an index.
+ * Snapshots still hold the image in their memory, so their boots are left
+ * as they are.
+ */
+export function chunkedBootPin(
+  msg: { chunkPort?: unknown; snapshot?: "restore" | "capture" },
+  native: boolean,
+  pin: unknown,
+): string | undefined {
+  return msg.chunkPort !== undefined && !native &&
+      msg.snapshot === undefined && isChunkIndexPin(pin)
+    ? pin
+    : undefined;
 }

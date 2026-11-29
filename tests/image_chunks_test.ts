@@ -73,7 +73,7 @@ Deno.test("browserImage.chunkIndex is a lowercase hex sha256", () => {
 Deno.test("chunk paths are under the pin, and refuse anything else", () => {
   const pin = "cd".repeat(32);
   assertEquals(imageChunkPaths(pin), {
-    index: `${IMAGE_CHUNKS_DIR}/${pin}/index`,
+    index: `${IMAGE_CHUNKS_DIR}/${pin}/chunk-index`,
     chunks: `${IMAGE_CHUNKS_DIR}/${pin}/chunks/`,
   });
   assertThrows(() => imageChunkPaths("../x"));
@@ -171,24 +171,74 @@ Deno.test("Pages serves the chunks immutable", () => {
   assert(IMAGE_CHUNKS_CACHE_CONTROL.includes("immutable"));
 });
 
-Deno.test("the local server serves only index and sha256-named chunks", async () => {
+Deno.test("the local server serves the index and chunks, immutable, and nothing else", async () => {
   const { handlePlaygroundRequest } = await import("../src/serve.ts");
-  const pin = "12".repeat(32);
-  for (
-    const path of [
-      `/${IMAGE_CHUNKS_DIR}/${pin}/other`,
-      `/${IMAGE_CHUNKS_DIR}/${pin}/chunks/not-a-digest`,
-      `/${IMAGE_CHUNKS_DIR}/short/index`,
-      // A pin with no chunks here: not found, never a redirect.
-      `/${IMAGE_CHUNKS_DIR}/${pin}/index`,
-    ]
-  ) {
-    const response = await handlePlaygroundRequest(
-      new Request(`http://127.0.0.1${path}`),
-    );
-    await response.body?.cancel();
-    assertEquals(response.status, 404, path);
+  const pin = await sha256Hex(INDEX);
+  const chunk = await sha256Hex(CHUNK);
+  const dir = join(
+    new URL("../artifacts", import.meta.url).pathname,
+    IMAGE_CHUNKS_DIR,
+    pin,
+  );
+  const fresh = await Deno.stat(dir).then(() => false, () => true);
+  await Deno.mkdir(join(dir, "chunks"), { recursive: true });
+  try {
+    await Deno.writeFile(join(dir, "index"), INDEX);
+    await Deno.writeFile(join(dir, "chunks", chunk), CHUNK);
+    const get = (path: string) =>
+      handlePlaygroundRequest(new Request(`http://127.0.0.1${path}`));
+    for (
+      const [path, bytes] of [
+        [`/${imageChunkPaths(pin).index}`, INDEX],
+        [`/${imageChunkPaths(pin).chunks}${chunk}`, CHUNK],
+      ] as const
+    ) {
+      const response = await get(path);
+      assertEquals(response.status, 200, path);
+      assertEquals(
+        response.headers.get("cache-control"),
+        IMAGE_CHUNKS_CACHE_CONTROL,
+      );
+      assertEquals(new Uint8Array(await response.arrayBuffer()), bytes);
+    }
+    for (
+      const path of [
+        // The producer's own name is not the served one (Pages redirects
+        // a path ending in /index).
+        `/${IMAGE_CHUNKS_DIR}/${pin}/index`,
+        `/${IMAGE_CHUNKS_DIR}/${pin}/other`,
+        `/${IMAGE_CHUNKS_DIR}/${pin}/chunks/not-a-digest`,
+        `/${IMAGE_CHUNKS_DIR}/short/chunk-index`,
+        `/${IMAGE_CHUNKS_DIR}/${"12".repeat(32)}/chunk-index`,
+      ]
+    ) {
+      const response = await get(path);
+      await response.body?.cancel();
+      assertEquals(response.status, 404, path);
+    }
+  } finally {
+    if (fresh) await Deno.remove(dir, { recursive: true });
   }
+});
+
+Deno.test("only an in-tab ?snapshot=0 boot with a port and a pin takes the chunks", async () => {
+  const { chunkedBootPin } = await import("../src/image_chunks.ts");
+  const pin = "ab".repeat(32);
+  const port = {};
+  assertEquals(chunkedBootPin({ chunkPort: port }, false, pin), pin);
+  // Restores and captures keep their snapshots' images; the desktop app's
+  // native sandbox reads no image here; no port, no pin: staged.
+  assertEquals(
+    chunkedBootPin({ chunkPort: port, snapshot: "restore" }, false, pin),
+    undefined,
+  );
+  assertEquals(
+    chunkedBootPin({ chunkPort: port, snapshot: "capture" }, false, pin),
+    undefined,
+  );
+  assertEquals(chunkedBootPin({ chunkPort: port }, true, pin), undefined);
+  assertEquals(chunkedBootPin({}, false, pin), undefined);
+  assertEquals(chunkedBootPin({ chunkPort: port }, false, "x"), undefined);
 });
 
 Deno.test("a kernel pin without the chunked lower stages the image as before", async () => {

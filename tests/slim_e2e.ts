@@ -29,7 +29,11 @@ import { ensureBundle } from "../scripts/serve.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
 import { PACKAGE_REPO_URL } from "../src/packages.ts";
 import { watchCspViolations } from "./csp_watch.ts";
-import { chunkedSlimBootsLazily } from "./chunked_slim.ts";
+import {
+  aMissingIndexStagesTheImage,
+  chunkedSlimBootsLazily,
+} from "./chunked_slim.ts";
+import { producePinnedImageChunks } from "../scripts/produce-image-chunks.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -140,7 +144,13 @@ if (import.meta.main) {
     // `?snapshot=0` over the slim image's chunks, when the pins name them
     // (yurtos-kernel#5615): before anything here installs into the tab.
     if (typeof pins.browserImage.chunkIndex === "string") {
+      await producePinnedImageChunks(join(repoRoot, "artifacts"));
       await chunkedSlimBootsLazily(
+        browser,
+        server.url,
+        pins.browserImage.chunkIndex,
+      );
+      await aMissingIndexStagesTheImage(
         browser,
         server.url,
         pins.browserImage.chunkIndex,

@@ -635,23 +635,22 @@ export async function bootPlayground(
       await env.dropSavedSession?.();
     }
   }
-  const bootImage = async () => {
-    const lower = env.imageLower === undefined
-      ? undefined
-      : await (async () => {
-        env.show("loading image index");
-        return await env.imageLower!();
-      })();
+  /** The image as a chunked lower of `/` (src/image_chunks.ts). */
+  const bootOverChunks = async (
+    imageLower: () => Promise<ChunkedLowerBoot>,
+  ) => {
+    env.show("loading image index");
+    const lower = await imageLower();
     env.show("compiling kernel");
     const mk = await loadPlaygroundKernel(
       kernel,
       env.platform,
       env.fullKernelMemory,
       env.network,
-      lower?.hostState,
+      lower.hostState,
     );
-    if (lower === undefined) return await start(mk, false);
     overChunks.add(mk);
+    // `start` disposes the kernel when the shell does not come up.
     const session = await start(mk, true);
     const { fetches, fetchedBytes } = lower.lower.stats;
     console.log(
@@ -659,6 +658,28 @@ export async function bootPlayground(
         `${fetchedBytes} bytes fetched to the shell`,
     );
     return session;
+  };
+  const bootImage = async () => {
+    if (env.imageLower !== undefined) {
+      try {
+        return await bootOverChunks(env.imageLower);
+      } catch (error) {
+        // The chunks only save a download: the staged image still boots.
+        console.warn(
+          `[image] not booted over the image's chunks, staging it: ${error}`,
+        );
+      }
+    }
+    env.show("compiling kernel");
+    return await start(
+      await loadPlaygroundKernel(
+        kernel,
+        env.platform,
+        env.fullKernelMemory,
+        env.network,
+      ),
+      false,
+    );
   };
   const snapshotPath = env.snapshotPath;
   if (snapshotPath === undefined) return await bootImage();

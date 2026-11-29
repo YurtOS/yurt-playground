@@ -23,10 +23,22 @@ import { producePinnedImageChunks } from "../scripts/produce-image-chunks.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
 import { loadPins } from "../src/pins.ts";
 import { PACKAGE_REPO_URL } from "../src/packages.ts";
-import { IMAGE_CHUNKS_DIR } from "../src/image_chunk_paths.ts";
+import { IMAGE_CHUNKS_DIR, imageChunkPaths } from "../src/image_chunk_paths.ts";
 import { SLIM_IMAGE_NAME } from "../src/integrity.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** The shell's prompt, before anything is typed: keys sent earlier are
+ * lost. */
+async function waitForPrompt(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll("#term .xterm-rows > div")]
+        .some((row) => row.textContent?.trim().startsWith("$")),
+    undefined,
+    { timeout: 120_000 },
+  );
+}
 
 /** Type `line` into the terminal and wait for a marker after it; what the
  * screen then shows. */
@@ -77,14 +89,7 @@ export async function chunkedSlimBootsLazily(
     await page.goto(`${url}/?start&snapshot=0`, {
       waitUntil: "domcontentloaded",
     });
-    // The prompt, before anything is typed: keys sent earlier are lost.
-    await page.waitForFunction(
-      () =>
-        [...document.querySelectorAll("#term .xterm-rows > div")]
-          .some((row) => row.textContent?.trim().startsWith("$")),
-      undefined,
-      { timeout: 120_000 },
-    );
+    await waitForPrompt(page);
     const shellMs = Math.round(performance.now() - started);
     const screen = await typeInTerminal(page, "ls /");
     for (const name of ["bin", "etc", "usr"]) {
@@ -94,7 +99,9 @@ export async function chunkedSlimBootsLazily(
     }
 
     const base = `/${IMAGE_CHUNKS_DIR}/${pin}/`;
-    const index = fetched.filter((f) => f.path === `${base}index`);
+    const index = fetched.filter((f) =>
+      f.path === `/${imageChunkPaths(pin).index}`
+    );
     const chunks = fetched.filter((f) => f.path.startsWith(`${base}chunks/`));
     const image = fetched.filter((f) => f.path.includes(SLIM_IMAGE_NAME));
     const kernel = fetched.filter((f) => f.path === "/yurt_kernel.wasm");
@@ -142,6 +149,42 @@ export async function chunkedSlimBootsLazily(
   }
 }
 
+/**
+ * The chunks only save a download: with the index unreachable, `?snapshot=0`
+ * stages the whole slim image and the shell still comes up.
+ */
+export async function aMissingIndexStagesTheImage(
+  browser: Browser,
+  url: string,
+  pin: string,
+): Promise<void> {
+  const context = await browser.newContext();
+  try {
+    await context.route(`${PACKAGE_REPO_URL}**`, (route) => route.abort());
+    await context.route(
+      `${url}/${imageChunkPaths(pin).index}`,
+      (route) => route.fulfill({ status: 404 }),
+    );
+    const staged: string[] = [];
+    context.on("requestfinished", (request) => {
+      if (request.url().includes(SLIM_IMAGE_NAME)) staged.push(request.url());
+    });
+    const page = await context.newPage();
+    await page.goto(`${url}/?start&snapshot=0`, {
+      waitUntil: "domcontentloaded",
+    });
+    await waitForPrompt(page);
+    const screen = await typeInTerminal(page, "ls /");
+    if (!/\bbin\b/.test(screen)) throw new Error(`ls / failed:\n${screen}`);
+    if (staged.length === 0) {
+      throw new Error("the fallback boot fetched no slim image");
+    }
+    console.log("chunked slim: an unreachable index stages the image");
+  } finally {
+    await context.close();
+  }
+}
+
 if (import.meta.main) {
   const pins = await loadPins(join(repoRoot, "artifacts/pins.json"));
   const pin = pins.browserImage?.chunkIndex;
@@ -157,6 +200,7 @@ if (import.meta.main) {
   const browser = await launchBrowser();
   try {
     await chunkedSlimBootsLazily(browser, server.url, pin);
+    await aMissingIndexStagesTheImage(browser, server.url, pin);
   } finally {
     await browser.close();
     await server.shutdown();

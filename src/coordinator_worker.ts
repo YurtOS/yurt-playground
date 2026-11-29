@@ -90,8 +90,8 @@ import {
 } from "./sandbox_snapshot.ts";
 import { linuxRemark } from "./linux_remark.ts";
 import {
+  chunkedBootPin,
   type ChunkedLowerBoot,
-  isChunkIndexPin,
   openChunkedLower,
 } from "./image_chunks.ts";
 import { baseToolsIn } from "./image_tools.ts";
@@ -298,12 +298,16 @@ async function chunkedLowerFor(
   native: boolean,
 ): Promise<(() => Promise<ChunkedLowerBoot>) | undefined> {
   const port = msg.chunkPort;
-  if (port === undefined || native || msg.snapshot !== undefined) {
-    return undefined;
-  }
-  const pin = (await playgroundPins().catch(() => undefined))?.browserImage
-    ?.chunkIndex;
-  return isChunkIndexPin(pin) ? () => openChunkedLower(pin, port) : undefined;
+  if (port === undefined) return undefined;
+  const pin = chunkedBootPin(
+    msg,
+    native,
+    msg.snapshot === undefined && !native
+      ? (await playgroundPins().catch(() => undefined))?.browserImage
+        ?.chunkIndex
+      : undefined,
+  );
+  return pin === undefined ? undefined : () => openChunkedLower(pin, port);
 }
 
 /** The snapshot the running sandbox was restored from (or would have been,

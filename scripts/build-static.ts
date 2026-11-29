@@ -27,7 +27,10 @@ import {
   SLIM_IMAGE_NAME,
 } from "../src/integrity.ts";
 import { loadPins, type Pins } from "../src/pins.ts";
-import { IMAGE_CHUNKS_DIR } from "../src/image_chunk_paths.ts";
+import {
+  IMAGE_CHUNKS_DIR,
+  SERVED_INDEX_NAME,
+} from "../src/image_chunk_paths.ts";
 import { producePinnedImageChunks } from "./produce-image-chunks.ts";
 import { AGENT_MODELS_PATH } from "../src/agent_models_config.ts";
 import {
@@ -272,15 +275,23 @@ export async function buildStaticSite(
     () => false,
   );
   if (slim) await writeImageParts(SLIM_IMAGE_NAME);
+  const pins0 = await loadPins(join(artifactsDir, "pins.json"));
   // The slim image as chunks (src/image_chunks.ts), when the pins name the
   // chunk index: produced from the slim image and checked against the pin,
   // then served as plain immutable files.
+  if (!slim && pins0.browserImage?.chunkIndex !== undefined) {
+    throw new Error(
+      `browserImage.chunkIndex is pinned but ${SLIM_IMAGE_NAME} is not here`,
+    );
+  }
   if (slim) {
     const chunks = await producePinnedImageChunks(artifactsDir);
     if (chunks !== undefined) {
-      await copyTree(
-        join(artifactsDir, IMAGE_CHUNKS_DIR, chunks.pin),
-        join(distDir, IMAGE_CHUNKS_DIR, chunks.pin),
+      const served = join(distDir, IMAGE_CHUNKS_DIR, chunks.pin);
+      await copyTree(join(artifactsDir, IMAGE_CHUNKS_DIR, chunks.pin), served);
+      await Deno.rename(
+        join(served, "index"),
+        join(served, SERVED_INDEX_NAME),
       );
       console.log(
         `${IMAGE_CHUNKS_DIR}/${chunks.pin}: ${chunks.summary.files} files, ` +
