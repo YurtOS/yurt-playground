@@ -651,6 +651,7 @@ export async function bootPlayground(
       lower?.hostState,
     );
     if (lower === undefined) return await start(mk, false);
+    overChunks.add(mk);
     const session = await start(mk, true);
     const { fetches, fetchedBytes } = lower.lower.stats;
     console.log(
@@ -994,6 +995,11 @@ export async function prepareSeal(deps: {
   }
   await within(deadlineMs, "the guest did not stop", settle()).catch(giveUp);
 }
+
+/** Kernels whose `/` is the image's chunked lower (src/image_chunks.ts):
+ * not sealed, as a restore of one cannot reach its lower again yet
+ * (yurtos-kernel#5615). */
+const overChunks = new WeakSet<KernelHostInterface>();
 
 /** The rest of {@link bootPlayground}, on its loaded (or restored) kernel. */
 async function startPlayground(
@@ -1403,6 +1409,13 @@ async function startShell(
       // From here the page starts nothing (an exec, a process and a sweep
       // are refused): see prepareSeal.
       if (disposed) throw new Error("the sandbox is disposed");
+      if (overChunks.has(mk)) {
+        // Its memory names the lower's host capability, which a restore
+        // does not bring back yet: refused rather than saved unrestorable.
+        throw new Error(
+          "cannot seal a sandbox booted over the image's chunks (?snapshot=0) yet",
+        );
+      }
       sealing = true;
       clearSweeps();
       await prepareSeal({
