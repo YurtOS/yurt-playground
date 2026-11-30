@@ -150,7 +150,7 @@ Both runs used the released CLI `yurt 0.1.3+playground.2026.11.24.d1b6f29` and
 the full playground image from train `playground-2026.11.24-d1b6f29`. Times are
 wall-clock medians of 10 repetitions after one warm-up, with the minimum and
 maximum in parentheses. Timed work includes starting the program inside its lane
-and checking the output hash for sort and make. Sandbox creation and the CLI
+and computing the output hash for sort and make. Sandbox creation and the CLI
 round trip are outside the timed interval.
 
 Native runs Alpine 3.22 programs on Linux. Yurt runs the image's Wasm builds,
@@ -182,9 +182,10 @@ lane used arm64 binaries. The Yurt x86 lane still used x86-64 binaries.
 | tsc compile        | 0.456 s (0.449-0.518) | 15.411 s (15.357-15.647), 34x | FAIL, exit 134 (abort)   |
 | typescript fib(30) | 0.019 s (0.018-0.020) | 0.918 s (0.910-0.931), 49x    | FAIL, exit 134 (abort)   |
 
-Reproduce from a YurtOS/yurt-sandbox checkout at `854bbdd`, with Python 3.12+,
-npm, the matching released CLI and image, and a local yurt-packages checkout
-containing package index 76.
+Reproduction requires access to the private `YurtOS/yurt-sandbox` repository.
+Check out `854bbdd` and use Python 3.12+, npm, the matching CLI and image, and a
+local yurt-packages checkout containing package index 76. The harness also needs
+network access to `dl-cdn.alpinelinux.org` and the npm registry.
 
 ```sh
 # x86-64 host
