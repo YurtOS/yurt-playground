@@ -1229,6 +1229,17 @@ async function startShell(
       waitStatus: (): WaitStatus | undefined => status,
     });
   };
+  /** The exit of a process `spawnShell` started: its wait status when the
+   * reap took one (a signal death is then a signal, not a folded 128+n),
+   * else `runStartAsync`'s number. A function of its own so the caller's
+   * closures do not hold the process: one an exec hands the registry, or
+   * its files' sweep 5 s later, would keep the process and its guest
+   * memory reachable after its exit, and a browser fits only about 110 of
+   * those (yurtos-kernel#5417). */
+  const exitOf = (
+    process: Awaited<ReturnType<typeof spawnShell>>,
+  ): Promise<WaitStatus | number> =>
+    process.runStartAsync().then((rc) => process.waitStatus() ?? rc);
   // What this Linux holds, from pkg's own list: said to the page, kept in
   // /etc/motd, and printed above the shell's first prompt; said and kept
   // again after each install (refreshRemark).
@@ -1335,11 +1346,7 @@ async function startShell(
       // Its exit is the kernel's business (the connection file, the log);
       // the launch only watches for it, to stop waiting for a file a dead
       // kernel will not write.
-      // The wait status when the host has one, as `process` gives: a
-      // signal death is then a signal, not a folded 128+n.
-      const exited = process.runStartAsync().then((rc) =>
-        process.waitStatus() ?? rc
-      );
+      const exited = exitOf(process);
       exited.catch(() => {});
       return { exited };
     },
@@ -1393,9 +1400,9 @@ async function startShell(
         single(
           `exec rm -f ${q(path("out"))} ${q(path("err"))} ${q(path("in"))}`,
         );
-      const exited = process.runStartAsync().then((rc) => {
+      const exited = exitOf(process).then((status) => {
         done = true;
-        return process.waitStatus() ?? rc;
+        return status;
       }, (error) => {
         done = true;
         throw error;
