@@ -11,6 +11,8 @@ import {
   assertNoTouchFailure,
   bootAshSession,
   memoryTerm,
+  repoRoot,
+  resolvePlaygroundArtifacts,
   typeCommand,
   waitFor,
 } from "./ash_harness.ts";
@@ -252,6 +254,43 @@ Deno.test({
     } finally {
       session.stop();
     }
+  },
+});
+
+Deno.test({
+  name:
+    "a finished exec holds no guest memory, past the ~110 a browser fits (yurtos-kernel#5417)",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    if (!await resolvePlaygroundArtifacts()) return;
+    // A child of its own: counting what a collection frees needs `gc`.
+    const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
+      args: [
+        "run",
+        "--no-check",
+        "--v8-flags=--expose-gc",
+        "--allow-read",
+        "--allow-write",
+        "--allow-env",
+        "--allow-net",
+        "--allow-run",
+        "tests/exec_retention_probe.ts",
+        "150",
+      ],
+      cwd: repoRoot,
+    }).output();
+    const out = new TextDecoder().decode(stdout);
+    assertEquals(code, 0, `${out}\n${new TextDecoder().decode(stderr)}`);
+    const { baseline, afterOne, afterMany, fork } = JSON.parse(
+      out.trim().split("\n").at(-1)!,
+    );
+    // The exec's result has been read: its process is gone, and so is
+    // every reference to its memory, its sweep still pending or not.
+    assertEquals(afterOne, baseline, out);
+    // 150 execs later, as many guest memories as before them.
+    assertEquals(afterMany, baseline, out);
+    assertEquals(fork, "forked\n");
   },
 });
 
