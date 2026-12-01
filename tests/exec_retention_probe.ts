@@ -74,17 +74,15 @@ const ok = (result: Awaited<ReturnType<typeof exec>>, label: string) => {
 
 try {
   ok(await exec("true"), "warm-up");
-  // The warm-up's sweep starts 5 s after it; the baseline is taken once
-  // that sweep's process is gone too: the same count three readings
-  // running.
+  // The warm-up's sweep starts 5 s after it and lives briefly. A passing
+  // process can only raise a reading, so the baseline is the least one
+  // over a window that ends well after that sweep.
   await sleep(6_000);
-  let previous = -1;
-  let same = 0;
-  const baseline = await reachableWithin(15_000, (count) => {
-    same = count === previous ? same + 1 : 0;
-    previous = count;
-    return same >= 2;
-  });
+  let baseline = Infinity;
+  for (const end = Date.now() + 3_000; Date.now() < end;) {
+    baseline = Math.min(baseline, await reachable());
+    await sleep(250);
+  }
 
   // One exec, read: nothing holds its process now, though its files'
   // sweep has not run yet. The wait stays well under the sweep's 5 s, or a

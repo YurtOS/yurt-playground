@@ -420,3 +420,20 @@ Deno.test("a spawn still starting when the registry is abandoned ends with the r
     "the sandbox was replaced",
   );
 });
+
+Deno.test("a read execution's process is not kept by the registry (yurtos-kernel#5417)", async () => {
+  // A child of its own: counting what a collection frees needs `gc`.
+  const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "--no-check",
+      "--v8-flags=--expose-gc",
+      "--allow-read",
+      new URL("./registry_retention_probe.ts", import.meta.url).pathname,
+      "50",
+    ],
+  }).output();
+  const out = new TextDecoder().decode(stdout);
+  assertEquals(code, 0, new TextDecoder().decode(stderr));
+  assertEquals(out.trim(), "0", "processes still reachable");
+});
