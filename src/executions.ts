@@ -305,11 +305,12 @@ export class ExecutionRegistry {
   #pollMs: number;
   /** What {@link abandon} rejects: every wait still running ends with its
    * reason. A set, not one promise every wait races: a race leaves a
-   * reaction on each promise it is given, and one that settles only when
-   * the sandbox goes kept every execution, its process and the process's
-   * guest memory with it, for the sandbox's life. A browser fits about 110
-   * guest memories, so the 110th exec could start no process
-   * (yurtos-kernel#5417). */
+   * reaction on each promise it is given, and on one that settles only when
+   * the sandbox goes each stays for the sandbox's life. Each poll's left a
+   * callback that closed over its run's scope, so every exec's process,
+   * and the process's guest memory, stayed reachable; each execution's own
+   * race kept its result. A browser fits about 110 guest memories, so the
+   * 110th exec could start no process (yurtos-kernel#5417). */
   #waits = new Set<(why: Error) => void>();
   /** Set by {@link abandon}, with its reason: no run polls a dropped
    * kernel any more. */
