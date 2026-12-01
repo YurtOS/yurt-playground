@@ -303,9 +303,15 @@ export class ExecutionRegistry {
   #executions = new Map<string, Execution>();
   #next = 1;
   #pollMs: number;
-  /** Rejected by {@link abandon}: every wait ends with its reason. */
-  #gone: Promise<never>;
-  #abandon!: (why: Error) => void;
+  /** What {@link abandon} rejects: every wait still running ends with its
+   * reason. A set, not one promise every wait races: a race leaves a
+   * reaction on each promise it is given, and on one that settles only when
+   * the sandbox goes each stays for the sandbox's life. Each poll's left a
+   * callback that closed over its run's scope, so every exec's process,
+   * and the process's guest memory, stayed reachable; each execution's own
+   * race kept its result. A browser fits about 110 guest memories, so the
+   * 110th exec could start no process (yurtos-kernel#5417). */
+  #waits = new Set<(why: Error) => void>();
   /** Set by {@link abandon}, with its reason: no run polls a dropped
    * kernel any more. */
   #abandoned: Error | undefined;
@@ -326,8 +332,20 @@ export class ExecutionRegistry {
     options: { pollMs?: number } = {},
   ) {
     this.#pollMs = options.pollMs ?? 50;
-    this.#gone = new Promise<never>((_, reject) => this.#abandon = reject);
-    this.#gone.catch(() => {});
+  }
+
+  /** `promise`, or the reason once {@link abandon} runs, whichever is
+   * first. Nothing of the wait is kept once it settles. */
+  #untilAbandoned<T>(promise: Promise<T>): Promise<T> {
+    if (this.#abandoned !== undefined) {
+      // Its own failure, if any, comes after the reason: seen, not raised.
+      promise.catch(() => {});
+      return Promise.reject(this.#abandoned);
+    }
+    return new Promise<T>((resolve, reject) => {
+      this.#waits.add(reject);
+      promise.then(resolve, reject).finally(() => this.#waits.delete(reject));
+    });
   }
 
   list(): ExecutionRecord[] {
@@ -377,7 +395,7 @@ export class ExecutionRegistry {
     // In the map before the run starts: the run's first tick may kill
     // (a zero timeout), which looks the execution up by id.
     this.#executions.set(id, execution);
-    execution.done = Promise.race([this.#run(execution, opts), this.#gone])
+    execution.done = this.#untilAbandoned(this.#run(execution, opts))
       .catch((error) => {
         // A failure of the machinery (the signaller, the host), not of the
         // command: the execution is over as far as this registry can tell.
@@ -457,11 +475,9 @@ export class ExecutionRegistry {
         });
         return stuck;
       }
-      await Promise.race([
-        exit,
-        tick.wait(this.#pollMs),
-        this.#gone.catch(() => {}),
-      ]);
+      // An abandon ends the wait; the check at the top of the loop says so.
+      await this.#untilAbandoned(Promise.race([exit, tick.wait(this.#pollMs)]))
+        .catch(() => {});
     }
     tick.cancel();
     // The leader's exit is not the group's: a caller's kill may still be
@@ -532,7 +548,8 @@ export class ExecutionRegistry {
    * rather than with whatever its dead kernel answers. */
   abandon(why: string): void {
     this.#abandoned = new Error(why);
-    this.#abandon(this.#abandoned);
+    for (const reject of this.#waits) reject(this.#abandoned);
+    this.#waits.clear();
   }
 
   /** The outcome, once there is one. A result read once is released. A
