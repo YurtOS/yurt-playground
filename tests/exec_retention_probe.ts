@@ -43,6 +43,23 @@ async function reachable(): Promise<number> {
   return created - collected;
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** {@link reachable} once `settled` accepts it, or the last reading after
+ * `ms`. */
+async function reachableWithin(
+  ms: number,
+  settled: (count: number) => boolean,
+): Promise<number> {
+  const deadline = Date.now() + ms;
+  let count = await reachable();
+  while (!settled(count) && Date.now() < deadline) {
+    await sleep(250);
+    count = await reachable();
+  }
+  return count;
+}
+
 const session = await bootAshSession({ requireArtifacts: true });
 if (session === undefined) throw new Error("no artifacts");
 const execs = new ExecutionRegistry(session.process, session.signal);
@@ -57,25 +74,33 @@ const ok = (result: Awaited<ReturnType<typeof exec>>, label: string) => {
 
 try {
   ok(await exec("true"), "warm-up");
-  // The warm-up's sweep (5 s after it) and every earlier process are gone.
-  await new Promise((resolve) => setTimeout(resolve, 6_000));
-  const baseline = await reachable();
+  // The warm-up's sweep starts 5 s after it; the baseline is taken once
+  // that sweep's process is gone too: the same count three readings
+  // running.
+  await sleep(6_000);
+  let previous = -1;
+  let same = 0;
+  const baseline = await reachableWithin(15_000, (count) => {
+    same = count === previous ? same + 1 : 0;
+    previous = count;
+    return same >= 2;
+  });
 
   // One exec, read: nothing holds its process now, though its files'
-  // sweep has not run yet (it waits 5 s).
+  // sweep has not run yet. The wait stays well under the sweep's 5 s, or a
+  // process the sweep's timer held would be let go in it.
   ok(await exec("echo $$"), "exec");
-  const afterOne = await reachable();
+  const afterOne = await reachableWithin(2_000, (count) => count <= baseline);
 
   // Far past the ~110 a browser fits, then the sweeps' own processes out.
   const count = Number(Deno.args[0] ?? 150);
   for (let i = 0; i < count; i++) ok(await exec("echo $$"), `exec ${i + 1}`);
   const fork = ok(await exec("sh -c 'echo forked'"), "fork");
-  let afterMany = await reachable();
-  const deadline = Date.now() + 30_000;
-  while (afterMany > baseline && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    afterMany = await reachable();
-  }
+  // The last sweeps run 5 s after their execs.
+  const afterMany = await reachableWithin(
+    30_000,
+    (count) => count <= baseline,
+  );
   console.log(JSON.stringify({ baseline, afterOne, afterMany, count, fork }));
 } finally {
   session.dispose();
