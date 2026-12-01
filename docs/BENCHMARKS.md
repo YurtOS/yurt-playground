@@ -1,6 +1,6 @@
 # Benchmarks
 
-_Measured between 2026-10-29 and 2026-11-29. Every number has its own date,
+_Measured between 2026-10-29 and 2026-11-30. Every number has its own date,
 train, hardware and command; nothing here is an average over time. Where a
 number is older than the train `playground-2026.11.24-d1b6f29` (the one
 `artifacts/pins.json` names), the row says so._
@@ -143,6 +143,59 @@ Measured 2026-11-24, same train, `--admission-capacity-bytes 2147483648`: the
 daemon charged 163-164 MiB per create on x86-64 (175-176 MiB on aarch64) and
 admitted 15 sandboxes in total on both. Real use at the first refusal was
 1126-1191 MiB on x86-64, inside the 1638 MiB budget plus headroom.
+
+### Whole-command workloads
+
+Both runs used the released CLI `yurt 0.1.3+playground.2026.11.24.d1b6f29` and
+the full playground image from train `playground-2026.11.24-d1b6f29`. Times are
+wall-clock medians of 10 repetitions after one warm-up, with the minimum and
+maximum in parentheses. Timed work includes starting the program inside its lane
+and computing the output hash for sort and make. Sandbox creation and the CLI
+round trip are outside the timed interval.
+
+Native runs Alpine 3.22 programs on Linux. Yurt runs the image's Wasm builds,
+including CPython 3.14 and Node with SpiderMonkey, while Alpine uses CPython
+3.12 and Node with V8. The ratios include these runtime differences. The x86
+lane runs Alpine x86-64 binaries inside Yurt using `yurtos-x86` 0.1.0-1 from
+package index 76. Failed cells have no benchmark timing.
+
+**2026-11-29**, 4-vCPU Intel Xeon cloud VM (2.30 GHz, 15 GB RAM, Linux 6.18.44).
+The native and Yurt x86 lanes used the same x86-64 binaries.
+
+| Workload           | native                | yurt                          | yurt-x86                 |
+| ------------------ | --------------------- | ----------------------------- | ------------------------ |
+| python fib(30)     | 0.089 s (0.084–0.097) | 0.944 s (0.828–1.095), 10.6x  | TIMEOUT (300 s)          |
+| sort 2 files       | 0.367 s (0.353–0.411) | 0.785 s (0.698–0.876), 2.1x   | FAIL, exit 139 (SIGSEGV) |
+| make build + run   | 0.071 s (0.063–0.171) | 3.646 s (3.382–4.498), 51x    | FAIL, exit 2             |
+| tsc compile        | 1.216 s (1.157–1.366) | 29.221 s (28.003–30.046), 24x | FAIL, exit 134 (abort)   |
+| typescript fib(30) | 0.054 s (0.048–0.063) | 1.908 s (1.652–2.214), 35x    | FAIL, exit 134 (abort)   |
+
+**2026-11-30**, Apple M4 Mac (32 GB RAM) with a Colima arm64 Linux 6.8.0 VM,
+running Ubuntu 24.04 in a container capped at four CPUs and 8 GB RAM. The native
+lane used arm64 binaries. The Yurt x86 lane still used x86-64 binaries.
+
+| Workload           | native (aarch64)      | yurt                          | yurt-x86                 |
+| ------------------ | --------------------- | ----------------------------- | ------------------------ |
+| python fib(30)     | 0.053 s (0.052-0.056) | 0.483 s (0.479-0.488), 9.1x   | TIMEOUT (300 s)          |
+| sort 2 files       | 0.136 s (0.134-0.139) | 0.394 s (0.390-0.408), 2.9x   | FAIL, exit 139 (SIGSEGV) |
+| make build + run   | 0.026 s (0.025-0.027) | 1.246 s (1.232-1.261), 48x    | FAIL, exit 2             |
+| tsc compile        | 0.456 s (0.449-0.518) | 15.411 s (15.357-15.647), 34x | FAIL, exit 134 (abort)   |
+| typescript fib(30) | 0.019 s (0.018-0.020) | 0.918 s (0.910-0.931), 49x    | FAIL, exit 134 (abort)   |
+
+Reproduction requires access to the private `YurtOS/yurt-sandbox` repository.
+Check out `854bbdd` and use Python 3.12+, npm, the matching CLI and image, and a
+local yurt-packages checkout containing package index 76. The harness also needs
+network access to `dl-cdn.alpinelinux.org` and the npm registry.
+
+```sh
+# x86-64 host
+python3 bench/lanes/run.py --work /tmp/lanes --runs 10 --timeout 300 --pkg-repo "$PACKAGES"
+# arm64 Linux host
+python3 bench/lanes/run.py --work /tmp/lanes --arch aarch64 --runs 10 --timeout 300 --pkg-repo "$PACKAGES"
+```
+
+Set `PACKAGES` to the local package checkout path. The harness writes
+`results.json` in the work directory and exits nonzero if a cell fails.
 
 ## What is not here
 
