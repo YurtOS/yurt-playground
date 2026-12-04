@@ -5,7 +5,8 @@ name: CI
 # and the short acceptance scenes. The scenes that take over 5 minutes
 # (MERGE_TIER in `checks`) are the merge tier: they run on a push to main
 # and on a workflow_dispatch, and on a pull request only while it carries the
-# `ci:full` label. Adding the label starts a run (the `labeled` type); the
+# `ci:full` label, which the agent rules (AGENTS.md "Verification") say never
+# to add. Adding the label starts a run (the `labeled` type); the
 # label is read on every event, so while it is on every push runs them.
 # Any other label starts a run too, which replaces the one in progress with
 # the same jobs; labels are rare here. Without `ci:full` a merge-tier break
@@ -97,8 +98,8 @@ jobs:
             {
               echo "### Tier: pull request"
               echo
-              echo "Not run here (the merge tier): $MERGE_TIER. Add the"
-              echo "\`ci:full\` label to run them on this pull request."
+              echo "Not run here (the merge tier): $MERGE_TIER."
+              echo "They run on main after the merge."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "exclude=$exclude" >> "$GITHUB_OUTPUT"

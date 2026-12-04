@@ -50,4 +50,4 @@ bytes between releases, so they keep the pinned build.
 - `deno test -A tests/browser_test.ts tests/layout_test.ts`.
 - Reverting one scene to `chromium.launch()` fails the guard.
 - Locally in Chrome 157.0.8103.40: `slim_e2e.ts` and `playground_e2e.ts` pass.
-- CI with `ci:full`: every scene in the runner's Chrome.
+- Main's full run after the merge: every scene in the runner's Chrome.
