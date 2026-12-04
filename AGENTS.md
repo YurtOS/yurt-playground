@@ -143,11 +143,12 @@ every required hosted check on the PR is green.
   artifact-backed tests skip instead of failing, and such a run is not a pass.
 - Hosted: `.github/workflows/ci.yml`.
 
-A pull request skips the slow acceptance scenes (`MERGE_TIER` in ci.yml:
-playground, jupyterlite, slim, browser_bridge); they run on every push to main.
-Add the `ci:full` label to a pull request that changes what they cover (the
-boot, the terminal, the notebook pages, the slim image, the browser bridge) so
-they run before the merge, and check main's run after merging one without it.
+A pull request runs the PR tier only: it skips the slow acceptance scenes
+(`MERGE_TIER` in ci.yml: playground, jupyterlite, slim, browser_bridge), which
+run on every push to main. Never add the `ci:full` label to a pull request, and
+never dispatch the merge tier for one, whatever the change touches. Main's full
+run after the merge is the check: watch it, and fix main at once when it goes
+red.
 
 ### Hosted CI budget during draft review
 
@@ -156,26 +157,14 @@ of
 [yurtos-rules `org.md`](https://github.com/YurtOS/yurtos-rules/blob/main/org.md#hosted-ci-cost-during-pr-review)
 defers to for this repository, modeled on
 [yurtos-kernel's](https://github.com/YurtOS/yurtos-kernel/blob/main/docs/contributing/gates.md#manual-ci-budget-during-draft-review):
-**at most one hand-triggered merge-tier round per draft PR, at its final head.**
-A round is one `ci.yml` run of the merge-tier acceptance scenes (`MERGE_TIER`)
-at the reviewed head, started by adding `ci:full` or by one `workflow_dispatch`
-of `ci.yml` on the PR branch. It is not a separate budget for every review
-round.
+**no hand-triggered CI on a pull request.** A PR runs the pull request tier
+(fmt/lint, the test shards, the short acceptance scenes) on every push and
+nothing more: no `ci:full` label and no `workflow_dispatch` of `ci.yml` on the
+PR branch. The merge tier runs on main after the merge, as "Verification" says.
 
-- Between review rounds, use the pull request tier every push already runs
-  (fmt/lint, the test shards, the other acceptance scenes) and local tests
-  narrowed to what changed. Do not add `ci:full` or dispatch `ci.yml` after each
-  round. While `ci:full` is on, every push reruns the merge tier, so add it only
-  for the final round and take it off before any push that is not the fix for a
-  failed final round. Adding any other label also starts a run, so leave labels
-  alone during review.
-- Complete the last fix, its review and the local checks before spending the
-  round. Check for existing runs at that exact head rather than duplicating
-  in-progress or successful coverage. Marking a PR ready runs nothing extra.
-- If that final round fails, fix the failure, review the delta and pass the
-  local checks before running once more at the corrected final head. Repeat this
-  only for an actual failed final round; a successful run does not authorize
-  speculative reruns.
+- Between review rounds, use the pull request tier every push already runs and
+  local tests narrowed to what changed. Adding any label starts a run, so leave
+  labels alone during review. Marking a PR ready runs nothing extra.
 - A preview deploy (`preview-gh-pages.yml`, or `deploy-pages.yml` with `ref`,
   see `docs/MAINTAINING.md` "Previews") is not CI: dispatch one only when the
   user asks or the change needs a real-device check, once, at the final head.
