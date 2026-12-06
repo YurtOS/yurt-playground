@@ -319,6 +319,9 @@ esac
         cwd: repoRoot,
         env: {
           PATH: `${join(root, "bin")}:${Deno.env.get("PATH")}`,
+          // The deploy job sets this for its own install step; a case gets
+          // it only when it asks, so the job's env cannot leak in.
+          YURT_INSTALL_KEPT_IMAGE_CHUNKS: "",
           ...env,
         },
         stdout: "piped",
