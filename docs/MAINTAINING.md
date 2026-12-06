@@ -221,9 +221,9 @@ release or checks the link's train yet.
 The in-tab sandbox reaches the internet only through the relay in `relay/`
 (#380), and only when its user turns "Network" on. The page offers the toggle
 only when `NETWORK_RELAY` in `src/network_config.ts` names a relay. It names the
-deployed Worker, `https://yurt-relay.ofersa.workers.dev` (from `relay/`, origin
-`https://yurt-playground.pages.dev`); null turns the network off for the whole
-site.
+deployed Worker, `https://yurt-relay.ofersa.workers.dev` (from `relay/`, origins
+`https://yurt-playground.pages.dev` and `https://play.yurtos.com`); null turns
+the network off for the whole site.
 
 To set one up from scratch:
 
