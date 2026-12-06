@@ -360,6 +360,16 @@ every snapshot (`YURT_INSTALL_SNAPSHOT=1`), and a problem with one never fails
 the deploy. CI's jupyterlite scene fetches only the desktop's
 (`YURT_INSTALL_SNAPSHOT=snapshot`): the notebook cannot start without it.
 
+A publish of the Python set in YurtOS/yurt-packages (a new `yurt_N` of python,
+numpy, pyzmq or jupyter-kernel) needs a snapshot re-pin. The page matches each
+snapshot's `builtFrom.pythonSet` against the set the live index offers, so the
+publish makes the `snapshot` and `tabletSnapshot` pins stale at once. Desktop,
+tablet and phone then boot the image and install Python on every visit, and CI's
+`memory_budget` and `sandbox_file` scenes fail on every PR. Capture both again
+with a new `--tag` (`snapshot-<train>-2`, `snapshot-tablet-<train>-2`), pin
+them, and deploy. `release-snapshot.ts --check-pin --kind desktop` (and
+`--kind tablet`) says whether the pins still match the index.
+
 Never add `&platform` to a capture URL. The capture kind alone (`capture`,
 `capture-tablet`, `capture-go`, `capture-playwright`) picks what is captured,
 and every kind is captured on a desktop page, at desktop size, as
