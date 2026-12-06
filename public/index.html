@@ -1272,7 +1272,7 @@ yurt-playground</pre>
                       href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-aarch64-apple-darwin.tar.gz"
                     >Download for Apple Silicon</a>, then:
                   </p>
-                  <pre>tar -xzf yurt-*.tar.gz &amp;&amp; sudo yurt/install.sh
+                  <pre>tar -xf yurt-aarch64-apple-darwin.tar.gz &amp;&amp; sudo yurt/install.sh
 yurt pull playground                       # the image (about 90 MB), no account needed
 yurt run -it playground                    # a shell in the sandbox
 yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000

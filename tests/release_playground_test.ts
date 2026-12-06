@@ -1726,7 +1726,13 @@ async function desktopPins(
     // A browser-only train's is the carried host's, recorded at its start.
     sandboxSha = browserOnly ? pins.desktopHost?.rev ?? "s-new" : "s-new",
     testedImage = "",
+    cliAssets = [
+      "yurt-aarch64-apple-darwin.tar.gz",
+      "yurt_1_amd64.deb",
+      "yurt_1_arm64.deb",
+    ],
   }: {
+    cliAssets?: string[];
     pinsOnly?: 0 | 1;
     train?: string;
     hostRelease?: string;
@@ -1762,7 +1768,7 @@ async function desktopPins(
       join(bin, "gh"),
       `#!/bin/sh
 case "$1 $2" in
-  'release view') printf '%s\\n' yurt-aarch64-apple-darwin.tar.gz yurt_1_amd64.deb yurt_1_arm64.deb;;
+  'release view') printf '%s\\n' ${cliAssets.join(" ")};;
   *) echo "unexpected gh call: $*" >&2; exit 1;;
 esac
 `,
@@ -1834,6 +1840,27 @@ Deno.test("a full train pins its own host and CLI with the kernel rev and train 
   assertEquals(
     run.desktop?.yurtCli.assets["x86_64-unknown-linux-gnu"],
     "yurt_1_amd64.deb",
+  );
+});
+
+Deno.test("a CLI release with the xz tarball (yurt-sandbox#515) is pinned by it, not its sidecar", async () => {
+  const run = await desktopPins(0, {
+    train: "playground-old",
+    kernelWasm: { rev: "k-old" },
+    desktopHost: oldDesktopHost,
+    yurtCli: pinnedCli,
+  }, {
+    cliAssets: [
+      "yurt-aarch64-apple-darwin.tar.xz",
+      "yurt-aarch64-apple-darwin.tar.xz.sha256",
+      "yurt_1_amd64.deb",
+      "yurt_1_arm64.deb",
+    ],
+  });
+  assertEquals(run.code, 0, run.output);
+  assertEquals(
+    run.desktop?.yurtCli.assets["aarch64-apple-darwin"],
+    "yurt-aarch64-apple-darwin.tar.xz",
   );
 });
 

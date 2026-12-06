@@ -172,7 +172,8 @@ jobs:
     needs: desktop
     if: inputs.publish && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # xz -9 of the CLI (about 500 MB unpacked) takes a few minutes.
+    timeout-minutes: 25
     permissions:
       contents: write
     steps:
@@ -200,11 +201,32 @@ jobs:
           for target in $(jq -r '.yurtCli.assets | keys[]' artifacts/pins.json); do
             asset=$(jq -r ".yurtCli.assets[\"$target\"]" artifacts/pins.json)
             gh release download "$tag" --repo "$repo" --pattern "$asset" --dir cli --clobber
+            # The pinned bytes, before anything repacks or renames them.
+            want=$(jq -r ".yurtCli.sha256[\"$target\"] // \"\"" artifacts/pins.json)
+            got=$(sha256sum "cli/$asset" | cut -d' ' -f1)
+            if [ "$got" != "$want" ]; then
+              echo "::error::cli/$asset sha256 $got does not match the pin ${want:-(none)}"
+              exit 1
+            fi
             case $asset in
               *.deb) mv "cli/$asset" "release/yurt-$target.deb" ;;
-              *) mv "cli/$asset" "release/yurt-$target.tar.gz" ;;
+              *.tar.xz) mv "cli/$asset" "release/yurt-$target.tar.xz" ;;
+              *.tar.gz)
+                # A CLI release from before yurt-sandbox#515: repacked as
+                # xz, so this release always carries the .tar.xz name.
+                gzip -dc "cli/$asset" | xz -9 -T0 > "release/yurt-$target.tar.xz"
+                rm "cli/$asset" ;;
+              *) echo "::error::unknown CLI package type: $asset"; exit 1 ;;
             esac
           done
+          # Transition (yurt-sandbox#515): the page's download link and the
+          # install lines users copied name yurt-aarch64-apple-darwin.tar.gz.
+          # A page deploy is not atomic with this release, so every desktop
+          # release also carries a gzip copy under that name, until a page
+          # deploy that links the .tar.xz is live. Remove the copy only
+          # then; desktop_test.ts fails while the page links an asset this
+          # release does not attach.
+          xz -dc release/yurt-aarch64-apple-darwin.tar.xz | gzip -9 > release/yurt-aarch64-apple-darwin.tar.gz
           ls -l release
       # The image travels with them, for the same reason: `yurt pull
       # playground` resolves the pinned image from yurt-ports, which is
@@ -261,7 +283,7 @@ jobs:
           gh release create "$tag" \
             --target "$SHA" \
             --title "Yurt Playground ($tag)" \
-            --notes "Built from ${SHA:0:7} with kernel $kernel and image $image; the yurt CLI is $cli. Desktop app — macOS: open the .dmg, drag the app to Applications; not notarized, so allow the first open under System Settings → Privacy & Security → Open Anyway. Debian/Ubuntu: sudo apt install ./Yurt-Playground-<arch>.deb, then run yurt-playground. Command line — Debian/Ubuntu: sudo apt install ./yurt-<arch>.deb; macOS: tar -xzf yurt-<arch>.tar.gz && sudo yurt/install.sh; then yurt pull playground && yurt run -it playground." \
+            --notes "Built from ${SHA:0:7} with kernel $kernel and image $image; the yurt CLI is $cli. Desktop app — macOS: open the .dmg, drag the app to Applications; not notarized, so allow the first open under System Settings → Privacy & Security → Open Anyway. Debian/Ubuntu: sudo apt install ./Yurt-Playground-<arch>.deb, then run yurt-playground. Command line — Debian/Ubuntu: sudo apt install ./yurt-<arch>.deb; macOS: tar -xf yurt-<arch>.tar.xz && sudo yurt/install.sh; then yurt pull playground && yurt run -it playground." \
             release/Yurt-Playground-aarch64-apple-darwin.dmg \
             release/Yurt-Playground-aarch64-apple-darwin.dmg.sha256 \
             release/Yurt-Playground-x86_64-unknown-linux-gnu.deb \
@@ -270,6 +292,7 @@ jobs:
             release/Yurt-Playground-aarch64-unknown-linux-gnu.deb.sha256 \
             release/playground.yurtimg \
             release/playground.yurtimg.sha256 \
+            release/yurt-aarch64-apple-darwin.tar.xz \
             release/yurt-aarch64-apple-darwin.tar.gz \
             release/yurt-x86_64-unknown-linux-gnu.deb \
             release/yurt-aarch64-unknown-linux-gnu.deb

@@ -198,6 +198,9 @@ Deno.test("home page links the installers and CLI packages the desktop release w
     const asset of [
       "playground.yurtimg",
       "playground.yurtimg.sha256",
+      // The macOS CLI as xz (yurt-sandbox#515); the page links the .tar.gz
+      // copy until a page deploy that links the .tar.xz is live.
+      "yurt-aarch64-apple-darwin.tar.xz",
       ...checksums,
     ]
   ) {
@@ -205,6 +208,16 @@ Deno.test("home page links the installers and CLI packages the desktop release w
       publishArgs.includes(`release/${asset}`),
       true,
       `gh release create does not attach release/${asset}`,
+    );
+  }
+  // Every asset the page links is attached, so no release drops one the
+  // deployed page still names (the CLI's .tar.gz copy, yurt-sandbox#515).
+  for (const link of links) {
+    const asset = link.slice(prefix.length);
+    assertEquals(
+      publishArgs.includes(`release/${asset}`),
+      true,
+      `the page links ${asset}, which gh release create does not attach`,
     );
   }
   // The step that writes those, in sha256sum's format and named for the

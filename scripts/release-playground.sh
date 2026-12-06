@@ -1387,7 +1387,8 @@ else
     case $1 in
       x86_64-unknown-linux-gnu) grep -E '^yurt_.*_amd64\.deb$' <<< "$cli_assets" ;;
       aarch64-unknown-linux-gnu) grep -E '^yurt_.*_arm64\.deb$' <<< "$cli_assets" ;;
-      *) grep -F "yurt-$1.tar.gz" <<< "$cli_assets" | grep -v '\.sha256$' ;;
+      # .tar.xz since yurt-sandbox#515; a CLI release from before it has .tar.gz.
+      *) grep -Ex "yurt-$1\.tar\.(xz|gz)" <<< "$cli_assets" | sort -r ;;
     esac
   }
   for target in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
