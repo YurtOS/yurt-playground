@@ -201,6 +201,13 @@ jobs:
           for target in $(jq -r '.yurtCli.assets | keys[]' artifacts/pins.json); do
             asset=$(jq -r ".yurtCli.assets[\"$target\"]" artifacts/pins.json)
             gh release download "$tag" --repo "$repo" --pattern "$asset" --dir cli --clobber
+            # The pinned bytes, before anything repacks or renames them.
+            want=$(jq -r ".yurtCli.sha256[\"$target\"] // \"\"" artifacts/pins.json)
+            got=$(sha256sum "cli/$asset" | cut -d' ' -f1)
+            if [ "$got" != "$want" ]; then
+              echo "::error::cli/$asset sha256 $got does not match the pin ${want:-(none)}"
+              exit 1
+            fi
             case $asset in
               *.deb) mv "cli/$asset" "release/yurt-$target.deb" ;;
               *.tar.xz) mv "cli/$asset" "release/yurt-$target.tar.xz" ;;
@@ -212,12 +219,13 @@ jobs:
               *) echo "::error::unknown CLI package type: $asset"; exit 1 ;;
             esac
           done
-          # Transition, for one desktop release (yurt-sandbox#515): the
-          # page's download link and the install lines users copied name
-          # yurt-aarch64-apple-darwin.tar.gz, and a page deploy is not
-          # atomic with this release, so a gzip copy keeps that name
-          # working until a release with the .tar.xz is the latest one and
-          # the page links it. Remove this copy then.
+          # Transition (yurt-sandbox#515): the page's download link and the
+          # install lines users copied name yurt-aarch64-apple-darwin.tar.gz.
+          # A page deploy is not atomic with this release, so every desktop
+          # release also carries a gzip copy under that name, until a page
+          # deploy that links the .tar.xz is live. Remove the copy only
+          # then; desktop_test.ts fails while the page links an asset this
+          # release does not attach.
           xz -dc release/yurt-aarch64-apple-darwin.tar.xz | gzip -9 > release/yurt-aarch64-apple-darwin.tar.gz
           ls -l release
       # The image travels with them, for the same reason: `yurt pull
