@@ -8,7 +8,11 @@ import {
 import type { SandboxSealImage } from "@yurt/kernel-host-interface-js";
 import { restoreSnapshot, snapshotOrBoot } from "../src/boot.ts";
 import { contentSecurityPolicy, documentPolicy } from "../src/csp.ts";
-import { imagePartRange, imagePartsManifest } from "../src/image_parts.ts";
+import {
+  imagePartRange,
+  imagePartsManifest,
+  partDigests,
+} from "../src/image_parts.ts";
 import { sha256Hex } from "../src/integrity.ts";
 import { parsePins } from "../src/pins.ts";
 import {
@@ -99,6 +103,7 @@ async function upload(
     format: FORMAT,
     sha256: await sha256Hex(file),
     size: file.byteLength,
+    parts: await partDigests(file),
     builtFrom,
     memoryBytes,
   };

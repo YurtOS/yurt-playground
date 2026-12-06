@@ -37,6 +37,10 @@ function pin(
     format: 4,
     sha256: "a".repeat(64),
     size,
+    parts: {
+      bytes: 20 * 1024 * 1024,
+      sha256: Array(Math.ceil(size / (20 * 1024 * 1024))).fill("a".repeat(64)),
+    },
     builtFrom: {
       kernelSha256: "d".repeat(64),
       kernelRev: "r",

@@ -1,3 +1,4 @@
+import { partDigests } from "../src/image_parts.ts";
 // Its own module: restoreSnapshot reads the page's pins once per module.
 import { assertEquals, assertRejects } from "@std/assert";
 import type { SandboxSealImage } from "@yurt/kernel-host-interface-js";
@@ -65,6 +66,7 @@ Deno.test("a snapshot whose manifest names another memory size than its pin is r
     format: 4,
     sha256: await sha256Hex(file),
     size: file.byteLength,
+    parts: await partDigests(file, file.byteLength),
     builtFrom: built,
     // The pin's own record: what a restore allocates.
     memoryBytes: 512,

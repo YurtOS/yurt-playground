@@ -150,6 +150,7 @@ Deno.test("a train keeps the snapshot pin only when --check-pin's checks pass", 
     format: FORMAT,
     sha256: "a".repeat(64),
     size: 1,
+    parts: { bytes: 1, sha256: ["a".repeat(64)] },
     memoryBytes: 16,
     builtFrom: { ...snapshotIdentity(pins), pythonSet: set },
   };
@@ -505,6 +506,7 @@ Deno.test("--check-pin reads the pins file and answers for its snapshot entry", 
     format: FORMAT,
     sha256: "a".repeat(64),
     size: 1,
+    parts: { bytes: 1, sha256: ["a".repeat(64)] },
     memoryBytes: 16,
     builtFrom: {
       ...snapshotIdentity(parsePins({ ...raw, snapshot: undefined })),
@@ -915,6 +917,7 @@ Deno.test("a snapshot release's notes name everything a restore checks", () => {
     format: 4,
     sha256: "s".repeat(64),
     size: 10,
+    parts: { bytes: 10, sha256: ["t".repeat(64)] },
     builtFrom,
   });
   for (const value of Object.values(builtFrom)) {

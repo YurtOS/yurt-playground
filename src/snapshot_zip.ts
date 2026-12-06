@@ -8,10 +8,10 @@
  * where an entry ends before reading it), no zip64 (an entry or the file
  * past 4 GiB is refused), no encryption, fixed timestamps. Any unzip tool
  * reads it. The reader checks CRC-32s only when asked (the release
- * tools, whose file has no other check): a restore checks the whole
- * file's sha256, which the pin records, as it downloads
- * (fetchVerifiedSnapshot), and a CRC over the ~550 MB of kernel memory
- * would only cost it.
+ * tools, whose file has no other check): a restore checks each part of
+ * the file against the sha256 the pin records for it, before its bytes
+ * are read (fetchVerifiedSnapshot), and a CRC over the ~550 MB of kernel
+ * memory would only cost it.
  */
 
 const LOCAL = 0x04034b50;
@@ -395,8 +395,8 @@ export class ZipStreamReader {
 
   /** Once {@link next} found the central directory: read the rest of
    * the stream, which must end with the end-of-central-directory record
-   * naming as many entries as were read. A stream that checks the file's
-   * hash at its end (fetchVerifiedSnapshot) says so here. */
+   * naming as many entries as were read. A stream that errors at its end
+   * says so here. */
   async finish(): Promise<void> {
     // The directory is ~70 bytes an entry: a "rest" this long is not one.
     await this.#fill(1 << 20);

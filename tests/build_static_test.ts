@@ -1,3 +1,4 @@
+import { partDigests } from "../src/image_parts.ts";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
   INTEGRITY_FILES,
@@ -336,6 +337,7 @@ Deno.test("the static build publishes a sandbox snapshot only when it is the pin
       release: "snapshot-t",
       sha256: await sha256Hex(file),
       size: file.byteLength,
+      parts: await partDigests(file),
       builtFrom: built,
       memoryBytes: 64,
     },

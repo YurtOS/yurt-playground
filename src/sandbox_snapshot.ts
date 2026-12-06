@@ -24,11 +24,10 @@
  *
  * The zip is published as a yurt-playground release by
  * scripts/release-snapshot.ts, pinned in artifacts/pins.json (`snapshot`:
- * its one sha256 and what it was built from), fetched into the site by
- * scripts/install-pinned-artifacts.sh, and hashed as the page downloads
- * it.
+ * its sha256, each part's, and what it was built from), fetched into the
+ * site by scripts/install-pinned-artifacts.sh, and checked part by part as
+ * the page downloads it.
  */
-import { sha256 } from "@noble/hashes/sha2";
 import { createSHA256, type IHasher } from "hash-wasm";
 import { sha256Hex } from "./integrity.ts";
 import { IMAGE_PART_BYTES, type ImagePartsManifest } from "./image_parts.ts";
@@ -379,7 +378,7 @@ export type StoreRestore = {
 };
 
 /** Read a snapshot zip back into a seal image, to the end of the stream
- * (whose own check, the whole file's hash, may still refuse it there). A
+ * (whose own checks, each part's hash, may still refuse it there). A
  * snapshot not built from `expected` is refused as soon as its manifest
  * is read, before its memory (over 500 MiB) is allocated. `root` says
  * whether the kernel's root is a YurtFS store, and so which zips are
@@ -387,7 +386,7 @@ export type StoreRestore = {
  * {@link StoreRestore}, only one with a store, written into its target
  * first -- a manifest that names another store than the pin's is refused
  * before anything is written, and a written copy that replays to another
- * is refused once the stream ended (so its hash was checked first); true,
+ * is refused once the stream ended (so every part was checked first); true,
  * only one with a store, read but not written (the release tools mount
  * nothing); "either", any. */
 export async function decodeSandboxSnapshot(
@@ -478,7 +477,7 @@ export async function decodeSandboxSnapshot(
     }
     await zip.finish();
     if (store !== undefined) {
-      // Past the hash: only now does the copy get its meta.
+      // Past every part's hash: only now does the copy get its meta.
       await log!.writeMeta();
       const why = identityMismatch(
         await store.target.complete(),
@@ -497,10 +496,14 @@ export async function decodeSandboxSnapshot(
 }
 
 /** The Cache API store that keeps a snapshot's parts between visits,
- * under the whole zip's sha256: a repeat visit downloads nothing. */
-export const SNAPSHOT_PARTS_CACHE = "yurt-playground-snapshot-parts-v2";
-/** The gzip snapshot's cache, which nothing reads any more. */
-const OLD_PARTS_CACHE = "yurt-playground-snapshot-parts-v1";
+ * each under its own sha256: a repeat visit downloads nothing. */
+export const SNAPSHOT_PARTS_CACHE = "yurt-playground-snapshot-parts-v3";
+/** Earlier part caches, which nothing reads any more: the gzip
+ * snapshot's (v1), and the zip's under its whole sha256 (v2). */
+const OLD_PARTS_CACHES = [
+  "yurt-playground-snapshot-parts-v1",
+  "yurt-playground-snapshot-parts-v2",
+];
 const PART_KEY_ORIGIN = "https://yurt-snapshot-parts.invalid/";
 
 /** How many parts are downloaded at once (20 MiB each), so a few, not all
@@ -509,18 +512,19 @@ export const SNAPSHOT_PARTS_IN_FLIGHT = 3;
 
 /** The snapshot zip at `path`, in the parts the site publishes (transport
  * only: Cloudflare Pages refuses a file over 25 MiB), as a stream for
- * {@link decodeSandboxSnapshot}: hashed as it goes, and errored at its end
- * unless it is the pinned size and sha256. Hashed incrementally, never
- * whole: holding the file to hash it at once was more than a Safari tab
- * survives. Up to {@link SNAPSHOT_PARTS_IN_FLIGHT} parts download at once,
- * and the stream gives them in order. With `cache`, each part is kept
- * there under the zip's sha256, and taken from there on a later visit
- * once a whole visit passed the hash; a visit that stops drops the parts
- * it fetched, one that fails the hash drops them all, and once one
- * passes, parts of any other snapshot are dropped. */
+ * {@link decodeSandboxSnapshot}. Each part is checked against its pinned
+ * length and sha256 (`pin.parts`, one platform digest per part) before
+ * any of its bytes is handed on, so nothing reads a byte the pin does not
+ * name, and a part that fails errors the stream there. Up to
+ * {@link SNAPSHOT_PARTS_IN_FLIGHT} parts download at once, and the stream
+ * gives them in order. With `cache`, each part is kept there under its
+ * sha256 once it passed, taken from there on a later visit -- and checked
+ * again, as a download is: a cached part that is not its pinned bytes is
+ * dropped and fetched. Once a visit had every part, parts no longer pinned
+ * are dropped. */
 export async function fetchVerifiedSnapshot(
   path: string,
-  pin: Pick<SnapshotPin, "sha256" | "size">,
+  pin: Pick<SnapshotPin, "size" | "parts">,
   fetchImpl: typeof globalThis.fetch = globalThis.fetch,
   /** Bytes had so far, of the whole file's. */
   onProgress?: (loaded: number, total: number) => void,
@@ -542,83 +546,45 @@ export async function fetchVerifiedSnapshot(
       `${path} is published as ${manifest.size} bytes, not the pinned ${pin.size}`,
     );
   }
-  // The layout, before any part is fetched: every part but the last
-  // `partBytes` long (at most the page's own), as many as the pinned size
-  // needs, so the download is the pin's and no part is bigger than one.
-  const partBytes = manifest.partBytes;
+  // The layout, before any part is fetched: the pinned one (every part but
+  // the last `partBytes` long, at most the page's own, one sha256 each), so
+  // the download is the pin's and no part is bigger than one.
+  const partBytes = pin.parts.bytes;
+  const digests = pin.parts.sha256;
   const names = manifest.parts;
   if (
-    !Number.isInteger(partBytes) || partBytes! <= 0 ||
-    partBytes! > IMAGE_PART_BYTES || !Array.isArray(names) ||
-    names.length !== Math.max(1, Math.ceil(pin.size / partBytes!))
+    manifest.partBytes !== partBytes || partBytes > IMAGE_PART_BYTES ||
+    !Array.isArray(names) || names.length !== digests.length ||
+    digests.length !== Math.ceil(pin.size / partBytes)
   ) {
     throw new Error(
-      `${path} is published in ${names?.length} parts of ${partBytes} bytes, not a layout of its pinned ${pin.size}`,
+      `${path} is published in ${names?.length} parts of ${manifest.partBytes} bytes, ` +
+        `not the pinned layout of ${digests.length} parts of ${partBytes} bytes`,
     );
   }
   /** Part `at`'s length in that layout. */
   const lengthOf = (at: number) =>
-    Math.min(partBytes!, pin.size - at * partBytes!);
-  cache?.delete(OLD_PARTS_CACHE).catch(() => {});
+    Math.min(partBytes, pin.size - at * partBytes);
+  for (const old of OLD_PARTS_CACHES) cache?.delete(old).catch(() => {});
   const store = cache === undefined
     ? undefined
     : await cache.open(SNAPSHOT_PARTS_CACHE).catch(() => undefined);
   const giveUp = new AbortController();
-  const prefix = `${PART_KEY_ORIGIN}${pin.sha256}/`;
-  // The layout's part size too: parts of another layout are other bytes
-  // at an index.
-  const keyOf = (at: number) => `${prefix}${partBytes}/${at}`;
-  /** Written once the whole zip passed its hash, holding each part's
-   * sha256 as that visit had it: a cached part is taken only when it is
-   * still those bytes. A part any other visit put -- one that stopped, a
-   * closed tab, another tab's, before or after this marker -- is so never
-   * trusted unless it is the verified bytes; a failed hash drops them all. */
-  const verifiedKey = `${prefix}verified`;
-  const verified = await store?.match(verifiedKey)
-    .then((response) => response?.json())
-    .then((digests) =>
-      Array.isArray(digests) && digests.length === names.length &&
-        digests.every((digest) => typeof digest === "string")
-        ? digests as string[]
-        : undefined
-    )
-    .catch(() => undefined);
-  /** Each part's sha256 as this visit has it, for the marker. */
-  const digests: string[] = [];
-  /** Drop every cached part for which `drop` holds. */
-  const dropCached = async (drop: (url: string) => boolean) => {
-    if (store === undefined) return;
-    for (const request of await store.keys().catch(() => [])) {
-      if (drop(request.url)) await store.delete(request).catch(() => {});
-    }
-  };
-  /** The parts this visit put: a visit that stops may have fetched a bad
-   * one, while those a verified visit left are as good as they were. */
-  const putHere = new Set<string>();
-  /** Set once the visit stopped: a part still on its way is not kept. */
-  let stopped = false;
-  /** The visit ended before the whole zip passed its hash; `all`: it
-   * failed the hash, so none of its parts is to be trusted. */
-  const forget = (all: boolean) => {
-    stopped = true;
-    return dropCached((url) => all ? url.startsWith(prefix) : putHere.has(url));
-  };
-  /** Part `at`: from the cache when it is the bytes a verified visit had
-   * there (its length, and the sha256 the marker holds), else fetched
-   * (and kept, trusted only once a whole visit passes with it). */
+  // Keyed by the bytes' own sha256: a key names its content, whichever
+  // visit, tab or deploy put it.
+  const keyOf = (at: number) => `${PART_KEY_ORIGIN}${digests[at]}`;
+  /** Whether `bytes` are part `at` as pinned. */
+  const isPinned = async (at: number, bytes: Uint8Array) =>
+    bytes.byteLength === lengthOf(at) &&
+    await sha256Hex(bytes) === digests[at];
+  /** Part `at`, checked: from the cache when it holds the pinned bytes,
+   * else fetched (and kept). */
   const part = async (at: number): Promise<Uint8Array<ArrayBuffer>> => {
-    const cached = verified === undefined
-      ? undefined
-      : await store?.match(keyOf(at)).catch(() => undefined);
+    const cached = await store?.match(keyOf(at)).catch(() => undefined);
     if (cached !== undefined) {
       const bytes = new Uint8Array(await cached.arrayBuffer());
-      if (bytes.byteLength === lengthOf(at)) {
-        const digest = await sha256Hex(bytes);
-        if (digest === verified![at]) {
-          digests[at] = digest;
-          return bytes;
-        }
-      }
+      if (await isPinned(at, bytes)) return bytes;
+      await store!.delete(keyOf(at)).catch(() => {});
     }
     const name = names[at];
     const response = await fetchImpl(new URL(name, manifestUrl), {
@@ -633,16 +599,17 @@ export async function fetchVerifiedSnapshot(
         `${name} is ${bytes.byteLength} bytes, not its ${lengthOf(at)}`,
       );
     }
-    digests[at] = await sha256Hex(bytes);
-    putHere.add(keyOf(at));
-    if (store !== undefined && !stopped) {
-      await store.put(keyOf(at), new Response(bytes)).catch(() => {});
-      // The visit stopped meanwhile: its forget() ran before this put.
-      if (stopped) await store.delete(keyOf(at)).catch(() => {});
+    const actual = await sha256Hex(bytes);
+    if (actual !== digests[at]) {
+      throw new Error(
+        `sandbox snapshot ${name} has sha256 ${actual}, not the pinned ${
+          digests[at]
+        }`,
+      );
     }
+    await store?.put(keyOf(at), new Response(bytes)).catch(() => {});
     return bytes;
   };
-  const hash = sha256.create();
   const pending: Promise<Uint8Array<ArrayBuffer>>[] = [];
   let asked = 0;
   const askMore = () => {
@@ -663,28 +630,15 @@ export async function fetchVerifiedSnapshot(
     async pull(controller) {
       const next = pending.shift();
       if (next === undefined) {
-        const actual = [...hash.digest()]
-          .map((b) => b.toString(16).padStart(2, "0")).join("");
-        if (loaded !== pin.size || actual !== pin.sha256) {
-          await forget(true);
-          controller.error(
-            new Error(
-              `sandbox snapshot ${path} is ${loaded} bytes with sha256 ${actual}, ` +
-                `not the pinned ${pin.size} bytes with ${pin.sha256}`,
-            ),
-          );
-          return;
+        // Every part is this pin's: any other snapshot's go (another
+        // deploy's, another layout's). Before the end is seen, so the
+        // cache is settled when it is.
+        const keep = new Set(names.map((_, at) => keyOf(at)));
+        for (const request of await store?.keys().catch(() => []) ?? []) {
+          if (!keep.has(request.url)) {
+            await store!.delete(request).catch(() => {});
+          }
         }
-        // Before the end is seen, so the cache is settled when it is.
-        await store?.put(verifiedKey, new Response(JSON.stringify(digests)))
-          .catch(() => {});
-        // Every other snapshot's parts go, and this one's in another
-        // layout (an earlier deploy's part size).
-        const keep = new Set([
-          verifiedKey,
-          ...names.map((_, at) => keyOf(at)),
-        ]);
-        await dropCached((url) => !keep.has(url));
         controller.close();
         return;
       }
@@ -693,18 +647,15 @@ export async function fetchVerifiedSnapshot(
         bytes = await next;
       } catch (error) {
         giveUp.abort(error);
-        await forget(false);
         throw error;
       }
       askMore();
-      hash.update(bytes);
       loaded += bytes.byteLength;
       onProgress?.(loaded, pin.size);
       controller.enqueue(bytes);
     },
-    async cancel(reason) {
+    cancel(reason) {
       giveUp.abort(reason);
-      await forget(false);
     },
   });
 }

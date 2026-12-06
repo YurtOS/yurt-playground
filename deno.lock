@@ -72,7 +72,6 @@
   },
   "workspace": {
     "dependencies": [
-      "jsr:@noble/hashes@1.8.0",
       "jsr:@std/assert@1",
       "npm:@litert-lm/core@0.17.1",
       "npm:@xterm/addon-fit@0.10.0",

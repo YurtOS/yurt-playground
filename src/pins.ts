@@ -99,11 +99,15 @@ export type SnapshotPin = {
   /** The snapshot zip's format (its manifest's, src/sandbox_snapshot.ts):
    * a page restores only its own. */
   format: number;
-  /** The whole zip: the one hash a restore checks, incrementally as the
-   * parts the site publishes it in (src/image_parts.ts, transport only)
-   * arrive. */
+  /** The whole zip's sha256: the release's and the install's check
+   * (scripts/install-pinned-artifacts.sh). */
   sha256: string;
   size: number;
+  /** The parts the site publishes the zip in (src/image_parts.ts): every
+   * one but the last `bytes` long, and each one's sha256, in order. A
+   * restore checks each part against its sha256 before any of its bytes
+   * is used (src/sandbox_snapshot.ts fetchVerifiedSnapshot). */
+  parts: SnapshotParts;
   builtFrom: BuiltFrom;
   /** The kernel memory a restore allocates (the manifest's memoryBytes):
    * checked against the manifest's before anything is allocated, so
@@ -122,6 +126,8 @@ export type SnapshotPin = {
    * the kernel memory alone. */
   store?: StorePin;
 };
+
+export type SnapshotParts = { bytes: number; sha256: string[] };
 
 /** A YurtFS store's identity (yurtos-kernel#4089, the kernel's
  * `Identity`): its lineage UUID, its last batch's sequence and the
@@ -353,6 +359,13 @@ export function parseSnapshotPin(raw: unknown): SnapshotPin {
   if (!Number.isInteger(value.size) || (value.size as number) <= 0) {
     fail("size must be a positive integer");
   }
+  const parts = (value.parts ?? {}) as Record<string, unknown>;
+  if (
+    !Number.isInteger(parts.bytes) || (parts.bytes as number) <= 0 ||
+    !Array.isArray(parts.sha256) || !parts.sha256.every(isHex) ||
+    parts.sha256.length !==
+      Math.ceil((value.size as number) / (parts.bytes as number))
+  ) fail("parts must be {bytes, sha256: [a sha256 per part of size]}");
   const built = (value.builtFrom ?? {}) as Record<string, unknown>;
   if (!isHex(built.kernelSha256) || !isHex(built.imageSha256)) {
     fail("builtFrom must name the kernel and image sha256");
@@ -404,6 +417,10 @@ export function parseSnapshotPin(raw: unknown): SnapshotPin {
     format: value.format as number,
     sha256: value.sha256 as string,
     size: value.size as number,
+    parts: {
+      bytes: parts.bytes as number,
+      sha256: [...parts.sha256 as string[]],
+    },
     builtFrom: {
       kernelSha256: built.kernelSha256 as string,
       kernelRev: built.kernelRev as string,
