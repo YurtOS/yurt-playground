@@ -198,6 +198,9 @@ Deno.test("home page links the installers and CLI packages the desktop release w
     const asset of [
       "playground.yurtimg",
       "playground.yurtimg.sha256",
+      // The macOS CLI as xz (yurt-sandbox#515); the page still links the
+      // .tar.gz copy above for one release.
+      "yurt-aarch64-apple-darwin.tar.xz",
       ...checksums,
     ]
   ) {
