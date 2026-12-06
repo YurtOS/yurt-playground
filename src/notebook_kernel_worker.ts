@@ -83,6 +83,7 @@ import {
   storeSnapshot,
 } from "./snapshot_store.ts";
 import { stagedPath } from "./notebook_stage.ts";
+import type { Platform } from "./device.ts";
 import { readYurtimgFile, stageYurtimg, writeRamfsFile } from "./stage.ts";
 import { workerPackageHost } from "./session_packages.ts";
 import { announceSandbox, anotherSandboxRunning } from "./tab_presence.ts";
@@ -119,6 +120,9 @@ export type NotebookKernelToWorker =
     /** Keep the kernel's default 1 GiB maximum even under a small cap: a
      * tablet, or a phone on `?memory=1g` (src/device.ts fullKernelMemory). */
     fullKernelMemory?: boolean;
+    /** What the kernel plans its memory as (src/device.ts
+     * notebookPlanPlatform): a desktop's, or none. */
+    platform?: Platform;
   }
   | {
     type: "jupyter-send";
@@ -621,6 +625,8 @@ function finishCell(frame: Exclude<GuestFrame, { t: "ready" }>): void {
 let sealEveryMs = DEFAULT_SEAL_EVERY_MS;
 /** The start message's `fullKernelMemory`: every boot and restore takes it. */
 let fullKernelMemoryAsked = false;
+/** The start message's `platform`: every boot and restore takes it. */
+let platformAsked: Platform | undefined;
 let sealTimer: number | undefined;
 /** The tick in flight, so a Suspend click waits for it instead of being
  *  dropped (`sealing` was a double-click guard before ticks existed). */
@@ -1024,7 +1030,7 @@ async function bootFresh(
   status("booting the kernel");
   const mk = await loadPlaygroundKernel(
     kernel,
-    undefined,
+    platformAsked,
     fullKernelMemoryAsked,
   );
   // A suspended kernel is disposed with its guests, so a watch never
@@ -1071,7 +1077,7 @@ async function restoreStored(
     kernel,
     stored.image,
     undefined,
-    undefined,
+    platformAsked,
     fullKernelMemoryAsked,
   ).catch(
     (error) => {
@@ -1369,6 +1375,7 @@ self.onmessage = async (event: MessageEvent<NotebookKernelToWorker>) => {
       case "start":
         if (msg.sealEveryMs !== undefined) sealEveryMs = msg.sealEveryMs;
         fullKernelMemoryAsked = msg.fullKernelMemory === true;
+        platformAsked = msg.platform === "desktop" ? "desktop" : undefined;
         try {
           await start(msg.isolated);
         } catch (error) {

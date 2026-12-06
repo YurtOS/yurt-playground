@@ -233,6 +233,23 @@ export async function probeAvailableBytes(
   return answer === undefined ? undefined : answer.totalMiB * MIB;
 }
 
+/**
+ * The probe's options on a page that runs as a desktop (src/device.ts: no
+ * tablet or phone can, whatever `?platform=` asks): no settle after it.
+ * macOS WebKit gives a probe's reservations back at once (see
+ * {@link probeAvailableBytes}), and the 1.5 s settle sat in every desktop
+ * Safari boot and snapshot restore, which then took about 1.6 s where
+ * Chrome's took 70 ms (yurt-playground#418). The home page passes its
+ * platform; the Notebook and JupyterLab pages pass a desktop's only
+ * (src/device.ts notebookPlanPlatform). Elsewhere, the defaults: iOS is
+ * unmeasured.
+ */
+export function desktopProbeOptions(
+  desktop: boolean,
+): { settleMs?: number } {
+  return desktop ? { settleMs: 0 } : {};
+}
+
 /** The reservation when the probe cannot run. A Worker cannot tell an
  *  iPad from a Mac (iPadOS Safari sends a Mac user agent, and
  *  `WorkerNavigator` has no `maxTouchPoints`), so every JavaScriptCore page

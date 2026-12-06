@@ -1,11 +1,12 @@
 import { assert, assertEquals } from "@std/assert";
-import { fullKernelMemory } from "../src/device.ts";
+import { fullKernelMemory, notebookPlanPlatform } from "../src/device.ts";
 import {
   plannedPlaygroundHostState,
   playgroundHostState,
   restoreHostState,
 } from "../src/boot.ts";
 import {
+  desktopProbeOptions,
   GUEST_MEMORY_RESERVATION_BYTES,
   KERNEL_MEMORY_RESERVATION_BYTES,
   MIN_GUEST_MEMORY_RESERVATION_BYTES,
@@ -269,6 +270,31 @@ Deno.test("every probe that started a Worker waits before the kernel reserves", 
       throw new Error("no Worker here");
     }) < 150,
   );
+});
+
+Deno.test("a desktop page's probe does not wait to settle; a tablet's and a phone's do (#418)", async () => {
+  // The 1.5 s settle sat in every desktop Safari boot and snapshot restore.
+  // No tablet or phone runs as a desktop (src/device.ts), and macOS WebKit
+  // gives a probe's reservations back at once.
+  const seen: boolean[] = [];
+  const plan = (_phone: boolean, desktop: boolean) => {
+    seen.push(desktop);
+    return planGuestMemory(() => Promise.resolve(PROBE_LIMIT_BYTES));
+  };
+  for (const platform of ["desktop", "tablet", "phone", undefined] as const) {
+    await plannedPlaygroundHostState(IPAD_DESKTOP_UA, plan, platform);
+  }
+  assertEquals(seen, [true, false, false, false]);
+  // A desktop's probe settles for 0 ms; everyone else's keeps the default
+  // (timed through the real default plan in desktop_probe_settle_test.ts).
+  assertEquals(desktopProbeOptions(true), { settleMs: 0 });
+  assertEquals(desktopProbeOptions(false), {});
+  // The Notebook and JupyterLab pages plan as a desktop only on a desktop,
+  // and otherwise as before (no platform: a phone's kernel there keeps the
+  // default maximum).
+  assertEquals(notebookPlanPlatform("desktop"), "desktop");
+  assertEquals(notebookPlanPlatform("tablet"), undefined);
+  assertEquals(notebookPlanPlatform("phone"), undefined);
 });
 
 Deno.test("the probe Worker is the engine's own, not a coordinator's guest proxy", async () => {
