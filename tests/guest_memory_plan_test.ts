@@ -6,6 +6,7 @@ import {
   restoreHostState,
 } from "../src/boot.ts";
 import {
+  desktopProbeOptions,
   GUEST_MEMORY_RESERVATION_BYTES,
   KERNEL_MEMORY_RESERVATION_BYTES,
   MIN_GUEST_MEMORY_RESERVATION_BYTES,
@@ -269,6 +270,32 @@ Deno.test("every probe that started a Worker waits before the kernel reserves", 
       throw new Error("no Worker here");
     }) < 150,
   );
+});
+
+Deno.test("a desktop page's probe does not wait to settle; a tablet's and a phone's do (#418)", async () => {
+  // The 1.5 s settle sat in every desktop Safari boot and snapshot restore.
+  // No tablet or phone runs as a desktop (src/device.ts), and macOS WebKit
+  // gives a probe's reservations back at once.
+  const seen: boolean[] = [];
+  const plan = (_phone: boolean, desktop: boolean) => {
+    seen.push(desktop);
+    return planGuestMemory(() => Promise.resolve(PROBE_LIMIT_BYTES));
+  };
+  for (const platform of ["desktop", "tablet", "phone", undefined] as const) {
+    await plannedPlaygroundHostState(IPAD_DESKTOP_UA, plan, platform);
+  }
+  assertEquals(seen, [true, false, false, false]);
+  const time = async (desktop: boolean) => {
+    const started = performance.now();
+    const bytes = await probeAvailableBytes(
+      fakeWorker({ totalMiB: PROBE_LIMIT_BYTES / MIB, firstError: "" }, []),
+      desktopProbeOptions(desktop),
+    );
+    assertEquals(bytes, PROBE_LIMIT_BYTES);
+    return performance.now() - started;
+  };
+  assert(await time(true) < 500);
+  assert(await time(false) >= 1400);
 });
 
 Deno.test("the probe Worker is the engine's own, not a coordinator's guest proxy", async () => {

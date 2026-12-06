@@ -17,12 +17,14 @@ import { linuxRemark } from "./linux_remark.ts";
 import type { Platform } from "./device.ts";
 import { baseToolsHeld } from "./image_tools.ts";
 import {
+  desktopProbeOptions,
   GUEST_MEMORY_RESERVATION_BYTES,
   type GuestMemoryPlan,
   KERNEL_MEMORY_RESERVATION_BYTES,
   kernelMemoryForRestore,
   planGuestMemory,
   PROBE_LIMIT_BYTES,
+  probeAvailableBytes,
 } from "./guest_memory_reservation.ts";
 import {
   drainDirtyPaths,
@@ -463,18 +465,28 @@ export function playgroundHostState(
  * phone (`platform`, the page's) the small cap's kernel maximum; elsewhere
  * {@link playgroundHostState} as it is. `fullKernelMemory` (a phone on
  * `?memory=1g`): the phone plans as any other device, so its kernel keeps
- * the default maximum.
+ * the default maximum. A desktop page's probe does not wait for its
+ * reservations to settle ({@link desktopProbeOptions}).
  */
 export async function plannedPlaygroundHostState(
   userAgent: string | undefined = globalThis.navigator?.userAgent,
-  plan: (phone: boolean) => Promise<GuestMemoryPlan> = (phone) =>
-    planGuestMemory(undefined, phone),
+  plan: (phone: boolean, desktop: boolean) => Promise<GuestMemoryPlan> = (
+    phone,
+    desktop,
+  ) =>
+    planGuestMemory(
+      () => probeAvailableBytes(undefined, desktopProbeOptions(desktop)),
+      phone,
+    ),
   platform?: Platform,
   fullKernelMemory = false,
 ): Promise<ReturnType<typeof playgroundHostState>> {
   if (!isJavaScriptCore(userAgent)) return playgroundHostState(userAgent);
   // A phone on `?memory=1g` plans as any other device does.
-  const planned = await plan(platform === "phone" && !fullKernelMemory);
+  const planned = await plan(
+    platform === "phone" && !fullKernelMemory,
+    platform === "desktop",
+  );
   console.info(
     `[memory] ${planned.reservationBytes / (1024 * 1024)} MiB per process, ` +
       `${planned.kernelMemoryBytes / (1024 * 1024)} MiB for the kernel` +
