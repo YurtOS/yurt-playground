@@ -14,7 +14,7 @@ preview_urls = false
 [vars]
 # The playground's exact origins, comma-separated (https://host, no path):
 # only their pages get tokens.
-RELAY_ORIGINS = "https://yurt-playground.pages.dev"
+RELAY_ORIGINS = "https://yurt-playground.pages.dev,https://play.yurtos.com"
 
 # /token per caller (IPv4 address or IPv6 /64), counted per Cloudflare
 # location, on top of the relay's own per-isolate limit. Required: without
