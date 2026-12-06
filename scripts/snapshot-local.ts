@@ -89,7 +89,7 @@ import {
   uploadedSnapshotBase,
 } from "../src/snapshot_source.ts";
 
-export const DEFAULT_SITE = "https://yurt-playground.pages.dev";
+export const DEFAULT_SITE = "https://play.yurtos.com";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pinsPath = join(root, "artifacts/pins.json");
