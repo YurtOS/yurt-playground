@@ -50,7 +50,8 @@ going, in [the roadmap](docs/ROADMAP.md).
 | Python 3.14                        | ✓                                                                    | ✓                                                  |
 | NumPy                              | ✓ desktop                                                            | ✓                                                  |
 | Jupyter Notebook and JupyterLab    | ✓ desktop                                                            | ✓                                                  |
-| Node.js 22, Gemini CLI             | as packages (Gemini CLI needs the desktop app's network for its API) | ✓ in the image                                     |
+| Node.js 22                         | as a package                                                         | ✓ in the image                                     |
+| Gemini CLI                         | as a package (it needs the desktop app's network for its API)        | as a package: `sudo pkg install gemini-cli`        |
 | Go, `gh`, clang (C and C++)        | as packages, desktop; `gh` on a tablet too (under the 16 MiB cap)    | as packages                                        |
 | Runs in                            | the tab (WebAssembly, no server)                                     | the native Yurt runtime on your machine            |
 | Boots                              | the slim image, or a snapshot of it with Python installed            | the full image                                     |
@@ -75,7 +76,8 @@ it: on a desktop with the Python set installed (or, when Go is chosen, with `go`
 and a warm build cache instead), on a tablet or phone with Python alone.
 
 The desktop app and `yurt run playground` boot the **full image** (92 MB): the
-slim image plus the Python set, Node.js, Gemini CLI and Datasette.
+slim image plus the Python set, Node.js and Datasette. Gemini CLI is a package
+in both: `sudo pkg install gemini-cli`.
 
 The Python set is CPython 3.14.7 with pip 26.1, NumPy 2.5.0, and the Jupyter
 kernel (`ipykernel` 7.2.0, IPython 9.13.0, pyzmq 26.4.0).
