@@ -1,3 +1,4 @@
+import { partDigests } from "../src/image_parts.ts";
 // A snapshot zip of a sandbox whose root is a YurtFS store
 // (src/root_store.ts), against an in-memory fake of the proposed kernel
 // host API (ProposedRootStoreApi): the kernel side does not exist yet
@@ -603,6 +604,7 @@ async function storePin(): Promise<SnapshotPin> {
     format: facts.format,
     sha256: "00".repeat(32),
     size: 1,
+    parts: { bytes: 1, sha256: ["00".repeat(32)] },
     builtFrom: BUILT,
     memoryBytes: facts.memoryBytes,
     store: facts.store,
@@ -639,7 +641,7 @@ Deno.test("a pin is taken only by the kernel its zip is for; the release tools t
   }
 });
 
-Deno.test("a pin carries one sha256 for the whole zip and, with a store, its identity and totals", async () => {
+Deno.test("a pin carries the zip's sha256, each part's, and, with a store, its identity and totals", async () => {
   const pin = await storePin();
   assertEquals(parseSnapshotPin(pin), pin);
   assertEquals(Object.keys(pin.store!), [
@@ -669,7 +671,23 @@ Deno.test("a pin carries one sha256 for the whole zip and, with a store, its ide
     PinResolutionError,
     "memoryBytes must be a positive integer",
   );
-  assertEquals("parts" in parseSnapshotPin({ ...pin, parts: ["00"] }), false);
+  // Each part's sha256, one per part of the pinned size.
+  for (
+    const parts of [
+      undefined,
+      ["00".repeat(32)],
+      { bytes: 1, sha256: [] },
+      { bytes: 1, sha256: ["00".repeat(32), "00".repeat(32)] },
+      { bytes: 0, sha256: ["00".repeat(32)] },
+      { bytes: 1, sha256: ["AA".repeat(32)] },
+    ]
+  ) {
+    assertThrows(
+      () => parseSnapshotPin({ ...pin, parts }),
+      PinResolutionError,
+      "parts must be",
+    );
+  }
   for (
     const identity of [
       { ...IDENTITY, sequence: 42 },
@@ -838,7 +856,7 @@ Deno.test("the pins' store-root record is the pinned JS host's own, and a root s
 async function served(
   name: string,
   file: Uint8Array<ArrayBuffer>,
-  pin: Omit<SnapshotPin, "sha256" | "size">,
+  pin: Omit<SnapshotPin, "sha256" | "size" | "parts">,
 ): Promise<{ fetch: typeof fetch; pin: SnapshotPin }> {
   const PART = 64;
   const base = name.slice(name.lastIndexOf("/") + 1);
@@ -848,7 +866,12 @@ async function served(
   );
   const names = parts.map((_, i) => `${base}.${i}`);
   return {
-    pin: { ...pin, sha256: await sha256Hex(file), size: file.byteLength },
+    pin: {
+      ...pin,
+      sha256: await sha256Hex(file),
+      size: file.byteLength,
+      parts: await partDigests(file, PART),
+    },
     fetch: (input) => {
       const path = new URL(String(input), "http://pg/").pathname;
       if (path === `/${name}.parts.json`) {
@@ -1004,7 +1027,7 @@ Deno.test("a zip whose bytes are not the pinned ones is never restored, even wit
     store: facts.store,
   });
   // One byte off in the central directory, which the page never parses:
-  // every entry still reads, and only the whole zip's hash differs.
+  // every entry still reads, and only that part's hash differs.
   const tampered = file.slice();
   tampered[tampered.byteLength - 30] ^= 0xff;
   const site = await served(name, tampered, pinned.pin);
@@ -1043,7 +1066,7 @@ Deno.test("a zip whose bytes are not the pinned ones is never restored, even wit
     assert(!log.includes("restore"), log.join(", "));
     assertEquals(log.at(-1), "discard");
     // Its store was written but never replayed, and never given its meta:
-    // the hash failed first.
+    // its last part's hash failed first.
     assert(!log.includes("complete"), log.join(", "));
     assert(!log.includes("meta"), log.join(", "));
   } finally {

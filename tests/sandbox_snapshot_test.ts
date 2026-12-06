@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import type { SandboxSealImage } from "@yurt/kernel-host-interface-js";
-import { IMAGE_PART_BYTES } from "../src/image_parts.ts";
+import { IMAGE_PART_BYTES, partDigests } from "../src/image_parts.ts";
 import { restoreSnapshot, snapshotOrBoot } from "../src/boot.ts";
 import { sha256Hex } from "../src/integrity.ts";
 import { writeZip } from "../src/snapshot_zip.ts";
@@ -14,6 +14,7 @@ import {
   encodeSandboxSnapshot,
   fetchVerifiedSnapshot,
   FORMAT,
+  pinnedPartDigests,
   pinnedSnapshot,
   SEAL_VERSION,
   snapshotHeaderFacts,
@@ -225,8 +226,8 @@ function site(name: string, file: Uint8Array<ArrayBuffer>): typeof fetch {
   };
 }
 
-/** The pin for `file`: its one sha256 (the site serves it in 3-byte
- * parts, transport only). */
+/** The pin for `file`: its sha256 (the site serves it in 3-byte
+ * parts, each with its own sha256). */
 async function pinFor(file: Uint8Array): Promise<SnapshotPin> {
   return {
     releaseRepo: "YurtOS/yurt-playground",
@@ -234,6 +235,7 @@ async function pinFor(file: Uint8Array): Promise<SnapshotPin> {
     release: "snapshot-test",
     sha256: await sha256Hex(file),
     size: file.byteLength,
+    parts: await partDigests(file, 3),
     builtFrom: BUILT,
     memoryBytes: memoryOf(file),
   };
@@ -259,51 +261,6 @@ function memoryOf(file: Uint8Array): number {
 /** How many 3-byte parts {@link site} serves `file` in. */
 const partsOf = (file: Uint8Array) => Math.ceil(file.byteLength / 3);
 
-Deno.test("the downloaded snapshot is hashed whole, part by part as it arrives, against the pin", async () => {
-  const sealed = image(1 << 10);
-  const file = new Uint8Array(
-    await (await encodeSandboxSnapshot(sealed, BUILT)).arrayBuffer(),
-  );
-  const name = "snapshot/sandbox.seal.zip";
-  const path = `http://pg/${name}`;
-  const pin = await pinFor(file);
-  const progress: number[] = [];
-  assertEquals(
-    await decodeSandboxSnapshot(
-      await fetchVerifiedSnapshot(
-        path,
-        pin,
-        site(name, file),
-        (loaded, total) => {
-          assertEquals(total, file.byteLength);
-          progress.push(loaded);
-        },
-      ),
-      BUILT,
-    ),
-    sealed,
-  );
-  assertEquals(progress.length, partsOf(file), "one report per part");
-  assertEquals(progress.at(-1), file.byteLength);
-  // One byte off in the zip's trailer: every entry reads; the hash fails.
-  const damaged = file.slice();
-  damaged[damaged.byteLength - 20] ^= 0xff;
-  await assertRejects(
-    async () =>
-      await decodeSandboxSnapshot(
-        await fetchVerifiedSnapshot(path, pin, site(name, damaged)),
-        BUILT,
-      ),
-    Error,
-    `not the pinned ${file.byteLength} bytes with ${pin.sha256}`,
-  );
-  await assertRejects(
-    () => fetchVerifiedSnapshot(path, pin, site(name, file.slice(0, -3))),
-    Error,
-    "not the pinned",
-  );
-});
-
 Deno.test("only a snapshot pinned for the site's own kernel, image and Python set is used", () => {
   const pin = (sha256: string) => ({
     repo: "r",
@@ -324,6 +281,7 @@ Deno.test("only a snapshot pinned for the site's own kernel, image and Python se
     release: "t",
     sha256: "00".repeat(32),
     size: 1,
+    parts: { bytes: 1, sha256: ["00".repeat(32)] },
     builtFrom: BUILT,
     memoryBytes: 16,
   };
@@ -354,6 +312,7 @@ Deno.test("a malformed snapshot entry never breaks the pins, and is refused wher
     release: "snapshot-x",
     sha256: "aa".repeat(32),
     size: 10,
+    parts: { bytes: 6, sha256: ["aa".repeat(32), "bb".repeat(32)] },
     builtFrom: { ...snapshotIdentity(pins), pythonSet: null },
     memoryBytes: 16,
   };
@@ -507,6 +466,7 @@ Deno.test("a pin of another snapshot format is not used", () => {
     format: 2,
     sha256: "00".repeat(32),
     size: 1,
+    parts: { bytes: 1, sha256: ["00".repeat(32)] },
     builtFrom: BUILT,
   };
   assertThrows(
@@ -619,37 +579,6 @@ function memoryCaches(): CacheStorage & {
   };
 }
 
-Deno.test("parts of a zip never verified whole are never taken from the cache", async () => {
-  const sealed = image(1 << 10);
-  const file = new Uint8Array(
-    await (await encodeSandboxSnapshot(sealed, BUILT)).arrayBuffer(),
-  );
-  const name = "snapshot/tablet.seal.zip";
-  const path = `http://pg/${name}`;
-  const pin = await pinFor(file);
-  // An HTML fallback where a part of the manifest belongs: the decode
-  // fails on it long before the stream's end and its hash.
-  const bad = file.slice();
-  bad.set(new TextEncoder().encode("<ht"), 45);
-  const restore = (served: Uint8Array<ArrayBuffer>, cache: CacheStorage) =>
-    fetchVerifiedSnapshot(path, pin, site(name, served), undefined, cache)
-      .then((body) => decodeSandboxSnapshot(body, BUILT));
-  const failed = memoryCaches();
-  await assertRejects(() => restore(bad, failed));
-  assertEquals(await restore(file, failed), sealed, "after a failed decode");
-  // A visit left before its end (a closed tab: nothing cancels it).
-  const left = memoryCaches();
-  const reader = (await fetchVerifiedSnapshot(
-    path,
-    pin,
-    site(name, bad),
-    undefined,
-    left,
-  )).getReader();
-  for (let i = 0; i < 20; i++) await reader.read();
-  assertEquals(await restore(file, left), sealed, "after a visit left");
-});
-
 Deno.test("a verified cache outlives a visit that stops for another reason than its bytes", async () => {
   const sealed = image(1 << 10);
   const file = new Uint8Array(
@@ -680,87 +609,6 @@ Deno.test("a verified cache outlives a visit that stops for another reason than 
   assertEquals(partFetches, 0, "the verified parts were kept");
 });
 
-Deno.test("a damaged part in a verified cache is fetched again, not used", async () => {
-  const sealed = image(1 << 10);
-  const file = new Uint8Array(
-    await (await encodeSandboxSnapshot(sealed, BUILT)).arrayBuffer(),
-  );
-  const name = "snapshot/tablet.seal.zip";
-  const path = `http://pg/${name}`;
-  const pin = await pinFor(file);
-  const cache = memoryCaches();
-  const restore = () =>
-    fetchVerifiedSnapshot(path, pin, site(name, file), undefined, cache)
-      .then((body) => decodeSandboxSnapshot(body, BUILT));
-  assertEquals(await restore(), sealed);
-  // The cached part holding the manifest's name goes bad: the decode would stop on it
-  // long before the stream's end and its hash.
-  const key = [...cache.store.keys()].find((url) => url.endsWith("/14"))!;
-  cache.store.set(key, new TextEncoder().encode("<ht"));
-  assertEquals(await restore(), sealed);
-});
-
-Deno.test("parts are cached by their layout's part size, and other layouts of the zip are dropped", async () => {
-  const sealed = image(1 << 10);
-  const file = new Uint8Array(
-    await (await encodeSandboxSnapshot(sealed, BUILT)).arrayBuffer(),
-  );
-  const name = "snapshot/tablet.seal.zip";
-  const pin = await pinFor(file);
-  const cache = memoryCaches();
-  const origin = "https://yurt-snapshot-parts.invalid/";
-  // A part of this very zip in another layout, from an earlier deploy.
-  const stale = `${origin}${pin.sha256}/4/0`;
-  cache.store.set(stale, new Uint8Array([1]));
-  assertEquals(
-    await fetchVerifiedSnapshot(
-      `http://pg/${name}`,
-      pin,
-      site(name, file),
-      undefined,
-      cache,
-    ).then((body) => decodeSandboxSnapshot(body, BUILT)),
-    sealed,
-  );
-  assertEquals(cache.store.has(stale), false, "the other layout's part");
-  assert(
-    [...cache.store.keys()].some((url) =>
-      url.startsWith(`${origin}${pin.sha256}/3/`)
-    ),
-  );
-});
-
-Deno.test("a part whose fetch finishes after its visit stopped is not left in the cache", async () => {
-  const sealed = image(1 << 10);
-  const file = new Uint8Array(
-    await (await encodeSandboxSnapshot(sealed, BUILT)).arrayBuffer(),
-  );
-  const name = "snapshot/tablet.seal.zip";
-  const served = site(name, file);
-  let slow: () => void = () => {};
-  const late = new Promise<void>((resolve) => slow = resolve);
-  // Part 1 fails at once while part 2 is still on its way.
-  const fetching: typeof fetch = async (input, init) => {
-    const url = String(input);
-    if (url.endsWith(".1")) return new Response(null, { status: 500 });
-    if (url.endsWith(".2")) await late;
-    return served(input, init);
-  };
-  const cache = memoryCaches();
-  await assertRejects(() =>
-    fetchVerifiedSnapshot(
-      `http://pg/${name}`,
-      { sha256: "ab".repeat(32), size: file.byteLength },
-      fetching,
-      undefined,
-      cache,
-    ).then((body) => decodeSandboxSnapshot(body, BUILT))
-  );
-  slow();
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assertEquals([...cache.store.keys()], []);
-});
-
 Deno.test("a gzip of before the zip is refused with the format's own advice", async () => {
   const gzip = await new Response(
     new Blob([new Uint8Array(64)]).stream().pipeThrough(
@@ -772,87 +620,6 @@ Deno.test("a gzip of before the zip is refused with the format's own advice", as
     SnapshotMismatch,
     "format 3, not 4: a gzip of the kernel memory, from before the zip",
   );
-});
-
-Deno.test("a restore drops the gzip snapshot's part cache", async () => {
-  const sealed = image(16);
-  const file = new Uint8Array(
-    await (await encodeSandboxSnapshot(sealed, BUILT)).arrayBuffer(),
-  );
-  const name = "snapshot/sandbox.seal.zip";
-  const caches = memoryCaches();
-  await fetchVerifiedSnapshot(
-    `http://pg/${name}`,
-    await pinFor(file),
-    site(name, file),
-    undefined,
-    caches,
-  ).then((body) => decodeSandboxSnapshot(body, BUILT));
-  assertEquals(caches.deleted, ["yurt-playground-snapshot-parts-v1"]);
-});
-
-Deno.test("a repeat restore takes the parts from the cache, drops them when the zip fails its hash, and drops other snapshots' parts", async () => {
-  const sealed = image(1 << 10);
-  const file = new Uint8Array(
-    await (await encodeSandboxSnapshot(sealed, BUILT)).arrayBuffer(),
-  );
-  const name = "snapshot/tablet.seal.zip";
-  const path = `http://pg/${name}`;
-  const pin = await pinFor(file);
-  const served = site(name, file);
-  let partFetches = 0;
-  const counting: typeof fetch = (input, init) => {
-    if (!String(input).endsWith(".parts.json")) partFetches++;
-    return served(input, init);
-  };
-  const cache = memoryCaches();
-  const origin = "https://yurt-snapshot-parts.invalid/";
-  const foreign = `${origin}${"0".repeat(64)}/0`;
-  cache.store.set(foreign, new Uint8Array([1]));
-  const restore = () =>
-    fetchVerifiedSnapshot(path, pin, counting, undefined, cache).then((
-      body,
-    ) => decodeSandboxSnapshot(body, BUILT));
-  assertEquals(await restore(), sealed);
-  assertEquals(partFetches, partsOf(file), "the first visit downloads");
-  assertEquals(cache.store.has(foreign), false, "another snapshot's part");
-  // Every part, and the mark that the whole passed its hash.
-  assertEquals(cache.store.size, partsOf(file) + 1);
-  assertEquals(cache.store.has(`${origin}${pin.sha256}/verified`), true);
-  partFetches = 0;
-  assertEquals(await restore(), sealed);
-  assertEquals(partFetches, 0, "a repeat visit downloads no part");
-  // A cached part that is not the bytes it was put as is fetched again.
-  const last = `${origin}${pin.sha256}/3/${partsOf(file) - 1}`;
-  cache.store.set(last, new Uint8Array([9]));
-  partFetches = 0;
-  assertEquals(await restore(), sealed);
-  assertEquals(partFetches, 1, "only the damaged part");
-  // One of the right length but other bytes is fetched again too: the
-  // marker holds each verified part's sha256. The length is the real last
-  // part's, which depends on the platform's deflate (685 bytes on macOS,
-  // 680 on Linux).
-  const wrong = file.slice((partsOf(file) - 1) * 3);
-  wrong[0] ^= 0xff;
-  cache.store.set(last, wrong);
-  partFetches = 0;
-  assertEquals(await restore(), sealed);
-  assertEquals(partFetches, 1, "only the part that is not the verified one");
-  // A download that fails the whole zip's hash (the site serves a bad
-  // last part, which this visit fetches) is refused, the page boots
-  // instead, and all of this zip's parts are fetched afresh after.
-  cache.store.delete(last);
-  const bad = file.slice();
-  bad[bad.byteLength - 1] ^= 0xff;
-  const badSite = site(name, bad);
-  const fromBad = () =>
-    fetchVerifiedSnapshot(path, pin, badSite, undefined, cache)
-      .then((body) => decodeSandboxSnapshot(body, BUILT));
-  await assertRejects(fromBad, Error, "not the pinned");
-  assertEquals(cache.store.size, 0, "this zip's parts are dropped");
-  partFetches = 0;
-  assertEquals(await restore(), sealed);
-  assertEquals(partFetches, partsOf(file));
 });
 
 Deno.test("each device's snapshot is its own pins.json entry", async () => {
@@ -871,6 +638,7 @@ Deno.test("each device's snapshot is its own pins.json entry", async () => {
     format: FORMAT,
     sha256: "a".repeat(64),
     size: 1,
+    parts: { bytes: 1, sha256: ["a".repeat(64)] },
     builtFrom: { ...snapshotIdentity(pins), pythonSet },
     memoryBytes: 4096,
     contents: {
@@ -1001,7 +769,7 @@ Deno.test("a download is the pin's: a parts list of another layout is refused be
     await assertRejects(
       () => fetchVerifiedSnapshot(path, pin, lying),
       Error,
-      "not a layout of its pinned",
+      "not the pinned layout",
     );
     assertEquals(partFetches, 0);
   }
@@ -1021,72 +789,282 @@ Deno.test("a download is the pin's: a parts list of another layout is refused be
   );
 });
 
-Deno.test("a part another visit put is never taken unless it is the verified bytes, whenever and by whom it was put", async () => {
+/** A sealed sandbox's zip, its site path, and its pin. */
+async function snapshotFixture(name = "snapshot/tablet.seal.zip") {
   const sealed = image(1 << 10);
   const file = new Uint8Array(
     await (await encodeSandboxSnapshot(sealed, BUILT)).arrayBuffer(),
   );
-  const name = "snapshot/tablet.seal.zip";
-  const path = `http://pg/${name}`;
-  const pin = await pinFor(file);
-  const cache = memoryCaches();
-  let partFetches = 0;
-  const served = site(name, file);
-  const counting: typeof fetch = (input, init) => {
-    if (!String(input).endsWith(".parts.json")) partFetches++;
-    return served(input, init);
+  return {
+    sealed,
+    file,
+    name,
+    path: `http://pg/${name}`,
+    pin: await pinFor(file),
   };
+}
+
+/** `fetchImpl`, counting the parts it is asked for. */
+function countingParts(fetchImpl: typeof fetch) {
+  const counted = {
+    parts: 0,
+    fetch: ((input, init) => {
+      if (!String(input).endsWith(".parts.json")) counted.parts++;
+      return fetchImpl(input, init);
+    }) as typeof fetch,
+  };
+  return counted;
+}
+
+Deno.test("each part is checked against its pinned sha256 as it arrives, and the stream gives every byte of the pinned zip", async () => {
+  const { sealed, file, name, path, pin } = await snapshotFixture(
+    "snapshot/sandbox.seal.zip",
+  );
+  const progress: number[] = [];
+  assertEquals(
+    await decodeSandboxSnapshot(
+      await fetchVerifiedSnapshot(
+        path,
+        pin,
+        site(name, file),
+        (loaded, total) => {
+          assertEquals(total, file.byteLength);
+          progress.push(loaded);
+        },
+      ),
+      BUILT,
+    ),
+    sealed,
+  );
+  assertEquals(progress.length, partsOf(file), "one report per part");
+  assertEquals(progress.at(-1), file.byteLength);
+  // A file one part short is not the pinned size: refused before any part.
+  await assertRejects(
+    () => fetchVerifiedSnapshot(path, pin, site(name, file.slice(0, -3))),
+    Error,
+    "not the pinned",
+  );
+});
+
+Deno.test("a corrupted part is refused before any of its bytes is handed on, and so before a restore reads it", async () => {
+  const { file, name, path, pin } = await snapshotFixture();
+  // One byte off in part 20: the parts before it pass, it does not.
+  const bad = 20;
+  const damaged = file.slice();
+  damaged[bad * 3 + 1] ^= 0xff;
+  const reader = (await fetchVerifiedSnapshot(path, pin, site(name, damaged)))
+    .getReader();
+  const had: number[] = [];
+  const refused = await (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return undefined;
+      had.push(...value);
+    }
+  })().catch((error: Error) => error);
+  assert(refused instanceof Error, "the stream errors");
+  assertEquals(
+    refused.message,
+    `sandbox snapshot tablet.seal.zip.${bad} has sha256 ${await sha256Hex(
+      damaged.slice(bad * 3, bad * 3 + 3),
+    )}, not the pinned ${pin.parts.sha256[bad]}`,
+  );
+  assertEquals(had, [...file.slice(0, bad * 3)], "only the parts before it");
+  // A restore of it fails, and nothing of it is decoded past that point.
+  await assertRejects(
+    async () =>
+      await decodeSandboxSnapshot(
+        await fetchVerifiedSnapshot(path, pin, site(name, damaged)),
+        BUILT,
+      ),
+    Error,
+    "not the pinned",
+  );
+  // A part cut short is refused by its length, before its hash.
+  const short: typeof fetch = async (input, init) => {
+    const response = await site(name, file)(input, init);
+    return String(input).endsWith(`.${bad}`)
+      ? new Response(new Uint8Array([1, 2]))
+      : response;
+  };
+  await assertRejects(
+    () =>
+      fetchVerifiedSnapshot(path, pin, short).then((body) =>
+        new Response(body).arrayBuffer()
+      ),
+    Error,
+    "is 2 bytes, not its 3",
+  );
+});
+
+Deno.test("a repeat restore takes every part from the cache, checked, and drops parts no longer pinned", async () => {
+  const { sealed, file, name, path, pin } = await snapshotFixture();
+  const counted = countingParts(site(name, file));
+  const cache = memoryCaches();
+  const origin = "https://yurt-snapshot-parts.invalid/";
+  const foreign = `${origin}${"0".repeat(64)}`;
+  cache.store.set(foreign, new Uint8Array([1]));
   const restore = () =>
-    fetchVerifiedSnapshot(path, pin, counting, undefined, cache)
+    fetchVerifiedSnapshot(path, pin, counted.fetch, undefined, cache)
       .then((body) => decodeSandboxSnapshot(body, BUILT));
   assertEquals(await restore(), sealed);
-  const verified = [...cache.store.keys()].find((url) =>
-    url.endsWith("/verified")
-  )!;
-  // Part 14 (inside the manifest) goes missing. Another visit -- another
-  // tab, while this cache is verified -- fetches it from another deploy
-  // (the same name, the same length, other bytes) and is left (a closed
-  // tab: nothing cancels it, nothing drops what it put).
-  const key = [...cache.store.keys()].find((url) => url.endsWith("/14"))!;
-  cache.store.delete(key);
-  const other = file.slice();
-  other[43] = "X".charCodeAt(0);
+  // Parts of equal bytes may come from the cache already.
+  assert(
+    counted.parts >= new Set(pin.parts.sha256).size,
+    "the first visit downloads",
+  );
+  assertEquals(cache.store.has(foreign), false, "a part no longer pinned");
+  // Each part under its own sha256 (parts of equal bytes share one).
+  assertEquals(
+    [...cache.store.keys()].sort(),
+    [...new Set(pin.parts.sha256)].map((digest) => `${origin}${digest}`)
+      .sort(),
+  );
+  counted.parts = 0;
+  assertEquals(await restore(), sealed);
+  assertEquals(counted.parts, 0, "a repeat visit downloads no part");
+  // The earlier caches go.
+  assertEquals(cache.deleted.slice(0, 2), [
+    "yurt-playground-snapshot-parts-v1",
+    "yurt-playground-snapshot-parts-v2",
+  ]);
+});
+
+Deno.test("a cached part that is not its pinned bytes is dropped and fetched again, never used", async () => {
+  const { sealed, file, name, path, pin } = await snapshotFixture();
+  const counted = countingParts(site(name, file));
+  const cache = memoryCaches();
+  const restore = () =>
+    fetchVerifiedSnapshot(path, pin, counted.fetch, undefined, cache)
+      .then((body) => decodeSandboxSnapshot(body, BUILT));
+  assertEquals(await restore(), sealed);
+  // Part 14 holds the manifest's name: bad bytes there would stop the
+  // decode. Under its key: an HTML fallback, bytes of another length (another
+  // slicing of the zip), and bytes of its own length that are not its own.
+  const key = `https://yurt-snapshot-parts.invalid/${pin.parts.sha256[14]}`;
+  const other = file.slice(14 * 3, 14 * 3 + 3);
+  other[0] ^= 0xff;
+  for (
+    const planted of [
+      new TextEncoder().encode("<ht"),
+      file.slice(14 * 3, 14 * 3 + 4),
+      other,
+    ]
+  ) {
+    cache.store.set(key, planted);
+    counted.parts = 0;
+    assertEquals(await restore(), sealed);
+    assertEquals(counted.parts, 1, "only that part is fetched again");
+    assertEquals(cache.store.get(key), file.slice(14 * 3, 14 * 3 + 3));
+  }
+});
+
+Deno.test("a part that fails its check is never cached, and a visit that stops keeps the parts it checked", async () => {
+  const { sealed, file, name, path, pin } = await snapshotFixture();
+  const cache = memoryCaches();
+  const damaged = file.slice();
+  damaged[20 * 3] ^= 0xff;
+  await assertRejects(() =>
+    fetchVerifiedSnapshot(path, pin, site(name, damaged), undefined, cache)
+      .then((body) => decodeSandboxSnapshot(body, BUILT))
+  );
+  for (const bytes of cache.store.values()) {
+    assert(
+      pin.parts.sha256.includes(await sha256Hex(bytes)),
+      "only pinned bytes are kept",
+    );
+  }
+  // A visit left before its end (a closed tab: nothing cancels it).
   const reader = (await fetchVerifiedSnapshot(
     path,
     pin,
-    site(name, other),
+    site(name, file),
     undefined,
     cache,
   )).getReader();
   for (let i = 0; i < 20; i++) await reader.read();
-  assert(cache.store.has(key), "the other deploy's part was put");
-  assert(cache.store.has(verified), "under a verified marker");
-  // It is not the bytes the marker verified: the next visit fetches it
-  // again (that one part) and restores, as does every visit after.
-  for (const visit of [1, 2]) {
-    partFetches = 0;
-    assertEquals(await restore(), sealed, `visit ${visit}`);
-    assertEquals(partFetches, visit === 1 ? 1 : 0, `visit ${visit}`);
-  }
+  const counted = countingParts(site(name, file));
+  assertEquals(
+    await fetchVerifiedSnapshot(path, pin, counted.fetch, undefined, cache)
+      .then((body) => decodeSandboxSnapshot(body, BUILT)),
+    sealed,
+  );
+  assert(counted.parts < partsOf(file) - 20, "the checked parts were kept");
   await reader.cancel();
 });
 
-Deno.test("a cached part of another length than its place is fetched again, not used", async () => {
-  const sealed = image(1 << 10);
-  const file = new Uint8Array(
-    await (await encodeSandboxSnapshot(sealed, BUILT)).arrayBuffer(),
-  );
-  const name = "snapshot/tablet.seal.zip";
-  const path = `http://pg/${name}`;
-  const pin = await pinFor(file);
+Deno.test("a cached part that cannot be read is fetched instead", async () => {
+  const { sealed, file, name, path, pin } = await snapshotFixture();
+  const counted = countingParts(site(name, file));
   const cache = memoryCaches();
   const restore = () =>
-    fetchVerifiedSnapshot(path, pin, site(name, file), undefined, cache)
+    fetchVerifiedSnapshot(path, pin, counted.fetch, undefined, cache)
       .then((body) => decodeSandboxSnapshot(body, BUILT));
   assertEquals(await restore(), sealed);
-  // Under part 14's key, the bytes of another slicing of this very zip
-  // (4 bytes from its offset): not this layout's part.
-  const key = [...cache.store.keys()].find((url) => url.endsWith("/14"))!;
-  cache.store.set(key, file.slice(14 * 3, 14 * 3 + 4));
+  // Part 14's entry answers a match, but its body fails to read (evicted
+  // under it, a storage error).
+  const key = `https://yurt-snapshot-parts.invalid/${pin.parts.sha256[14]}`;
+  const store = await cache.open("any");
+  const match = store.match.bind(store);
+  store.match = ((request: string) =>
+    request === key
+      ? Promise.resolve(
+        new Response(
+          new ReadableStream({
+            pull: (controller) => controller.error(new Error("gone")),
+          }),
+        ),
+      )
+      : match(request)) as typeof store.match;
+  counted.parts = 0;
   assertEquals(await restore(), sealed);
+  assertEquals(counted.parts, 1, "only that part is fetched");
+});
+
+Deno.test("a restore keeps the parts every other pinned snapshot names", async () => {
+  const { sealed, file, name, path, pin } = await snapshotFixture();
+  const cache = memoryCaches();
+  const origin = "https://yurt-snapshot-parts.invalid/";
+  const goPart = `${origin}${"1".repeat(64)}`;
+  const stale = `${origin}${"2".repeat(64)}`;
+  cache.store.set(goPart, new Uint8Array([1]));
+  cache.store.set(stale, new Uint8Array([2]));
+  assertEquals(
+    await fetchVerifiedSnapshot(
+      path,
+      pin,
+      site(name, file),
+      undefined,
+      cache,
+      ["1".repeat(64)],
+    ).then((body) => decodeSandboxSnapshot(body, BUILT)),
+    sealed,
+  );
+  assert(cache.store.has(goPart), "another pinned kind's part");
+  assertEquals(cache.store.has(stale), false, "a part no pin names");
+});
+
+Deno.test("the part cache keeps every pinned kind's parts, and a malformed entry names none", async () => {
+  const raw = JSON.parse(
+    await Deno.readTextFile(new URL("../artifacts/pins.json", import.meta.url)),
+  );
+  const pins = parsePins(raw);
+  const all = pinnedPartDigests(pins);
+  for (const key of ["snapshot", "tabletSnapshot", "goSnapshot"]) {
+    for (const digest of raw[key].parts.sha256) {
+      assert(all.includes(digest), `${key} ${digest}`);
+    }
+  }
+  assertEquals(
+    pinnedPartDigests(
+      parsePins({
+        ...raw,
+        snapshot: { ...raw.snapshot, parts: undefined },
+        tabletSnapshot: undefined,
+        goSnapshot: undefined,
+        playwrightSnapshot: undefined,
+      }),
+    ),
+    [],
+  );
 });

@@ -437,6 +437,11 @@ export async function split(file: Uint8Array, dir: string, asset = ASSET) {
   return {
     sha256,
     parts,
+    /** The pin's record of them (src/pins.ts SnapshotPin `parts`). */
+    partsPin: {
+      bytes: manifest.partBytes,
+      sha256: parts.map((part) => part.sha256),
+    },
     files: manifest.parts.map((name) => join(dir, name)),
   };
 }
@@ -486,8 +491,12 @@ export function releaseNotes(
     }. \`${ASSET}\` is published in ${
       imagePartsManifest(ASSET, pin.size).parts.length
     } parts`,
-    `(\`${ASSET}.0\`...; transport only, joined they are the zip), ${pin.size} bytes in all, sha256 \`${pin.sha256}\``,
-    `(\`${ASSET}.sha256\`).`,
+    `(\`${ASSET}.0\`...; joined they are the zip), ${pin.size} bytes in all, sha256 \`${pin.sha256}\``,
+    `(\`${ASSET}.sha256\`). A restore checks each part against its pinned sha256`,
+    `before any of its bytes is used: ${
+      pin.parts.sha256.map((sha256, at) => `\`${ASSET}.${at}\` \`${sha256}\``)
+        .join(", ")
+    }.`,
     "",
     "Captured locally by `scripts/release-snapshot.ts`: the page served by the",
     `dev server, \`/?start&snapshot=${
@@ -761,7 +770,7 @@ async function main(): Promise<void> {
   const file = await Deno.readFile(snapshotPath);
   const dir = await Deno.makeTempDir({ prefix: "yurt-snapshot-" });
   try {
-    const { sha256, parts, files } = await split(file, dir, ASSET);
+    const { sha256, parts, partsPin, files } = await split(file, dir, ASSET);
     const pin: SnapshotPin = {
       releaseRepo: REPO,
       release: tag,
@@ -769,6 +778,7 @@ async function main(): Promise<void> {
       format: facts.format,
       sha256,
       size: file.byteLength,
+      parts: partsPin,
       builtFrom,
       memoryBytes: facts.memoryBytes,
       ...(facts.contents === undefined ? {} : { contents: facts.contents }),

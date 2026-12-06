@@ -56,7 +56,7 @@ export interface StoreRestoreTarget {
   materializeLower(image: Uint8Array): Promise<StoreLower>;
   /** Write `bytes` at `offset` of `name`, creating the file (and
    * `content/`) at its first call. Not a flush per call. `meta` comes
-   * last, and only once the snapshot zip passed its hash, so a copy cut
+   * last, and only once every part of the snapshot zip passed its hash, so a copy cut
    * short or refused before then holds none. */
   write(name: StoreFileName, offset: number, bytes: Uint8Array): Promise<void>;
   /** Set `name`'s length, creating it when no piece did (an empty or

@@ -17,7 +17,8 @@
  *
  *   --device  the emulation: phone (iPhone 13), tablet (iPad Pro 11),
  *             ipados-landscape and ipados-mini (iPadOS Safari's desktop UA
- *             with 5 touch points), desktop
+ *             with 5 touch points), desktop (Desktop Chrome in Chromium,
+ *             Desktop Safari in WebKit), desktop-safari (Desktop Safari)
  *   --query   the page's query (default `start`: Start pressed at load, no
  *             platform, so the page picks it; add `&snapshot=0` for the
  *             plain boot, `&platform=...` to force one, `&env=go` for
@@ -68,7 +69,10 @@ const DEVICES: Record<string, {
     maxTouchPoints: 5,
     expect: "tablet",
   },
-  desktop: { descriptor: "Desktop Safari", expect: "desktop" },
+  // The desktop browser the engine is: Chrome's UA in Chromium, Safari's
+  // in WebKit.
+  desktop: { descriptor: "Desktop Chrome", expect: "desktop" },
+  "desktop-safari": { descriptor: "Desktop Safari", expect: "desktop" },
 };
 
 function option(name: string, fallback: string): string {
@@ -121,7 +125,9 @@ if (import.meta.main) {
         : handlePlaygroundRequest(request),
   );
   const profile = await Deno.makeTempDir({ prefix: "yurt-measure-boot-" });
-  const spec = DEVICES[device];
+  const spec = DEVICES[
+    device === "desktop" && engine === "webkit" ? "desktop-safari" : device
+  ];
   if (spec === undefined) throw new Error(`no device ${device}`);
   const descriptor: Record<string, unknown> = spec.descriptor === undefined
     ? { ...spec.options }

@@ -409,7 +409,7 @@ async function main(): Promise<void> {
     const bytes = await Deno.readFile(file);
     const tree = join(work, "tree");
     await Deno.mkdir(tree);
-    const { sha256, parts } = await split(bytes, tree);
+    const { sha256, parts, partsPin } = await split(bytes, tree);
     await Deno.writeTextFile(
       join(tree, `${SNAPSHOT_FILE}.parts.json`),
       `${
@@ -421,6 +421,7 @@ async function main(): Promise<void> {
       release: ref,
       sha256,
       size: bytes.byteLength,
+      parts: partsPin,
       builtFrom: check.builtFrom,
       ...await snapshotHeaderFacts((await Deno.open(file)).readable),
     };

@@ -18,6 +18,7 @@ import { headersFile, inlineScriptHashes } from "../src/csp.ts";
 import {
   imagePartRange,
   imagePartsManifest,
+  partDigests,
   PYTHON_SEAL_NAME,
 } from "../src/image_parts.ts";
 import {
@@ -237,7 +238,16 @@ export async function snapshotMatchesPins(
     sha256: pin.sha256,
     rootStore,
   });
-  return check.ok || leftOut(check.problem);
+  if (!check.ok) return leftOut(check.problem);
+  // The page checks each published part against the pin's own sha256
+  // for it: a pin whose parts are not this file's would refuse it.
+  const parts = await partDigests(await Deno.readFile(path));
+  if (JSON.stringify(parts) !== JSON.stringify(pin.parts)) {
+    return leftOut(
+      "its parts as the site publishes them are not the pinned parts",
+    );
+  }
+  return true;
 }
 
 export type BuildOptions = {

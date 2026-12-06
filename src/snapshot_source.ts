@@ -15,9 +15,9 @@
  *
  * The commit holds:
  * - `manifest.json`: the pin's shape (src/pins.ts `SnapshotPin`: format,
- *   the whole zip's one sha256 and size, builtFrom, memoryBytes, a store's
- *   identity and totals), plus what the script adds for people
- *   (`packages`, `name`);
+ *   the whole zip's sha256 and size, each part's sha256, builtFrom,
+ *   memoryBytes, a store's identity and totals), plus what the script
+ *   adds for people (`packages`, `name`);
  * - `sandbox.seal.zip.parts.json` (with the layout's `partBytes`) and the
  *   parts, as the site publishes the pinned one (src/image_parts.ts).
  *

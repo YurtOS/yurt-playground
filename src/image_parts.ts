@@ -4,6 +4,8 @@
  * and the page reassembles them. The dev server slices its single file on the
  * fly so the page has one fetch path.
  */
+import { sha256Hex } from "./integrity.ts";
+
 export const IMAGE_PART_BYTES = 20 * 1024 * 1024;
 
 /** The notebook kernel's sealable CPython (51 MB), published in parts too;
@@ -164,4 +166,17 @@ export function partsFetch(
       headers: { "content-length": String(manifest.size) },
     });
   };
+}
+
+/** Each part's sha256, in order, of `file` published in parts of
+ * `partBytes`: a snapshot pin's `parts` (src/pins.ts SnapshotPin). */
+export async function partDigests(
+  file: Uint8Array,
+  partBytes = IMAGE_PART_BYTES,
+): Promise<{ bytes: number; sha256: string[] }> {
+  const sha256: string[] = [];
+  for (let at = 0; at < file.byteLength; at += partBytes) {
+    sha256.push(await sha256Hex(file.subarray(at, at + partBytes)));
+  }
+  return { bytes: partBytes, sha256 };
 }
