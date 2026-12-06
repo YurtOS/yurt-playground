@@ -1,0 +1,40 @@
+{"note":"yurt warm boot 1","at":"2026-12-06T08:36:44Z","load":"{ 5.54 5.13 3.93 }"}
+{"system":"yurt","workload":"boot","image":"playground","ttfo":3.633200542,"pulled":null,"started":3.6165204170000003,"firstRun":0.01660020799999984,"times":[0.046175792,0.019531375000000024,0.023075667000000067,0.018472042000000327,0.039740041999999906],"peakMiB":702.984375,"out":"boot ok"}
+{"note":"yurt warm boot 2","at":"2026-12-06T08:36:48Z","load":"{ 5.42 5.11 3.93 }"}
+{"system":"yurt","workload":"boot","image":"playground","ttfo":2.509514791,"pulled":null,"started":2.496315375,"firstRun":0.013164249999999812,"times":[],"peakMiB":699.375,"out":"boot ok"}
+{"note":"yurt warm boot 3","at":"2026-12-06T08:36:50Z","load":"{ 5.42 5.11 3.93 }"}
+{"system":"yurt","workload":"boot","image":"playground","ttfo":2.452188542,"pulled":null,"started":2.4162644999999996,"firstRun":0.03589233299999978,"times":[],"peakMiB":704.15625,"out":"boot ok"}
+{"note":"yurt warm shell 1","at":"2026-12-06T08:36:53Z","load":"{ 5.15 5.06 3.91 }"}
+{"system":"yurt","workload":"shell","image":"playground","ttfo":6.6955737079999995,"pulled":null,"started":2.513899416,"firstRun":4.181632833,"times":[4.273314,4.002979042000001,4.0842980829999975,3.9991738750000003,4.217645624999998],"peakMiB":790.984375,"out":"shell 11268276 2062 9a1e155f582c  2062 9, 2062 83, 2062 82,"}
+{"note":"yurt warm shell 2","at":"2026-12-06T08:37:20Z","load":"{ 4.60 4.94 3.90 }"}
+{"system":"yurt","workload":"shell","image":"playground","ttfo":6.563301084,"pulled":null,"started":2.469299959,"firstRun":4.093967291,"times":[],"peakMiB":777.46875,"out":"shell 11268276 2062 9a1e155f582c  2062 9, 2062 83, 2062 82,"}
+{"note":"yurt warm shell 3","at":"2026-12-06T08:37:27Z","load":"{ 4.47 4.91 3.90 }"}
+{"system":"yurt","workload":"shell","image":"playground","ttfo":6.304237875000001,"pulled":null,"started":2.369911791,"firstRun":3.93429225,"times":[],"peakMiB":774.359375,"out":"shell 11268276 2062 9a1e155f582c  2062 9, 2062 83, 2062 82,"}
+{"note":"yurt warm nbody 1","at":"2026-12-06T08:37:33Z","load":"{ 4.25 4.84 3.89 }"}
+{"system":"yurt","workload":"nbody","image":"playground","ttfo":5.590409458,"pulled":null,"started":2.394751458,"firstRun":3.19562275,"times":[2.6844032080000004,2.689378084,2.7134935409999996,2.840888083,2.7921876249999986],"peakMiB":910.859375,"out":"nbody -0.169075164 -0.169083713 2.616s"}
+{"note":"yurt warm nbody 2","at":"2026-12-06T08:37:53Z","load":"{ 4.30 4.81 3.90 }"}
+{"system":"yurt","workload":"nbody","image":"playground","ttfo":5.715833915999999,"pulled":null,"started":2.4603506250000002,"firstRun":3.25544025,"times":[],"peakMiB":909.140625,"out":"nbody -0.169075164 -0.169083713 2.561s"}
+{"note":"yurt warm nbody 3","at":"2026-12-06T08:37:58Z","load":"{ 4.11 4.76 3.88 }"}
+{"system":"yurt","workload":"nbody","image":"playground","ttfo":5.481869416,"pulled":null,"started":2.3097115830000003,"firstRun":3.1721252079999993,"times":[],"peakMiB":908.640625,"out":"nbody -0.169075164 -0.169083713 2.557s"}
+{"note":"yurt warm numpy 1","at":"2026-12-06T08:38:04Z","load":"{ 4.10 4.75 3.88 }"}
+{"system":"yurt","workload":"numpy","image":"playground","ttfo":3.659920583,"pulled":null,"started":2.298175666,"firstRun":1.3617134999999998,"times":[0.34071808399999964,0.5673782090000005,0.37009612500000005,0.3615527499999998,0.3749147920000005],"peakMiB":918.640625,"out":"matmul 2.5.0 100659197.0 import=0.112s mm=0.109s"}
+{"note":"yurt warm numpy 2","at":"2026-12-06T08:38:10Z","load":"{ 3.85 4.68 3.87 }"}
+{"system":"yurt","workload":"numpy","image":"playground","ttfo":3.676893792,"pulled":null,"started":2.303411625,"firstRun":1.3734478329999997,"times":[],"peakMiB":916.03125,"out":"matmul 2.5.0 100659197.0 import=0.649s mm=0.108s"}
+{"note":"yurt warm numpy 3","at":"2026-12-06T08:38:14Z","load":"{ 3.62 4.62 3.85 }"}
+{"system":"yurt","workload":"numpy","image":"playground","ttfo":3.691888542,"pulled":null,"started":2.304595208,"firstRun":1.387255584,"times":[],"peakMiB":917.578125,"out":"matmul 2.5.0 100659197.0 import=0.660s mm=0.109s"}
+{"note":"yurt warm compile 1","at":"2026-12-06T08:38:17Z","load":"{ 3.57 4.59 3.85 }"}
+{"system":"yurt","workload":"compile","image":"slim","ttfo":18.908517583000002,"pulled":null,"started":0.486355833,"firstRun":18.422112249999998,"times":[2.520389665999999,2.530516625,2.844364916999999,2.5364643749999995,2.4914389169999995],"peakMiB":1846.140625,"out":"compiled 2335178996"}
+{"note":"yurt warm compile 2","at":"2026-12-06T08:38:49Z","load":"{ 3.35 4.44 3.81 }"}
+{"system":"yurt","workload":"compile","image":"slim","ttfo":19.674693583,"pulled":null,"started":0.498650625,"firstRun":19.176007084000002,"times":[],"peakMiB":1799.96875,"out":"compiled 2335178996"}
+{"note":"yurt warm compile 3","at":"2026-12-06T08:39:09Z","load":"{ 3.46 4.38 3.81 }"}
+{"system":"yurt","workload":"compile","image":"slim","ttfo":17.58909075,"pulled":null,"started":0.48799337499999995,"firstRun":17.101064040999997,"times":[],"peakMiB":1801.265625,"out":"compiled 2335178996"}
+{"note":"done","at":"2026-12-06T08:39:27Z","load":"{ 3.07 4.25 3.77 }"}
+{"note":"unkernel cold compile","at":"2026-12-06T08:39:27Z","load":"{ 3.07 4.25 3.77 }"}
+{"system":"unkernel","workload":"compile","ttfo":43.728179667,"distroReady":1.600089625,"firstRun":42.045772500000005,"times":[],"peakMiB":1029.65625,"out":"compiled 2335178996","stats":{"enabled":true,"requested":true,"compiled":4451,"live":485,"maxLive":578,"freed":3966,"failed":0,"compileMs":1000.4441499999884,"maxCompileMs":1.4882920000000013,"bytes":49396775,"collected":3786,"retained":180,"maxRetained":278,"gcNudges":33,"refused":0}}
+{"note":"unkernel warm compile 1","at":"2026-12-06T08:40:11Z","load":"{ 3.64 4.23 3.78 }"}
+{"system":"unkernel","workload":"compile","ttfo":35.136007707999994,"distroReady":0.0005381670000000014,"firstRun":35.103521416999996,"times":[36.68301895799999,38.44642183399999,33.38219204200001,30.403316625000006,30.71436470800001],"peakMiB":593.265625,"out":"compiled 2335178996","stats":{"enabled":true,"requested":true,"compiled":24419,"live":478,"maxLive":587,"freed":23941,"failed":0,"compileMs":6450.612301000981,"maxCompileMs":8.813166000007186,"bytes":268918064,"collected":23802,"retained":139,"maxRetained":280,"gcNudges":177,"refused":0}}
+{"note":"unkernel warm compile 2","at":"2026-12-06T08:43:36Z","load":"{ 3.56 4.25 3.90 }"}
+{"system":"unkernel","workload":"compile","ttfo":31.860441792000003,"distroReady":0.0005069999999999979,"firstRun":31.826721624999998,"times":[],"peakMiB":570.21875,"out":"compiled 2335178996","stats":{"enabled":true,"requested":true,"compiled":4385,"live":478,"maxLive":566,"freed":3907,"failed":0,"compileMs":1059.184093999995,"maxCompileMs":1.3144580000007409,"bytes":50206037,"collected":3799,"retained":108,"maxRetained":272,"gcNudges":49,"refused":0}}
+{"note":"unkernel warm compile 3","at":"2026-12-06T08:44:08Z","load":"{ 3.90 4.24 3.91 }"}
+{"system":"unkernel","workload":"compile","ttfo":35.052913583,"distroReady":0.0005863329999999962,"firstRun":35.017051,"times":[],"peakMiB":569.390625,"out":"compiled 2335178996","stats":{"enabled":true,"requested":true,"compiled":4082,"live":480,"maxLive":576,"freed":3602,"failed":0,"compileMs":1164.3024399999658,"maxCompileMs":1.2851670000018203,"bytes":45112716,"collected":3525,"retained":77,"maxRetained":261,"gcNudges":10,"refused":0}}
+{"note":"done","at":"2026-12-06T08:44:43Z","load":"{ 4.81 4.43 4.00 }"}
