@@ -224,8 +224,8 @@ jobs:
           # A page deploy is not atomic with this release, so every desktop
           # release also carries a gzip copy under that name, until a page
           # deploy that links the .tar.xz is live. Remove the copy only
-          # then; desktop_test.ts fails while the page links an asset this
-          # release does not attach.
+          # then; desktop_release_links_test.ts fails while the page links
+          # an asset this release does not attach.
           xz -dc release/yurt-aarch64-apple-darwin.tar.xz | gzip -9 > release/yurt-aarch64-apple-darwin.tar.gz
           ls -l release
       # The image travels with them, for the same reason: `yurt pull
