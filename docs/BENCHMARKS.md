@@ -145,6 +145,80 @@ daemon charged 163-164 MiB per create on x86-64 (175-176 MiB on aarch64) and
 admitted 15 sandboxes in total on both. Real use at the first refusal was
 1126-1191 MiB on x86-64, inside the 1638 MiB budget plus headroom.
 
+### Restore from a checkpoint to the first command
+
+**Measured 2026-12-06** on an Apple M4 Mac with 32 GB (macOS 27.2), with the
+`yurt` CLI and daemon built from the main branch of their repository (`687c535`)
+and the runtime and kernel built from kernel main (`ecda97e4e3`), release
+profile. Time from starting `yurt restore FILE` until `yurt exec NAME true` has
+exited, measured outside both commands. Each row is the median of 5 runs, with
+the minimum-maximum range in brackets. A cold run is the first restore after
+`yurt daemon stop` and `yurt daemon start`; a warm run is the next restore in
+the same daemon. The host's file cache and the daemon's precompiled-module cache
+stay populated in both. The 1-minute load average was about 3 to 4.
+
+The images are the train's (`playground-2026.11.24-d1b6f29`) slim image and full
+playground image, each with one change: the session broker in the released
+images cannot be checkpointed, so it was rebuilt from kernel main with SDK
+0.0.44 and swapped into each image, which was then compressed again (zstd level
+19). The checkpoint is of an idle `yurt run -d <image>` sandbox after one
+`exec`: init, the session broker and one sleeping process, with a 2.3 MB (slim)
+or 3.7 MB (full) memory file in the checkpoint.
+
+| Image                         | Cold                | Warm                | Of the warm time, `yurt exec` |
+| ----------------------------- | ------------------- | ------------------- | ----------------------------- |
+| slim (81 MiB tar)             | 466 ms (453-478)    | 429 ms (428-431)    | 8.9 ms (8.8-9.6)              |
+| full playground (361 MiB tar) | 1494 ms (1491-1501) | 1451 ms (1449-1456) | 8.9 ms (8.9-9.1)              |
+
+Where the warm time goes (median ms; the phases were timed with temporary
+instrumentation that is not in either repository):
+
+| Phase                                                            | slim | full |
+| ---------------------------------------------------------------- | ---: | ---: |
+| CLI start, register the checkpoint, unpack it, start the worker  |    7 |    7 |
+| Preflight: the worker reads and checks the checkpoint            |   26 |   27 |
+| Read the memory file                                             |  0.1 |  0.2 |
+| Load the compiled kernel from the module cache                   |   26 |   26 |
+| Check the guest modules, admit the checkpoint                    |   37 |   38 |
+| Prepare the image lower: decompress and hash the whole image     |   88 |  359 |
+| Start the kernel; it hashes the whole lower tar, then indexes it |  166 |  766 |
+| Replay the image's file bookkeeping and the overlay              |    3 |  116 |
+| Admit the restore against the new kernel's filesystem            |   26 |   29 |
+| Create the 3 processes (instantiate their modules)               |   21 |   21 |
+| Install guest memory                                             |    7 |    7 |
+| Kernel adopts the captured state                                 |    3 |   34 |
+| Resume the session broker, start the process runners             |  0.5 |  0.7 |
+| Daemon and CLI finish, start `yurt exec`                         |   14 |   13 |
+| First command (`yurt exec NAME true`)                            |  5.6 |  5.5 |
+
+There is no decompression of guest memory: the checkpoint stores the nonzero
+pages uncompressed. Cold runs differ from warm ones by about 40 ms, all in the
+first commands of the new daemon (registering the checkpoint and the preflight).
+Restoring with a kernel the module cache has not seen adds about 1.1 s once, to
+compile it.
+
+Two of these phases scale with the image, not with the sandbox: on the full
+image, 1.13 s of the 1.45 s is preparing the image lower and starting the kernel
+on it, and most of that is the image being decompressed and hashed on the host
+and then hashed again inside the kernel. In a one-off run with the kernel's
+whole-file hash removed (not a safe change, only a measurement), the warm
+restore took 760 ms (757-763, 3 runs) for the full image and 283 ms (274-284)
+for the slim one. A native SHA-256 of the full image's 361 MiB tar takes 117 ms
+on this Mac, about six times faster than the kernel's hash.
+
+Reproduce: build `yurt`, `yurt-sandboxd` and `yurt-runtime-wasmtime` from main,
+point `YURT_SANDBOXD_BIN`, `YURT_RUNTIME_BIN` and `YURT_KERNEL_WASM` at them,
+then
+
+```sh
+yurt run -d --name src <image>
+yurt exec src true
+yurt checkpoint src ck.tar
+# cold: yurt daemon stop; yurt daemon start; then
+time (yurt restore --name r ck.tar && yurt exec r true)
+yurt rm r
+```
+
 ## Yurt and Unkernel: the same workloads (2026-12-06)
 
 The same Python, compile and shell workloads on Yurt and on
@@ -336,7 +410,8 @@ the live site, and `UNKERNEL_PAGE` at another Unkernel page.
 
 ## What is not here
 
-- First-command latency for the native CLI, and Jupyter-ready time natively.
+- First-command latency for the native CLI after a boot (after a restore it is
+  above), and Jupyter-ready time natively.
 - Browser first-visit bytes from a network capture.
 - Any other system than Unkernel, run on the same machine with the same
   workload.
