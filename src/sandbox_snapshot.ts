@@ -271,7 +271,7 @@ async function expectEntry(
  * manifest: the lower from the image first, then the export's log,
  * replayed (never past the manifest's totals, which are the pin's). The
  * store's own bytes are not parsed yet: the copy is completed and
- * replayed only once the whole zip passed its hash
+ * replayed only once every part of the zip passed its hash
  * ({@link decodeSandboxSnapshot}). */
 async function restoreStore(
   zip: ZipStreamReader,
@@ -520,8 +520,8 @@ export const SNAPSHOT_PARTS_IN_FLIGHT = 3;
  * gives them in order. With `cache`, each part is kept there under its
  * sha256 once it passed, taken from there on a later visit -- and checked
  * again, as a download is: a cached part that is not its pinned bytes is
- * dropped and fetched. Once a visit had every part, parts no longer pinned
- * are dropped. */
+ * dropped and fetched. Once a visit had every part, parts that neither
+ * this pin nor `keepDigests` names are dropped. */
 export async function fetchVerifiedSnapshot(
   path: string,
   pin: Pick<SnapshotPin, "size" | "parts">,
@@ -529,6 +529,10 @@ export async function fetchVerifiedSnapshot(
   /** Bytes had so far, of the whole file's. */
   onProgress?: (loaded: number, total: number) => void,
   cache?: CacheStorage,
+  /** Other parts the cache keeps, by sha256: the site's other pinned
+   * snapshots' (src/snapshot_pin.ts pinnedPartDigests), so restoring one
+   * kind does not evict another's. */
+  keepDigests: readonly string[] = [],
 ): Promise<ReadableStream<Uint8Array<ArrayBuffer>>> {
   const base = typeof location === "undefined" ? undefined : location.href;
   const manifestUrl = new URL(`${path}.parts.json`, base);
@@ -580,10 +584,19 @@ export async function fetchVerifiedSnapshot(
   /** Part `at`, checked: from the cache when it holds the pinned bytes,
    * else fetched (and kept). */
   const part = async (at: number): Promise<Uint8Array<ArrayBuffer>> => {
-    const cached = await store?.match(keyOf(at)).catch(() => undefined);
+    const cached = await store?.match(keyOf(at))
+      .then(async (response) =>
+        response === undefined
+          ? undefined
+          : new Uint8Array(await response.arrayBuffer())
+      )
+      // An entry that cannot be read (evicted under it, a storage
+      // error) is as good as none: the part is fetched.
+      .catch(() => null);
+    if (cached instanceof Uint8Array && await isPinned(at, cached)) {
+      return cached;
+    }
     if (cached !== undefined) {
-      const bytes = new Uint8Array(await cached.arrayBuffer());
-      if (await isPinned(at, bytes)) return bytes;
       await store!.delete(keyOf(at)).catch(() => {});
     }
     const name = names[at];
@@ -630,10 +643,13 @@ export async function fetchVerifiedSnapshot(
     async pull(controller) {
       const next = pending.shift();
       if (next === undefined) {
-        // Every part is this pin's: any other snapshot's go (another
-        // deploy's, another layout's). Before the end is seen, so the
-        // cache is settled when it is.
-        const keep = new Set(names.map((_, at) => keyOf(at)));
+        // Every part is had: parts no pin names go (another deploy's,
+        // another layout's). Before the end is seen, so the cache is
+        // settled when it is.
+        const keep = new Set([
+          ...names.map((_, at) => keyOf(at)),
+          ...keepDigests.map((digest) => `${PART_KEY_ORIGIN}${digest}`),
+        ]);
         for (const request of await store?.keys().catch(() => []) ?? []) {
           if (!keep.has(request.url)) {
             await store!.delete(request).catch(() => {});

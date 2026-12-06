@@ -213,7 +213,8 @@ export type StoreLogTarget = {
  * the export made its calls, after checking each against
  * {@link StoreExportOrder} and against `bound` (the pin's record of the
  * whole export): no call ever names more files, longer lengths or more
- * piece bytes than it says, so a log that has not passed its hash yet
+ * piece bytes than it says, so a log whose zip has not had every part
+ * checked yet
  * writes no more than the pinned store would. {@link finish} requires the
  * whole export, exactly `bound`; `meta` reaches the target only from
  * {@link writeMeta}.
@@ -224,7 +225,7 @@ export class StoreLogReader {
   #bound: StoreTotals;
   #pending: Uint8Array = new Uint8Array(0);
   /** `meta`'s calls, held: the target sees `meta` only from
-   * {@link writeMeta}, once the zip passed its hash, so a copy cut short
+   * {@link writeMeta}, once every part of the zip passed its hash, so a copy cut short
    * or refused (a tab that dies before its discard) never holds one.
    * `meta` is one small file (76 bytes in the kernel's format v2), held
    * up to one piece. */
@@ -326,7 +327,8 @@ export class StoreLogReader {
     }
   }
 
-  /** Give the target the held `meta`: only once the zip passed its hash,
+  /** Give the target the held `meta`: only once every part of the zip
+   * passed its hash,
    * after {@link finish}. */
   async writeMeta(): Promise<void> {
     for (const call of this.#meta.splice(0)) await call();

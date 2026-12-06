@@ -14,6 +14,7 @@ import {
   encodeSandboxSnapshot,
   fetchVerifiedSnapshot,
   FORMAT,
+  pinnedPartDigests,
   pinnedSnapshot,
   SEAL_VERSION,
   snapshotHeaderFacts,
@@ -225,8 +226,8 @@ function site(name: string, file: Uint8Array<ArrayBuffer>): typeof fetch {
   };
 }
 
-/** The pin for `file`: its one sha256 (the site serves it in 3-byte
- * parts, transport only). */
+/** The pin for `file`: its sha256 (the site serves it in 3-byte
+ * parts, each with its own sha256). */
 async function pinFor(file: Uint8Array): Promise<SnapshotPin> {
   return {
     releaseRepo: "YurtOS/yurt-playground",
@@ -990,4 +991,80 @@ Deno.test("a part that fails its check is never cached, and a visit that stops k
   );
   assert(counted.parts < partsOf(file) - 20, "the checked parts were kept");
   await reader.cancel();
+});
+
+Deno.test("a cached part that cannot be read is fetched instead", async () => {
+  const { sealed, file, name, path, pin } = await snapshotFixture();
+  const counted = countingParts(site(name, file));
+  const cache = memoryCaches();
+  const restore = () =>
+    fetchVerifiedSnapshot(path, pin, counted.fetch, undefined, cache)
+      .then((body) => decodeSandboxSnapshot(body, BUILT));
+  assertEquals(await restore(), sealed);
+  // Part 14's entry answers a match, but its body fails to read (evicted
+  // under it, a storage error).
+  const key = `https://yurt-snapshot-parts.invalid/${pin.parts.sha256[14]}`;
+  const store = await cache.open("any");
+  const match = store.match.bind(store);
+  store.match = ((request: string) =>
+    request === key
+      ? Promise.resolve(
+        new Response(
+          new ReadableStream({
+            pull: (controller) => controller.error(new Error("gone")),
+          }),
+        ),
+      )
+      : match(request)) as typeof store.match;
+  counted.parts = 0;
+  assertEquals(await restore(), sealed);
+  assertEquals(counted.parts, 1, "only that part is fetched");
+});
+
+Deno.test("a restore keeps the parts every other pinned snapshot names", async () => {
+  const { sealed, file, name, path, pin } = await snapshotFixture();
+  const cache = memoryCaches();
+  const origin = "https://yurt-snapshot-parts.invalid/";
+  const goPart = `${origin}${"1".repeat(64)}`;
+  const stale = `${origin}${"2".repeat(64)}`;
+  cache.store.set(goPart, new Uint8Array([1]));
+  cache.store.set(stale, new Uint8Array([2]));
+  assertEquals(
+    await fetchVerifiedSnapshot(
+      path,
+      pin,
+      site(name, file),
+      undefined,
+      cache,
+      ["1".repeat(64)],
+    ).then((body) => decodeSandboxSnapshot(body, BUILT)),
+    sealed,
+  );
+  assert(cache.store.has(goPart), "another pinned kind's part");
+  assertEquals(cache.store.has(stale), false, "a part no pin names");
+});
+
+Deno.test("the part cache keeps every pinned kind's parts, and a malformed entry names none", async () => {
+  const raw = JSON.parse(
+    await Deno.readTextFile(new URL("../artifacts/pins.json", import.meta.url)),
+  );
+  const pins = parsePins(raw);
+  const all = pinnedPartDigests(pins);
+  for (const key of ["snapshot", "tabletSnapshot", "goSnapshot"]) {
+    for (const digest of raw[key].parts.sha256) {
+      assert(all.includes(digest), `${key} ${digest}`);
+    }
+  }
+  assertEquals(
+    pinnedPartDigests(
+      parsePins({
+        ...raw,
+        snapshot: { ...raw.snapshot, parts: undefined },
+        tabletSnapshot: undefined,
+        goSnapshot: undefined,
+        playwrightSnapshot: undefined,
+      }),
+    ),
+    [],
+  );
 });

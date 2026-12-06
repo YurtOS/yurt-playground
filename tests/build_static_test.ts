@@ -369,8 +369,29 @@ Deno.test("the static build publishes a sandbox snapshot only when it is the pin
       false,
     );
     assertStringIncludes(String(warned.at(-1)), "not the pinned");
-    // The pin itself is of another train's image.
+    // The pinned file, but the pin's parts are not its parts.
     await Deno.writeFile(path, file);
+    warned.length = 0;
+    assertEquals(
+      await snapshotMatchesPins(
+        path,
+        {
+          ...pins,
+          snapshot: {
+            ...pins.snapshot,
+            parts: {
+              ...pins.snapshot.parts,
+              sha256: pins.snapshot.parts.sha256.map(() => hex("0")),
+            },
+          },
+        },
+        "desktop",
+        false,
+      ),
+      false,
+    );
+    assertStringIncludes(String(warned.at(-1)), "not the pinned parts");
+    // The pin itself is of another train's image.
     assertEquals(
       await snapshotMatchesPins(
         path,

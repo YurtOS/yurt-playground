@@ -497,6 +497,7 @@ if (import.meta.main) {
   };
   if (Deno.args.includes("--files")) {
     const { sha256Hex } = await import("../src/integrity.ts");
+    const { partDigests } = await import("../src/image_parts.ts");
     const { snapshotHeaderFacts } = await import("../src/sandbox_snapshot.ts");
     for (const kind of SNAPSHOT_KIND_NAMES) {
       const pin = pinOf(kind);
@@ -509,6 +510,12 @@ if (import.meta.main) {
       }
       if (await sha256Hex(bytes) !== pin.sha256) {
         problems.push(`${kind}: ${path} is not the pinned file`);
+      }
+      // The page checks each part the site publishes against these.
+      if (
+        JSON.stringify(await partDigests(bytes)) !== JSON.stringify(pin.parts)
+      ) {
+        problems.push(`${kind}: ${path}'s parts are not the pinned parts`);
       }
       const facts = await snapshotHeaderFacts(new Blob([bytes]).stream());
       if (facts.memoryBytes !== pin.memoryBytes) {

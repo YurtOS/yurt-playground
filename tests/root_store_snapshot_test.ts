@@ -641,7 +641,7 @@ Deno.test("a pin is taken only by the kernel its zip is for; the release tools t
   }
 });
 
-Deno.test("a pin carries one sha256 for the whole zip and, with a store, its identity and totals", async () => {
+Deno.test("a pin carries the zip's sha256, each part's, and, with a store, its identity and totals", async () => {
   const pin = await storePin();
   assertEquals(parseSnapshotPin(pin), pin);
   assertEquals(Object.keys(pin.store!), [
@@ -1027,7 +1027,7 @@ Deno.test("a zip whose bytes are not the pinned ones is never restored, even wit
     store: facts.store,
   });
   // One byte off in the central directory, which the page never parses:
-  // every entry still reads, and only the whole zip's hash differs.
+  // every entry still reads, and only that part's hash differs.
   const tampered = file.slice();
   tampered[tampered.byteLength - 30] ^= 0xff;
   const site = await served(name, tampered, pinned.pin);
@@ -1066,7 +1066,7 @@ Deno.test("a zip whose bytes are not the pinned ones is never restored, even wit
     assert(!log.includes("restore"), log.join(", "));
     assertEquals(log.at(-1), "discard");
     // Its store was written but never replayed, and never given its meta:
-    // the hash failed first.
+    // its last part's hash failed first.
     assert(!log.includes("complete"), log.join(", "));
     assert(!log.includes("meta"), log.join(", "));
   } finally {

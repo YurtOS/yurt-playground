@@ -926,7 +926,15 @@ Deno.test("a snapshot release's notes name everything a restore checks", () => {
   assertEquals(notes.includes("sealable CPython (pythonSeal) sha256"), true);
   assertEquals(notes.includes("Python set installed"), true);
   assertEquals(notes.includes("Zip format 4, the kernel memory alone"), true);
-  assertEquals(notes.includes("transport only"), true);
+  // Each part's pinned sha256, which a restore checks before using it.
+  assertEquals(
+    notes.includes("checks each part against its pinned sha256"),
+    true,
+  );
+  assertEquals(
+    notes.includes(`\`sandbox.seal.zip.0\` \`${"t".repeat(64)}\``),
+    true,
+  );
 });
 
 Deno.test("the store rule is the pins' own record, wherever the kernel checkout is", () => {

@@ -279,7 +279,7 @@ Deno.test("an uploaded snapshot's manifest takes every check a pin does", async 
   );
 });
 
-Deno.test("?snapshot=<id> checks the whole zip's sha256 against the uploaded manifest", async () => {
+Deno.test("?snapshot=<id> checks each part's sha256 against the uploaded manifest", async () => {
   const { files } = await upload();
   // The second of three parts is not the uploaded bytes.
   const part = `${BASE}sandbox.seal.zip.1`;

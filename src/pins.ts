@@ -150,8 +150,8 @@ export type StoreLower = { bytes: number; sha256: string };
  * export holds (src/store_log.ts: the files it names, their lengths' sum
  * and the bytes its pieces hold, which a sparse file's holes are not). A
  * restore checks the manifest's against these before it writes
- * anything, and never writes past them before the zip's hash is checked,
- * as it never allocates more memory than `memoryBytes`. */
+ * anything, and never writes past them, before or after every part's
+ * hash is checked, as it never allocates more memory than `memoryBytes`. */
 export type StorePin = {
   identity: StoreIdentity;
   files: number;

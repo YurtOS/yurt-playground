@@ -317,3 +317,19 @@ export function buildMismatch(
     ? undefined
     : `sandbox snapshot was built from ${differs.join("; ")}`;
 }
+
+/** Every part sha256 the site's snapshot pins name, of every kind: what
+ * the page's part cache keeps (src/sandbox_snapshot.ts
+ * fetchVerifiedSnapshot), so a desktop and a Go page do not evict each
+ * other's parts. A malformed entry names none. */
+export function pinnedPartDigests(pins: Pins): string[] {
+  return SNAPSHOT_KIND_NAMES.flatMap((kind) => {
+    const entry = pins[SNAPSHOT_KINDS[kind].pinKey];
+    if (entry === undefined) return [];
+    try {
+      return parseSnapshotPin(entry).parts.sha256;
+    } catch {
+      return [];
+    }
+  });
+}

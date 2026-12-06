@@ -491,8 +491,12 @@ export function releaseNotes(
     }. \`${ASSET}\` is published in ${
       imagePartsManifest(ASSET, pin.size).parts.length
     } parts`,
-    `(\`${ASSET}.0\`...; transport only, joined they are the zip), ${pin.size} bytes in all, sha256 \`${pin.sha256}\``,
-    `(\`${ASSET}.sha256\`).`,
+    `(\`${ASSET}.0\`...; joined they are the zip), ${pin.size} bytes in all, sha256 \`${pin.sha256}\``,
+    `(\`${ASSET}.sha256\`). A restore checks each part against its pinned sha256`,
+    `before any of its bytes is used: ${
+      pin.parts.sha256.map((sha256, at) => `\`${ASSET}.${at}\` \`${sha256}\``)
+        .join(", ")
+    }.`,
     "",
     "Captured locally by `scripts/release-snapshot.ts`: the page served by the",
     `dev server, \`/?start&snapshot=${

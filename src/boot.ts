@@ -74,6 +74,7 @@ import {
   checkPythonSet,
   decodeSandboxSnapshot,
   fetchVerifiedSnapshot,
+  pinnedPartDigests,
   pinnedSnapshot,
   type SnapshotKind,
   SnapshotMismatch,
@@ -889,6 +890,7 @@ export async function restoreSnapshot(
             );
           },
           env.snapshotCache,
+          pinnedPartDigests(pins),
         )).pipeThrough(new TransformStream(), { signal: stop.signal }),
         pin.builtFrom,
         undefined,
@@ -897,8 +899,8 @@ export async function restoreSnapshot(
         // beside it.
         async (memoryBytes) => {
           await checked;
-          // The pin's own record of what a restore allocates, before the
-          // manifest's (unhashed yet) number is believed.
+          // The pin's own record of what a restore allocates: the
+          // manifest's number must be it, not only its part's bytes.
           if (memoryBytes !== pin.memoryBytes) {
             throw new SnapshotMismatch(
               `the snapshot's manifest names memoryBytes ${memoryBytes}, not the pinned ${pin.memoryBytes}`,
