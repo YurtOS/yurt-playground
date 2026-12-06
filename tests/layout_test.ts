@@ -508,7 +508,7 @@ Deno.test("no page claims Firefox, and the home page sends it to its reason", as
   // It names the browsers to use instead.
   assertMatch(
     unsupported,
-    /Chrome or Edge on a desktop, or in\s+Safari on a Mac, iPhone or iPad/,
+    /Chrome or\s+Edge on a desktop, or in\s+Safari on a Mac, iPhone or iPad/,
   );
   assertEquals(
     (await read("src/page.ts")).includes("./unsupported.html#firefox"),

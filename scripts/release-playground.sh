@@ -287,7 +287,7 @@ run_check() {
   local pins=$root/artifacts/pins.json stale=0 behind=0
   local playground_repo=YurtOS/yurt-playground
   local toolchain_repo=YurtOS/yurt-toolchain
-  local site=${YURT_PLAYGROUND_SITE:-https://yurt-playground.pages.dev}
+  local site=${YURT_PLAYGROUND_SITE:-https://play.yurtos.com}
   main_sha() { gh api "repos/$1/commits/main" --jq .sha; }
   row() {
     # row STATUS NAME PINNED CURRENT NOTE

@@ -15,7 +15,7 @@ own.
 
 ## Try it
 
-**<https://yurt-playground.pages.dev>**: press _Start the sandbox_.
+**<https://play.yurtos.com>**: press _Start the sandbox_.
 
 - **Boot.** The page restores a ready-made snapshot of a booted sandbox: a shell
   prompt in about 4 s and Jupyter ready in about 7 s on a desktop (measured in
@@ -201,7 +201,7 @@ browser the page runs in: it opens tabs, reads them and takes screenshots. It
 needs the **Yurt browser bridge** extension.
 
 1. Download
-   [yurt-browser-bridge.zip](https://yurt-playground.pages.dev/yurt-browser-bridge.zip)
+   [yurt-browser-bridge.zip](https://play.yurtos.com/yurt-browser-bridge.zip)
    (also linked from the start screen) and unzip it. On macOS, unzip it
    somewhere the folder picker shows, such as `~/Downloads` (the picker hides
    `/private/tmp`).
