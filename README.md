@@ -75,7 +75,7 @@ default user. By default it restores a snapshot of that image instead of booting
 it: on a desktop with the Python set installed (or, when Go is chosen, with `go`
 and a warm build cache instead), on a tablet or phone with Python alone.
 
-The desktop app and `yurt run playground` boot the **full image** (92 MB): the
+The desktop app and `yurt run playground` boot the **full image** (77 MB): the
 slim image plus the Python set, Node.js and Datasette. Gemini CLI is a package
 in both: `sudo pkg install gemini-cli`.
 
