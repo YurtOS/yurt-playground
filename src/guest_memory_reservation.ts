@@ -239,8 +239,10 @@ export async function probeAvailableBytes(
  * macOS WebKit gives a probe's reservations back at once (see
  * {@link probeAvailableBytes}), and the 1.5 s settle sat in every desktop
  * Safari boot and snapshot restore, which then took about 1.6 s where
- * Chrome's took 70 ms (yurt-playground#418). Elsewhere, the defaults: iOS
- * is unmeasured.
+ * Chrome's took 70 ms (yurt-playground#418). The home page passes its
+ * platform; the Notebook and JupyterLab pages pass a desktop's only
+ * (src/device.ts notebookPlanPlatform). Elsewhere, the defaults: iOS is
+ * unmeasured.
  */
 export function desktopProbeOptions(
   desktop: boolean,

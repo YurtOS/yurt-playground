@@ -282,6 +282,15 @@ export function notebookStart(
   };
 }
 
+/** The platform a Notebook or JupyterLab page's kernel plans its memory
+ * as (src/boot.ts plannedPlaygroundHostState): a desktop's, so its probe
+ * does not wait to settle (#418), and otherwise none, as before -- those
+ * pages restore the desktop's snapshot, so a phone's kernel keeps the
+ * default maximum there rather than the small cap's. */
+export function notebookPlanPlatform(device: Platform): Platform | undefined {
+  return device === "desktop" ? "desktop" : undefined;
+}
+
 /** `href` with `?memory=1g` set when `asked` asks for it, every other
  * parameter and the fragment kept: the home page's Notebook and JupyterLab
  * links carry it on. */

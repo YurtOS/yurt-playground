@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "@std/assert";
-import { fullKernelMemory } from "../src/device.ts";
+import { fullKernelMemory, notebookPlanPlatform } from "../src/device.ts";
 import {
   plannedPlaygroundHostState,
   playgroundHostState,
@@ -285,17 +285,16 @@ Deno.test("a desktop page's probe does not wait to settle; a tablet's and a phon
     await plannedPlaygroundHostState(IPAD_DESKTOP_UA, plan, platform);
   }
   assertEquals(seen, [true, false, false, false]);
-  const time = async (desktop: boolean) => {
-    const started = performance.now();
-    const bytes = await probeAvailableBytes(
-      fakeWorker({ totalMiB: PROBE_LIMIT_BYTES / MIB, firstError: "" }, []),
-      desktopProbeOptions(desktop),
-    );
-    assertEquals(bytes, PROBE_LIMIT_BYTES);
-    return performance.now() - started;
-  };
-  assert(await time(true) < 500);
-  assert(await time(false) >= 1400);
+  // A desktop's probe settles for 0 ms; everyone else's keeps the default
+  // (timed through the real default plan in desktop_probe_settle_test.ts).
+  assertEquals(desktopProbeOptions(true), { settleMs: 0 });
+  assertEquals(desktopProbeOptions(false), {});
+  // The Notebook and JupyterLab pages plan as a desktop only on a desktop,
+  // and otherwise as before (no platform: a phone's kernel there keeps the
+  // default maximum).
+  assertEquals(notebookPlanPlatform("desktop"), "desktop");
+  assertEquals(notebookPlanPlatform("tablet"), undefined);
+  assertEquals(notebookPlanPlatform("phone"), undefined);
 });
 
 Deno.test("the probe Worker is the engine's own, not a coordinator's guest proxy", async () => {

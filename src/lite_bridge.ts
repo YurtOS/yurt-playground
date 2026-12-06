@@ -6,7 +6,12 @@
  * `jupyterlite/` extension at runtime, so every sandbox concern stays in the
  * deno-built bundles.
  */
-import { deviceClass, memoryParam, notebookStart } from "./device.ts";
+import {
+  deviceClass,
+  memoryParam,
+  notebookPlanPlatform,
+  notebookStart,
+} from "./device.ts";
 import { desktopInfo } from "./native.ts";
 import { announceSandbox, anotherSandboxRunning } from "./tab_presence.ts";
 import {
@@ -188,6 +193,7 @@ export function startPlaygroundKernel(
       // installing them took a minute or more on every visit, and ran an
       // iPad tab out of memory.
       ...notebookStart(deviceClass(), memoryParam(), desktop !== undefined),
+      platform: notebookPlanPlatform(deviceClass()),
       python: desktop !== undefined
         ? undefined
         : await pins.then((p) =>

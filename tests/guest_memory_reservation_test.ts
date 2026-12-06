@@ -124,15 +124,26 @@ Deno.test("the Notebook pages' snapshot kernel keeps 1 GiB where the page asks f
     "notebook_kernel_worker.ts takes it in its start message",
   );
   assert(
-    /loadPlaygroundKernel\(\s*kernel,\s*undefined,\s*fullKernelMemoryAsked,?\s*\)/
+    /loadPlaygroundKernel\(\s*kernel,\s*platformAsked,\s*fullKernelMemoryAsked,?\s*\)/
       .test(
         worker,
       ),
     "notebook_kernel_worker.ts boots with it",
   );
   assert(
-    /restorePlaygroundKernel\(\s*kernel,\s*stored\.image,\s*undefined,\s*undefined,\s*fullKernelMemoryAsked,?\s*\)/
+    /restorePlaygroundKernel\(\s*kernel,\s*stored\.image,\s*undefined,\s*platformAsked,\s*fullKernelMemoryAsked,?\s*\)/
       .test(worker),
     "notebook_kernel_worker.ts restores with it",
+  );
+  // And plans as a desktop only on a desktop (#418): the platform it is sent.
+  assert(
+    bridge.includes("platform: notebookPlanPlatform(deviceClass())"),
+    "snapshot_bridge.ts sends the plan's platform",
+  );
+  assert(
+    read("lite_bridge.ts").includes(
+      "platform: notebookPlanPlatform(deviceClass())",
+    ),
+    "lite_bridge.ts sends the plan's platform",
   );
 });
