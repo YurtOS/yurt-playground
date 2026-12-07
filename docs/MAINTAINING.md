@@ -208,24 +208,34 @@ Before its first dispatch, a new train (a browser-only one included, not a
 `--resume` or `--pins-only`) checks the guest SDK its kernel rev pins
 (`guest_sdk_release` in yurtos-kernel's `toolchain/sdk.lock`, `rust_release` in
 `toolchain/yurt-rust.lock`), with `scripts/lib/sdk-drift.sh`. These are `DRIFT`
-rows, and stop the train: a newer guest-sdk release nobody pinned (with the open
-yurt-toolchain issues that name its version, as "blocked by #N"); commits in the
-newest release's musl that the pinned one lacks (every one but merges and
-`docs`, `test`, `ci`, `chore`, `style` or `refactor` subjects: the fix behind
-the failed train had a plain subject, no `fix:`); syscall ids the SDK's
-`yurt_syscall_ids.h` and the kernel's `abi/contract/yurt_syscall_ids.rs` give
-different names; and a read that failed (`?`). The train prints the rows and
-stops. Move the lock in yurtos-kernel first, or run the train anyway with
-`--accept-sdk-drift "<reason>"`, which records the reason and the rows in the
-train's state file (`sdk_drift`). The same kind of commits on yurt-toolchain,
-yurt-musl and yurt-rust main that no release has yet are `WARN` rows: printed,
-but they stop nothing and record nothing (otherwise every train would stop
-whenever an SDK repository's main moved). Ids on one side only, and the kernel's
-ABI commits since the kernel rev the SDK was qualified on, are `info`. `--check`
-shows the same rows for yurtos-kernel main; `DRIFT` and `?` make it exit 1,
-`WARN` does not. This exists because a train failed on a libc bug (a
-`pkg update` Bus error) that yurt-musl had fixed weeks earlier, in releases the
-kernel did not pin.
+rows, and stop the train; each has its own remedy, printed with the rows:
+
+- `newer sdk`: a published guest-sdk release newer than the pin (open
+  yurt-toolchain issues that name its version show as "blocked by #N"). Bump
+  `toolchain/sdk.lock` in yurtos-kernel.
+- `released fixes`: commits in the newest release's musl that the pinned one
+  lacks (every one but merges and `docs`, `test`, `ci`, `chore`, `style` or
+  `refactor` subjects: the fix behind the failed train had a plain subject, no
+  `fix:`). The same lock bump.
+- `syscall ids`: an id the SDK's generated `yurt_syscall_ids.h` and the kernel's
+  `abi/contract/yurt_syscall_ids.rs` name differently. Fix the header in
+  yurt-toolchain or the kernel contract; a lock bump clears it only if the new
+  SDK's header no longer conflicts. (Today's 0x101d4, `GETHOSTNAME` in the SDK,
+  is a dead define no SDK object uses, removed in SDK 0.0.47.)
+- `?`: an input could not be read (gh auth, the network, a missing tag, release
+  or file). The train fails closed.
+
+Fix the cause, or run the train anyway with `--accept-sdk-drift "<reason>"`,
+which records the reason and the rows in the train's state file (`sdk_drift`).
+The same kind of commits on yurt-toolchain, yurt-musl and yurt-rust main that no
+release has yet are `WARN` rows: printed, but they stop nothing and record
+nothing (otherwise every train would stop whenever an SDK repository's main
+moved). Ids on one side only, the kernel's ABI commits since the kernel rev the
+SDK was qualified on and, with `--image-release`, a note that the hand-cut
+image's own SDK is not checked, are `info`. `--check` shows the same rows for
+yurtos-kernel main; `DRIFT` and `?` make it exit 1, `WARN` does not. This exists
+because a train failed on a libc bug (a `pkg update` Bus error) that yurt-musl
+had fixed weeks earlier, in releases the kernel did not pin.
 
 Each train also needs its own copyleft source release, `gpl-sources-<train>` in
 this repository. It holds the corresponding source of the GPL, LGPL and MPL
