@@ -2,7 +2,8 @@
 # SDK drift: what the guest SDK a kernel rev pins (toolchain/sdk.lock,
 # toolchain/yurt-rust.lock) lacks or disagrees with. Used by
 # release-playground.sh twice: as rows of --check, and when a train starts
-# (a DRIFT row stops it unless --accept-sdk-drift gives a reason).
+# (a DRIFT row stops it unless --accept-sdk-drift gives a reason; a WARN row
+# is printed and stops nothing).
 #
 # The production train of 2026-12-07 failed on a `pkg update` Bus error: a
 # libc bug yurt-musl fixed on Oct 9 (d6e9935), while the kernel still pinned
@@ -11,7 +12,8 @@
 #
 # sdk_drift_rows KERNEL_SHA prints its findings through two functions the
 # caller defines:
-#   row STATUS NAME PINNED CURRENT NOTE   STATUS: ok, drift, info or unknown
+#   row STATUS NAME PINNED CURRENT NOTE   STATUS: ok, drift, warn, info or
+#                                         unknown
 #   detail TEXT                           one indented line under the row
 # Every read is a `gh api` call; a read that fails gives an `unknown` row,
 # which the train treats like DRIFT (it fails closed).
@@ -46,9 +48,11 @@ sdk_drift_compare() {
   grep -v '^#' <<< "$out" || true
 }
 
-# sdk_drift_changes NAME REPO BASE HEAD PINNED_LABEL HEAD_LABEL WHAT: a row for
-# the changes HEAD has that BASE lacks (merges and housekeeping left out).
+# sdk_drift_changes STATUS NAME REPO BASE HEAD PINNED_LABEL HEAD_LABEL WHAT: a
+# row for the changes HEAD has that BASE lacks (merges and housekeeping left
+# out), of STATUS (drift or warn) when there is any.
 sdk_drift_changes() {
+  local status=$1; shift
   local name=$1 repo=$2 base=$3 head=$4 pinned=$5 current=$6 what=$7
   local out ahead changes n line
   if [ -z "$base" ] || ! out=$(sdk_drift_compare "$repo" "$base" "$head"); then
@@ -61,7 +65,7 @@ sdk_drift_changes() {
     | grep -Ev "$sdk_drift_skip_re" || true)
   n=$(grep -c . <<< "$changes" || true)
   if [ "$n" -gt 0 ]; then
-    row drift "$name" "$pinned" "$current" "$n change(s) of $ahead $what"
+    row "$status" "$name" "$pinned" "$current" "$n change(s) of $ahead $what"
     while IFS= read -r line; do detail "$repo $line"; done <<< "$changes"
   else
     row ok "$name" "$pinned" "$current" "0 change(s) of $ahead $what (merges and docs/test/ci/chore/style/refactor only)"
@@ -96,12 +100,14 @@ sdk_drift_rows() {
   rust_sha=""
   [ -z "$rust_tag" ] || rust_sha=$(gh api "repos/$sdk_drift_rust_repo/commits/$rust_tag" --jq .sha 2>/dev/null) || rust_sha=""
 
-  # 1. Fixes on each SDK input's main that the pinned release lacks.
-  sdk_drift_changes "unreleased toolchain" "$sdk_drift_toolchain_repo" "$tc_sha" main "$sdk" "yurt-toolchain main" \
+  # 1. Changes on each SDK input's main that the pinned release lacks: WARN,
+  # not DRIFT. Unreleased work is not yet something a lock bump can take, and
+  # a main that moves would otherwise stop every train.
+  sdk_drift_changes warn "unreleased toolchain" "$sdk_drift_toolchain_repo" "$tc_sha" main "$sdk" "yurt-toolchain main" \
     "on yurt-toolchain main are not in $sdk"
-  sdk_drift_changes "unreleased musl" "$sdk_drift_musl_repo" "$musl_sha" main "musl ${musl_sha:0:12}" "yurt-musl main" \
+  sdk_drift_changes warn "unreleased musl" "$sdk_drift_musl_repo" "$musl_sha" main "musl ${musl_sha:0:12}" "yurt-musl main" \
     "on yurt-musl main are not in $sdk's musl"
-  sdk_drift_changes "unreleased rust" "$sdk_drift_rust_repo" "$rust_sha" main "${rust_tag:-(no rust_release)}" "yurt-rust main" \
+  sdk_drift_changes warn "unreleased rust" "$sdk_drift_rust_repo" "$rust_sha" main "${rust_tag:-(no rust_release)}" "yurt-rust main" \
     "on yurt-rust main are not in ${rust_tag:-the pinned Rust}"
 
   # 2. Newer guest-sdk releases than the pin, each with the open
@@ -150,7 +156,7 @@ sdk_drift_rows() {
     if [ -z "$newest_musl" ]; then
       row unknown "released fixes" "$sdk" "$newest" "cannot read $newest's musl submodule"
     else
-      sdk_drift_changes "released fixes" "$sdk_drift_musl_repo" "$musl_sha" "$newest_musl" "$sdk" "$newest" \
+      sdk_drift_changes drift "released fixes" "$sdk_drift_musl_repo" "$musl_sha" "$newest_musl" "$sdk" "$newest" \
         "in $newest's musl are not in $sdk's"
     fi
   fi

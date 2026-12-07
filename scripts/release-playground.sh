@@ -116,17 +116,19 @@
 #                   its first dispatch, a new train (not a --resume, not
 #                   --pins-only) checks the SDK its kernel sha pins
 #                   (toolchain/sdk.lock, toolchain/yurt-rust.lock) with
-#                   scripts/lib/sdk-drift.sh: commits on yurt-toolchain,
-#                   yurt-musl and yurt-rust main the pinned releases lack
-#                   (all but merges and docs/test/ci/chore/style/refactor);
+#                   scripts/lib/sdk-drift.sh. DRIFT rows:
 #                   newer guest-sdk releases not pinned (with the open
 #                   yurt-toolchain issues naming their version, "blocked by
-#                   #N"); such commits in the newest release's musl the
-#                   pinned one lacks; syscall ids the SDK and the kernel name
-#                   differently. Each is a DRIFT row, and so is a read that
-#                   failed; ids on one side only and the kernel's ABI commits
+#                   #N"); commits in the newest release's musl the pinned
+#                   one lacks (all but merges and docs/test/ci/chore/style/
+#                   refactor subjects); syscall ids the SDK and the kernel
+#                   name differently; and a read that failed (?). WARN rows,
+#                   printed but stopping nothing: such commits on
+#                   yurt-toolchain, yurt-musl and yurt-rust main that no
+#                   release has yet. Ids on one side only and the kernel's ABI commits
 #                   since the SDK's qualification rev are info. With no
-#                   DRIFT it prints one ok line; with any, it prints the rows
+#                   DRIFT it prints one ok line (and any WARN rows) and goes
+#                   on; with any, it prints the rows
 #                   and stops, unless this flag gives a reason, recorded with
 #                   the rows in the state file (sdk_drift)
 #   --validate      a rehearsal: the train is labelled <TRAIN>-validate and
@@ -162,7 +164,7 @@
 #                   --accept-sdk-drift) for yurtos-kernel main; exit 0 =
 #                   current, 1 = stale or drifted, each STALE row names the
 #                   step that fixes it (a DRIFT row: move the kernel's
-#                   toolchain/sdk.lock). After a
+#                   toolchain/sdk.lock; a WARN row does not count). After a
 #                   browser-only train the "desktop app" row is BEHIND (the
 #                   desktop-<train> the download links serve is of an
 #                   older kernel), which is not stale: exit 0 stands
@@ -326,6 +328,8 @@ run_check() {
       behind) mark="BEHIND"; behind=1 ;;
       # The guest SDK the kernel pins lacks a fix, or disagrees with it.
       drift) mark="DRIFT "; stale=1 ;;
+      # Unreleased SDK work the pin lacks: shown, not stale.
+      warn) mark="WARN  " ;;
       info) mark="info  " ;;
       *) mark="?     "; stale=1 ;;
     esac
@@ -887,20 +891,26 @@ fi
 # takes (not on a --resume: the train started with its answer; not with
 # --pins-only, which builds nothing). Any DRIFT row (or a row it could not
 # read) stops the train unless --accept-sdk-drift "<reason>" was given; the
-# reason and the rows go into the state file. See scripts/lib/sdk-drift.sh.
+# reason and the rows go into the state file. WARN rows (unreleased work on
+# the SDK inputs' main) are printed and stop nothing. See
+# scripts/lib/sdk-drift.sh.
 sdk_drift_report=""
 sdk_drift_found=0
+sdk_drift_warn=0
 if [ "$pins_only" = 0 ] && [ "$resume" = 0 ]; then
   row() {
-    case $1 in drift|unknown) sdk_drift_found=1 ;; esac
+    case $1 in drift|unknown) sdk_drift_found=1 ;; warn) sdk_drift_warn=1 ;; esac
     local mark
-    case $1 in ok) mark="ok    " ;; drift) mark="DRIFT " ;; info) mark="info  " ;; *) mark="?     " ;; esac
+    case $1 in ok) mark="ok    " ;; drift) mark="DRIFT " ;; warn) mark="WARN  " ;; info) mark="info  " ;; *) mark="?     " ;; esac
     sdk_drift_report+=$(printf '%s  %-20s %-34s %-34s %s' "$mark" "$2" "$3" "$4" "${5:-}")$'\n'
   }
   detail() { sdk_drift_report+="          $1"$'\n'; }
   sdk_drift_rows "$kernel_sha"
-  if [ "$sdk_drift_found" = 0 ]; then
-    say "sdk     no drift: the guest SDK kernel ${kernel_sha:0:12} pins lacks no change on its inputs' main or in a newer release, and its syscall ids agree"
+  if [ "$sdk_drift_found" = 0 ] && [ "$sdk_drift_warn" = 1 ]; then
+    printf '%s' "$sdk_drift_report" >&2
+    say "sdk     no drift (the WARN rows are unreleased work on the SDK inputs' main; they do not stop the train)"
+  elif [ "$sdk_drift_found" = 0 ]; then
+    say "sdk     no drift: the guest SDK kernel ${kernel_sha:0:12} pins is the newest release, lacks no change on its inputs' main, and its syscall ids agree"
   elif [ -n "$accept_sdk_drift" ]; then
     printf '%s' "$sdk_drift_report" >&2
     say "sdk     DRIFT accepted (--accept-sdk-drift): $accept_sdk_drift"

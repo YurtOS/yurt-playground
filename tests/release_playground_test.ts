@@ -2579,7 +2579,7 @@ Deno.test("--check finds each kind of SDK drift", async () => {
   const drift = await check(checkedPins, driftedSdk);
   assertEquals(drift.code, 1, drift.output);
   const out = drift.output;
-  // 1. Changes on each input's main that the pin lacks, listed.
+  // 1. Changes on each input's main that the pin lacks, listed: WARN.
   for (
     const [name, sha] of [
       ["unreleased toolchain", "aaaaaaa"],
@@ -2587,7 +2587,7 @@ Deno.test("--check finds each kind of SDK drift", async () => {
       ["unreleased rust", "ccccccc"],
     ]
   ) {
-    assertEquals(rowOf(out, name)?.startsWith("DRIFT"), true, out);
+    assertEquals(rowOf(out, name)?.startsWith("WARN"), true, out);
     assertStringIncludes(out, sha);
   }
   for (
@@ -2726,6 +2726,62 @@ Deno.test("--accept-sdk-drift lets the train go on and records the reason and th
       true,
       JSON.stringify(rows),
     );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+/** Unreleased work on every SDK input's main, and nothing else. */
+const warnOnlySdk: SdkSpec = {
+  toolchainAhead: ["aaaaaaa feat(build): a toolchain change"],
+  muslAhead: ["d6e9935 Bypass signal draining during stack teardown"],
+  rustAhead: ["ccccccc fix: the Asyncify policy"],
+};
+
+Deno.test("--check shows unreleased SDK work as WARN rows, which leave it current", async () => {
+  const warned = await check(checkedPins, warnOnlySdk);
+  assertEquals(warned.code, 0, warned.output);
+  for (
+    const name of ["unreleased toolchain", "unreleased musl", "unreleased rust"]
+  ) {
+    assertEquals(
+      rowOf(warned.output, name)?.startsWith("WARN"),
+      true,
+      warned.output,
+    );
+  }
+  assertStringIncludes(
+    warned.output,
+    "YurtOS/yurt-musl d6e9935 Bypass signal draining during stack teardown",
+  );
+  assertEquals(warned.output.includes("DRIFT"), false, warned.output);
+  assertStringIncludes(warned.output, "up to date");
+});
+
+Deno.test("a train with only WARN rows prints them, goes on without the flag and records nothing", async () => {
+  const f = await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    stopAtPins: true,
+    sdk: warnOnlySdk,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(
+      rowOf(f.output, "unreleased musl")?.startsWith("WARN"),
+      true,
+      f.output,
+    );
+    assertStringIncludes(
+      f.output,
+      "d6e9935 Bypass signal draining during stack teardown",
+    );
+    assertStringIncludes(f.output, "sdk     no drift (the WARN rows");
+    assertEquals(f.output.includes("has drifted"), false, f.output);
+    assertEquals(f.dispatches.length > 0, true, f.calls.join("\n"));
+    assertEquals(f.state?.sdk_drift, undefined);
   } finally {
     await f.cleanup();
   }

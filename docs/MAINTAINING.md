@@ -207,22 +207,25 @@ desktop's train meanwhile: it describes the host, not the page.
 Before its first dispatch, a new train (a browser-only one included, not a
 `--resume` or `--pins-only`) checks the guest SDK its kernel rev pins
 (`guest_sdk_release` in yurtos-kernel's `toolchain/sdk.lock`, `rust_release` in
-`toolchain/yurt-rust.lock`), with `scripts/lib/sdk-drift.sh`. It shows the
-commits on yurt-toolchain, yurt-musl and yurt-rust main that the pinned releases
-lack (every one but merges and `docs`, `test`, `ci`, `chore`, `style` or
-`refactor` subjects: the fix behind the failed train had a plain subject, no
-`fix:`), newer guest-sdk releases nobody pinned (with the open yurt-toolchain
-issues that name their version, as "blocked by #N"), such commits in the newest
-release's musl that the pinned one lacks, and syscall ids the SDK's
+`toolchain/yurt-rust.lock`), with `scripts/lib/sdk-drift.sh`. These are `DRIFT`
+rows, and stop the train: a newer guest-sdk release nobody pinned (with the open
+yurt-toolchain issues that name its version, as "blocked by #N"); commits in the
+newest release's musl that the pinned one lacks (every one but merges and
+`docs`, `test`, `ci`, `chore`, `style` or `refactor` subjects: the fix behind
+the failed train had a plain subject, no `fix:`); syscall ids the SDK's
 `yurt_syscall_ids.h` and the kernel's `abi/contract/yurt_syscall_ids.rs` give
-different names. Any of those is a `DRIFT` row, and so is a read that failed:
-the train prints the rows and stops. Move the lock in yurtos-kernel first, or
-run the train anyway with `--accept-sdk-drift "<reason>"`, which records the
-reason and the rows in the train's state file (`sdk_drift`). Ids on one side
-only, and the kernel's ABI commits since the kernel rev the SDK was qualified
-on, are shown as `info`. `--check` shows the same rows for yurtos-kernel main.
-This exists because a train failed on a libc bug (a `pkg update` Bus error) that
-yurt-musl had fixed weeks earlier, in releases the kernel did not pin.
+different names; and a read that failed (`?`). The train prints the rows and
+stops. Move the lock in yurtos-kernel first, or run the train anyway with
+`--accept-sdk-drift "<reason>"`, which records the reason and the rows in the
+train's state file (`sdk_drift`). The same kind of commits on yurt-toolchain,
+yurt-musl and yurt-rust main that no release has yet are `WARN` rows: printed,
+but they stop nothing and record nothing (otherwise every train would stop
+whenever an SDK repository's main moved). Ids on one side only, and the kernel's
+ABI commits since the kernel rev the SDK was qualified on, are `info`. `--check`
+shows the same rows for yurtos-kernel main; `DRIFT` and `?` make it exit 1,
+`WARN` does not. This exists because a train failed on a libc bug (a
+`pkg update` Bus error) that yurt-musl had fixed weeks earlier, in releases the
+kernel did not pin.
 
 Each train also needs its own copyleft source release, `gpl-sources-<train>` in
 this repository. It holds the corresponding source of the GPL, LGPL and MPL
