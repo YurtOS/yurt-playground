@@ -204,6 +204,24 @@ many browser-only ones pile up. `--check` shows the desktop app as `BEHIND` (not
 installers again. Leave yurt-sandbox's `scripts/desktop-host-pins.env` at the
 desktop's train meanwhile: it describes the host, not the page.
 
+Before its first dispatch, a new train (a browser-only one included, not a
+`--resume` or `--pins-only`) checks the guest SDK its kernel rev pins
+(`guest_sdk_release` in yurtos-kernel's `toolchain/sdk.lock`, `rust_release` in
+`toolchain/yurt-rust.lock`), with `scripts/lib/sdk-drift.sh`. It shows the `fix`
+commits on yurt-toolchain, yurt-musl and yurt-rust main that the pinned releases
+lack, newer guest-sdk releases nobody pinned (with the open yurt-toolchain
+issues that name their version, as "blocked by #N"), `fix` commits in the newest
+release's musl that the pinned one lacks, and syscall ids the SDK's
+`yurt_syscall_ids.h` and the kernel's `abi/contract/yurt_syscall_ids.rs` give
+different names. Any of those is a `DRIFT` row, and so is a read that failed:
+the train prints the rows and stops. Move the lock in yurtos-kernel first, or
+run the train anyway with `--accept-sdk-drift "<reason>"`, which records the
+reason and the rows in the train's state file (`sdk_drift`). Ids on one side
+only, and the kernel's ABI commits since the kernel rev the SDK was qualified
+on, are shown as `info`. `--check` shows the same rows for yurtos-kernel main.
+This exists because a train failed on a libc bug (a `pkg update` Bus error) that
+yurt-musl had fixed weeks earlier, in releases the kernel did not pin.
+
 Each train also needs its own copyleft source release, `gpl-sources-<train>` in
 this repository. It holds the corresponding source of the GPL, LGPL and MPL
 components in the train's images and snapshots, plus a `THIRD_PARTY_SOURCES.md`;
