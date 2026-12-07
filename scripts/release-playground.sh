@@ -33,7 +33,8 @@
 #
 # Usage:
 #   scripts/release-playground.sh [--kernel-sha SHA] [--ports-sha SHA] \
-#       [--sandbox-sha SHA] [--train LABEL] [--validate] [--browser-only] [--local-snapshots] [--allow-unverified-kernel]
+#       [--sandbox-sha SHA] [--train LABEL] [--validate] [--browser-only] [--local-snapshots] [--allow-unverified-kernel] \
+#       [--accept-sdk-drift REASON]
 #
 #   --kernel-sha    yurtos-kernel commit (default: origin/main of ../yurtos-kernel)
 #   --ports-sha     yurt-ports commit    (default: origin/main of ../yurt-ports)
@@ -110,6 +111,39 @@
 #                   at the kernel sha (fetched and run as the workflow does),
 #                   and the train stops when it refuses: build with
 #                   --rebuild-native, or pass this flag
+#   --accept-sdk-drift "<reason>"
+#                   run the train although its guest SDK has drifted. Before
+#                   its first dispatch, a new train (not a --resume, not
+#                   --pins-only, which refuse this flag) checks the SDK its
+#                   kernel sha pins (toolchain/sdk.lock, toolchain/
+#                   yurt-rust.lock) with scripts/lib/sdk-drift.sh. DRIFT
+#                   rows, each with what clears it:
+#                     newer sdk: a published guest-sdk release newer than
+#                       the pin (open yurt-toolchain issues naming its
+#                       version show as "blocked by #N") -- bump
+#                       toolchain/sdk.lock in yurtos-kernel;
+#                     released fixes: commits in the newest release's musl
+#                       the pinned one lacks (all but merges and docs/test/
+#                       ci/chore/style/refactor subjects) -- the same bump;
+#                     syscall ids: an id the SDK's generated
+#                       yurt_syscall_ids.h and the kernel's
+#                       abi/contract/yurt_syscall_ids.rs name differently --
+#                       fix the header (yurt-toolchain) or the kernel
+#                       contract; a lock bump clears it only if the new
+#                       SDK's header no longer conflicts;
+#                     ? : an input could not be read (gh auth, network, a
+#                       missing tag, release or file) -- the train fails
+#                       closed.
+#                   WARN rows, printed but stopping nothing: such commits on
+#                   yurt-toolchain, yurt-musl and yurt-rust main that no
+#                   release has yet. Info: ids on one side only, the
+#                   kernel's ABI commits since the SDK's qualification rev,
+#                   and, with --image-release, that the hand-cut image's own
+#                   SDK is not checked. With no DRIFT it prints one ok line
+#                   (and any WARN rows) and goes on; with any, it prints the
+#                   rows and the remedies and stops, unless this flag gives a
+#                   reason, recorded with the rows in the state file
+#                   (sdk_drift)
 #   --validate      a rehearsal: the train is labelled <TRAIN>-validate and
 #                   published like any other -- as prereleases in the
 #                   builders' repositories, so every step tests against
@@ -139,8 +173,12 @@
 #                   One row per pin (each repo's main vs the pinned rev, the
 #                   image and the seal at one rev, the guest SDK the train
 #                   would build with, what the deployed page serves, every
-#                   pinned release installable); exit 0 = current, 1 = stale,
-#                   each STALE row names the step that fixes it. After a
+#                   pinned release installable), and the SDK drift rows (see
+#                   --accept-sdk-drift) for yurtos-kernel main; exit 0 =
+#                   current, 1 = stale or drifted, each STALE row names the
+#                   step that fixes it (DRIFT rows: the remedies printed at
+#                   the end, see --accept-sdk-drift; a WARN row does not
+#                   count). After a
 #                   browser-only train the "desktop app" row is BEHIND (the
 #                   desktop-<train> the download links serve is of an
 #                   older kernel), which is not stale: exit 0 stands
@@ -208,6 +246,7 @@ browser_only=0
 local_snapshots=0
 rebuild_native=0
 allow_unverified_kernel=0
+accept_sdk_drift=""
 reuse_kernel=0
 reuse_native=0
 kernel_wasm_release=""
@@ -229,6 +268,9 @@ while [ $# -gt 0 ]; do
     --local-snapshots) local_snapshots=1; shift ;;
     --rebuild-native) rebuild_native=1; shift ;;
     --allow-unverified-kernel) allow_unverified_kernel=1; shift ;;
+    --accept-sdk-drift)
+      [ -n "${2:-}" ] || { echo "release-playground: --accept-sdk-drift needs a reason" >&2; exit 2; }
+      accept_sdk_drift=$2; shift 2 ;;
     --kernel-wasm-release) kernel_wasm_release=$2; shift 2 ;;
     --desktop-host-release) host_release=$2; shift 2 ;;
     --yurt-cli-release) cli_release=$2; shift 2 ;;
@@ -239,6 +281,11 @@ done
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*" >&2; }
 die() { echo "release-playground: $*" >&2; exit 1; }
+# The SDK check runs when a new train starts: a --resume took its answer
+# then, and --pins-only builds nothing.
+if [ -n "$accept_sdk_drift" ] && { [ "$resume" = 1 ] || [ "$pins_only" = 1 ]; }; then
+  die "--accept-sdk-drift goes with a new train: a --resume keeps the SDK answer the train started with, and --pins-only checks no SDK"
+fi
 # The command that resumes this train, spelled out: a rehearsal needs
 # --validate as well, and a bare --resume picks the newest *real* train,
 # which once resumed an abandoned one instead of the rehearsal that failed.
@@ -267,6 +314,7 @@ source "$root/scripts/lib/kernel-release.sh"
 source "$root/scripts/lib/snapshot-pin.sh"
 source "$root/scripts/lib/python-set.sh"
 source "$root/scripts/lib/image-chunks-pin.sh"
+source "$root/scripts/lib/sdk-drift.sh"
 
 for tool in gh jq git deno; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
@@ -297,10 +345,16 @@ run_check() {
       stale) mark="STALE "; stale=1 ;;
       # Behind by design (a browser-only train's desktop): shown, not stale.
       behind) mark="BEHIND"; behind=1 ;;
+      # The guest SDK the kernel pins lacks a fix, or disagrees with it.
+      drift) mark="DRIFT "; stale=1 ;;
+      # Unreleased SDK work the pin lacks: shown, not stale.
+      warn) mark="WARN  " ;;
+      info) mark="info  " ;;
       *) mark="?     "; stale=1 ;;
     esac
     printf '%s  %-20s %-34s %-34s %s\n' "$mark" "$2" "$3" "$4" "${5:-}"
   }
+  detail() { printf '          %s\n' "$1"; }
   short() { echo "${1:0:12}"; }
 
   local kernel_main ports_main sandbox_main playground_main
@@ -389,6 +443,10 @@ run_check() {
   else
     row stale "guest sdk (image)" "$sdk_pinned" "$sdk_main" "the pinned image was built with an older SDK: [2] image rebuild"
   fi
+  # SDK drift at yurtos-kernel main, the kernel a train would take: fixes
+  # the pinned SDK lacks, newer releases, syscall id conflicts (DRIFT rows
+  # fail --check and stop a train; see scripts/lib/sdk-drift.sh).
+  sdk_drift_rows "$kernel_main"
 
   # The deployed page: what the site serves vs pins.json on main, and the
   # commit it was built from. A merge deploys nothing (a deploy is a
@@ -447,7 +505,9 @@ run_check() {
   elif [ "$stale" = 0 ]; then
     say "up to date: every pin is at its repo's main, installable, and deployed"
   else
-    say "stale: see the STALE rows; --check again after the train"
+    say "stale: see the STALE, DRIFT and ? rows; --check again after the train"
+    local remedy
+    for remedy in ${sdk_drift_remedies[@]+"${sdk_drift_remedies[@]}"}; do say "sdk     $remedy"; done
   fi
   return "$stale"
 }
@@ -847,6 +907,49 @@ if [ "$pins_only" = 0 ] && [ "$build_image" = 1 ] \
   pinned_cli_for_image
 fi
 
+# ---- SDK drift: the guest SDK this kernel rev pins -------------------------
+# Before the state file and the first dispatch, for the kernel sha the train
+# takes (not on a --resume: the train started with its answer; not with
+# --pins-only, which builds nothing). Any DRIFT row (or a row it could not
+# read) stops the train unless --accept-sdk-drift "<reason>" was given; the
+# reason and the rows go into the state file. WARN rows (unreleased work on
+# the SDK inputs' main) are printed and stop nothing. See
+# scripts/lib/sdk-drift.sh.
+sdk_drift_report=""
+sdk_drift_found=0
+sdk_drift_warn=0
+if [ "$pins_only" = 0 ] && [ "$resume" = 0 ]; then
+  row() {
+    case $1 in drift|unknown) sdk_drift_found=1 ;; warn) sdk_drift_warn=1 ;; esac
+    local mark
+    case $1 in ok) mark="ok    " ;; drift) mark="DRIFT " ;; warn) mark="WARN  " ;; info) mark="info  " ;; *) mark="?     " ;; esac
+    sdk_drift_report+=$(printf '%s  %-20s %-34s %-34s %s' "$mark" "$2" "$3" "$4" "${5:-}")$'\n'
+  }
+  detail() { sdk_drift_report+="          $1"$'\n'; }
+  sdk_drift_rows "$kernel_sha"
+  # A hand-cut image (--image-release) was built with whatever SDK it was
+  # built with: only the kernel's lock is checked here.
+  [ "$build_image" = 1 ] \
+    || row info "image sdk" "$(release_tag "$image_release")" "-" "a hand-cut image: its own guest SDK is not checked, only the kernel's toolchain/sdk.lock"
+  if [ "$sdk_drift_found" = 0 ] && [ "$sdk_drift_warn" = 1 ]; then
+    printf '%s' "$sdk_drift_report" >&2
+    say "sdk     no drift (the WARN rows are unreleased work on the SDK inputs' main; they do not stop the train)"
+  elif [ "$sdk_drift_found" = 0 ] && [ "$build_image" = 0 ]; then
+    # The rows, for the note on the hand-cut image's SDK.
+    printf '%s' "$sdk_drift_report" >&2
+    say "sdk     no drift in the kernel's lock (the hand-cut image's own SDK is not checked)"
+  elif [ "$sdk_drift_found" = 0 ]; then
+    say "sdk     no drift: the guest SDK kernel ${kernel_sha:0:12} pins is the newest release, lacks no change on its inputs' main, and its syscall ids agree"
+  elif [ -n "$accept_sdk_drift" ]; then
+    printf '%s' "$sdk_drift_report" >&2
+    say "sdk     DRIFT accepted (--accept-sdk-drift): $accept_sdk_drift"
+  else
+    printf '%s' "$sdk_drift_report" >&2
+    for remedy in ${sdk_drift_remedies[@]+"${sdk_drift_remedies[@]}"}; do echo "  $remedy" >&2; done
+    die "the guest SDK kernel ${kernel_sha:0:12} pins has drifted (the DRIFT and ? rows above; what clears each is listed above): fix that first, or run the train anyway with --accept-sdk-drift \"<reason>\" (recorded in the state file). Nothing was dispatched"
+  fi
+fi
+
 if [ "$pins_only" = 0 ]; then
 mkdir -p "$state_dir"
 state=$state_dir/$train.json
@@ -873,6 +976,13 @@ else
           + (if $native_why == "" then {} else {native_built_because: $native_why} end)
           + (if $reuse_host == "" then {} else {desktop_host: $reuse_host, yurt_cli: $reuse_cli} end))} end)' \
     > "$state"
+  if [ "$sdk_drift_found" = 1 ]; then
+    tmp=$(mktemp)
+    jq --arg reason "$accept_sdk_drift" --arg rows "$sdk_drift_report" \
+      '.sdk_drift = {accepted: $reason, rows: ($rows | rtrimstr("\n") | split("\n"))}' "$state" > "$tmp" \
+      && mv "$tmp" "$state" \
+      || { rm -f "$tmp" "$state"; die "could not record the accepted SDK drift in $state; nothing was dispatched, start the train again"; }
+  fi
 fi
 # The opt-out is part of the train: a --resume keeps it (and says so in the PR).
 [ "$(jq -r '.allow_unverified_kernel // false' "$state")" != true ] || allow_unverified_kernel=1

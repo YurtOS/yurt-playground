@@ -466,7 +466,7 @@ Deno.test("--resume keeps the repository of an --image-release train's image and
     await Deno.mkdir(bin);
     await Deno.writeTextFile(
       join(bin, "gh"),
-      "#!/bin/sh\ncase \"$1 $2\" in\n  'auth status'|'release view') exit 0;;\n  *) echo \"unexpected gh call: $*\" >&2; exit 1;;\nesac\n",
+      `#!/bin/bash\ncase "$*" in${sdkGhCases()}\n  "auth status"|"release view "*) exit 0;;\n  *) echo "unexpected gh call: $*" >&2; exit 1;;\nesac\n`,
     );
     await Deno.chmod(join(bin, "gh"), 0o755);
     // A real train builds only commits on main: one checkout whose
@@ -728,6 +728,10 @@ async function imageStepFixture(
     /** What yurtos-kernel's scripts/verify-full-tier.sh does for a reused
      * kernel: passes (the default), refuses, or cannot be fetched. */
     verifier?: "pass" | "refuse" | "missing";
+    /** What the SDK drift check reads (clean by default). */
+    sdk?: SdkSpec;
+    /** Stop right after the SDK drift check and print what it found. */
+    stopAfterSdkDrift?: boolean;
   },
 ) {
   const sandbox = opts.sandbox ?? "main";
@@ -746,6 +750,10 @@ async function imageStepFixture(
       ? `${
         source.split(pinsStep)[0]
       }\nprintf 'PINS_CLI=%s@%s\\n' "$cli_repo" "$cli_release"\nprintf 'BROWSER_ONLY=%s SANDBOX=%s\\n' "$browser_only" "$sandbox_sha"\nprintf 'PINS_REUSE kernel=%s@%s host=%s@%s\\n' "$kernel_wasm_repo" "$kernel_wasm_release" "$host_repo" "$host_release"\nexit 0\n`
+      : opts.stopAfterSdkDrift
+      ? `${
+        source.split('if [ "$pins_only" = 0 ]; then\nmkdir -p "$state_dir"')[0]
+      }\nprintf 'AFTER_SDK_DRIFT found=%s\\n' "$sdk_drift_found"\nexit 0\n`
       : source,
   );
   const shas: Record<string, { main: string; pr: string }> = {};
@@ -844,6 +852,8 @@ async function imageStepFixture(
     });
   }
   const log = join(dir, "gh.log");
+  // A run refused before its first gh call leaves an empty log.
+  await Deno.writeTextFile(log, "");
   const kernelRelease = opts.kernelRelease ?? "published";
   await Deno.writeTextFile(
     join(bin, "gh"),
@@ -851,6 +861,7 @@ async function imageStepFixture(
 printf '%s\\n' "$*" >> "${log}"
 case "$*" in
   "auth status") exit 0;;
+${sdkGhCases(opts.sdk)}
 ${
       (opts.releases ?? []).map((tag) =>
         `  "release view ${tag} --repo "*" --json isDraft,assets,createdAt") echo '${
@@ -2290,10 +2301,118 @@ Deno.test("build-desktop.sh refuses pins whose desktop host was built for anothe
   }
 });
 
+/** What yurt-toolchain, yurt-musl, yurt-rust and yurtos-kernel say of the
+ * guest SDK a kernel rev pins, for scripts/lib/sdk-drift.sh (clean by
+ * default: the pin is the newest release, nothing ahead, one syscall id). */
+type SdkSpec = {
+  /** guest_sdk_release in toolchain/sdk.lock (default guest-sdk-v1). */
+  pinned?: string;
+  /** Non-draft guest-sdk-v* releases, newest first (default [pinned]). */
+  releases?: string[];
+  /** `<sha7> <subject>` of the commits on each main past the pin; a merge
+   * is `M <sha7> <subject>`. */
+  toolchainAhead?: string[];
+  muslAhead?: string[];
+  rustAhead?: string[];
+  /** Commits in the pinned musl..the newest release's musl. */
+  muslNewer?: string[];
+  /** Open yurt-toolchain issues, `<number>\t<title>`. */
+  issues?: string[];
+  /** `<NAME> <hex>` per syscall, the SDK's and the kernel's. */
+  sdkIds?: string[];
+  kernelIds?: string[];
+  /** `<sha40> <subject>` of kernel commits since the qualification rev
+   * that touch abi/contract. */
+  abiCommits?: string[];
+  /** toolchain/sdk.lock cannot be read. */
+  unreadable?: boolean;
+  /** This compare of unreleased changes fails. */
+  failCompare?: "toolchain" | "musl" | "rust";
+  /** The release listing fails. */
+  failReleases?: boolean;
+  /** This syscall id file cannot be read. */
+  failSyscalls?: "sdk" | "kernel";
+};
+
+/** `case "$*" in` arms of a stub gh answering the SDK drift reads. */
+function sdkGhCases(spec: SdkSpec = {}): string {
+  const pinned = spec.pinned ?? "guest-sdk-v1";
+  const releases = spec.releases ?? [pinned];
+  const newest = releases[0];
+  const lines = (l: string[]) =>
+    l.length ? `printf '%s\\n' ${l.map((x) => `'${x}'`).join(" ")}` : ":";
+  // As sdk_drift_compare's jq prints them: `<sha7> <parents> <subject>`.
+  const compare = (l: string[]) =>
+    `echo '#${l.length}'; ${
+      lines(l.map((c) =>
+        c.startsWith("M ")
+          ? c.slice(2).replace(" ", " 2 ")
+          : c.replace(" ", " 1 ")
+      ))
+    }`;
+  const raw = "api -H Accept: application/vnd.github.raw+json";
+  const sdkIds = (spec.sdkIds ?? ["getuid 0x10001"]).map((l) => {
+    const [name, id] = l.split(" ");
+    return `#define YURT_SYS_${name}    ${id}U`;
+  });
+  const kernelIds = (spec.kernelIds ?? ["GETUID 0x10001"]).map((l) => {
+    const [name, id] = l.split(" ");
+    return `pub const SYS_${name}: i32 = ${id};`;
+  });
+  const abi = spec.abiCommits ?? [];
+  const outside = "9".repeat(40) + " chore: before the qualification rev";
+  const issues = (spec.issues ?? []).map((x) => `'${x.replace("\t", "\\t")}'`);
+  const fails = (yes: boolean, body: string) => yes ? "exit 1" : body;
+  return `
+  "${raw} repos/YurtOS/yurtos-kernel/contents/toolchain/sdk.lock?ref="*) ${
+    spec.unreadable ? "exit 1" : `echo 'guest_sdk_release = "${pinned}"'`
+  };;
+  "${raw} repos/YurtOS/yurtos-kernel/contents/toolchain/yurt-rust.lock?ref="*) echo 'rust_release = "rust-v1"';;
+  "api repos/YurtOS/yurt-toolchain/commits/guest-sdk-v"*" --jq .sha") echo "tc-\${2#repos/YurtOS/yurt-toolchain/commits/}";;
+  "api repos/YurtOS/yurt-toolchain/contents/guest-sdk/toolchain/musl?ref=tc-"*" --jq .sha") echo "musl-\${2#*ref=tc-}";;
+  "api repos/YurtOS/yurt-rust/commits/rust-v1 --jq .sha") echo rust-sha;;
+  "api repos/YurtOS/yurt-toolchain/compare/tc-${pinned}...main?per_page=100 --paginate"*) ${
+    fails(spec.failCompare === "toolchain", compare(spec.toolchainAhead ?? []))
+  };;
+  "api repos/YurtOS/yurt-musl/compare/musl-${pinned}...main?per_page=100 --paginate"*) ${
+    fails(spec.failCompare === "musl", compare(spec.muslAhead ?? []))
+  };;
+  "api repos/YurtOS/yurt-musl/compare/musl-${pinned}...musl-${newest}?per_page=100 --paginate"*) ${
+    compare(spec.muslNewer ?? [])
+  };;
+  "api repos/YurtOS/yurt-rust/compare/rust-sha...main?per_page=100 --paginate"*) ${
+    fails(spec.failCompare === "rust", compare(spec.rustAhead ?? []))
+  };;
+  "api repos/YurtOS/yurt-toolchain/releases --paginate --jq "*"| first |"*) echo ${newest};;
+  "api repos/YurtOS/yurt-toolchain/releases --paginate --jq "*"select(.prerelease | not)"*) ${
+    fails(!!spec.failReleases, lines(releases))
+  };;
+  # Without the prerelease filter the listing also has a prerelease.
+  "api repos/YurtOS/yurt-toolchain/releases --paginate --jq "*) ${
+    lines(["guest-sdk-v99.0.0", ...releases])
+  };;
+  "api repos/YurtOS/yurt-toolchain/issues?state=open&per_page=100 --paginate"*) ${
+    issues.length ? `printf '%b\\n' ${issues.join(" ")}` : ":"
+  };;
+  "${raw} repos/YurtOS/yurt-toolchain/contents/guest-sdk/include/generated/yurt_syscall_ids.h?ref=tc-"*) ${
+    fails(spec.failSyscalls === "sdk", lines(sdkIds))
+  };;
+  "${raw} repos/YurtOS/yurtos-kernel/contents/abi/contract/yurt_syscall_ids.rs?ref="*) ${
+    fails(spec.failSyscalls === "kernel", lines(kernelIds))
+  };;
+  "${raw} repos/YurtOS/yurt-toolchain/contents/packaging/versions/kernel-runtime-release.toml?ref=tc-"*) echo 'revision = "0123abc"';;
+  "api repos/YurtOS/yurtos-kernel/compare/0123abc..."*) ${
+    lines(abi.map((l) => l.slice(0, 40)))
+  };;
+  "api repos/YurtOS/yurtos-kernel/commits?sha="*"&path=abi/contract/"*) ${
+    lines([...abi, outside])
+  };;`;
+}
+
 /** \`release-playground.sh --check\` on these pins, with every repo's main
  * at its pinned rev, the page deployed from main, and every release
  * installable. */
-async function check(pins: Json) {
+async function check(pins: Json, sdk: SdkSpec = {}) {
   const dir = await Deno.makeTempDir({ prefix: "release-check-" });
   try {
     const root = join(dir, "project");
@@ -2324,8 +2443,7 @@ case "$*" in
   "api repos/YurtOS/yurt-ports/commits/main --jq .sha") echo ${pins.image.rev};;
   "api repos/YurtOS/yurt-sandbox/commits/main --jq .sha") echo ${pins.desktopHost.rev};;
   "api repos/YurtOS/yurt-playground/commits/main --jq .sha") echo pmain;;
-  "${raw} repos/YurtOS/yurtos-kernel/contents/toolchain/sdk.lock"*) echo 'guest_sdk_release = "guest-sdk-v1"';;
-  "api repos/YurtOS/yurt-toolchain/releases --paginate"*) echo guest-sdk-v1;;
+${sdkGhCases(sdk)}
   "${raw} repos/YurtOS/yurt-playground/contents/artifacts/pins.json"*) cat ${
         JSON.stringify(pinsFile)
       };;
@@ -2405,6 +2523,464 @@ Deno.test("--check shows a browser-only train's desktop as behind, not stale", a
     const row = level.output.split("\n").find((l) => l.includes("desktop app"));
     assertEquals(row?.startsWith("ok"), true, level.output);
     assertStringIncludes(level.output, "up to date");
+  }
+});
+
+/** The --check or train row named `name` (the first, or every one). */
+const rowOf = (output: string, name: string) =>
+  output.split("\n").find((l) => l.slice(8, 29).trim() === name);
+const rowsOf = (output: string, name: string) =>
+  output.split("\n").filter((l) => l.slice(8, 29).trim() === name);
+
+/** Every kind of SDK drift at once: today's (2026-12-07) in miniature. */
+const driftedSdk: SdkSpec = {
+  pinned: "guest-sdk-v0.0.44",
+  releases: ["guest-sdk-v0.0.46", "guest-sdk-v0.0.45", "guest-sdk-v0.0.44"],
+  toolchainAhead: [
+    "aaaaaaa feat(build): a toolchain change",
+    "bbbbbbb Docs(agents): no",
+    "b1b1b1b chore(deps): no",
+  ],
+  // The libc fix behind the 2026-12-07 Bus error had a plain subject.
+  muslAhead: [
+    "d6e9935 Bypass signal draining during stack teardown",
+    "M 204c415 Merge pull request #20 from YurtOS/feat/173",
+    // Housekeeping is matched whatever its case.
+    "c10d505 Tests: cover sethostid",
+  ],
+  rustAhead: [
+    "ccccccc fix: the Asyncify policy",
+    "ddddddd ci: no",
+    "d1d1d1d refactor!: no",
+  ],
+  muslNewer: ["eeeeeee fix: released in 0.0.46", "fffffff style: no"],
+  issues: [
+    "533\tGuest SDK 0.0.46: guests are not sealable",
+    "540\tGuest SDK 0.0.460 is a typo",
+  ],
+  sdkIds: ["getuid 0x10001", "gethostname 0x101D4", "open 0x10010"],
+  kernelIds: ["GETUID 0x10001", "PROCESS_MRELEASE 0x101d4", "NEW_ONE 0x10200"],
+  abiCommits: ["1".repeat(40) + " feat: a new syscall id"],
+};
+
+Deno.test("--check shows a clean SDK pin as ok rows", async () => {
+  // Only merges and housekeeping past the pin: nothing it lacks.
+  const clean = await check(checkedPins, {
+    toolchainAhead: ["aaaaaaa docs(agents): no", "M bbbbbbb Merge branch x"],
+    muslAhead: ["ccccccc test: no", "ddddddd style: no"],
+    rustAhead: ["eeeeeee chore!: no", "fffffff refactor(x): no"],
+  });
+  assertEquals(clean.code, 0, clean.output);
+  for (
+    const name of [
+      "unreleased toolchain",
+      "unreleased musl",
+      "unreleased rust",
+      "newer sdk",
+      "syscall ids",
+    ]
+  ) {
+    assertEquals(
+      rowOf(clean.output, name)?.startsWith("ok"),
+      true,
+      clean.output,
+    );
+  }
+  assertStringIncludes(rowOf(clean.output, "newer sdk")!, "the newest");
+  assertStringIncludes(
+    rowOf(clean.output, "kernel abi moved")!,
+    "0 commit(s) since",
+  );
+  assertEquals(clean.output.includes("DRIFT"), false, clean.output);
+});
+
+Deno.test("--check finds each kind of SDK drift", async () => {
+  const drift = await check(checkedPins, driftedSdk);
+  assertEquals(drift.code, 1, drift.output);
+  const out = drift.output;
+  // 1. Changes on each input's main that the pin lacks, listed: WARN.
+  for (
+    const [name, sha] of [
+      ["unreleased toolchain", "aaaaaaa"],
+      ["unreleased musl", "d6e9935"],
+      ["unreleased rust", "ccccccc"],
+    ]
+  ) {
+    assertEquals(rowOf(out, name)?.startsWith("WARN"), true, out);
+    assertStringIncludes(out, sha);
+  }
+  for (
+    const name of ["unreleased toolchain", "unreleased musl", "unreleased rust"]
+  ) {
+    assertStringIncludes(rowOf(out, name)!, "1 change(s) of 3");
+  }
+  // A plain subject is listed; merges and housekeeping are not.
+  assertStringIncludes(
+    out,
+    "YurtOS/yurt-musl d6e9935 Bypass signal draining during stack teardown",
+  );
+  for (
+    const sha of [
+      "bbbbbbb",
+      "b1b1b1b",
+      "204c415",
+      "c10d505",
+      "ddddddd",
+      "d1d1d1d",
+      "fffffff",
+    ]
+  ) {
+    assertEquals(out.includes(sha), false, `${sha} listed:\n${out}`);
+  }
+  // 2. Newer releases, with the issue that blocks one (not a longer version).
+  const newer = rowsOf(out, "newer sdk");
+  assertEquals(newer.length, 2, out);
+  assertStringIncludes(newer[0], "guest-sdk-v0.0.45");
+  assertStringIncludes(newer[0], "no open yurt-toolchain issue names 0.0.45");
+  assertStringIncludes(newer[1], "guest-sdk-v0.0.46");
+  assertStringIncludes(newer[1], "blocked by #533");
+  assertEquals(newer[1].includes("#540"), false, out);
+  assertEquals(newer.every((r) => r.startsWith("DRIFT")), true, out);
+  // 3. A fix the newest release's musl has and the pin's lacks.
+  assertEquals(rowOf(out, "released fixes")?.startsWith("DRIFT"), true, out);
+  assertStringIncludes(rowOf(out, "released fixes")!, "1 change(s) of 2");
+  assertStringIncludes(out, "YurtOS/yurt-musl eeeeeee fix: released in 0.0.46");
+  // 4. One id, two names; ids on one side only are info.
+  assertEquals(rowOf(out, "syscall ids")?.startsWith("DRIFT"), true, out);
+  assertStringIncludes(
+    out,
+    "0x101d4: sdk GETHOSTNAME, kernel PROCESS_MRELEASE",
+  );
+  // Each kind names what clears it; a lock bump does not clear the ids.
+  assertStringIncludes(
+    out,
+    "newer sdk / released fixes: bump toolchain/sdk.lock",
+  );
+  assertStringIncludes(out, "syscall ids: fix the SDK's generated");
+  const only = rowOf(out, "syscall ids (only)")!;
+  assertEquals(only.startsWith("info"), true, out);
+  assertStringIncludes(only, "1 only in the kernel");
+  assertStringIncludes(only, "1 only in the SDK");
+  assertStringIncludes(out, "kernel only: NEW_ONE");
+  assertStringIncludes(out, "sdk only: OPEN");
+  // 5. ABI commits in qualification..kernel, each once (two paths), and
+  // none from before the qualification rev.
+  const abi = rowOf(out, "kernel abi moved")!;
+  assertEquals(abi.startsWith("info"), true, out);
+  assertStringIncludes(abi, "1 commit(s) since guest-sdk-v0.0.44");
+  assertStringIncludes(out, "1111111 feat: a new syscall id");
+  assertEquals(out.includes("before the qualification rev"), false, out);
+});
+
+Deno.test("--check: syscall ids on one side only are info, not drift", async () => {
+  const oneSided = await check(checkedPins, {
+    sdkIds: ["getuid 0x10001", "statx 0x10020"],
+    kernelIds: ["GETUID 0x10001", "NEW_ONE 0x10200"],
+  });
+  assertEquals(oneSided.code, 0, oneSided.output);
+  assertEquals(rowOf(oneSided.output, "syscall ids")?.startsWith("ok"), true);
+  assertEquals(
+    rowOf(oneSided.output, "syscall ids (only)")?.startsWith("info"),
+    true,
+  );
+});
+
+Deno.test("a train that cannot read the SDK lock stops (fails closed)", async () => {
+  const f = await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    sdk: { unreadable: true },
+  });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertEquals(rowOf(f.output, "sdk drift")?.startsWith("?"), true, f.output);
+    assertStringIncludes(f.output, "has drifted");
+    assertEquals(f.dispatches.length, 0, f.calls.join("\n"));
+  } finally {
+    await f.cleanup();
+  }
+});
+
+for (const browserOnly of [false, true]) {
+  Deno.test(`a new ${browserOnly ? "browser-only " : ""}train stops on SDK drift before its first dispatch and leaves no state`, async () => {
+    const f = await imageStepFixture({
+      validate: 0,
+      ports: "main",
+      kernel: "main",
+      fresh: true,
+      browserOnly,
+      sdk: driftedSdk,
+    });
+    try {
+      assertEquals(f.code, 1, f.output);
+      assertStringIncludes(f.output, "has drifted");
+      assertStringIncludes(f.output, '--accept-sdk-drift "<reason>"');
+      assertStringIncludes(f.output, "blocked by #533");
+      // The remedy of each kind found, before the stop.
+      assertStringIncludes(
+        f.output,
+        "bump toolchain/sdk.lock in yurtos-kernel",
+      );
+      assertStringIncludes(f.output, "a lock bump clears it only if");
+      assertEquals(f.dispatches.length, 0, f.calls.join("\n"));
+      assertEquals(f.stateLeft, false, "a refused train left its state file");
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
+
+Deno.test("--accept-sdk-drift lets the train go on and records the reason and the rows", async () => {
+  const reason = "0.0.46 is blocked by yurt-toolchain#533";
+  const f = await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    stopAtPins: true,
+    sdk: driftedSdk,
+    extraArgs: ["--accept-sdk-drift", reason],
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertStringIncludes(
+      f.output,
+      `DRIFT accepted (--accept-sdk-drift): ${reason}`,
+    );
+    assertEquals(f.dispatches.length > 0, true, f.calls.join("\n"));
+    assertEquals(f.state?.sdk_drift?.accepted, reason);
+    const rows: string[] = f.state?.sdk_drift?.rows ?? [];
+    assertEquals(
+      rows.some((r) => r.startsWith("DRIFT") && r.includes("blocked by #533")),
+      true,
+      JSON.stringify(rows),
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+/** Unreleased work on every SDK input's main, and nothing else. */
+const warnOnlySdk: SdkSpec = {
+  toolchainAhead: ["aaaaaaa feat(build): a toolchain change"],
+  muslAhead: ["d6e9935 Bypass signal draining during stack teardown"],
+  rustAhead: ["ccccccc fix: the Asyncify policy"],
+};
+
+Deno.test("--check shows unreleased SDK work as WARN rows, which leave it current", async () => {
+  const warned = await check(checkedPins, warnOnlySdk);
+  assertEquals(warned.code, 0, warned.output);
+  for (
+    const name of ["unreleased toolchain", "unreleased musl", "unreleased rust"]
+  ) {
+    assertEquals(
+      rowOf(warned.output, name)?.startsWith("WARN"),
+      true,
+      warned.output,
+    );
+  }
+  assertStringIncludes(
+    warned.output,
+    "YurtOS/yurt-musl d6e9935 Bypass signal draining during stack teardown",
+  );
+  assertEquals(warned.output.includes("DRIFT"), false, warned.output);
+  assertStringIncludes(warned.output, "up to date");
+});
+
+Deno.test("a train with only WARN rows prints them, goes on without the flag and records nothing", async () => {
+  const f = await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    stopAtPins: true,
+    sdk: warnOnlySdk,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(
+      rowOf(f.output, "unreleased musl")?.startsWith("WARN"),
+      true,
+      f.output,
+    );
+    assertStringIncludes(
+      f.output,
+      "d6e9935 Bypass signal draining during stack teardown",
+    );
+    assertStringIncludes(f.output, "sdk     no drift (the WARN rows");
+    assertEquals(f.output.includes("has drifted"), false, f.output);
+    assertEquals(f.dispatches.length > 0, true, f.calls.join("\n"));
+    assertEquals(f.state?.sdk_drift, undefined);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("--check fails closed on an SDK input it cannot read", async () => {
+  for (
+    const [spec, name] of [
+      [{ failCompare: "musl" }, "unreleased musl"],
+      [{ failCompare: "toolchain" }, "unreleased toolchain"],
+      [{ failReleases: true }, "newer sdk"],
+      [{ failSyscalls: "sdk" }, "syscall ids"],
+      [{ failSyscalls: "kernel" }, "syscall ids"],
+      // An empty listing, or one without the pin, decides nothing.
+      [{ pinned: "guest-sdk-v0.0.44", releases: [] }, "newer sdk"],
+      [
+        { pinned: "guest-sdk-v0.0.44", releases: ["guest-sdk-v0.0.45"] },
+        "newer sdk",
+      ],
+    ] as [SdkSpec, string][]
+  ) {
+    const r = await check(checkedPins, spec);
+    assertEquals(r.code, 1, r.output);
+    assertEquals(
+      rowOf(r.output, name)?.startsWith("?"),
+      true,
+      `${JSON.stringify(spec)}:\n${r.output}`,
+    );
+    assertStringIncludes(r.output, "? rows: an input could not be read");
+  }
+});
+
+Deno.test("--check orders guest-sdk versions numerically, 0.0.10 after 0.0.9", async () => {
+  const behind = await check(checkedPins, {
+    pinned: "guest-sdk-v0.0.9",
+    releases: ["guest-sdk-v0.0.10", "guest-sdk-v0.0.9"],
+  });
+  const newer = rowsOf(behind.output, "newer sdk");
+  assertEquals(newer.length, 1, behind.output);
+  assertEquals(newer[0].startsWith("DRIFT"), true, behind.output);
+  assertStringIncludes(newer[0], "guest-sdk-v0.0.10");
+  const current = await check(checkedPins, {
+    pinned: "guest-sdk-v0.0.10",
+    releases: ["guest-sdk-v0.0.10", "guest-sdk-v0.0.9"],
+  });
+  assertEquals(
+    rowOf(current.output, "newer sdk")?.startsWith("ok"),
+    true,
+    current.output,
+  );
+});
+
+Deno.test("--check: an issue title that starts with the version blocks it", async () => {
+  const r = await check(checkedPins, {
+    pinned: "guest-sdk-v0.0.45",
+    releases: ["guest-sdk-v0.0.46", "guest-sdk-v0.0.45"],
+    issues: ["533\t0.0.46: guests are not sealable", "540\t0.0.461 is other"],
+  });
+  const row = rowOf(r.output, "newer sdk")!;
+  assertStringIncludes(row, "blocked by #533");
+  assertEquals(row.includes("#540"), false, r.output);
+});
+
+Deno.test("--pins-only checks no SDK, and --accept-sdk-drift is refused with it or with --resume", async () => {
+  const pinsOnly = await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    imageRelease: "image-x",
+    releases: ["kw-x", "host-x", "cli-x"],
+    stopAfterSdkDrift: true,
+    sdk: driftedSdk,
+    extraArgs: [
+      "--pins-only",
+      "--kernel-wasm-release",
+      "kw-x",
+      "--desktop-host-release",
+      "host-x",
+      "--yurt-cli-release",
+      "cli-x",
+    ],
+  });
+  try {
+    assertEquals(pinsOnly.code, 0, pinsOnly.output);
+    assertStringIncludes(pinsOnly.output, "AFTER_SDK_DRIFT found=0");
+    assertEquals(
+      pinsOnly.calls.some((c) => c.includes("toolchain/sdk.lock")),
+      false,
+      pinsOnly.calls.join("\n"),
+    );
+  } finally {
+    await pinsOnly.cleanup();
+  }
+  const resumed = await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    extraArgs: ["--accept-sdk-drift", "a reason"],
+  });
+  try {
+    assertEquals(resumed.code, 1, resumed.output);
+    assertStringIncludes(
+      resumed.output,
+      "--accept-sdk-drift goes with a new train",
+    );
+    assertEquals(resumed.dispatches.length, 0, resumed.calls.join("\n"));
+  } finally {
+    await resumed.cleanup();
+  }
+});
+
+Deno.test("a train with a hand-cut image notes that the image's own SDK is not checked", async () => {
+  const f = await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    imageRelease: "image-x",
+    stopAfterSdkDrift: true,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertStringIncludes(f.output, "AFTER_SDK_DRIFT found=0");
+    const row = rowOf(f.output, "image sdk");
+    assertEquals(row?.startsWith("info"), true, f.output);
+    assertStringIncludes(row!, "its own guest SDK is not checked");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a train on a clean SDK pin prints one ok line and records nothing", async () => {
+  const f = await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    stopAtPins: true,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertStringIncludes(f.output, "sdk     no drift");
+    assertEquals(f.output.includes("DRIFT"), false, f.output);
+    assertEquals(f.state?.sdk_drift, undefined);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("--resume does not check the SDK again", async () => {
+  const f = await imageStepFixture({
+    validate: 0,
+    ports: "main",
+    kernel: "main",
+    stopAtPins: true,
+    sdk: driftedSdk,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(f.output.includes("drift"), false, f.output);
+    assertEquals(
+      f.calls.some((c) => c.includes("toolchain/sdk.lock")),
+      false,
+      f.calls.join("\n"),
+    );
+  } finally {
+    await f.cleanup();
   }
 });
 
