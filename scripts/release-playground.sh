@@ -116,11 +116,12 @@
 #                   its first dispatch, a new train (not a --resume, not
 #                   --pins-only) checks the SDK its kernel sha pins
 #                   (toolchain/sdk.lock, toolchain/yurt-rust.lock) with
-#                   scripts/lib/sdk-drift.sh: `fix` commits on yurt-toolchain,
-#                   yurt-musl and yurt-rust main the pinned releases lack;
+#                   scripts/lib/sdk-drift.sh: commits on yurt-toolchain,
+#                   yurt-musl and yurt-rust main the pinned releases lack
+#                   (all but merges and docs/test/ci/chore/style/refactor);
 #                   newer guest-sdk releases not pinned (with the open
 #                   yurt-toolchain issues naming their version, "blocked by
-#                   #N"); `fix` commits in the newest release's musl the
+#                   #N"); such commits in the newest release's musl the
 #                   pinned one lacks; syscall ids the SDK and the kernel name
 #                   differently. Each is a DRIFT row, and so is a read that
 #                   failed; ids on one side only and the kernel's ABI commits
@@ -899,7 +900,7 @@ if [ "$pins_only" = 0 ] && [ "$resume" = 0 ]; then
   detail() { sdk_drift_report+="          $1"$'\n'; }
   sdk_drift_rows "$kernel_sha"
   if [ "$sdk_drift_found" = 0 ]; then
-    say "sdk     no drift: the guest SDK kernel ${kernel_sha:0:12} pins has every released and unreleased fix, and its syscall ids agree"
+    say "sdk     no drift: the guest SDK kernel ${kernel_sha:0:12} pins lacks no change on its inputs' main or in a newer release, and its syscall ids agree"
   elif [ -n "$accept_sdk_drift" ]; then
     printf '%s' "$sdk_drift_report" >&2
     say "sdk     DRIFT accepted (--accept-sdk-drift): $accept_sdk_drift"

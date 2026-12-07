@@ -20,9 +20,12 @@ sdk_drift_kernel_repo=YurtOS/yurtos-kernel
 sdk_drift_toolchain_repo=YurtOS/yurt-toolchain
 sdk_drift_musl_repo=YurtOS/yurt-musl
 sdk_drift_rust_repo=YurtOS/yurt-rust
-# A fix commit: a conventional `fix:` / `fix(scope):` / `fix!:` subject, or
-# one that starts with the word "Fix".
-sdk_drift_fix_re='^[0-9a-f]+ (fix(\([^)]*\))?!?:|Fix )'
+# A change the pin lacks: every commit but a merge and one whose subject is
+# conventional housekeeping (docs, test(s), ci, chore, style, refactor, with
+# or without a scope). Plain subjects count: d6e9935, the libc fix behind
+# the 2026-12-07 Bus error, was "Bypass signal draining during stack
+# teardown", with no `fix:` prefix.
+sdk_drift_skip_re='^[0-9a-f]+ (docs|tests?|ci|chore|style|refactor)(\([^)]*\))?!?:'
 
 # sdk_drift_raw REPO PATH REF: the file's contents at REF.
 sdk_drift_raw() {
@@ -30,35 +33,38 @@ sdk_drift_raw() {
 }
 
 # sdk_drift_compare REPO BASE HEAD: what HEAD has that BASE lacks. Prints
-# `#<ahead_by>` first, then one `<sha7> <subject>` line per commit, every
+# `#<ahead_by>` first, then one `<sha7> <parents> <subject>` line per commit
+# (<parents> is the parent count: 2 or more is a merge), every
 # page of them (a compare lists 100 a page; past 250 only pagination
 # reaches the rest).
 sdk_drift_compare() {
   local out ahead
   out=$(gh api "repos/$1/compare/$2...$3?per_page=100" --paginate \
-    --jq '"#\(.ahead_by)", (.commits[] | "\(.sha[0:7]) \(.commit.message | split("\n")[0])")') || return 1
+    --jq '"#\(.ahead_by)", (.commits[] | "\(.sha[0:7]) \(.parents | length) \(.commit.message | split("\n")[0])")') || return 1
   ahead=$(grep -m1 '^#[0-9][0-9]*$' <<< "$out") || return 1
   echo "$ahead"
   grep -v '^#' <<< "$out" || true
 }
 
-# sdk_drift_fixes NAME REPO BASE HEAD PINNED_LABEL HEAD_LABEL WHAT: a row for
-# the fix commits HEAD has that BASE lacks.
-sdk_drift_fixes() {
+# sdk_drift_changes NAME REPO BASE HEAD PINNED_LABEL HEAD_LABEL WHAT: a row for
+# the changes HEAD has that BASE lacks (merges and housekeeping left out).
+sdk_drift_changes() {
   local name=$1 repo=$2 base=$3 head=$4 pinned=$5 current=$6 what=$7
-  local out ahead fixes n line
+  local out ahead changes n line
   if [ -z "$base" ] || ! out=$(sdk_drift_compare "$repo" "$base" "$head"); then
     row unknown "$name" "$pinned" "$current" "cannot compare $repo ${base:-(unknown)}...$head"
     return
   fi
   ahead=${out%%$'\n'*}; ahead=${ahead#\#}
-  fixes=$(grep -E "$sdk_drift_fix_re" <<< "$out" || true)
-  n=$(grep -c . <<< "$fixes" || true)
+  # Drop merges (2+ parents), then the parent count, then housekeeping.
+  changes=$(grep -E '^[0-9a-f]+ 1 ' <<< "$out" | sed -E 's/^([0-9a-f]+) 1 /\1 /' \
+    | grep -Ev "$sdk_drift_skip_re" || true)
+  n=$(grep -c . <<< "$changes" || true)
   if [ "$n" -gt 0 ]; then
-    row drift "$name" "$pinned" "$current" "$n fix commit(s) of $ahead $what"
-    while IFS= read -r line; do detail "$repo $line"; done <<< "$fixes"
+    row drift "$name" "$pinned" "$current" "$n change(s) of $ahead $what"
+    while IFS= read -r line; do detail "$repo $line"; done <<< "$changes"
   else
-    row ok "$name" "$pinned" "$current" "$ahead commit(s) $what, none a fix"
+    row ok "$name" "$pinned" "$current" "0 change(s) of $ahead $what (merges and docs/test/ci/chore/style/refactor only)"
   fi
 }
 
@@ -91,11 +97,11 @@ sdk_drift_rows() {
   [ -z "$rust_tag" ] || rust_sha=$(gh api "repos/$sdk_drift_rust_repo/commits/$rust_tag" --jq .sha 2>/dev/null) || rust_sha=""
 
   # 1. Fixes on each SDK input's main that the pinned release lacks.
-  sdk_drift_fixes "unreleased toolchain" "$sdk_drift_toolchain_repo" "$tc_sha" main "$sdk" "yurt-toolchain main" \
+  sdk_drift_changes "unreleased toolchain" "$sdk_drift_toolchain_repo" "$tc_sha" main "$sdk" "yurt-toolchain main" \
     "on yurt-toolchain main are not in $sdk"
-  sdk_drift_fixes "unreleased musl" "$sdk_drift_musl_repo" "$musl_sha" main "musl ${musl_sha:0:12}" "yurt-musl main" \
+  sdk_drift_changes "unreleased musl" "$sdk_drift_musl_repo" "$musl_sha" main "musl ${musl_sha:0:12}" "yurt-musl main" \
     "on yurt-musl main are not in $sdk's musl"
-  sdk_drift_fixes "unreleased rust" "$sdk_drift_rust_repo" "$rust_sha" main "${rust_tag:-(no rust_release)}" "yurt-rust main" \
+  sdk_drift_changes "unreleased rust" "$sdk_drift_rust_repo" "$rust_sha" main "${rust_tag:-(no rust_release)}" "yurt-rust main" \
     "on yurt-rust main are not in ${rust_tag:-the pinned Rust}"
 
   # 2. Newer guest-sdk releases than the pin, each with the open
@@ -144,7 +150,7 @@ sdk_drift_rows() {
     if [ -z "$newest_musl" ]; then
       row unknown "released fixes" "$sdk" "$newest" "cannot read $newest's musl submodule"
     else
-      sdk_drift_fixes "released fixes" "$sdk_drift_musl_repo" "$musl_sha" "$newest_musl" "$sdk" "$newest" \
+      sdk_drift_changes "released fixes" "$sdk_drift_musl_repo" "$musl_sha" "$newest_musl" "$sdk" "$newest" \
         "in $newest's musl are not in $sdk's"
     fi
   fi

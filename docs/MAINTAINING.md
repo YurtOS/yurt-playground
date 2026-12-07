@@ -207,10 +207,12 @@ desktop's train meanwhile: it describes the host, not the page.
 Before its first dispatch, a new train (a browser-only one included, not a
 `--resume` or `--pins-only`) checks the guest SDK its kernel rev pins
 (`guest_sdk_release` in yurtos-kernel's `toolchain/sdk.lock`, `rust_release` in
-`toolchain/yurt-rust.lock`), with `scripts/lib/sdk-drift.sh`. It shows the `fix`
+`toolchain/yurt-rust.lock`), with `scripts/lib/sdk-drift.sh`. It shows the
 commits on yurt-toolchain, yurt-musl and yurt-rust main that the pinned releases
-lack, newer guest-sdk releases nobody pinned (with the open yurt-toolchain
-issues that name their version, as "blocked by #N"), `fix` commits in the newest
+lack (every one but merges and `docs`, `test`, `ci`, `chore`, `style` or
+`refactor` subjects: the fix behind the failed train had a plain subject, no
+`fix:`), newer guest-sdk releases nobody pinned (with the open yurt-toolchain
+issues that name their version, as "blocked by #N"), such commits in the newest
 release's musl that the pinned one lacks, and syscall ids the SDK's
 `yurt_syscall_ids.h` and the kernel's `abi/contract/yurt_syscall_ids.rs` give
 different names. Any of those is a `DRIFT` row, and so is a read that failed:

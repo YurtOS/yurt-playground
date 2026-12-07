@@ -2301,7 +2301,8 @@ type SdkSpec = {
   pinned?: string;
   /** Non-draft guest-sdk-v* releases, newest first (default [pinned]). */
   releases?: string[];
-  /** `<sha7> <subject>` of the commits on each main past the pin. */
+  /** `<sha7> <subject>` of the commits on each main past the pin; a merge
+   * is `M <sha7> <subject>`. */
   toolchainAhead?: string[];
   muslAhead?: string[];
   rustAhead?: string[];
@@ -2326,7 +2327,15 @@ function sdkGhCases(spec: SdkSpec = {}): string {
   const newest = releases[0];
   const lines = (l: string[]) =>
     l.length ? `printf '%s\\n' ${l.map((x) => `'${x}'`).join(" ")}` : ":";
-  const compare = (l: string[]) => `echo '#${l.length}'; ${lines(l)}`;
+  // As sdk_drift_compare's jq prints them: `<sha7> <parents> <subject>`.
+  const compare = (l: string[]) =>
+    `echo '#${l.length}'; ${
+      lines(l.map((c) =>
+        c.startsWith("M ")
+          ? c.slice(2).replace(" ", " 2 ")
+          : c.replace(" ", " 1 ")
+      ))
+    }`;
   const raw = "api -H Accept: application/vnd.github.raw+json";
   const sdkIds = (spec.sdkIds ?? ["getuid 0x10001"]).map((l) => {
     const [name, id] = l.split(" ");
@@ -2509,10 +2518,23 @@ const rowsOf = (output: string, name: string) =>
 const driftedSdk: SdkSpec = {
   pinned: "guest-sdk-v0.0.44",
   releases: ["guest-sdk-v0.0.46", "guest-sdk-v0.0.45", "guest-sdk-v0.0.44"],
-  toolchainAhead: ["aaaaaaa fix(build): a toolchain fix", "bbbbbbb docs: no"],
-  muslAhead: ["d6e9935 fix: bypass signal draining during teardown"],
-  rustAhead: ["ccccccc Fix the Asyncify policy", "ddddddd feat: no"],
-  muslNewer: ["eeeeeee fix: released in 0.0.46", "fffffff build: no"],
+  toolchainAhead: [
+    "aaaaaaa feat(build): a toolchain change",
+    "bbbbbbb docs: no",
+    "b1b1b1b chore(deps): no",
+  ],
+  // The libc fix behind the 2026-12-07 Bus error had a plain subject.
+  muslAhead: [
+    "d6e9935 Bypass signal draining during stack teardown",
+    "M 204c415 Merge pull request #20 from YurtOS/feat/173",
+    "c10d505 tests: cover sethostid",
+  ],
+  rustAhead: [
+    "ccccccc fix: the Asyncify policy",
+    "ddddddd ci: no",
+    "d1d1d1d refactor!: no",
+  ],
+  muslNewer: ["eeeeeee fix: released in 0.0.46", "fffffff style: no"],
   issues: [
     "533\tGuest SDK 0.0.46: guests are not sealable",
     "540\tGuest SDK 0.0.460 is a typo",
@@ -2523,7 +2545,12 @@ const driftedSdk: SdkSpec = {
 };
 
 Deno.test("--check shows a clean SDK pin as ok rows", async () => {
-  const clean = await check(checkedPins);
+  // Only merges and housekeeping past the pin: nothing it lacks.
+  const clean = await check(checkedPins, {
+    toolchainAhead: ["aaaaaaa docs(agents): no", "M bbbbbbb Merge branch x"],
+    muslAhead: ["ccccccc test: no", "ddddddd style: no"],
+    rustAhead: ["eeeeeee chore!: no", "fffffff refactor(x): no"],
+  });
   assertEquals(clean.code, 0, clean.output);
   for (
     const name of [
@@ -2552,7 +2579,7 @@ Deno.test("--check finds each kind of SDK drift", async () => {
   const drift = await check(checkedPins, driftedSdk);
   assertEquals(drift.code, 1, drift.output);
   const out = drift.output;
-  // 1. Fixes on each input's main that the pin lacks, listed.
+  // 1. Changes on each input's main that the pin lacks, listed.
   for (
     const [name, sha] of [
       ["unreleased toolchain", "aaaaaaa"],
@@ -2563,11 +2590,29 @@ Deno.test("--check finds each kind of SDK drift", async () => {
     assertEquals(rowOf(out, name)?.startsWith("DRIFT"), true, out);
     assertStringIncludes(out, sha);
   }
+  for (
+    const name of ["unreleased toolchain", "unreleased musl", "unreleased rust"]
+  ) {
+    assertStringIncludes(rowOf(out, name)!, "1 change(s) of 3");
+  }
+  // A plain subject is listed; merges and housekeeping are not.
   assertStringIncludes(
-    rowOf(out, "unreleased toolchain")!,
-    "1 fix commit(s) of 2",
+    out,
+    "YurtOS/yurt-musl d6e9935 Bypass signal draining during stack teardown",
   );
-  assertEquals(out.includes("bbbbbbb"), false, out);
+  for (
+    const sha of [
+      "bbbbbbb",
+      "b1b1b1b",
+      "204c415",
+      "c10d505",
+      "ddddddd",
+      "d1d1d1d",
+      "fffffff",
+    ]
+  ) {
+    assertEquals(out.includes(sha), false, `${sha} listed:\n${out}`);
+  }
   // 2. Newer releases, with the issue that blocks one (not a longer version).
   const newer = rowsOf(out, "newer sdk");
   assertEquals(newer.length, 2, out);
@@ -2579,7 +2624,7 @@ Deno.test("--check finds each kind of SDK drift", async () => {
   assertEquals(newer.every((r) => r.startsWith("DRIFT")), true, out);
   // 3. A fix the newest release's musl has and the pin's lacks.
   assertEquals(rowOf(out, "released fixes")?.startsWith("DRIFT"), true, out);
-  assertStringIncludes(rowOf(out, "released fixes")!, "1 fix commit(s) of 2");
+  assertStringIncludes(rowOf(out, "released fixes")!, "1 change(s) of 2");
   assertStringIncludes(out, "YurtOS/yurt-musl eeeeeee fix: released in 0.0.46");
   // 4. One id, two names; ids on one side only are info.
   assertEquals(rowOf(out, "syscall ids")?.startsWith("DRIFT"), true, out);
