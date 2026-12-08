@@ -74,7 +74,7 @@ def pids_of(name):
 
 
 out = {}
-which = sys.argv[1:] or ["cold", "create", "restore", "python", "fork", "mem"]
+which = sys.argv[1:] or ["cold", "create", "python", "fork", "snap", "mem"]
 
 if "cold" in which:
     # A: no daemon, no caches (first ever run). B: no daemon, caches warm. C: daemon + caches warm.
@@ -194,5 +194,31 @@ if "mem" in which:
         out["mem_%d_sandbox_rss_mib_each" % count] = stats(R)
         out["mem_%d_sandbox_pss_mib_each" % count] = stats(P_)
         out["mem_%d_sandboxd_rss_growth_mib" % count] = stats(D)
+
+if "snap" in which:
+    # The Viber PoC "clean snapshot": prepare a sandbox, `yurt commit` it to an image, start from that image.
+    timed("yurt", "run", IMG, "python3", "-c", "pass")
+    B = []
+    for i in range(N):
+        sh("yurt", "run", "-d", "--name", "sp", IMG)
+        sh("yurt", "exec", "sp", "python3", "-c", "open('/tmp/state.txt','w').write('x'*1000000)")
+        d, _ = timed("yurt", "commit", "sp", "snap%d" % i)
+        B.append(d)
+        sh("yurt", "rm", "sp", check=False)
+    out["snapshot_build_commit"] = stats(B)
+    timed("yurt", "run", "snap0", "/bin/true")
+    timed("yurt", "run", "snap0", "python3", "-c", "pass")
+    out["snapshot_start_true"] = stats([timed("yurt", "run", "snap%d" % (i % N), "/bin/true")[0] for i in range(N * 2)])
+    out["snapshot_start_python"] = stats([timed("yurt", "run", "snap%d" % (i % N), "python3", "-c", "pass")[0] for i in range(N * 2)])
+    cr, tot = [], []
+    for i in range(N):
+        t0 = time.perf_counter()
+        d1, _ = timed("yurt", "run", "-d", "--name", "sq", "snap%d" % i)
+        d2, _ = timed("yurt", "exec", "sq", "/bin/true")
+        tot.append((time.perf_counter() - t0) * 1000)
+        sh("yurt", "rm", "sq", check=False)
+    out["snapshot_create_to_first_exec"] = stats(tot)
+    for i in range(N):
+        sh("yurt", "rmi", "snap%d" % i, check=False)
 
 print(json.dumps(out, indent=1))
