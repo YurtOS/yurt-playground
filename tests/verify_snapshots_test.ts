@@ -167,6 +167,20 @@ Deno.test("a desktop snapshot without numpy is refused", () => {
   assertEquals(problems, ["desktop: lacks numpy"]);
 });
 
+Deno.test("a snapshot whose set key names the command line tools must hold them all", () => {
+  const key = `${IMAGE}/python@3.14.7-yurt_0:3+zsh@5.9.0-yurt_3:4`;
+  const problems = problemsWith("tabletSnapshot", (pin) => {
+    pin.builtFrom.pythonSet = key;
+  });
+  assertEquals(problems.includes("tablet: lacks zsh"), true, `${problems}`);
+  assertEquals(problems.includes("tablet: lacks make"), true, `${problems}`);
+  assertEquals(
+    problems.includes("tablet: its Python set key lacks make"),
+    true,
+    `${problems}`,
+  );
+});
+
 Deno.test("a tablet snapshot with Jupyter in it is refused", () => {
   const problems = problemsWith("tabletSnapshot", (pin) => {
     pin.contents.packages.push(release("jupyter-kernel", "0.0.1"));

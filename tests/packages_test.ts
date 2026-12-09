@@ -41,6 +41,7 @@ import {
   stalledSandboxWhy,
   TABLET_MAX_BYTES,
 } from "../src/packages.ts";
+import { TOOL_PACKAGES } from "../src/snapshot_pin.ts";
 import {
   INSTALLED_DB_PATH,
   INSTALLED_LIST_PATH,
@@ -1211,6 +1212,41 @@ Deno.test("the newest complete set wins; a partly published newer one is ignored
   ]);
 });
 
+Deno.test("the command line tools resolve on their own, whatever their build is called", () => {
+  const catalog = catalogOf({
+    python: ["3.14.7@yurt_0", "3.14.7@yurt_1"],
+    // yurt_N builds that differ from the set's, and a build "1": none of
+    // them takes part in the set's common build.
+    zsh: ["5.9.0@yurt_0", "5.9.0@yurt_3"],
+    make: ["4.4.1@yurt_0"],
+    jq: ["1.8.1@1", "1.8.2@1"],
+    sqlite: ["3.53.1@yurt_2"],
+    zstd: ["1.5.7@1"],
+    xz: ["5.8.1@1", "!5.9.0@1"],
+  });
+  assertEquals(
+    resolveSet(catalog, ["python", ...TOOL_PACKAGES]).map((r) =>
+      `${r.name}@${r.version}-${r.build}`
+    ),
+    [
+      "python@3.14.7-yurt_1",
+      "zsh@5.9.0-yurt_3",
+      "make@4.4.1-yurt_0",
+      "jq@1.8.2-1",
+      "sqlite@3.53.1-yurt_2",
+      "zstd@1.5.7-1",
+      "xz@5.8.1-1",
+    ],
+  );
+  // A tool the repository lacks is a set it does not offer.
+  const noXz = { ...catalog, metadata: new Map(catalog.metadata) };
+  noXz.metadata.delete("xz");
+  assertThrows(
+    () => resolveSet(noXz, ["python", ...TOOL_PACKAGES]),
+    SetNotOffered,
+  );
+});
+
 Deno.test("a yanked member takes its set out; no complete set is an error", () => {
   const catalog = catalogOf({
     python: ["3.14.7@yurt_0", "!3.14.7@yurt_1"],
@@ -1555,8 +1591,9 @@ async function hostExec(cmd: string) {
 }
 
 Deno.test("packagesInImage finds the packages whose command the image has outside pkg", async () => {
-  // The slim image's layout (yurt-ports playground-image): zsh, make and
-  // pkg in /bin, zstd in /usr/bin, BusyBox's applets as symlinks; and
+  // An image with commands outside pkg: zsh, make and pkg in /bin, zstd in
+  // /usr/bin, BusyBox's applets as symlinks (the slim image has curl and
+  // pkg there, since yurt-ports#369); and
   // pkg's list naming what it installed.
   const root = await Deno.makeTempDir({ prefix: "packages-in-image-" });
   try {
