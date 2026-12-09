@@ -18,8 +18,8 @@ own.
 **<https://play.yurtos.com>**: press _Start the sandbox_.
 
 - **Boot.** The page restores a ready-made snapshot of a booted sandbox: a shell
-  prompt in about 4 s and Jupyter ready in about 7 s on a desktop (measured in
-  Chromium; WebKit, Safari's engine, takes about 9 s to Jupyter; see
+  prompt in about 2 s and Jupyter ready in about 4.5 s on a desktop (measured in
+  Chromium; WebKit, Safari's engine, takes about 7 s to Jupyter; see
   [Benchmarks](docs/BENCHMARKS.md)).
 - **First visit.** A desktop browser downloads about 148 MB once: a 145.8 MB
   snapshot with Python and Jupyter, plus the kernel (9.5 MB as a file, 2.3 MB
