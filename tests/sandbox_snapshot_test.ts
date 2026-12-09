@@ -1045,12 +1045,46 @@ Deno.test("a restore keeps the parts every other pinned snapshot names", async (
 });
 
 Deno.test("the part cache keeps every pinned kind's parts, and a malformed entry names none", async () => {
-  const raw = JSON.parse(
+  // A fixture, not the live artifacts/pins.json: a train that drops snapshot
+  // kinds (release-playground.sh) leaves the live file without them.
+  const live = JSON.parse(
     await Deno.readTextFile(new URL("../artifacts/pins.json", import.meta.url)),
   );
+  const keys = [
+    "snapshot",
+    "tabletSnapshot",
+    "goSnapshot",
+    "playwrightSnapshot",
+  ];
+  const entry = (digit: number) => ({
+    releaseRepo: "YurtOS/yurt-playground",
+    release: `snapshot-${digit}`,
+    format: FORMAT,
+    sha256: `${digit}`.repeat(64),
+    size: 2,
+    parts: {
+      bytes: 1,
+      sha256: [`${digit}`.repeat(64), `${digit + 4}`.repeat(64)],
+    },
+    builtFrom: {
+      kernelSha256: "ab".repeat(32),
+      kernelRev: "3d32068f59dcbbffd1aa7a9482e6b5e6f75472b1",
+      sealVersion: 2,
+      bootSetup: BOOT_SETUP,
+      imageSha256: "cd".repeat(32),
+      pythonSealSha256: null,
+      pythonSet: null,
+    },
+    memoryBytes: 4096,
+  });
+  const raw = {
+    ...live,
+    ...Object.fromEntries(keys.map((key, i) => [key, entry(i + 1)])),
+  };
   const pins = parsePins(raw);
   const all = pinnedPartDigests(pins);
-  for (const key of ["snapshot", "tabletSnapshot", "goSnapshot"]) {
+  assertEquals(all.length, 8);
+  for (const key of keys) {
     for (const digest of raw[key].parts.sha256) {
       assert(all.includes(digest), `${key} ${digest}`);
     }

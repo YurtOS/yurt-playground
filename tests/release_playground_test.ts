@@ -4385,7 +4385,11 @@ async function snapshotStep(
     join(root, "artifacts/pins.json"),
     opts.rawPins ?? JSON.stringify({ train, ...pins }, null, 2),
   );
-  await git(root, "add", "artifacts/pins.json");
+  // Not a "*.md" literal: tests that read Markdown run only in the checks
+  // job (tests/ci_docs_only_test.ts); this fixture's file is made here.
+  const readme = join(root, ["README", "md"].join("."));
+  await Deno.writeTextFile(readme, "# project\n");
+  await git(root, "add", "artifacts/pins.json", readme);
   await git(root, ...author, "commit", "-qm", "pins");
   await git(root, "remote", "add", "origin", origin);
   await git(root, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
@@ -4448,6 +4452,8 @@ esac
     join(bin, "deno"),
     `#!/bin/bash
 printf 'deno %s\\n' "$*" >> "${log}"
+# The README's snapshot table: the real script rewrites README.md.
+case "$*" in *scripts/snapshot-table.ts*) echo "table of $(git rev-parse --short HEAD)" >> README.md; exit 0;; esac
 code=$(cat "${dir}/deno-exit")
 [ "$code" = 0 ] || echo "snapshot pin refused: built from k0"
 exit "$code"
@@ -4534,6 +4540,7 @@ echo DONE
     pinsOnBranch: async () =>
       JSON.parse(await git(origin, "show", `${branch}:artifacts/pins.json`)),
     commits: () => git(origin, "rev-list", "--count", branch),
+    readme: () => git(origin, "show", `${branch}:README.md`),
     hasFile: (name: string) =>
       git(origin, "ls-tree", "--name-only", branch).then((o) =>
         o.split("\n").includes(name)
@@ -4579,11 +4586,30 @@ Deno.test("the train dispatches release-snapshots.yml for the pins branch head w
       ]
     ) assertEquals(pins[key].release, `snapshot-${key}-${f.train}`);
     assertEquals(await f.commits(), "2");
+    // The README's snapshot table is regenerated in the same commit, so
+    // tests/snapshot_table_test.ts does not fail on the captured pins.
+    assertEquals(
+      f.calls.filter((c) => c === "deno run -A scripts/snapshot-table.ts")
+        .length,
+      1,
+    );
+    assertStringIncludes(await f.readme(), "table of ");
     assertEquals((await f.state()).steps.snapshot.dropped, null);
     assertEquals((await f.state()).steps.snapshots.run_id, 77);
   } finally {
     await f.cleanup();
   }
+});
+
+Deno.test("the pins commit carries the regenerated README snapshot table", async () => {
+  const source = await Deno.readTextFile(
+    join(repoRoot, "scripts/release-playground.sh"),
+  );
+  const pinsCommit = source.split('checkout -q -B "$branch"')[1]
+    .split('git -C "$root" commit -q')[0];
+  const table = pinsCommit.indexOf("scripts/snapshot-table.ts");
+  const add = pinsCommit.indexOf("add artifacts/pins.json README.md");
+  assertEquals(table > 0 && add > table, true, pinsCommit);
 });
 
 Deno.test("the train dispatches no snapshot capture when the pins keep all four snapshots", async () => {

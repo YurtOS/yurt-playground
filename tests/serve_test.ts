@@ -1,7 +1,8 @@
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  directoryRule,
   handlePlaygroundRequest,
   ISOLATION_HEADERS,
   resolvePlaygroundPath,
@@ -189,15 +190,40 @@ Deno.test("handler 404s also carry isolation headers", async () => {
 Deno.test("dev server applies Pages' directory rule to the Jupyter apps", async () => {
   // Same rule as the desktop server (#73): `/jupyter/<app>` redirects to its
   // slash form with the query kept, and the slash form serves the index.
-  // The JupyterLite site may not be built here; the rule is checked on
-  // public/ itself, whose index.html is always present.
-  const bare = await handlePlaygroundRequest(
-    new Request("http://playground/jupyter?path=welcome.ipynb"),
-  );
-  assertEquals(bare.status, 308);
-  assertEquals(bare.headers.get("location"), "/jupyter/?path=welcome.ipynb");
-  assertEquals(bare.headers.get("Cross-Origin-Opener-Policy"), isolation.coop);
-  await bare.body?.cancel();
+  // handlePlaygroundRequest resolves against the repository's public/, where
+  // the JupyterLite site exists only after a build, so the rule runs on a
+  // directory made here.
+  const dir = await Deno.makeTempDir({ prefix: "serve-directory-rule-" });
+  try {
+    await Deno.mkdir(join(dir, "jupyter"));
+    const bare = await directoryRule(
+      join(dir, "jupyter"),
+      new URL("http://playground/jupyter?path=welcome.ipynb"),
+    );
+    assert(bare instanceof Response);
+    assertEquals(bare.status, 308);
+    assertEquals(bare.headers.get("location"), "/jupyter/?path=welcome.ipynb");
+    assertEquals(
+      bare.headers.get("Cross-Origin-Opener-Policy"),
+      isolation.coop,
+    );
+    assertEquals(
+      await directoryRule(
+        join(dir, "jupyter"),
+        new URL("http://playground/jupyter/?path=welcome.ipynb"),
+      ),
+      join(dir, "jupyter", "index.html"),
+    );
+    assertEquals(
+      await directoryRule(
+        join(dir, "missing"),
+        new URL("http://playground/missing"),
+      ),
+      null,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("the dev server serves the bridge extension's zip, with every file in it", async () => {

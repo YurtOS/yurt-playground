@@ -1692,11 +1692,15 @@ capture_snapshots_in_ci() {
   if git -C "$wt" diff --quiet -- artifacts/pins.json; then
     say "the snapshot pins are already on $branch"
   else
-    git -C "$wt" add artifacts/pins.json
+    # The captured entries change the README's snapshot table too.
+    (cd "$wt" && deno run -A scripts/snapshot-table.ts) \
+      || die "cannot regenerate README.md's snapshot table for the captured pins; nothing was pushed, and $(resume_command) tries again"
+    git -C "$wt" add artifacts/pins.json README.md
     git -C "$wt" commit -q -m "release: $train snapshots
 
 Captured by release-snapshots.yml run $run_id (publish=true) at ${head:0:12};
-the snapshot-pins artifact's entries merged into artifacts/pins.json."
+the snapshot-pins artifact's entries merged into artifacts/pins.json, and
+README.md's snapshot table regenerated from them."
     # The branch may have moved since the dispatch (a push of the pins PR's
     # own): put the commit on its new head and push again, a few times; never
     # a force push. The releases are published by now, and a --resume reuses
@@ -1745,7 +1749,12 @@ else
     || die "the playground checkout has uncommitted changes; commit or stash them first"
   say "open the pin PR on $branch$image_rev_note"
   git -C "$root" checkout -q -B "$branch"
-  git -C "$root" add artifacts/pins.json
+  # The README's snapshot table is made from the pins (a train that drops or
+  # recaptures snapshot pins changes it); tests/snapshot_table_test.ts fails
+  # on a stale one.
+  (cd "$root" && deno run -A scripts/snapshot-table.ts) \
+    || die "cannot regenerate README.md's snapshot table; fix that and $(resume_command)"
+  git -C "$root" add artifacts/pins.json README.md
   if [ "$browser_only" = 1 ]; then
     desktop_note="$(jq -r .desktopHost.release "$root/artifacts/pins.json") and $(jq -r .yurtCli.release "$root/artifacts/pins.json") carried through
 from $desktop_train (browser-only train: no host, CLI or installers)."
