@@ -18,28 +18,37 @@ typed line, and until Jupyter answers. Cold is a fresh browser profile with
 nothing cached; warm is a second load in the same profile. The page is served
 from a local server, so the download itself is fast.
 
-**Re-measured 2026-11-29**, train `playground-2026.11.24-d1b6f29`, on an Apple
-M4 Mac with 32 GB, headless Playwright Chromium 140.0.7339.16 and WebKit 26.0.
-Each row is the median of 5 runs, with the minimum-maximum range in brackets.
-Before each run the 1-minute load average was 1.9-3.0 (the Mac's usual idle load
-that day, with other background processes) and no `cargo` or `rustc` process was
-running; the runner waited whenever one was. A second set of 5 desktop Chromium
-runs later that day, with no build running at all, gave the same result: a cold
-prompt in 4.46 s (3.97-4.69), warm 3.65 s, Jupyter 6.8 / 6.3 s. The earlier
-2026-10-29 run below was about twice as fast; the cause is not yet known.
+**Re-measured 2026-12-09**, main at `1d4c0dc` with the pins and snapshots of
+train `playground-2026.11.24-d1b6f29`, on an Apple M4 Mac with 32 GB (macOS
+27.2.1), headless Playwright Chromium 140.0.7339.16 and WebKit 26.0. Each row is
+the median of 5 runs, with the minimum-maximum range in brackets. Before each
+run the 1-minute load average was 1.9-4.0 and no `cargo` or `rustc` process was
+running; the runner waited whenever one was.
 
-| Platform                       | Engine   | Time to a prompt, cold | Time to a prompt, warm | Jupyter ready, cold / warm         | Peak renderer memory, cold / warm           |
-| ------------------------------ | -------- | ---------------------- | ---------------------- | ---------------------------------- | ------------------------------------------- |
-| desktop                        | Chromium | 4.37 s (3.91-4.60)     | 3.55 s (3.50-4.06)     | 6.6 s (6.5-6.9) / 6.1 s (6.1-6.3)  | 1734 MiB (1697-1741) / 1879 MiB (1861-2186) |
-| desktop                        | WebKit   | 3.82 s (3.53-4.13)     | 3.61 s (3.61-4.15)     | 9.0 s (9.0-9.8) / 9.1 s (9.0-12.7) | not measured                                |
-| desktop, Go (`?env=go`)        | Chromium | 4.96 s (4.92-4.98)     | 4.37 s (4.37-4.38)     | none                               | 2102 MiB (2045-2130) / 2113 MiB (2058-2165) |
-| tablet (iPad Pro 11 emulation) | Chromium | 3.31 s (3.24-3.48)     | 2.85 s (2.82-2.92)     | none                               | 874 MiB (867-960) / 1016 MiB (921-1072)     |
-| phone (iPhone 13 emulation)    | Chromium | 3.29 s (3.23-3.31)     | 2.85 s (2.80-2.85)     | none                               | 895 MiB (850-1042) / 1041 MiB (1010-1053)   |
+| Platform                       | Engine   | Time to a prompt, cold | Time to a prompt, warm | Jupyter ready, cold / warm        | Peak renderer memory, cold / warm           |
+| ------------------------------ | -------- | ---------------------- | ---------------------- | --------------------------------- | ------------------------------------------- |
+| desktop                        | Chromium | 2.30 s (1.83-2.42)     | 1.86 s (1.34-1.97)     | 4.4 s (4.4-4.6) / 3.8 s (3.7-4.0) | 1800 MiB (1717-1809) / 2342 MiB (2296-2356) |
+| desktop, Safari's user agent   | Chromium | 2.35 s (2.01-2.50)     | 1.92 s (1.45-1.97)     | 4.5 s (4.5-4.7) / 4.0 s (4.0-4.1) | 1782 MiB (1750-1818) / 2306 MiB (2024-2338) |
+| desktop                        | WebKit   | 1.60 s (1.56-2.46)     | 1.94 s (1.43-2.05)     | 7.1 s (7.0-7.4) / 7.1 s (7.0-7.2) | not measured                                |
+| desktop, Go (`?env=go`)        | Chromium | 2.47 s (2.45-2.53)     | 1.91 s (1.91-1.92)     | none                              | 2117 MiB (2087-2132) / 2202 MiB (2086-2233) |
+| tablet (iPad Pro 11 emulation) | Chromium | 2.92 s (2.85-2.98)     | 2.53 s (2.51-2.53)     | none                              | 1004 MiB (753-1019) / 999 MiB (901-1056)    |
+| phone (iPhone 13 emulation)    | Chromium | 2.90 s (2.88-2.92)     | 2.53 s (2.48-2.53)     | none                              | 992 MiB (772-1013) / 1033 MiB (855-1062)    |
 
-No run fell back to booting the image. These are slower than the earlier run
-below on desktop and tablet. The snapshots have grown since (the desktop one
-restores 601.6 MiB of kernel memory), and the earlier run's hardware was not
-recorded, so the difference is not attributed to a cause here.
+No run fell back to booting the image.
+
+**Why the 2026-11-29 run was slower.** That run, on the same Mac and the same
+train, took 4.37 s (3.91-4.60) cold and 3.55 s warm on desktop Chromium, about
+twice the 2026-10-29 figures below. The cause was a fixed 1.5 s wait
+(yurt-playground#418). Since 2026-10-30 a page in Safari measures how much
+memory it can reserve before it restores, and then waited 1.5 s for the
+measurement's reservations to be returned. The benchmark's desktop Chromium row
+sent Safari's user agent then, so it took that path; a page in desktop Chrome
+never waited. Since 2026-12-06 a desktop page does not wait (#431), and the
+"desktop" row runs with Chrome's user agent; the "Safari's user agent" row is
+the 2026-11-29 row's setup. Tablets and phones still wait the 1.5 s, because
+whether iOS returns the reservations at once has not been measured on a device.
+Their rows are about 1.4 s slower than the earlier run's tablet row; that the
+wait is all of that gap was not measured here.
 
 Reproduce, from a checkout of this repository with the pinned artifacts and
 snapshots installed:
