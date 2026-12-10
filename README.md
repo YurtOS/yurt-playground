@@ -23,10 +23,10 @@ own.
   [Benchmarks](docs/BENCHMARKS.md)).
 - **First visit.** A desktop browser downloads about @@DESKTOP_FIRST_VISIT_MB@@
   MB once: a @@DESKTOP_SNAPSHOT_MB@@ MB snapshot with Python and Jupyter, plus
-  the kernel (@@KERNEL_WASM_MB@@ MB as a file, @@KERNEL_WIRE_MB@@ MB compressed
-  on the wire). A tablet or phone downloads about @@TABLET_FIRST_VISIT_MB@@ MB
-  on the home page: a @@TABLET_SNAPSHOT_MB@@ MB snapshot with Python, plus the
-  kernel. A repeat visit takes them from the browser's cache.
+  the kernel (11.3 MB as a file, @@KERNEL_WIRE_MB@@ MB compressed on the wire).
+  A tablet or phone downloads about @@TABLET_FIRST_VISIT_MB@@ MB on the home
+  page: a @@TABLET_SNAPSHOT_MB@@ MB snapshot with Python, plus the kernel. A
+  repeat visit takes them from the browser's cache.
 - **Phones and tablets boot too**: both get the shell and Python. On a tablet
   the Notebook and JupyterLab run too, each restoring the desktop's snapshot in
   a sandbox of its own with a 1 GiB kernel. A phone's kernel gets 512 MiB and no
@@ -77,9 +77,10 @@ default user. By default it restores a snapshot of that image instead of booting
 it: on a desktop with the Python set installed (or, when Go is chosen, with `go`
 and a warm build cache instead), on a tablet or phone with Python alone.
 
-The desktop app and `yurt run playground` boot the **full image**
-(@@FULL_IMAGE_MB@@ MB): the slim image plus the Python set, Node.js and
-Datasette. Gemini CLI is a package in both: `sudo pkg install gemini-cli`.
+The desktop app and `yurt run playground` boot the **full image** (a 49.6 MB
+download): the slim image plus the Python set, Node.js, Datasette and `zsh`,
+`make`, `jq`, `sqlite3`, `zstd` and `xz`. Gemini CLI is a package in both:
+`sudo pkg install gemini-cli`.
 
 The Python set is CPython 3.14.7 with pip 26.1, NumPy 2.5.0, and the Jupyter
 kernel (`ipykernel` 7.2.0, IPython 9.13.0, pyzmq 26.4.0).
@@ -357,8 +358,8 @@ phone's kernel the 1 GiB a tablet's has and lets its Notebook and JupyterLab
 restore the desktop's snapshot (the home page carries it on to those links),
 `?env=go` restores Go's snapshot on a desktop browser (and is ignored, with a
 note, anywhere else), and `?snapshot=0` boots the slim image instead of
-restoring a snapshot. Each download comes with the kernel (@@KERNEL_WASM_MB@@ MB
-as a file, @@KERNEL_WIRE_MB@@ MB compressed on the wire).
+restoring a snapshot. Each download comes with the kernel (11.3 MB as a file,
+@@KERNEL_WIRE_MB@@ MB compressed on the wire).
 
 Measured with `scripts/measure-boot.ts` (headless, served locally, so the
 download is fast) on 2026-10-29, except the phone rows: those are from

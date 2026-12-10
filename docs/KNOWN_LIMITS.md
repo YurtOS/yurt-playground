@@ -1,7 +1,7 @@
 # Known limits
 
-_Checked on @@CHECK_DATE@@ against train `@@TRAIN@@` (the one
-`artifacts/pins.json` names) and the live page._
+_Checked on @@CHECK_DATE@@ against train `playground-2026.12.10-e7aee5a` (the
+one `artifacts/pins.json` names) and the live page._
 
 This page lists what does not work yet, in one place. Each limit names the host
 it applies to and links its issue when one is public. What does work is in the
@@ -33,12 +33,12 @@ it applies to and links its issue when one is public. What does work is in the
 - **The first visit is a large download.** Measured as bytes transferred: a
   desktop browser downloads about @@DESKTOP_FIRST_VISIT_MB@@ MB (a
   @@DESKTOP_SNAPSHOT_MB@@ MB snapshot with Python and Jupyter, plus the kernel,
-  @@KERNEL_WASM_MB@@ MB as a file but @@KERNEL_WIRE_MB@@ MB compressed on the
-  wire), and a tablet or phone about @@TABLET_FIRST_VISIT_MB@@ MB on the home
-  page (a @@TABLET_SNAPSHOT_MB@@ MB snapshot plus the kernel); a tablet's
-  Notebook and JupyterLab pages restore the desktop snapshot instead. Go's
-  environment (`?env=go`) downloads about @@GO_SNAPSHOT_MB@@ MB. Later visits
-  load these from the browser's cache.
+  11.3 MB as a file but @@KERNEL_WIRE_MB@@ MB compressed on the wire), and a
+  tablet or phone about @@TABLET_FIRST_VISIT_MB@@ MB on the home page (a
+  @@TABLET_SNAPSHOT_MB@@ MB snapshot plus the kernel); a tablet's Notebook and
+  JupyterLab pages restore the desktop snapshot instead. Go's environment
+  (`?env=go`) downloads about @@GO_SNAPSHOT_MB@@ MB. Later visits load these
+  from the browser's cache.
 - **Firefox is not supported.** Use Chrome or Edge on a desktop, or Safari on a
   Mac, iPhone or iPad.
 - **Tablets and phones have little memory for one tab.**

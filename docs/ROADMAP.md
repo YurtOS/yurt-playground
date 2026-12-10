@@ -13,8 +13,8 @@ actually shipped is in the
 progress right now is in their
 [Upcoming](https://yurtos.github.io/yurt-playground/#upcoming) section.
 
-_Last updated @@CHECK_DATE@@, after train
-[@@TRAIN@@](https://yurtos.github.io/yurt-playground/#@@TRAIN@@)._
+_Last updated 2026-12-10, after train
+[playground-2026.12.10-e7aee5a](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a)._
 
 ## Now
 
