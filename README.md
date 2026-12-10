@@ -21,11 +21,9 @@ own.
   prompt in about 2 s and Jupyter ready in about 4.5 s on a desktop (measured in
   Chromium; WebKit, Safari's engine, takes about 7 s to Jupyter; see
   [Benchmarks](docs/BENCHMARKS.md)).
-- **First visit.** A desktop browser downloads about @@DESKTOP_FIRST_VISIT_MB@@
-  MB once: a @@DESKTOP_SNAPSHOT_MB@@ MB snapshot with Python and Jupyter, plus
-  the kernel (11.3 MB as a file, @@KERNEL_WIRE_MB@@ MB compressed on the wire).
-  A tablet or phone downloads about @@TABLET_FIRST_VISIT_MB@@ MB on the home
-  page: a @@TABLET_SNAPSHOT_MB@@ MB snapshot with Python, plus the kernel. A
+- **First visit.** A desktop browser downloads a 143.1 MB snapshot with Python
+  and Jupyter once, plus the kernel (11.3 MB as a file). A tablet or phone
+  downloads an 84.5 MB snapshot with Python on the home page, plus the kernel. A
   repeat visit takes them from the browser's cache.
 - **Phones and tablets boot too**: both get the shell and Python. On a tablet
   the Notebook and JupyterLab run too, each restoring the desktop's snapshot in
@@ -35,8 +33,8 @@ own.
   sandbox comes with `go` and its standard library already compiled, so the
   first `go run` of a small program (one that imports `fmt`, `bufio`, `os`,
   `strings`) takes about 10 s instead of about 10 minutes (measured in headless
-  Chromium). It holds no Python or Jupyter, downloads about @@GO_SNAPSHOT_MB@@
-  MB once, and is never offered on a phone or tablet.
+  Chromium). It holds no Python or Jupyter, downloads a 233.4 MB snapshot once,
+  and is never offered on a phone or tablet.
 
 The Notebook and JupyterLab links at the top of the page open the full Jupyter
 interfaces. What changed in each release is in
@@ -70,14 +68,15 @@ and [Benchmarks](docs/BENCHMARKS.md) has the dated numbers.
 
 ### What is in the sandbox
 
-The browser boots the **slim image** (23.5 MB): BusyBox 1.37.0 (151 applets,
-`ash` among them), `curl`, `openssl`, CA certificates, the `pkg` package client
-and a passwordless `sudo` for the default user. `zsh`, `make`, `jq`, `sqlite3`,
-`zstd` and `xz` are packages (yurt-ports#369): every snapshot installs them with
-its other packages, and a fresh boot installs them with the Python set. By
-default it restores a snapshot of that image instead of booting it: on a desktop
-with the Python set installed (or, when Go is chosen, with `go` and a warm build
-cache instead), on a tablet or phone with Python alone.
+The browser boots the **slim image** (its release file is 6.3 MB): BusyBox
+1.37.0 (151 applets, `ash` among them), `curl`, `openssl`, CA certificates, the
+`pkg` package client and a passwordless `sudo` for the default user. `zsh`,
+`make`, `jq`, `sqlite3`, `zstd` and `xz` are packages (yurt-ports#369): every
+snapshot installs them with its other packages, and a fresh boot installs them
+with the Python set. By default it restores a snapshot of that image instead of
+booting it: on a desktop with the Python set installed (or, when Go is chosen,
+with `go` and a warm build cache instead), on a tablet or phone with Python
+alone.
 
 The desktop app and `yurt run playground` boot the **full image** (a 49.6 MB
 download): the slim image plus the Python set, Node.js, Datasette and `zsh`,
@@ -360,8 +359,7 @@ phone's kernel the 1 GiB a tablet's has and lets its Notebook and JupyterLab
 restore the desktop's snapshot (the home page carries it on to those links),
 `?env=go` restores Go's snapshot on a desktop browser (and is ignored, with a
 note, anywhere else), and `?snapshot=0` boots the slim image instead of
-restoring a snapshot. Each download comes with the kernel (11.3 MB as a file,
-@@KERNEL_WIRE_MB@@ MB compressed on the wire).
+restoring a snapshot. Each download comes with the kernel (11.3 MB as a file).
 
 Measured with `scripts/measure-boot.ts` (headless, served locally, so the
 download is fast) on 2026-10-29, except the phone rows: those are from

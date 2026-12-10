@@ -1,8 +1,5 @@
 # Known limits
 
-_Checked on @@CHECK_DATE@@ against train `playground-2026.12.10-e7aee5a` (the
-one `artifacts/pins.json` names) and the live page._
-
 This page lists what does not work yet, in one place. Each limit names the host
 it applies to and links its issue when one is public. What does work is in the
 [README](../README.md#what-works-today), and what is planned is in the
@@ -30,15 +27,15 @@ it applies to and links its issue when one is public. What does work is in the
   The exception is the Python set, which comes back with the snapshot. Use
   _Download home_ first to keep your home directory, or _Save sandbox_ to keep
   the sandbox's files and installed packages in a file.
-- **The first visit is a large download.** Measured as bytes transferred: a
-  desktop browser downloads about @@DESKTOP_FIRST_VISIT_MB@@ MB (a
-  @@DESKTOP_SNAPSHOT_MB@@ MB snapshot with Python and Jupyter, plus the kernel,
-  11.3 MB as a file but @@KERNEL_WIRE_MB@@ MB compressed on the wire), and a
-  tablet or phone about @@TABLET_FIRST_VISIT_MB@@ MB on the home page (a
-  @@TABLET_SNAPSHOT_MB@@ MB snapshot plus the kernel); a tablet's Notebook and
-  JupyterLab pages restore the desktop snapshot instead. Go's environment
-  (`?env=go`) downloads about @@GO_SNAPSHOT_MB@@ MB. Later visits load these
-  from the browser's cache.
+- **Save sandbox is refused while a network connection is open.** While a
+  connection through Yurt's relay is open (Network on), _Save sandbox_ and the
+  notebook's Suspend are refused and say why.
+- **The first visit is a large download.** A desktop browser downloads a 143.1
+  MB snapshot with Python and Jupyter, plus the kernel (11.3 MB as a file), and
+  a tablet or phone an 84.5 MB snapshot on the home page, plus the kernel; a
+  tablet's Notebook and JupyterLab pages restore the desktop snapshot instead.
+  Go's environment (`?env=go`) downloads a 233.4 MB snapshot. Later visits load
+  these from the browser's cache.
 - **Firefox is not supported.** Use Chrome or Edge on a desktop, or Safari on a
   Mac, iPhone or iPad.
 - **Tablets and phones have little memory for one tab.**
