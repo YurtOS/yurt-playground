@@ -1,6 +1,6 @@
 # Known limits
 
-_Checked on 2026-11-29 against train `playground-2026.11.24-d1b6f29` (the one
+_Checked on @@CHECK_DATE@@ against train `@@TRAIN@@` (the one
 `artifacts/pins.json` names) and the live page._
 
 This page lists what does not work yet, in one place. Each limit names the host
@@ -28,14 +28,21 @@ it applies to and links its issue when one is public. What does work is in the
   reload starts a fresh sandbox, and a reload is also the only way out of a
   stuck terminal ([#81](https://github.com/YurtOS/yurt-playground/issues/81)).
   The exception is the Python set, which comes back with the snapshot. Use
-  _Download home_ first to keep your home directory.
+  _Download home_ first to keep your home directory, or _Save sandbox_ to keep
+  the whole sandbox in a file.
+- **Save sandbox refuses a sandbox with an open network connection.** While a
+  program in the sandbox holds a connection through Yurt's relay (Network on),
+  _Save sandbox_ and the notebook's Suspend are refused and say why; close the
+  connection and save again.
 - **The first visit is a large download.** Measured as bytes transferred: a
-  desktop browser downloads about 148 MB (a 145.8 MB snapshot with Python and
-  Jupyter, plus the kernel, 9.5 MB as a file but 2.3 MB compressed on the wire),
-  and a tablet or phone about 87 MB on the home page (an 85.1 MB snapshot plus
-  the kernel); a tablet's Notebook and JupyterLab pages restore the desktop
-  snapshot instead. Go's environment (`?env=go`) downloads about 240 MB. Later
-  visits load these from the browser's cache.
+  desktop browser downloads about @@DESKTOP_FIRST_VISIT_MB@@ MB (a
+  @@DESKTOP_SNAPSHOT_MB@@ MB snapshot with Python and Jupyter, plus the kernel,
+  @@KERNEL_WASM_MB@@ MB as a file but @@KERNEL_WIRE_MB@@ MB compressed on the
+  wire), and a tablet or phone about @@TABLET_FIRST_VISIT_MB@@ MB on the home
+  page (a @@TABLET_SNAPSHOT_MB@@ MB snapshot plus the kernel); a tablet's
+  Notebook and JupyterLab pages restore the desktop snapshot instead. Go's
+  environment (`?env=go`) downloads about @@GO_SNAPSHOT_MB@@ MB. Later visits
+  load these from the browser's cache.
 - **Firefox is not supported.** Use Chrome or Edge on a desktop, or Safari on a
   Mac, iPhone or iPad.
 - **Tablets and phones have little memory for one tab.**

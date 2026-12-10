@@ -13,9 +13,8 @@ actually shipped is in the
 progress right now is in their
 [Upcoming](https://yurtos.github.io/yurt-playground/#upcoming) section.
 
-_Last updated 2026-10-31, after train
-[playground-2026.10.31-3d32068](https://yurtos.github.io/yurt-playground/#playground-2026.10.31-3d32068)
-and the page updates that followed it._
+_Last updated @@CHECK_DATE@@, after train
+[@@TRAIN@@](https://yurtos.github.io/yurt-playground/#@@TRAIN@@)._
 
 ## Now
 
@@ -87,6 +86,10 @@ What you can use today.
   ([2026.10.20](https://yurtos.github.io/yurt-playground/#playground-2026.10.20-22366ef)).
 - **"Download home"** saves your home directory from the browser sandbox to your
   device.
+- **Save sandbox and Load sandbox.** _Save sandbox_ writes the running sandbox,
+  its files and its running programs, to a file on your device; _Load sandbox_
+  brings it back in a fresh tab
+  ([2026.11.24](https://yurtos.github.io/yurt-playground/#playground-2026.11.24-d1b6f29)).
 - **Kernel fixes in most trains**; the latest kernel (2026.10.26) adds bind and
   move mounts, thread-local storage in `dlopen`'d libraries on the desktop host,
   and live shared mappings of `memfd` and `/dev/shm`
@@ -121,9 +124,7 @@ Bigger directions. Each needs design work, and the order is not fixed.
 
 - **Files that survive a reload.** Durable storage for the browser sandbox, so a
   reload does not lose your work
-  ([#81](https://github.com/YurtOS/yurt-playground/issues/81)). Saving the whole
-  sandbox to a file and restoring it later is a related idea
-  ([#8](https://github.com/YurtOS/yurt-playground/issues/8)).
+  ([#81](https://github.com/YurtOS/yurt-playground/issues/81)).
 - **Notebook persistence.** Suspend/Resume already keeps a notebook's sandbox in
   the browser; the direction is notebooks and their files that you can close and
   come back to as a matter of course.
@@ -173,9 +174,9 @@ Bigger directions. Each needs design work, and the order is not fixed.
   since one tab there has much less memory
   ([#200](https://github.com/YurtOS/yurt-playground/issues/200)).
 - **Files in the browser are kept in memory only.** A page reload starts a fresh
-  sandbox and loses everything you wrote, except sandboxes saved by the
-  suspend/resume notebook or the snapshot demo. Use "Download home" to keep your
-  files.
+  sandbox and loses everything you wrote, except a sandbox you saved with _Save
+  sandbox_, by the suspend/resume notebook or by the snapshot demo. Use
+  "Download home" to keep your files.
 - **On the desktop**, the root filesystem is also held in memory, and changes to
   it are written to disk at sync points (an explicit `sync`, or when the sandbox
   stops). Host folders you mount are on disk directly.
