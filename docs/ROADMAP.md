@@ -13,9 +13,8 @@ actually shipped is in the
 progress right now is in their
 [Upcoming](https://yurtos.github.io/yurt-playground/#upcoming) section.
 
-_Last updated 2026-10-31, after train
-[playground-2026.10.31-3d32068](https://yurtos.github.io/yurt-playground/#playground-2026.10.31-3d32068)
-and the page updates that followed it._
+_Last updated 2026-12-10, after train
+[playground-2026.12.10-e7aee5a](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a)._
 
 ## Now
 
@@ -29,7 +28,7 @@ What you can use today.
 - **A ready sandbox in seconds, on every device.** Since 2026-10-29 the page
   restores a snapshot of a booted sandbox made for its device instead of booting
   and installing: a desktop browser gets the shell, Python and Jupyter (a prompt
-  in about 4 s, Jupyter in about 7 s once the 145.8 MB snapshot is downloaded;
+  in about 4 s, Jupyter in about 7 s once the 143.1 MB snapshot is downloaded;
   see [Benchmarks](BENCHMARKS.md)), a tablet or phone the shell and Python. The
   first visit downloads the snapshot once; later visits take it from the
   browser's cache. `?snapshot=0` boots the slim image instead.
@@ -37,10 +36,10 @@ What you can use today.
   memory (the shell and Python), and a key bar under the terminal adds Esc, Tab,
   a sticky Ctrl, history and cursor keys and Paste, which the on-screen keyboard
   lacks.
-- **A slim browser image that installs Python itself.** The tab loads 23.5 MB
-  (the shell, the command-line tools, `sudo` and `pkg`) instead of 144 MB, and
-  every page that runs Python installs the newest Python set from the signed
-  package repository with the sandbox's own `pkg`, the first time it needs it
+- **A slim browser image that installs Python itself.** The slim image holds the
+  shell, `curl`, `sudo` and `pkg` (its release file is 6.3 MB), and every page
+  that runs Python installs the newest Python set from the signed package
+  repository with the sandbox's own `pkg`, the first time it needs it
   ([2026.10.27](https://yurtos.github.io/yurt-playground/#playground-2026.10.27-3d32068)).
 - **Instant Python on later visits without a snapshot.** When the page boots the
   slim image (`?snapshot=0`), the browser keeps the first install's files as one
@@ -70,16 +69,15 @@ What you can use today.
 - **Upload files** from your device into the browser sandbox
   ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068)).
 - **Desktop app** for macOS (Apple Silicon) and Debian/Ubuntu. The sandbox runs
-  natively, boots in seconds and has real network access. Its image is now 91.9
-  MB instead of 144.0 MB: the slim image plus the published Python set, Node,
-  Gemini CLI and Datasette. The CPython headers and static library moved to the
-  new `python-dev` package
-  ([2026.10.27.2](https://yurtos.github.io/yurt-playground/#playground-2026.10.27-3d32068.2)).
+  natively, boots in seconds and has real network access. Its image (a 49.6 MB
+  download) is the slim image plus the Python set, Node.js, Datasette and the
+  command-line tools; the CPython headers and static library are the
+  `python-dev` package.
 - **A local agent pane** that runs a model on your GPU through WebGPU, and a
   Stop button for a running cell
   ([2026.09.27](https://yurtos.github.io/yurt-playground/#playground-2026.09.27-a3198c7)).
-- **Node.js 22 and Gemini CLI**, as packages in the browser and in the desktop
-  app's image; Gemini CLI needs your own API key
+- **Node.js 22** (in the desktop app's image, a package in the browser) and
+  **Gemini CLI** (a package everywhere; it needs your own API key)
   ([2026.10.15](https://yurtos.github.io/yurt-playground/#playground-2026.10.15-230cfe2.2)).
 - **Notebook Suspend/Resume.** The _suspend/resume_ notebook kernel saves the
   whole sandbox in the browser, and Resume carries on with the running cell
@@ -87,43 +85,45 @@ What you can use today.
   ([2026.10.20](https://yurtos.github.io/yurt-playground/#playground-2026.10.20-22366ef)).
 - **"Download home"** saves your home directory from the browser sandbox to your
   device.
-- **Kernel fixes in most trains**; the latest kernel (2026.10.26) adds bind and
-  move mounts, thread-local storage in `dlopen`'d libraries on the desktop host,
-  and live shared mappings of `memfd` and `/dev/shm`
-  ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068)).
+- **Save sandbox and Load sandbox.** _Save sandbox_ writes the sandbox's files
+  and installed packages to a file on your device; _Load sandbox_ brings them
+  back, in place of the running sandbox, in the browser and on the playground
+  release that saved the file
+  ([2026.11.24](https://yurtos.github.io/yurt-playground/#playground-2026.11.24-d1b6f29)).
+- **Kernel fixes in most trains**; the latest kernel (0.0.24,
+  [2026.12.10](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a))
+  keeps the sandbox's clocks right across a saved sandbox and a notebook resume.
 
 ## Next
 
-Planned for the next one or two trains. These are in progress, not finished.
+What is planned next, from the playground's tracked work. Not started yet unless
+it says so.
 
-- **Installing Python in Safari without a snapshot.** Why: Safari restores the
-  snapshot with Python and Jupyter, but when it boots the slim image
-  (`?snapshot=0`) and installs Python itself, the install may not finish: in
-  automated Safari runs the sandbox stops answering partway through, and after
-  five minutes the cell offers Try again. It is tracked in the kernel with a
-  similar hang that a browser debugger causes in Chrome, and it is not yet known
-  whether the automation itself causes it.
-- **Faster file creation in the guest.** Why: most of an install's time is the
-  sandbox writing the installed files; a first kernel change is in review.
-- **Python native extensions loaded from a `.so` at run time**, rather than
-  built into Python as NumPy is today. Why: the kernel and libc sides of
-  `dlopen` have shipped; a shared `libc.so` is the remaining piece for ordinary
-  CPython extension modules to load.
-- **Thread-local storage in runtime-loaded libraries in the browser.** Why:
-  libraries loaded with `dlopen` that keep per-thread state should behave as
-  they do on Linux. The desktop half shipped
-  ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068));
-  the browser half is in progress.
+- **Files that survive a reload.** Durable storage for the browser sandbox, so a
+  reload does not lose your work
+  ([#81](https://github.com/YurtOS/yurt-playground/issues/81)). Until then,
+  _Save sandbox_ keeps the sandbox's files and installed packages in a file.
+- **Network on the iPad's Notebook page.** With _Network_ on, the Notebook page
+  crashes the tab on an iPad
+  ([#392](https://github.com/YurtOS/yurt-playground/issues/392)).
+- **A tighter network relay.** Hardening of the relay that the sandbox's
+  connections go through when _Network_ is on
+  ([#389](https://github.com/YurtOS/yurt-playground/issues/389)).
+- **Faster processes and pipes in the browser.** Work that starts many processes
+  or moves data through pipes runs about 3x slower in the tab than natively.
+- **Large programs in the tab.** Running a program image larger than about 256
+  MiB, and keeping the tab's compiled-program cache within bounds.
+- **Memory shared between processes in the browser**, as `MAP_SHARED` gives on
+  Linux.
+- **Faster x86-64 programs.** `yurtos-x86` runs x86-64 Linux programs by
+  emulating the CPU; its interpreter and `vfork` are being made faster.
 
 ## Later
 
 Bigger directions. Each needs design work, and the order is not fixed.
 
-- **Files that survive a reload.** Durable storage for the browser sandbox, so a
-  reload does not lose your work
-  ([#81](https://github.com/YurtOS/yurt-playground/issues/81)). Saving the whole
-  sandbox to a file and restoring it later is a related idea
-  ([#8](https://github.com/YurtOS/yurt-playground/issues/8)).
+- **Python native extensions loaded from a `.so` at run time**, rather than
+  built into Python as NumPy is today.
 - **Notebook persistence.** Suspend/Resume already keeps a notebook's sandbox in
   the browser; the direction is notebooks and their files that you can close and
   come back to as a matter of course.
@@ -173,9 +173,9 @@ Bigger directions. Each needs design work, and the order is not fixed.
   since one tab there has much less memory
   ([#200](https://github.com/YurtOS/yurt-playground/issues/200)).
 - **Files in the browser are kept in memory only.** A page reload starts a fresh
-  sandbox and loses everything you wrote, except sandboxes saved by the
-  suspend/resume notebook or the snapshot demo. Use "Download home" to keep your
-  files.
+  sandbox and loses everything you wrote, except a sandbox you saved with _Save
+  sandbox_, by the suspend/resume notebook or by the snapshot demo. Use
+  "Download home" to keep your files.
 - **On the desktop**, the root filesystem is also held in memory, and changes to
   it are written to disk at sync points (an explicit `sync`, or when the sandbox
   stops). Host folders you mount are on disk directly.
@@ -188,10 +188,10 @@ Bigger directions. Each needs design work, and the order is not fixed.
   `go build` takes about 17 minutes.
 - **Gemini CLI is slow to start the first time in the browser**, after it is
   installed; it starts faster in the desktop app.
-- **The first visit downloads a lot**: about 148 MB on a desktop (the kernel and
-  the snapshot with Python and Jupyter), and about 87 MB on a tablet or phone
-  (the kernel and the snapshot with Python), counted as bytes transferred. A
-  later visit takes them from the browser's cache.
+- **The first visit downloads a lot**: a 143.1 MB snapshot with Python and
+  Jupyter on a desktop, and an 84.5 MB snapshot with Python on a tablet or
+  phone, each plus the kernel (11.3 MB as a file). A later visit takes them from
+  the browser's cache.
 
 ## How it ships
 

@@ -1,8 +1,5 @@
 # Known limits
 
-_Checked on 2026-11-29 against train `playground-2026.11.24-d1b6f29` (the one
-`artifacts/pins.json` names) and the live page._
-
 This page lists what does not work yet, in one place. Each limit names the host
 it applies to and links its issue when one is public. What does work is in the
 [README](../README.md#what-works-today), and what is planned is in the
@@ -28,14 +25,20 @@ it applies to and links its issue when one is public. What does work is in the
   reload starts a fresh sandbox, and a reload is also the only way out of a
   stuck terminal ([#81](https://github.com/YurtOS/yurt-playground/issues/81)).
   The exception is the Python set, which comes back with the snapshot. Use
-  _Download home_ first to keep your home directory.
-- **The first visit is a large download.** Measured as bytes transferred: a
-  desktop browser downloads about 148 MB (a 145.8 MB snapshot with Python and
-  Jupyter, plus the kernel, 9.5 MB as a file but 2.3 MB compressed on the wire),
-  and a tablet or phone about 87 MB on the home page (an 85.1 MB snapshot plus
-  the kernel); a tablet's Notebook and JupyterLab pages restore the desktop
-  snapshot instead. Go's environment (`?env=go`) downloads about 240 MB. Later
-  visits load these from the browser's cache.
+  _Download home_ first to keep your home directory, or _Save sandbox_ to keep
+  the sandbox's files and installed packages in a file.
+- **Save sandbox is refused while a network connection is open.** While a
+  program holds a connection through Yurt's relay, _Save sandbox_ and the
+  notebook's Suspend are refused and say why.
+- **A saved sandbox loads only where it was saved.** _Load sandbox_ takes a file
+  saved in the same browser by the same playground release; after a playground
+  update, files saved before it are refused, by name, and nothing changes.
+- **The first visit is a large download.** A desktop browser downloads a 143.1
+  MB snapshot with Python and Jupyter, plus the kernel (11.3 MB as a file), and
+  a tablet or phone an 84.5 MB snapshot on the home page, plus the kernel; a
+  tablet's Notebook and JupyterLab pages restore the desktop snapshot instead.
+  Go's environment (`?env=go`) downloads a 233.4 MB snapshot. Later visits load
+  these from the browser's cache.
 - **Firefox is not supported.** Use Chrome or Edge on a desktop, or Safari on a
   Mac, iPhone or iPad.
 - **Tablets and phones have little memory for one tab.**
@@ -66,10 +69,10 @@ it applies to and links its issue when one is public. What does work is in the
   no build for Windows or for Intel Macs.
 - **The macOS app is not notarized.** macOS blocks its first open. Allow it
   under _System Settings → Privacy & Security → Open Anyway_.
-- **The install is large and needs `sudo`.** The `yurt` command line is a 177 MB
-  download on macOS (207 MB `.deb` on x86_64 Linux, 179 MB on arm64), and
-  `yurt pull playground` adds about 94 MB. Most of it is programs compiled ahead
-  of time, so that they start fast.
+- **The install is large and needs `sudo`.** The `yurt` command line is an 86.3
+  MB download on macOS (109.6 MB `.deb` on x86_64 Linux, 86.6 MB on arm64), and
+  `yurt pull playground` adds 49.6 MB. Most of it is programs compiled ahead of
+  time, so that they start fast.
 - **BusyBox `wget` does not verify TLS certificates.** Python does.
 - **Two pages that share one desktop kernel can disturb each other.** Two starts
   at the same time race, and restarting one page kills the other's kernel
