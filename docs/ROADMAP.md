@@ -69,16 +69,15 @@ What you can use today.
 - **Upload files** from your device into the browser sandbox
   ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068)).
 - **Desktop app** for macOS (Apple Silicon) and Debian/Ubuntu. The sandbox runs
-  natively, boots in seconds and has real network access. Its image is now 91.9
-  MB instead of 144.0 MB: the slim image plus the published Python set, Node,
-  Gemini CLI and Datasette. The CPython headers and static library moved to the
-  new `python-dev` package
-  ([2026.10.27.2](https://yurtos.github.io/yurt-playground/#playground-2026.10.27-3d32068.2)).
+  natively, boots in seconds and has real network access. Its image (a 49.6 MB
+  download) is the slim image plus the Python set, Node.js, Datasette and the
+  command-line tools; the CPython headers and static library are the
+  `python-dev` package.
 - **A local agent pane** that runs a model on your GPU through WebGPU, and a
   Stop button for a running cell
   ([2026.09.27](https://yurtos.github.io/yurt-playground/#playground-2026.09.27-a3198c7)).
-- **Node.js 22 and Gemini CLI**, as packages in the browser and in the desktop
-  app's image; Gemini CLI needs your own API key
+- **Node.js 22** (in the desktop app's image, a package in the browser) and
+  **Gemini CLI** (a package everywhere; it needs your own API key)
   ([2026.10.15](https://yurtos.github.io/yurt-playground/#playground-2026.10.15-230cfe2.2)).
 - **Notebook Suspend/Resume.** The _suspend/resume_ notebook kernel saves the
   whole sandbox in the browser, and Resume carries on with the running cell
@@ -88,12 +87,12 @@ What you can use today.
   device.
 - **Save sandbox and Load sandbox.** _Save sandbox_ writes the sandbox's files
   and installed packages to a file on your device; _Load sandbox_ brings them
-  back, in place of the running sandbox, in the browser that saved the file
+  back, in place of the running sandbox, in the browser and on the playground
+  release that saved the file
   ([2026.11.24](https://yurtos.github.io/yurt-playground/#playground-2026.11.24-d1b6f29)).
-- **Kernel fixes in most trains**; the latest kernel (2026.10.26) adds bind and
-  move mounts, thread-local storage in `dlopen`'d libraries on the desktop host,
-  and live shared mappings of `memfd` and `/dev/shm`
-  ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068)).
+- **Kernel fixes in most trains**; the latest kernel (0.0.24,
+  [2026.12.10](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a))
+  keeps the sandbox's clocks right across a saved sandbox and a notebook resume.
 
 ## Next
 
