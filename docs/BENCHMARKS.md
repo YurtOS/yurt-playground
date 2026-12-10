@@ -93,7 +93,9 @@ the browser's network panel on a fresh profile, or read the sizes from
 
 These come from measurements made on the maintainers' machines and recorded in
 the project's issue tracker, which is not public. Each row gives the date, the
-build and the host. They are cited, not re-measured here.
+build and the host. They are cited, not re-measured here, except
+[Restore with the released CLI and images](#restore-with-the-released-cli-and-images),
+which anyone can repeat with the public images.
 
 ### Sandbox create time
 
@@ -154,23 +156,47 @@ daemon charged 163-164 MiB per create on x86-64 (175-176 MiB on aarch64) and
 admitted 15 sandboxes in total on both. Real use at the first refusal was
 1126-1191 MiB on x86-64, inside the 1638 MiB budget plus headroom.
 
-### Restore from a checkpoint to the first command
+### Restore with the released CLI and images
 
-**Measured 2026-12-06** on an Apple M4 Mac with 32 GB (macOS 27.2), with the
-`yurt` CLI and daemon built from the main branch of their repository (`687c535`)
-and the runtime and kernel built from kernel main (`ecda97e4e3`), release
-profile. Time from starting `yurt restore FILE` until `yurt exec NAME true` has
-exited, measured outside both commands. Each row is the median of 5 runs, with
-the minimum-maximum range in brackets. A cold run is the first restore after
-`yurt daemon stop` and `yurt daemon start`; a warm run is the next restore in
-the same daemon. The host's file cache and the daemon's precompiled-module cache
-stay populated in both. The 1-minute load average was about 3 to 4.
+**Measured 2026-12-10 (UTC)** on an Apple Silicon Mac (arm64), in Docker
+(colima, 6 CPUs, 12 GiB, other work running on the machine), with the released
+images `yurtos/yurt:latest` (yurt 0.1.3+playground.2026.12.09.4e5c630) and
+`yurtos/yurt-sdk:latest` (SDK 0.0.51) and the playground image of
+`desktop-playground-2026.12.10-e7aee5a`, by running the commands of
+[Build your own service](BUILD_YOUR_OWN.md) as written. Each service counts its
+requests; it was checkpointed after three, and three copies were restored from
+the checkpoint, one after another. "Restore" is the time of one `yurt restore`
+command, run through `docker exec`, until it returned; each copy's first request
+(`count=4`), sent once all three were up, took about 10 ms. One run each.
+
+| Service                                                    | Checkpoint | Restore, 3 copies      |
+| ---------------------------------------------------------- | ---------: | ---------------------- |
+| Python 3.14 in the playground image (`yurt run -d`)        |     0.79 s | 1.74 s, 1.59 s, 1.54 s |
+| Go, the program alone `FROM scratch` (`yurt run --init`)   |     0.49 s | 0.30 s, 0.31 s, 0.29 s |
+| Rust, the program alone `FROM scratch` (`yurt run --init`) |     0.05 s | 0.10 s, 0.11 s, 0.09 s |
+
+The guide's [measured times](BUILD_YOUR_OWN.md#measured-times) have the build
+and first-start times, and checkpoint sizes, from an earlier run on the same
+kind of machine.
+
+### Restore from a checkpoint to the first command (development build)
+
+A measurement of a development build, not of a release: **measured 2026-12-06**
+on an Apple M4 Mac with 32 GB (macOS 27.2), with the `yurt` CLI and daemon built
+from the main branch of their repository (`687c535`) and the runtime and kernel
+built from kernel main (`ecda97e4e3`), release profile. Time from starting
+`yurt restore FILE` until `yurt exec NAME true` has exited, measured outside
+both commands. Each row is the median of 5 runs, with the minimum-maximum range
+in brackets. A cold run is the first restore after `yurt daemon stop` and
+`yurt daemon start`; a warm run is the next restore in the same daemon. The
+host's file cache and the daemon's precompiled-module cache stay populated in
+both. The 1-minute load average was about 3 to 4.
 
 The images are the train's (`playground-2026.11.24-d1b6f29`) slim image and full
-playground image, each with one change: the session broker in the released
-images cannot be checkpointed, so it was rebuilt from kernel main with SDK
-0.0.44 and swapped into each image, which was then compressed again (zstd level
-19). The checkpoint is of an idle `yurt run -d <image>` sandbox after one
+playground image, each with one change: the session broker in the images
+released then could not be checkpointed, so it was rebuilt from kernel main with
+SDK 0.0.44 and swapped into each image, which was then compressed again (zstd
+level 19). The checkpoint is of an idle `yurt run -d <image>` sandbox after one
 `exec`: init, the session broker and one sleeping process, with a 2.3 MB (slim)
 or 3.7 MB (full) memory file in the checkpoint.
 

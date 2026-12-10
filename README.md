@@ -281,8 +281,32 @@ host, which boots the image with a network interface, your resolvers and a few
 mapped ports, and relays the terminal and the Jupyter kernel to the page over
 WebSockets on the launcher's own origin.
 
+## Run it on your machine: the `yurt` command line
+
 The home page also offers the `yurt` command line for macOS and Linux, which
-runs the same image from a shell the way you would use `docker`.
+runs the same image from a shell the way you would use `docker`: download it
+from the
+[latest release](https://github.com/YurtOS/yurt-playground/releases/latest), or
+run it in Docker with the [`yurtos/yurt`](https://hub.docker.com/r/yurtos/yurt)
+image. Its verbs are docker's (`run`, `exec`, `ps`, `logs`, `cp`, `stop`,
+`kill`, `restart`, `commit`, `inspect`, `stats`, `images`, `pull`), plus
+`checkpoint` and `restore`: a checkpoint holds a running sandbox, memory and
+processes included, and every restore starts another copy that carries on from
+there. With `web`, the sandbox from the home page's example
+(`yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000`),
+running:
+
+```sh
+yurt checkpoint web web.ckpt               # memory and processes; web keeps running
+yurt restore --name web2 -p 8081:8000 web.ckpt   # a copy that carries on from there
+yurt stop web web2
+```
+
+[Build your own service](docs/BUILD_YOUR_OWN.md) takes a Python, a Go and a Rust
+web service through it step by step: build, run, checkpoint, restore, with
+measured times. Programs in Rust, C and C++ are built with the
+[`yurtos/yurt-sdk`](https://hub.docker.com/r/yurtos/yurt-sdk) image on Docker
+Hub; the guide shows how to package and run one.
 
 ## How the browser version works
 
