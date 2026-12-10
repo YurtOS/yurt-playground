@@ -1270,9 +1270,12 @@ yurt-playground</pre>
                     >commit</code>,
                     <code>inspect</code>, <code>stats</code>, <code
                     >images</code>,
-                    <code>pull</code> — with ports, environment, a working
+                    <code>pull</code>, <code>checkpoint</code>, <code
+                    >restore</code> — with ports, environment, a working
                     directory and an interactive terminal; <code>commit</code>
-                    turns a sandbox you set up into an image to run again.
+                    turns a sandbox you set up into an image to run again, and
+                    <code>restore</code> starts a copy of a running sandbox from
+                    its checkpoint, carrying on where it was.
                     <a
                       href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-aarch64-apple-darwin.tar.gz"
                     >Download for Apple Silicon</a>, then:
@@ -1285,10 +1288,17 @@ yurt logs -f web                           # Ctrl-C leaves it running
 yurt stats --no-stream web                 # CPU % and memory, docker-stats style
 yurt cp ./notes.txt web:/home/user/        # curl http://127.0.0.1:8080/notes.txt
 yurt commit web my-image                   # yurt run my-image … starts from that disk
-yurt stop web</pre>
+yurt checkpoint web web.ckpt               # memory and processes; web keeps running
+yurt restore --name web2 -p 8081:8000 web.ckpt   # a copy that carries on from there
+yurt stop web web2</pre>
                   <p>
                     Everything the command needs is in the package; the daemon
                     starts itself. <code>yurt --help</code> lists the verbs.
+                    <a
+                      href="https://github.com/YurtOS/yurt-playground/blob/main/docs/BUILD_YOUR_OWN.md"
+                    >Build your own service</a>
+                    takes a Python, Go and Rust service through build, run,
+                    checkpoint and restore.
                   </p>
                 </div>
                 <div class="panel cli-linux">
@@ -1300,10 +1310,13 @@ yurt stop web</pre>
                     >commit</code>,
                     <code>inspect</code>, <code>stats</code>, <code
                     >images</code>,
-                    <code>pull</code> — with ports, environment, a working
+                    <code>pull</code>, <code>checkpoint</code>, <code
+                    >restore</code> — with ports, environment, a working
                     directory and an interactive terminal; <code>commit</code>
-                    turns a sandbox you set up into an image to run again.
-                    Download the package for
+                    turns a sandbox you set up into an image to run again, and
+                    <code>restore</code> starts a copy of a running sandbox from
+                    its checkpoint, carrying on where it was. Download the
+                    package for
                     <a
                       href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-x86_64-unknown-linux-gnu.deb"
                     >x86_64</a>
@@ -1321,10 +1334,17 @@ yurt logs -f web                           # Ctrl-C leaves it running
 yurt stats --no-stream web                 # CPU % and memory, docker-stats style
 yurt cp ./notes.txt web:/home/user/        # curl http://127.0.0.1:8080/notes.txt
 yurt commit web my-image                   # yurt run my-image … starts from that disk
-yurt stop web</pre>
+yurt checkpoint web web.ckpt               # memory and processes; web keeps running
+yurt restore --name web2 -p 8081:8000 web.ckpt   # a copy that carries on from there
+yurt stop web web2</pre>
                   <p>
                     Everything the command needs is in the package; the daemon
                     starts itself. <code>yurt --help</code> lists the verbs.
+                    <a
+                      href="https://github.com/YurtOS/yurt-playground/blob/main/docs/BUILD_YOUR_OWN.md"
+                    >Build your own service</a>
+                    takes a Python, Go and Rust service through build, run,
+                    checkpoint and restore.
                   </p>
                 </div>
               </div>
@@ -1508,12 +1528,23 @@ yurt stop web</pre>
                 <article class="check">
                   <h3>Building on it</h3>
                   <p>
-                    The kernel's JavaScript host can seal and restore a running
-                    sandbox (today: programs built for it, one thread each, no
-                    open sockets). It is not public yet; if you want to build on
-                    it, see
+                    In the browser, the kernel's JavaScript host seals and
+                    restores this page's sandboxes (today: programs built for
+                    it, one thread each, no open sockets). That browser host is
+                    not public yet; if you want to build on it, see
                     <a href="#partner">Help bring Yurt to customers</a> in
                     About.
+                  </p>
+                  <p>
+                    On your machine, the <code>yurt</code> command line does it
+                    now: <code>yurt checkpoint</code> and <code>yurt
+                      restore</code> (see <em>Command line</em> under
+                    <a href="#install">Run it on your machine</a>).
+                    <a
+                      href="https://github.com/YurtOS/yurt-playground/blob/main/docs/BUILD_YOUR_OWN.md"
+                    >Build your own service</a>
+                    builds a Python, Go and Rust service, checkpoints it while
+                    it runs and starts copies from the checkpoint.
                   </p>
                   <p>
                     To drive this page's sandbox from a program now, use
