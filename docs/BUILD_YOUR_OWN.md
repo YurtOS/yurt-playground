@@ -8,12 +8,13 @@ was: the request counter it keeps in memory goes on from the checkpoint.
 Everything here uses public downloads only: the `yurtos/yurt` and
 `yurtos/yurt-sdk` images on Docker Hub, and the playground image that
 `yurt pull` fetches from this repository's releases. Every command of the Docker
-path below was run as written, in this order, on 2026-12-10 (UTC), on an Apple
-Silicon Mac with Docker in colima, and the output shown is what it printed
-(container IDs and the progress of `docker build` and `cargo-yurt` left out).
-The Linux install lines and `yurt pull` by URL were run in a clean Ubuntu 24.04
-container. Your digests, times, `started_ms` values and release names will
-differ.
+path below, up to _Clean up_, was run as written, in this order, on 2026-12-10
+(UTC), on an Apple Silicon Mac with Docker in colima, and the output shown is
+what it printed (container IDs and the progress of `docker build` and
+`cargo-yurt` left out). The Linux install lines, the Go step without the
+container and `yurt pull` by URL were run as a user with `sudo` in a clean
+Ubuntu 24.04 container, after `apt-get install -y curl sudo`. Your digests,
+times, `started_ms` values and release names will differ.
 
 - [1. Set up](#1-set-up)
 - [2. A Python service](#2-a-python-service)
@@ -34,7 +35,7 @@ mounted read-only at `/work`, and ports 8080 to 8083 are published so that
 `curl` on your machine reaches the sandboxes.
 
 ```sh
-mkdir yurt-poc && cd yurt-poc
+mkdir yurt-demo && cd yurt-demo
 docker run -d --name doc-yurt -v "$PWD:/work:ro" -p 8080-8083:8080-8083 yurtos/yurt
 yurt() { docker exec -i -u yurt -w /work doc-yurt yurt "$@"; }
 until yurt daemon status >/dev/null 2>&1; do sleep 1; done
@@ -48,6 +49,9 @@ pulling https://github.com/YurtOS/yurt-playground/releases/download/desktop-play
 compiling node and python3 in the background (log: /var/lib/yurt/.yurt/state/warm.log)
 ```
 
+That is the output in the 12-10 release. A later `yurt` takes the playground
+image of its own train first, and says so with `(this CLI's train)`.
+
 The names here start with `doc-` so that they cannot clash with containers or
 images of your own. The `yurt` shell function runs the `yurt` command in the
 container, in `/work`, so a relative path such as `python/app.py` is the file in
@@ -58,7 +62,8 @@ the container, under `/var/lib/yurt`.
 for macOS (Apple Silicon) and Debian or Ubuntu, from the
 [latest release](https://github.com/YurtOS/yurt-playground/releases/latest); the
 daemon starts itself. On macOS, follow _Command line_ under _Run it on your
-machine_ on [play.yurtos.com](https://play.yurtos.com/#install). On Linux:
+machine_ on [play.yurtos.com](https://play.yurtos.com/#install). On Linux, with
+`curl` and `sudo`:
 
 ```sh
 curl -fLO https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-$(uname -m)-unknown-linux-gnu.deb
@@ -176,6 +181,8 @@ python count=4 started_ms=1796942159145
 python count=5 started_ms=1796942159145
 ```
 
+The `init:` and `starting pid` lines are the playground init's console, which
+`yurt checkpoint` printed in the 12-10 release; later releases leave them out.
 Every copy answers `count=4` with the same `started_ms`: it is the program that
 answered the first three requests, carrying on from its memory at the
 checkpoint. The copies are separate from then on: a second request to one of
@@ -481,17 +488,19 @@ whose copies restore in 0.8 s.
   for the playground's Python, a few seconds for a small Go or Rust program. The
   compiled code is kept in the container, so later starts and restores do not
   pay it again; a new container does.
-- **The playground image's sandboxes can be checkpointed.** The
-  `yurtos/yurt-sdk` page on Docker Hub says that the playground image's programs
-  cannot be checkpointed yet; that is out of date. The Python service above runs
-  in a sandbox of the playground image, with its init and shell, and its
-  checkpoint and restores work. `yurt checkpoint` prints that init's console
-  lines (`init: can't log to /dev/tty5`, ...); they are harmless.
-- **`yurt pull playground` asks GitHub's API which release is the newest.**
-  GitHub allows 60 such requests an hour from one address without a login. When
-  they are used up, the pull fails with an error that ends in
-  `listing YurtOS/yurt-playground releases failed (exit status: 22) — the server answered an error`.
-  Pull the newest release's image by its URL instead, which is not counted:
+- **The playground image's sandboxes can be checkpointed.** The Python service
+  above runs in a sandbox of the playground image, with its init and shell, and
+  its checkpoint and restores work. In the 12-10 release, `yurt checkpoint`
+  prints that init's console lines (`init: can't log to /dev/tty5`, ...); they
+  are harmless.
+- **`yurt pull playground` may ask GitHub's API which release is the newest.**
+  In the 12-10 release it always does; later releases first take the image of
+  the CLI's own train and ask the API only when that fails. GitHub allows 60
+  such requests an hour from one address without a login. When they are used up,
+  the pull fails with an error that ends in
+  `listing YurtOS/yurt-playground releases failed (exit status: 22) — the server answered an error`
+  (on macOS, `exit status: 56`). Pull the newest release's image by its URL
+  instead, which is not counted:
 
   ```sh
   yurt pull https://github.com/YurtOS/yurt-playground/releases/latest/download/playground.yurtimg
@@ -516,4 +525,4 @@ docker rmi doc-go-server doc-rust-server
 ```
 
 `docker rmi yurtos/yurt yurtos/yurt-sdk` removes the two images too, and
-`cd .. && rm -rf yurt-poc` the project directory.
+`cd .. && rm -rf yurt-demo` the project directory.

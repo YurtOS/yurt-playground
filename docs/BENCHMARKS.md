@@ -161,7 +161,8 @@ admitted 15 sandboxes in total on both. Real use at the first refusal was
 **Measured 2026-12-10 (UTC)** on an Apple Silicon Mac (arm64), in Docker
 (colima, 6 CPUs, 12 GiB, other work running on the machine), with the released
 images `yurtos/yurt:latest` (yurt 0.1.3+playground.2026.12.09.4e5c630) and
-`yurtos/yurt-sdk:latest` (SDK 0.0.51), by running the commands of
+`yurtos/yurt-sdk:latest` (SDK 0.0.51) and the playground image of
+`desktop-playground-2026.12.10-e7aee5a`, by running the commands of
 [Build your own service](BUILD_YOUR_OWN.md) as written. Each service counts its
 requests; it was checkpointed after three, and three copies were restored from
 the checkpoint, one after another. "Restore" is the time of one `yurt restore`
