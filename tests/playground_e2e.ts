@@ -1138,13 +1138,34 @@ if (import.meta.main) {
     const page = await showAllSections(await browser.newPage());
     const started = Date.now();
     const csp = watchCspViolations(page);
-    // The primary flow: the home page, and the one action on it.
-    await page.goto(`${server.url}/`, { waitUntil: "domcontentloaded" });
-    if (await page.evaluate(() => globalThis.crossOriginIsolated !== true)) {
-      throw new Error("browser page is not cross-origin isolated");
+    // Hold the desktop probe so the first click cannot race page setup (#446).
+    const probe = Promise.withResolvers<void>();
+    await page.route("**/desktop.json", async (route) => {
+      await probe.promise;
+      await route.continue();
+    }, { times: 1 });
+    const startButton = page.getByTestId("start-sandbox");
+    const probing = page.waitForRequest("**/desktop.json");
+    try {
+      await page.goto(`${server.url}/`, { waitUntil: "domcontentloaded" });
+      await probing;
+      if (await page.evaluate(() => globalThis.crossOriginIsolated !== true)) {
+        throw new Error("browser page is not cross-origin isolated");
+      }
+      if (!await startButton.isDisabled()) {
+        throw new Error("Start is enabled while the desktop probe is pending");
+      }
+    } finally {
+      probe.resolve();
     }
     await installChoicesWorkByKeyboard(page);
-    await page.getByTestId("start-sandbox").click();
+    let boots = 0;
+    page.on("worker", (worker) => {
+      if (new URL(worker.url()).pathname.endsWith("/coordinator.bundle.js")) {
+        boots++;
+      }
+    });
+    await startButton.click();
     // The button yields to the boot; the cell is part of the workspace.
     await page.getByTestId("start-sandbox").waitFor({ state: "hidden" });
     await page.getByTestId("notebook-status").waitFor({
@@ -1178,6 +1199,7 @@ if (import.meta.main) {
         } s: status=${status} notebook=${notebook}`,
       );
     }
+    if (boots !== 1) throw new Error(`expected one boot, got ${boots}`);
     console.log(
       `playground e2e: Jupyter ready after ${
         Math.round((Date.now() - started) / 1000)
