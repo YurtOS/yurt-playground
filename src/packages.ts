@@ -958,6 +958,19 @@ function planReleases(
   });
 }
 
+/** The `pkg install` spec of one release. `pkg` splits a build off a
+ * spec only when it is `yurt_N`: `jq@1.8.2-1` reads as the semver
+ * prerelease 1.8.2-1, which no release is. A release of another build is
+ * asked for by its version alone; planReleases still holds pkg's plan to
+ * the pinned build, sha256 and size. */
+export function pkgSpec(
+  release: { name: string; version: string; build: string },
+): string {
+  return /^yurt_\d+$/.test(release.build)
+    ? `${release.name}@${release.version}-${release.build}`
+    : `${release.name}@${release.version}`;
+}
+
 /** One release a page pins (artifacts/pins.json `packages`). */
 export type PinnedRelease = {
   name: string;
@@ -1393,9 +1406,7 @@ async function installWatched(
     : new Set<string>();
   const specs = exact === undefined
     ? [request as string]
-    : exact.filter((r) => !have.has(r.name)).map((r) =>
-      `${r.name}@${r.version}-${r.build}`
-    );
+    : exact.filter((r) => !have.has(r.name)).map(pkgSpec);
   // Only a set's members can all be installed already: a pinned list (a
   // verify-all one included) names at least one release, or the name
   // check above refused it, and none of its releases is skipped.
@@ -1479,7 +1490,7 @@ async function installWatched(
   // a plan names its cause, not the pins it did not get to.
   if (verifyAll) {
     const named = new Set(
-      releases.map((r) => `${r.name}@${r.version}-${r.build}`),
+      releases.map(pkgSpec),
     );
     const missing = specs.filter((spec) => !named.has(spec));
     if (missing.length > 0) {

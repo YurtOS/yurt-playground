@@ -29,6 +29,7 @@ import {
   type PackageVersion,
   parseIndex,
   parsePackageFile,
+  pkgSpec,
   plannedInstalls,
   relayedInstallPlan,
   relayedInstallScript,
@@ -1236,6 +1237,20 @@ Deno.test("the command line tools resolve on their own, whatever their build is 
       "sqlite@3.53.1-yurt_2",
       "zstd@1.5.7-1",
       "xz@5.8.1-1",
+    ],
+  );
+  // pkg splits a build off a spec only when it is yurt_N: jq@1.8.2-1
+  // would read as a semver prerelease no release is.
+  assertEquals(
+    resolveSet(catalog, ["python", ...TOOL_PACKAGES]).map(pkgSpec),
+    [
+      "python@3.14.7-yurt_1",
+      "zsh@5.9.0-yurt_3",
+      "make@4.4.1-yurt_0",
+      "jq@1.8.2",
+      "sqlite@3.53.1-yurt_2",
+      "zstd@1.5.7",
+      "xz@5.8.1",
     ],
   );
   // A tool the repository lacks is a set it does not offer.
