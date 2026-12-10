@@ -24,6 +24,7 @@ import {
   parseInstalledList,
 } from "./installed_list.ts";
 import { COMMAND_DIRS } from "./image_tools.ts";
+import { TOOL_PACKAGES } from "./snapshot_pin.ts";
 
 /** Where the page fetches the repository from: GitHub's raw file host,
  * which answers with `Access-Control-Allow-Origin: *`. */
@@ -827,8 +828,9 @@ export function markInstalled(
  * The catalog packages the sandbox already has outside pkg: those whose
  * command is there (src/image_tools.ts) and that pkg's installed list
  * does not name, both read in the same run. The slim image bakes busybox,
- * make, pkg, zsh and zstd into its base without pkg, so pkg refuses to
- * install them ("would overwrite unmanaged path bin/zsh"). The
+ * curl, openssl, pkg and sudo into its base without pkg (zsh, make, jq,
+ * sqlite, zstd and xz are packages: yurt-ports#369), so pkg refuses to
+ * install them ("would overwrite unmanaged path usr/bin/curl"). The
  * repository's metadata names no files -- each archive's own
  * `info/files.json` does, and clang's archive alone is 94 MB -- so the
  * sandbox is asked about the command instead; for every package published
@@ -1008,6 +1010,10 @@ export function resolveSet(
   names: readonly string[],
   installed: readonly InstalledRelease[] = [],
 ): (PinnedRelease & { url: string })[] {
+  // The command line tools (TOOL_PACKAGES) are not the set's: each is its
+  // own newest release, whatever its build is called (jq, zstd and xz are
+  // build "1"), and they take no part in the set's common build.
+  const members = names.filter((n) => !TOOL_PACKAGES.includes(n));
   const readable = (name: string, release: PackageVersion) => {
     try {
       checkRelease({ ...release, name });
@@ -1023,17 +1029,20 @@ export function resolveSet(
     const file = catalog.metadata.get(name)?.file;
     if (file === undefined) throw new SetNotOffered(`no package named ${name}`);
     const pin = pins.get(name);
+    const tool = TOOL_PACKAGES.includes(name);
     return file.versions.filter((v) =>
-      !v.yanked && /^yurt_\d+$/.test(v.build) && readable(name, v) &&
+      !v.yanked && (tool || /^yurt_\d+$/.test(v.build)) && readable(name, v) &&
       (pin === undefined ||
         (v.version === pin.version && v.build === pin.build))
     );
   });
-  const builds = byName.map((versions) =>
-    new Set(versions.map((v) => buildNumber(v.build)))
+  const builds = members.map((name) =>
+    new Set(byName[names.indexOf(name)].map((v) => buildNumber(v.build)))
   );
-  const common = [...builds[0]].filter((n) => builds.every((b) => b.has(n)));
-  if (common.length === 0) {
+  const common = members.length === 0
+    ? []
+    : [...builds[0]].filter((n) => builds.every((b) => b.has(n)));
+  if (common.length === 0 && members.length > 0) {
     const at = [...pins.values()].map((r) =>
       `${r.name} ${r.version}-${r.build}`
     );
@@ -1051,8 +1060,14 @@ export function resolveSet(
   }
   const newest = Math.max(...common);
   return names.map((name, i) => {
-    const release = byName[i]
-      .filter((v) => buildNumber(v.build) === newest)
+    const tool = TOOL_PACKAGES.includes(name);
+    const candidates = tool
+      ? byName[i]
+      : byName[i].filter((v) => buildNumber(v.build) === newest);
+    if (candidates.length === 0) {
+      throw new SetNotOffered(`no release of ${name} the page can install`);
+    }
+    const release = candidates
       .reduce((a, b) => compareReleases(a, b) >= 0 ? a : b);
     return {
       name,

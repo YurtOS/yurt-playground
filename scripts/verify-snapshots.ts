@@ -52,6 +52,7 @@ import {
   type SnapshotKind,
   storeRefusal,
   TABLET_PYTHON_SET,
+  TOOL_PACKAGES,
 } from "../src/snapshot_pin.ts";
 import { PYTHON_SET } from "../src/python_install.ts";
 
@@ -191,6 +192,27 @@ export function verifySnapshotPins(
       }
     }
     const set = pin.builtFrom.pythonSet;
+    // Every snapshot installs the command line tools with its packages
+    // (src/snapshot_pin.ts TOOL_PACKAGES; yurt-ports#369). One whose set
+    // key names any of them must hold all of them; one made before names
+    // none, and no longer matches the live index's key, so it is never
+    // restored (the live check, scripts/release-snapshot.ts).
+    if (set !== null && pin.contents !== undefined) {
+      const inKey = new Set(
+        set.slice(set.indexOf("/") + 1).split("+").map((part) =>
+          part.slice(0, part.indexOf("@"))
+        ),
+      );
+      if (TOOL_PACKAGES.some((name) => inKey.has(name))) {
+        const held = new Set(pin.contents.packages.map((p) => p.name));
+        for (const name of TOOL_PACKAGES) {
+          if (!inKey.has(name)) {
+            problems.push(`${kind}: its Python set key lacks ${name}`);
+          }
+          if (!held.has(name)) problems.push(`${kind}: lacks ${name}`);
+        }
+      }
+    }
     if (set === null) {
       problems.push(`${kind}: built with no Python set`);
     } else {

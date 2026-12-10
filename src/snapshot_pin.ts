@@ -109,6 +109,18 @@ export function captureKindOf(
   );
 }
 
+/** The command line tools every browser snapshot installs with its
+ * packages, in the same `pkg install` (yurt-ports#369: the slim image has
+ * none of them). Each resolves to its own newest release (resolveSet). */
+export const TOOL_PACKAGES: readonly string[] = [
+  "zsh",
+  "make",
+  "jq",
+  "sqlite",
+  "zstd",
+  "xz",
+];
+
 /** The tablet snapshot's Python: the interpreter alone, installed with
  * pkg on the slim image (no numpy, pyzmq or Jupyter kernel: a tablet runs
  * no Jupyter). Its capture installs it, and its restore asks the live
@@ -120,7 +132,7 @@ export function tabletPythonRequest(
 ): { label: string; set: string[]; image: string } | undefined {
   return pins.browserImage === undefined ? undefined : {
     label: "Python",
-    set: [...TABLET_PYTHON_SET],
+    set: [...TABLET_PYTHON_SET, ...TOOL_PACKAGES],
     image: pins.browserImage.sha256,
   };
 }
@@ -136,7 +148,7 @@ export function goSetRequest(
 ): { label: string; set: string[]; image: string } | undefined {
   return pins.browserImage === undefined ? undefined : {
     label: "Go",
-    set: [...GO_SET],
+    set: [...GO_SET, ...TOOL_PACKAGES],
     image: pins.browserImage.sha256,
   };
 }
@@ -152,7 +164,7 @@ export function playwrightSetRequest(
 ): { label: string; set: string[]; image: string } | undefined {
   return pins.browserImage === undefined ? undefined : {
     label: "node",
-    set: [...PLAYWRIGHT_SET],
+    set: [...PLAYWRIGHT_SET, ...TOOL_PACKAGES],
     image: pins.browserImage.sha256,
   };
 }
