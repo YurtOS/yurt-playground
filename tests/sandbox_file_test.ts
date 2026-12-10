@@ -42,19 +42,25 @@ const PINS = {
   browserImage: { sha256: "ef".repeat(32) },
 } as unknown as Pins;
 
-function image(pages = 83): SandboxSealImage {
+function image(pages = 84): SandboxSealImage {
   const kernelMemory = new Uint8Array(pages * PAGE);
   for (let i = 0; i < kernelMemory.byteLength; i += 4093) {
     kernelMemory[i] = i % 251;
   }
   return {
-    version: 2,
+    version: 4,
     kernelToken: 0x1234n,
     kernelMemory,
     processes: [],
     hostWaits: [],
     monotonicNs: 5n,
     realtimeOffsetNs: 0n,
+    kernelBuildDigest: Uint8Array.from(
+      PINS.kernelWasm.sha256.match(/../g)!,
+      (h) => parseInt(h, 16),
+    ),
+    captureWallNs: 1n,
+    realtimePinNs: null,
   };
 }
 
@@ -103,11 +109,14 @@ function rawZip(
 
 function manifestFor(memoryBytes: number, built = savedBuiltFrom(PINS)) {
   return {
-    version: 2,
+    version: 4,
     kernelToken: { $bigint: "4660" },
     hostWaits: [],
     monotonicNs: { $bigint: "5" },
     realtimeOffsetNs: { $bigint: "0" },
+    kernelBuildDigest: { $bytes: PINS.kernelWasm.sha256 },
+    captureWallNs: { $bigint: "1" },
+    realtimePinNs: null,
     format: FORMAT,
     builtFrom: built,
     memoryBytes,
@@ -422,7 +431,7 @@ Deno.test("a file saved by another build is refused before anything changes, wit
     const other of [
       { kernelSha256: "00".repeat(32) },
       { kernelRev: "0".repeat(40) },
-      { sealVersion: 1 },
+      { sealVersion: 5 },
       { bootSetup: 1 },
       { imageSha256: "00".repeat(32) },
     ]
@@ -435,6 +444,52 @@ Deno.test("a file saved by another build is refused before anything changes, wit
       ),
       new RegExp(
         `saved by another Yurt build \\(${key} .*loads only on the build that saved it`,
+      ),
+    );
+  }
+});
+
+Deno.test("a file saved by an earlier playground (seal version 2) is refused by name before anything changes", async () => {
+  const memory = image().kernelMemory;
+  const {
+    kernelBuildDigest: _digest,
+    captureWallNs: _wall,
+    realtimePinNs: _pin,
+    ...earlier
+  } = manifestFor(memory.byteLength, {
+    ...savedBuiltFrom(PINS),
+    sealVersion: 2,
+  });
+  await refusedUntouched(
+    await storedZip({ ...earlier, version: 2 }, memory),
+    /^This file was saved by an earlier version of the playground, whose saved sandboxes this one does not load \(holds a seal image of version 2; this page reads version 4 only\)$/,
+  );
+});
+
+Deno.test("a file of a later or unnamed seal version is refused as another version's, before anything changes", async () => {
+  const memory = image().kernelMemory;
+  for (const version of [5, undefined]) {
+    const manifest: Record<string, unknown> = {
+      ...manifestFor(memory.byteLength),
+      version,
+    };
+    if (version === undefined) delete manifest.version;
+    await refusedUntouched(
+      await storedZip(manifest, memory),
+      new RegExp(
+        `^This file was saved by another version of the playground, whose saved sandboxes this one does not load \\(holds a seal image of version ${version}; this page reads version 4 only\\)$`,
+      ),
+    );
+  }
+});
+
+Deno.test("a seal version whose text has a space or a `;` gets the plain refusal", async () => {
+  const memory = image().kernelMemory;
+  for (const version of ["1 2", "3;"]) {
+    await refusedUntouched(
+      await storedZip({ ...manifestFor(memory.byteLength), version }, memory),
+      new RegExp(
+        `^not a sandbox snapshot this page loads: sandbox snapshot holds a seal image of version ${version}; this page reads version 4 only$`,
       ),
     );
   }
@@ -459,8 +514,8 @@ Deno.test("a damaged, truncated or foreign file is refused before anything chang
     /not a zip/,
   );
   await refusedUntouched(
-    await storedZip({ ...manifestFor(memory.byteLength), format: 3 }, memory),
-    /is format 3/,
+    await storedZip({ ...manifestFor(memory.byteLength), format: 5 }, memory),
+    /is format 5/,
   );
 });
 

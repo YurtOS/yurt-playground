@@ -39,7 +39,20 @@ Deno.test("a slim image installs the Python set, Python first, from the live ind
   assertEquals(pins.browserImage?.sha256, "d".repeat(64));
   assertEquals(pythonInstallRequest(pins), {
     label: PYTHON_LABEL,
-    set: ["python", "numpy", "pyzmq", "jupyter-kernel"],
+    // The command line tools the slim image has no more (yurt-ports#369)
+    // come with the set, in the same pkg install.
+    set: [
+      "python",
+      "numpy",
+      "pyzmq",
+      "jupyter-kernel",
+      "zsh",
+      "make",
+      "jq",
+      "sqlite",
+      "zstd",
+      "xz",
+    ],
     // A stored install is kept per slim image (src/python_layer.ts).
     image: "d".repeat(64),
   });
@@ -239,6 +252,13 @@ function setCatalog(builds: number[]): Catalog {
     numpy: "2.5.0",
     pyzmq: "26.4.0",
     "jupyter-kernel": "0.0.1",
+    // The command line tools: one release each, at their own build.
+    zsh: "5.9.0",
+    make: "4.4.1",
+    jq: "1.8.2",
+    sqlite: "3.53.1",
+    zstd: "1.5.7",
+    xz: "5.8.1",
   };
   return {
     metadata: new Map(
@@ -276,7 +296,9 @@ Deno.test("a slim image that ships python names it, and its set is the one at th
   const both = () => Promise.resolve(setCatalog([0, 1]));
   const key = await livePythonSet(request, 1000, both);
   assertEquals(key?.includes("python@3.14.7-yurt_0"), true, key ?? "");
-  assertEquals(key?.includes("yurt_1"), false, key ?? "");
+  // (The tools are not the set's: they take their own newest build.)
+  assertEquals(key?.includes("numpy@2.5.0-yurt_1"), false, key ?? "");
+  assertEquals(key?.includes("python@3.14.7-yurt_1"), false, key ?? "");
   // Only yurt_1 live: no set this image can take.
   assertEquals(
     await livePythonSet(request, 1000, () => Promise.resolve(setCatalog([1]))),

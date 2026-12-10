@@ -109,6 +109,18 @@ export function captureKindOf(
   );
 }
 
+/** The command line tools every browser snapshot installs with its
+ * packages, in the same `pkg install` (yurt-ports#369: the slim image has
+ * none of them). Each resolves to its own newest release (resolveSet). */
+export const TOOL_PACKAGES: readonly string[] = [
+  "zsh",
+  "make",
+  "jq",
+  "sqlite",
+  "zstd",
+  "xz",
+];
+
 /** The tablet snapshot's Python: the interpreter alone, installed with
  * pkg on the slim image (no numpy, pyzmq or Jupyter kernel: a tablet runs
  * no Jupyter). Its capture installs it, and its restore asks the live
@@ -120,7 +132,7 @@ export function tabletPythonRequest(
 ): { label: string; set: string[]; image: string } | undefined {
   return pins.browserImage === undefined ? undefined : {
     label: "Python",
-    set: [...TABLET_PYTHON_SET],
+    set: [...TABLET_PYTHON_SET, ...TOOL_PACKAGES],
     image: pins.browserImage.sha256,
   };
 }
@@ -136,7 +148,7 @@ export function goSetRequest(
 ): { label: string; set: string[]; image: string } | undefined {
   return pins.browserImage === undefined ? undefined : {
     label: "Go",
-    set: [...GO_SET],
+    set: [...GO_SET, ...TOOL_PACKAGES],
     image: pins.browserImage.sha256,
   };
 }
@@ -152,7 +164,7 @@ export function playwrightSetRequest(
 ): { label: string; set: string[]; image: string } | undefined {
   return pins.browserImage === undefined ? undefined : {
     label: "node",
-    set: [...PLAYWRIGHT_SET],
+    set: [...PLAYWRIGHT_SET, ...TOOL_PACKAGES],
     image: pins.browserImage.sha256,
   };
 }
@@ -163,9 +175,10 @@ export type SnapshotContents = {
   packages: { name: string; version: string; build: string }[];
   remark: string;
 };
-/** The seal image version this page's host writes and restores
- * (src/sandbox_snapshot.ts checks it against the host's own type). */
-export const SEAL_VERSION = 2;
+/** The seal image version this page's host writes and restores, the
+ * only one it reads (src/sandbox_snapshot.ts checks it against the host's
+ * own type). */
+export const SEAL_VERSION = 4;
 
 /** The page's boot setup, as a snapshot records it: bump it when
  * src/boot.ts changes what a boot stages beside the image or how it sets
@@ -188,9 +201,9 @@ export function snapshotIdentity(
   };
 }
 
-/** A snapshot built from something else than this site's pins (or one in
- * an older format that does not say, or none pinned at all). Nothing of
- * its memory was read. */
+/** A snapshot built from something else than this site's pins (or one
+ * whose manifest does not say, or none pinned at all). Nothing of its
+ * memory was read. */
 export class SnapshotMismatch extends Error {}
 
 /** The site's pinned snapshot of `kind`, when the entry is well formed
@@ -271,20 +284,15 @@ export function checkPythonSet(
   );
 }
 
-/** The snapshot's format: 2 added `builtFrom`, 3 its `pythonSet` (each
- * a gzip of header and memory); 4 is a zip, which also carries the
- * YurtFS root store once the kernel has one. */
+/** The snapshot's format: a zip of the manifest, the YurtFS root store
+ * when the kernel has one, and the kernel memory. */
 export const FORMAT = 4;
 
 /** Why a snapshot of `format` is not one this page reads -- "is format
- * N, not 4..." -- or undefined. */
+ * N, not 4" -- or undefined. */
 export function formatRefusal(format: unknown): string | undefined {
   if (format === FORMAT) return undefined;
-  return `is format ${format}, not ${FORMAT}${
-    format === 3
-      ? ": a gzip of the kernel memory, from before the zip; capture it again"
-      : ""
-  }`;
+  return `is format ${format}, not ${FORMAT}`;
 }
 
 /** Why a snapshot with (`hasStore`) or without a YurtFS root store is not
@@ -307,7 +315,7 @@ export function buildMismatch(
   expected: SnapshotIdentity | BuiltFrom,
 ): string | undefined {
   if (builtFrom === undefined) {
-    return "sandbox snapshot does not say what it was built from (an older format)";
+    return "sandbox snapshot does not say what it was built from";
   }
   const want = expected as Partial<BuiltFrom>;
   const differs = (Object.keys(want) as (keyof BuiltFrom)[])

@@ -81,7 +81,8 @@ type Manifest = Omit<SandboxSealImage, "kernelMemory" | "processes"> & {
   format: number;
   builtFrom: BuiltFrom;
   memoryBytes: number;
-  /** What it holds; absent in a capture made before it was recorded. */
+  /** What it holds: pkg's installed list and the remark, recorded at
+   * capture; a saved sandbox names none. */
   contents?: SnapshotContents;
   store?: ManifestStore;
   /** A saved sandbox's (src/sandbox_file.ts): its kernel memory's sha256,
@@ -92,18 +93,123 @@ type Manifest = Omit<SandboxSealImage, "kernelMemory" | "processes"> & {
   signature?: string;
 };
 
+/** The manifest's JSON: a bigint as `{"$bigint": decimal}`, bytes (the
+ * seal's `kernelBuildDigest`) as `{"$bytes": lowercase hex}`. */
 function replacer(_key: string, value: unknown): unknown {
-  return typeof value === "bigint" ? { $bigint: value.toString() } : value;
+  if (typeof value === "bigint") return { $bigint: value.toString() };
+  if (value instanceof Uint8Array) return { $bytes: hex(value) };
+  return value;
 }
 
 function reviver(_key: string, value: unknown): unknown {
   if (
-    value !== null && typeof value === "object" && "$bigint" in value &&
-    Object.keys(value).length === 1
+    value === null || typeof value !== "object" ||
+    Object.keys(value).length !== 1
   ) {
-    return BigInt((value as { $bigint: string }).$bigint);
+    return value;
+  }
+  if ("$bigint" in value) {
+    const text = (value as { $bigint: unknown }).$bigint;
+    if (typeof text !== "string" || !/^-?(0|[1-9][0-9]*)$/.test(text)) {
+      throw new Error(
+        "sandbox snapshot manifest holds a bigint that is not a decimal integer",
+      );
+    }
+    return BigInt(text);
+  }
+  if ("$bytes" in value) {
+    const text = (value as { $bytes: unknown }).$bytes;
+    if (typeof text !== "string" || !/^(?:[0-9a-f]{2})*$/.test(text)) {
+      throw new Error("sandbox snapshot manifest holds bytes that are not hex");
+    }
+    return Uint8Array.from(
+      text.match(/../g) ?? [],
+      (pair) => parseInt(pair, 16),
+    );
   }
   return value;
+}
+
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/** The length of a seal's `kernelBuildDigest`, a SHA-256. */
+const KERNEL_BUILD_DIGEST_BYTES = 32;
+
+/** The largest value a u64 field of the kernel's clock records holds. */
+const U64_MAX = (1n << 64n) - 1n;
+
+/** Why a manifest's seal fields are not a version {@link SEAL_VERSION}
+ * image, or undefined. A subset of the kernel host's restore checks, run
+ * before anything changes: the fields' shape, and the clock ranges of
+ * kernel-host-interface-js validateSealClocks (captureWallNs in
+ * (0, u64 max]; monotonicNs and a realtimePinNs in [0, u64 max];
+ * realtimeOffsetNs within u64 max of 0). A seal of another version is
+ * refused by name: nothing converts one. */
+export function sealVersionRefusal(
+  manifest: Record<string, unknown>,
+): string | undefined {
+  if (manifest.version !== SEAL_VERSION) {
+    return `holds a seal image of version ${manifest.version}; this page reads version ${SEAL_VERSION} only`;
+  }
+  const digest = manifest.kernelBuildDigest;
+  if (
+    !(digest instanceof Uint8Array) ||
+    digest.byteLength !== KERNEL_BUILD_DIGEST_BYTES
+  ) {
+    return "names no kernelBuildDigest of 32 bytes";
+  }
+  for (
+    const key of [
+      "kernelToken",
+      "monotonicNs",
+      "captureWallNs",
+      "realtimeOffsetNs",
+    ]
+  ) {
+    if (typeof manifest[key] !== "bigint") return `names no ${key}`;
+  }
+  const wall = manifest.captureWallNs as bigint;
+  if (wall <= 0n) {
+    return "names a captureWallNs that is not after the epoch";
+  }
+  if (wall > U64_MAX) return "names a captureWallNs above u64";
+  if (
+    manifest.realtimePinNs !== null &&
+    typeof manifest.realtimePinNs !== "bigint"
+  ) {
+    return "names a realtimePinNs that is neither a bigint nor null";
+  }
+  for (const key of ["monotonicNs", "realtimePinNs"]) {
+    const value = manifest[key] as bigint | null;
+    if (value !== null && (value < 0n || value > U64_MAX)) {
+      return `names a ${key} outside u64`;
+    }
+  }
+  const offset = manifest.realtimeOffsetNs as bigint;
+  if (offset < -U64_MAX || offset > U64_MAX) {
+    return "names a realtimeOffsetNs beyond u64";
+  }
+  if (!Array.isArray(manifest.hostWaits)) return "names no hostWaits list";
+  return undefined;
+}
+
+/** Why a manifest's seal does not belong to the build its `builtFrom`
+ * names, or undefined: its kernel build digest is the kernel wasm's
+ * sha256, and its version the seal version recorded with the build. */
+function sealBuildMismatch(manifest: Partial<Manifest>): string | undefined {
+  const built = manifest.builtFrom;
+  if (built === undefined) return undefined;
+  const digest = hex(manifest.kernelBuildDigest!);
+  if (digest !== built.kernelSha256) {
+    return `sandbox snapshot's seal is of kernel build ${digest}, and its builtFrom names kernelSha256 ${built.kernelSha256}`;
+  }
+  if (manifest.version !== built.sealVersion) {
+    return `sandbox snapshot's seal is version ${manifest.version}, and its builtFrom names sealVersion ${built.sealVersion}`;
+  }
+  return undefined;
 }
 
 /** An incremental sha256 for a kernel memory (wasm, about as fast as
@@ -185,13 +291,7 @@ export async function encodeSandboxSnapshot(
 /** Read up to the end of the manifest; the zip's next entries stay in
  * `zip`. */
 async function readManifest(zip: ZipStreamReader): Promise<Partial<Manifest>> {
-  const entry = await zip.next().catch((error) => {
-    // The format of before the zip, refused with its own advice.
-    if (error instanceof Error && error.message.endsWith("a gzip, not a zip")) {
-      throw new SnapshotMismatch(`sandbox snapshot ${formatRefusal(3)}`);
-    }
-    throw error;
-  });
+  const entry = await zip.next();
   if (entry?.name !== MANIFEST) {
     throw new Error(`sandbox snapshot does not begin with ${MANIFEST}`);
   }
@@ -228,6 +328,7 @@ function manifestMismatch(
   rootStore: boolean | undefined,
 ): string | undefined {
   const refused = formatRefusal(manifest.format) ??
+    sealVersionRefusal(manifest as Record<string, unknown>) ??
     storeRefusal(manifest.store !== undefined, rootStore);
   if (refused !== undefined) return `sandbox snapshot ${refused}`;
   if (
@@ -242,7 +343,8 @@ function manifestMismatch(
       return (error as Error).message;
     }
   }
-  return buildMismatch(manifest.builtFrom, expected);
+  return buildMismatch(manifest.builtFrom, expected) ??
+    sealBuildMismatch(manifest);
 }
 
 /** The next entry, which must be `name` of `size` bytes uncompressed. */
@@ -329,7 +431,7 @@ export async function checkSandboxSnapshot(
 }
 
 /** A snapshot zip's manifest facts for its pin: its format, its kernel
- * memory, what it holds (undefined in an older capture) and its store's
+ * memory, what it holds (when its manifest names it) and its store's
  * identity (when it has one). Reads no memory. */
 export async function snapshotHeaderFacts(
   body: ReadableStream<Uint8Array<ArrayBuffer>>,
@@ -498,8 +600,8 @@ export async function decodeSandboxSnapshot(
 /** The Cache API store that keeps a snapshot's parts between visits,
  * each under its own sha256: a repeat visit downloads nothing. */
 export const SNAPSHOT_PARTS_CACHE = "yurt-playground-snapshot-parts-v3";
-/** Earlier part caches, which nothing reads any more: the gzip
- * snapshot's (v1), and the zip's under its whole sha256 (v2). */
+/** Part caches no page reads (v1, v2): a visit deletes them, so a
+ * browser that still holds one gets its storage back. */
 const OLD_PARTS_CACHES = [
   "yurt-playground-snapshot-parts-v1",
   "yurt-playground-snapshot-parts-v2",

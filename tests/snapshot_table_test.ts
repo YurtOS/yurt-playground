@@ -31,7 +31,7 @@ Deno.test("the snapshot table names each kind, and says when one is not pinned",
       builtFrom: {
         kernelSha256: "d".repeat(64),
         kernelRev: "r",
-        sealVersion: 1,
+        sealVersion: 4,
         bootSetup: 2,
         imageSha256: "e".repeat(64),
         pythonSealSha256: null,

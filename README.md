@@ -69,11 +69,13 @@ and [Benchmarks](docs/BENCHMARKS.md) has the dated numbers.
 ### What is in the sandbox
 
 The browser boots the **slim image** (23.5 MB): BusyBox 1.37.0 (151 applets,
-`ash` among them), `git`, `curl`, `jq`, `sqlite3`, `zsh`, `make`, `zstd`, `xz`,
-CA certificates, the `pkg` package client and a passwordless `sudo` for the
-default user. By default it restores a snapshot of that image instead of booting
-it: on a desktop with the Python set installed (or, when Go is chosen, with `go`
-and a warm build cache instead), on a tablet or phone with Python alone.
+`ash` among them), `curl`, `openssl`, CA certificates, the `pkg` package client
+and a passwordless `sudo` for the default user. `zsh`, `make`, `jq`, `sqlite3`,
+`zstd` and `xz` are packages (yurt-ports#369): every snapshot installs them with
+its other packages, and a fresh boot installs them with the Python set. By
+default it restores a snapshot of that image instead of booting it: on a desktop
+with the Python set installed (or, when Go is chosen, with `go` and a warm build
+cache instead), on a tablet or phone with Python alone.
 
 The desktop app and `yurt run playground` boot the **full image** (77 MB): the
 slim image plus the Python set, Node.js and Datasette. Gemini CLI is a package
@@ -335,16 +337,16 @@ Packages are signed and published in
 <!-- snapshot-table:start (scripts/snapshot-table.ts) -->
 <!-- deno-fmt-ignore-start -->
 
-Train `playground-2026.11.24-d1b6f29`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
+Train `playground-2026.12.10-e7aee5a`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
 
 The desktop's holds the Python set and starts the Notebook, the tablet's, which a phone's home page restores too (a tablet's Notebook and JupyterLab restore the desktop's), the interpreter alone; Go's, which a desktop browser restores when Go is chosen, holds the go package and its standard library already compiled, and no Python. A snapshot is sealed with no process in it, so nothing runs or is imported until a restore starts the shell (and, on a desktop, Jupyter). `deno run -A scripts/verify-snapshots.ts [--files] [--live]` checks each against its kind.
 
 | Kind | Restored by | Release | Download | Kernel memory | RAM to restore (peak) | This Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g` | `snapshot-playground-2026.11.24-d1b6f29-2` | 146.7 MB in 7 parts | 604.2 MiB | ? | BusyBox shell, git 2.55.0, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 2 more packages (pkg list); also zsh, make, curl, jq, sqlite3, zstd, xz |
-| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.11.24-d1b6f29-2` | 87.1 MB in 5 parts | 275.6 MiB | ? | BusyBox shell, git 2.55.0, Python 3.14.7, 2 more packages (pkg list); also zsh, make, curl, jq, sqlite3, zstd, xz; no Jupyter |
-| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.11.24-d1b6f29` | 237.8 MB in 12 parts | 811.2 MiB | ? | BusyBox shell, git 2.55.0, Go 1.28.0-devel, ca-certificates; also zsh, make, curl, jq, sqlite3, zstd, xz; no Python, no Jupyter |
-| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.11.24-d1b6f29` | 72.0 MB in 4 parts | 206.2 MiB | ? | BusyBox shell, git 2.55.0, Node 22.23.3, ca-certificates; also zsh, make, curl, jq, sqlite3, zstd, xz; no Python, no Jupyter |
+| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g` | `snapshot-playground-2026.12.10-e7aee5a` | 143.1 MB in 7 parts | 585.3 MiB | ? | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 9 more packages (pkg list); also curl |
+| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.10-e7aee5a` | 84.5 MB in 5 parts | 256.3 MiB | ? | BusyBox shell, Python 3.14.7, 9 more packages (pkg list); also curl; no Jupyter |
+| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.10-e7aee5a` | 233.4 MB in 12 parts | 791.6 MiB | ? | BusyBox shell, Go 1.28.0-devel, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.10-e7aee5a` | 67.8 MB in 4 parts | 185.5 MiB | ? | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
 
 <!-- deno-fmt-ignore-end -->
 <!-- snapshot-table:end -->

@@ -81,7 +81,7 @@ import {
   precompileLine,
 } from "./capture_outcome.ts";
 import { playgroundGuestPortIsDirect } from "./guest_port_policy.ts";
-import { ensureGo, GO_PROBE_LINE } from "./go_fallback.ts";
+import { ensureGo, GO_PROBE_LINE, goFallbackRequest } from "./go_fallback.ts";
 import {
   encodeSandboxSnapshot,
   SNAPSHOT_KINDS,
@@ -1294,9 +1294,11 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
         },
         install: async () => {
           const cache = await browserArchiveCache();
+          // What pkg already has here pins the set, as for Python's.
+          const have = await installedReleases(goSession.files);
           await installs(() => {
             pkgTouched.add(goSession);
-            return installPackage(goSet, {
+            return installPackage(goFallbackRequest(goSet, have), {
               host: workerPackageHost(goSession),
               tablet: false,
               progress: (text) => post({ type: "status", text }),

@@ -49,7 +49,7 @@ import {
 const BUILT: BuiltFrom = {
   kernelSha256: "ab".repeat(32),
   kernelRev: "3d32068f59dcbbffd1aa7a9482e6b5e6f75472b1",
-  sealVersion: 2,
+  sealVersion: 4,
   bootSetup: BOOT_SETUP,
   imageSha256: "cd".repeat(32),
   pythonSealSha256: "ef".repeat(32),
@@ -76,13 +76,34 @@ function bytes(length: number, seed: number): Uint8Array {
 
 function memory(length: number): SandboxSealImage {
   return {
-    version: 2,
+    version: 4,
     kernelToken: 0x1234n,
     kernelMemory: bytes(length, 7),
     processes: [],
     hostWaits: [],
     monotonicNs: 5n,
     realtimeOffsetNs: 0n,
+    kernelBuildDigest: Uint8Array.from(
+      BUILT.kernelSha256.match(/../g)!,
+      (h) => parseInt(h, 16),
+    ),
+    captureWallNs: 1n,
+    realtimePinNs: null,
+  };
+}
+
+/** `seal`, made by the kernel build `built` names: its kernelBuildDigest
+ * is that build's kernelSha256. */
+function ofBuild<T extends { kernelBuildDigest: Uint8Array }>(
+  seal: T,
+  built: { kernelSha256: string },
+): T {
+  return {
+    ...seal,
+    kernelBuildDigest: Uint8Array.from(
+      built.kernelSha256.match(/../g)!,
+      (h) => parseInt(h, 16),
+    ),
   };
 }
 
@@ -626,17 +647,17 @@ Deno.test("a pin is taken only by the kernel its zip is for; the release tools t
       own ? "carries a YurtFS root store" : "holds the kernel memory alone",
     );
   }
-  // A gzip of before the zip is refused by every kernel, saying so.
+  // Another format is refused by every kernel, saying so.
   for (const rootStore of [undefined, false, true]) {
     assertThrows(
       () =>
         pinnedSnapshot(
-          pinsWith({ ...memoryOnly, format: 3 }),
+          pinsWith({ ...memoryOnly, format: 5 }),
           "desktop",
           rootStore,
         ),
       SnapshotMismatch,
-      "format 3, not 4: a gzip of the kernel memory, from before the zip",
+      "is format 5, not 4",
     );
   }
 });
@@ -905,7 +926,8 @@ Deno.test("?snapshot=1 on a kernel with a root store restores the store, then th
   };
   const seal = sealed(4_000);
   const file = new Uint8Array(
-    await (await encodeSandboxSnapshot(seal, built)).arrayBuffer(),
+    await (await encodeSandboxSnapshot(ofBuild(seal, built), built))
+      .arrayBuffer(),
   );
   const facts = await snapshotHeaderFacts(new Blob([file]).stream());
   const name = "snapshot/sandbox.seal.zip";
@@ -1014,7 +1036,8 @@ Deno.test("a zip whose bytes are not the pinned ones is never restored, even wit
     pythonSet: null,
   };
   const file = new Uint8Array(
-    await (await encodeSandboxSnapshot(sealed(4_000), built)).arrayBuffer(),
+    await (await encodeSandboxSnapshot(ofBuild(sealed(4_000), built), built))
+      .arrayBuffer(),
   );
   const facts = await snapshotHeaderFacts(new Blob([file]).stream());
   const name = "snapshot/sandbox.seal.zip";

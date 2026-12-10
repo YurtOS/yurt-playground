@@ -44,7 +44,7 @@ function pin(
     builtFrom: {
       kernelSha256: "d".repeat(64),
       kernelRev: "r",
-      sealVersion: 1,
+      sealVersion: 4,
       bootSetup: 2,
       imageSha256: IMAGE,
       pythonSealSha256: pythonSet === null ? null : "f".repeat(64),
@@ -108,14 +108,7 @@ Deno.test("the committed snapshot pins hold what their kinds are for, largest fi
   const pins = JSON.parse(
     await Deno.readTextFile(new URL("../artifacts/pins.json", import.meta.url)),
   );
-  // Apart from their format: the train that merges the zip format
-  // recaptures every kind (format 3 is the gzip of before it).
-  assertEquals(
-    verifySnapshotPins(pins, { complete: false }).filter((problem) =>
-      !problem.includes("is format 3, not 4: a gzip of the kernel memory")
-    ),
-    [],
-  );
+  assertEquals(verifySnapshotPins(pins, { complete: false }), []);
 });
 
 Deno.test("a complete train without a Go snapshot passes: Go's is optional", () => {
@@ -165,6 +158,20 @@ Deno.test("a desktop snapshot without numpy is refused", () => {
     );
   });
   assertEquals(problems, ["desktop: lacks numpy"]);
+});
+
+Deno.test("a snapshot whose set key names the command line tools must hold them all", () => {
+  const key = `${IMAGE}/python@3.14.7-yurt_0:3+zsh@5.9.0-yurt_3:4`;
+  const problems = problemsWith("tabletSnapshot", (pin) => {
+    pin.builtFrom.pythonSet = key;
+  });
+  assertEquals(problems.includes("tablet: lacks zsh"), true, `${problems}`);
+  assertEquals(problems.includes("tablet: lacks make"), true, `${problems}`);
+  assertEquals(
+    problems.includes("tablet: its Python set key lacks make"),
+    true,
+    `${problems}`,
+  );
 });
 
 Deno.test("a tablet snapshot with Jupyter in it is refused", () => {
@@ -366,8 +373,8 @@ Deno.test("compiledPackages reads the packages go build -x compiled", () => {
 
 Deno.test("a pin of another format than the page's is refused", () => {
   const pins = fixture();
-  (pins.tabletSnapshot as Record<string, unknown>).format = 3;
+  (pins.tabletSnapshot as Record<string, unknown>).format = 5;
   assertEquals(verifySnapshotPins(pins), [
-    "tablet: the pinned snapshot is format 3, not 4: a gzip of the kernel memory, from before the zip; capture it again",
+    "tablet: the pinned snapshot is format 5, not 4",
   ]);
 });
