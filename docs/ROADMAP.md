@@ -86,9 +86,9 @@ What you can use today.
   ([2026.10.20](https://yurtos.github.io/yurt-playground/#playground-2026.10.20-22366ef)).
 - **"Download home"** saves your home directory from the browser sandbox to your
   device.
-- **Save sandbox and Load sandbox.** _Save sandbox_ writes the running sandbox,
-  its files and its running programs, to a file on your device; _Load sandbox_
-  brings it back in a fresh tab
+- **Save sandbox and Load sandbox.** _Save sandbox_ writes the sandbox's files
+  and installed packages to a file on your device; _Load sandbox_ brings them
+  back, in place of the running sandbox, in the browser that saved the file
   ([2026.11.24](https://yurtos.github.io/yurt-playground/#playground-2026.11.24-d1b6f29)).
 - **Kernel fixes in most trains**; the latest kernel (2026.10.26) adds bind and
   move mounts, thread-local storage in `dlopen`'d libraries on the desktop host,
@@ -97,34 +97,34 @@ What you can use today.
 
 ## Next
 
-Planned for the next one or two trains. These are in progress, not finished.
+What is planned next, from the playground's tracked work. Not started yet unless
+it says so.
 
-- **Installing Python in Safari without a snapshot.** Why: Safari restores the
-  snapshot with Python and Jupyter, but when it boots the slim image
-  (`?snapshot=0`) and installs Python itself, the install may not finish: in
-  automated Safari runs the sandbox stops answering partway through, and after
-  five minutes the cell offers Try again. It is tracked in the kernel with a
-  similar hang that a browser debugger causes in Chrome, and it is not yet known
-  whether the automation itself causes it.
-- **Faster file creation in the guest.** Why: most of an install's time is the
-  sandbox writing the installed files; a first kernel change is in review.
-- **Python native extensions loaded from a `.so` at run time**, rather than
-  built into Python as NumPy is today. Why: the kernel and libc sides of
-  `dlopen` have shipped; a shared `libc.so` is the remaining piece for ordinary
-  CPython extension modules to load.
-- **Thread-local storage in runtime-loaded libraries in the browser.** Why:
-  libraries loaded with `dlopen` that keep per-thread state should behave as
-  they do on Linux. The desktop half shipped
-  ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068));
-  the browser half is in progress.
+- **Files that survive a reload.** Durable storage for the browser sandbox, so a
+  reload does not lose your work
+  ([#81](https://github.com/YurtOS/yurt-playground/issues/81)). Until then,
+  _Save sandbox_ keeps the sandbox's files and installed packages in a file.
+- **Network on the iPad's Notebook page.** With _Network_ on, the Notebook page
+  crashes the tab on an iPad
+  ([#392](https://github.com/YurtOS/yurt-playground/issues/392)).
+- **A tighter network relay.** Hardening of the relay that the sandbox's
+  connections go through when _Network_ is on
+  ([#389](https://github.com/YurtOS/yurt-playground/issues/389)).
+- **Faster processes and pipes in the browser.** Work that starts many processes
+  or moves data through pipes runs about 3x slower in the tab than natively.
+- **Large programs in the tab.** Running a program image larger than about 256
+  MiB, and keeping the tab's compiled-program cache within bounds.
+- **Memory shared between processes in the browser**, as `MAP_SHARED` gives on
+  Linux.
+- **Faster x86-64 programs.** `yurtos-x86` runs x86-64 Linux programs by
+  emulating the CPU; its interpreter and `vfork` are being made faster.
 
 ## Later
 
 Bigger directions. Each needs design work, and the order is not fixed.
 
-- **Files that survive a reload.** Durable storage for the browser sandbox, so a
-  reload does not lose your work
-  ([#81](https://github.com/YurtOS/yurt-playground/issues/81)).
+- **Python native extensions loaded from a `.so` at run time**, rather than
+  built into Python as NumPy is today.
 - **Notebook persistence.** Suspend/Resume already keeps a notebook's sandbox in
   the browser; the direction is notebooks and their files that you can close and
   come back to as a matter of course.

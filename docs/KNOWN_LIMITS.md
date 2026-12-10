@@ -29,11 +29,7 @@ it applies to and links its issue when one is public. What does work is in the
   stuck terminal ([#81](https://github.com/YurtOS/yurt-playground/issues/81)).
   The exception is the Python set, which comes back with the snapshot. Use
   _Download home_ first to keep your home directory, or _Save sandbox_ to keep
-  the whole sandbox in a file.
-- **Save sandbox refuses a sandbox with an open network connection.** While a
-  program in the sandbox holds a connection through Yurt's relay (Network on),
-  _Save sandbox_ and the notebook's Suspend are refused and say why; close the
-  connection and save again.
+  the sandbox's files and installed packages in a file.
 - **The first visit is a large download.** Measured as bytes transferred: a
   desktop browser downloads about @@DESKTOP_FIRST_VISIT_MB@@ MB (a
   @@DESKTOP_SNAPSHOT_MB@@ MB snapshot with Python and Jupyter, plus the kernel,
