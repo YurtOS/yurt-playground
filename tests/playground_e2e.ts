@@ -1138,13 +1138,40 @@ if (import.meta.main) {
     const page = await showAllSections(await browser.newPage());
     const started = Date.now();
     const csp = watchCspViolations(page);
-    // The primary flow: the home page, and the one action on it.
+    // Hold the desktop probe so the first click cannot race page setup (#446).
+    const probe = Promise.withResolvers<void>();
+    await page.route("**/desktop.json", async (route) => {
+      await probe.promise;
+      await route.continue();
+    }, { times: 1 });
+    const startButton = page.getByTestId("start-sandbox");
+    const probing = page.waitForRequest("**/desktop.json");
     await page.goto(`${server.url}/`, { waitUntil: "domcontentloaded" });
+    await probing;
     if (await page.evaluate(() => globalThis.crossOriginIsolated !== true)) {
       throw new Error("browser page is not cross-origin isolated");
     }
+    try {
+      if (!await startButton.isDisabled()) {
+        throw new Error("Start is enabled while the desktop probe is pending");
+      }
+    } finally {
+      probe.resolve();
+    }
     await installChoicesWorkByKeyboard(page);
-    await page.getByTestId("start-sandbox").click();
+    const coordinator = page.waitForEvent(
+      "worker",
+      (worker) =>
+        new URL(worker.url()).pathname.endsWith("/coordinator.bundle.js"),
+    );
+    await startButton.click();
+    await coordinator;
+    const boots = page.workers().filter((worker) =>
+      new URL(worker.url()).pathname.endsWith("/coordinator.bundle.js")
+    );
+    if (boots.length !== 1) {
+      throw new Error(`expected one boot, got ${boots.length}`);
+    }
     // The button yields to the boot; the cell is part of the workspace.
     await page.getByTestId("start-sandbox").waitFor({ state: "hidden" });
     await page.getByTestId("notebook-status").waitFor({
