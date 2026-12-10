@@ -254,6 +254,8 @@ Deno.test("pkg update runs unless pkg's cache holds this index; the copy is remo
 async function fakeRepo(
   archive: Uint8Array,
   extra: Partial<PackageVersion> = {},
+  /** Further releases of greet the index lists. */
+  more: PackageVersion[] = [],
 ) {
   const enc = (value: unknown) =>
     new TextEncoder().encode(JSON.stringify(value));
@@ -267,6 +269,7 @@ async function fakeRepo(
         sha256: await sha256Hex(archive),
         ...extra,
       }),
+      ...more,
     ],
   });
   const files: Record<string, Uint8Array> = {
@@ -1335,30 +1338,7 @@ Deno.test("a set's install keeps only its own cache entries", async () => {
 
 Deno.test("a set's install lets pkg add a dependency outside the set; a pinned list does not", async () => {
   const archive = new Uint8Array([5, 5]);
-  const base = await fakeRepo(archive);
-  const enc = (value: unknown) =>
-    new TextEncoder().encode(JSON.stringify(value));
-  const depArchive = new Uint8Array([6]);
-  const depUrl = "artifacts/libx/1.0.0/libx-1.0.0-yurt_0.yurtpkg";
-  const libx = enc({
-    name: "libx",
-    versions: [version("1.0.0", "yurt_0", {
-      url: depUrl,
-      size: 1,
-      sha256: await sha256Hex(depArchive),
-    })],
-  });
-  const fetcher = async (url: string) => {
-    const path = url.slice(PACKAGE_REPO_URL.length);
-    if (path === "packages/libx.json") return libx;
-    if (path === depUrl) return depArchive;
-    if (path === `${depUrl}.bundle`) return enc("bundle");
-    const bytes = await base(url);
-    if (path !== "index.json") return bytes;
-    const index = JSON.parse(new TextDecoder().decode(bytes));
-    index.packages.libx = { sha256: "", size: 1, url: "packages/libx.json" };
-    return enc(index);
-  };
+  const { fetcher } = await withLibx(await fakeRepo(archive));
   const plan = {
     ...PLAN,
     stdout: "install libx 1.0.0-yurt_0\ninstall greet 0.1.0-yurt_0\n",
@@ -1394,9 +1374,8 @@ Deno.test("a set's install lets pkg add a dependency outside the set; a pinned l
   );
 });
 
-Deno.test("a pinned list that must verify all: others allowed, no plan may skip a pin", async () => {
-  const archive = new Uint8Array([5, 5]);
-  const base = await fakeRepo(archive);
+/** `base`'s repository with a dependency, libx 1.0.0-yurt_0, added. */
+async function withLibx(base: (url: string) => Promise<Uint8Array>) {
   const enc = (value: unknown) =>
     new TextEncoder().encode(JSON.stringify(value));
   const depArchive = new Uint8Array([6]);
@@ -1420,6 +1399,12 @@ Deno.test("a pinned list that must verify all: others allowed, no plan may skip 
     index.packages.libx = { sha256: "", size: 1, url: "packages/libx.json" };
     return enc(index);
   };
+  return { fetcher, depArchive };
+}
+
+Deno.test("a pinned list that must verify all: others allowed, no plan may skip a pin", async () => {
+  const archive = new Uint8Array([5, 5]);
+  const { fetcher, depArchive } = await withLibx(await fakeRepo(archive));
   const pin = {
     name: "greet",
     version: "0.1.0",
@@ -2254,4 +2239,171 @@ Deno.test("a verify-all list with nothing to verify is refused before pkg runs, 
     "not a package name: []",
   );
   assertEquals(runs.length, 0);
+});
+
+/** A pin whose build is not `yurt_N` is asked of pkg as `name@version`
+ * (pkgSpec): greet 0.1.0 at build "1", the only build pkg cannot be told. */
+async function bareSpecPin(archive: Uint8Array) {
+  return {
+    name: "greet",
+    version: "0.1.0",
+    build: "1",
+    sha256: await sha256Hex(archive),
+    size: archive.byteLength,
+  };
+}
+
+/** {@link fakeHost}, with pkg's installed list (`undefined`: none). */
+function hostWithInstalled(
+  list: string | undefined,
+  ...results: { code: number; stdout: string; stderr: string }[]
+) {
+  const { host, runs } = fakeHost(...results);
+  const read = host.readFile;
+  host.readFile = (path) =>
+    path !== INSTALLED_LIST_PATH
+      ? read(path)
+      : list === undefined
+      ? Promise.reject(new Error(`cannot read ${path}`))
+      : Promise.resolve(new TextEncoder().encode(list));
+  return { host, runs };
+}
+
+Deno.test("a bare-spec pin already installed at another build is refused, not taken as installed", async () => {
+  const archive = new Uint8Array([1, 2, 3]);
+  const fetcher = await fakeRepo(archive, { build: "1" });
+  const pin = await bareSpecPin(archive);
+  const options = (host: PackageHost) => ({
+    host,
+    tablet: false,
+    fetcher,
+    progress: () => {},
+  });
+  // greet@0.1.0 is satisfied by the installed 0.1.0-2: pkg plans nothing.
+  const nothing = { code: 0, stdout: "nothing to install\n", stderr: "" };
+  const { host } = hostWithInstalled("greet\t0.1.0\t2\n", nothing);
+  await assertRejects(
+    () => installPackage({ label: "Greet", releases: [pin] }, options(host)),
+    Error,
+    "Greet: greet is installed at 0.1.0-2, not the pinned 0.1.0-1",
+  );
+  // At the pinned build it is the pinned release, installed.
+  const { host: same } = hostWithInstalled("greet\t0.1.0\t1\n", nothing);
+  assertEquals(
+    await installPackage({ label: "Greet", releases: [pin] }, options(same)),
+    "nothing to install",
+  );
+  // An install that ran must have left the pinned build too.
+  const plan = {
+    ...PLAN,
+    stdout: "install greet 0.1.0-1\n",
+  };
+  const installed = { ...INSTALLED, stdout: "install greet 0.1.0-1\n" };
+  const { host: other } = hostWithInstalled(
+    "greet\t0.1.0\t2\n",
+    plan,
+    installed,
+  );
+  await assertRejects(
+    () => installPackage({ label: "Greet", releases: [pin] }, options(other)),
+    Error,
+    "Greet: greet is installed at 0.1.0-2, not the pinned 0.1.0-1",
+  );
+  const { host: good } = hostWithInstalled(
+    "greet\t0.1.0\t1\n",
+    plan,
+    installed,
+  );
+  await installPackage({ label: "Greet", releases: [pin] }, options(good));
+  // No list to check it by is a refusal, not a pass.
+  const { host: unread } = hostWithInstalled(undefined, nothing);
+  await assertRejects(
+    () => installPackage({ label: "Greet", releases: [pin] }, options(unread)),
+    Error,
+    "Greet: cannot read pkg's installed list to check greet 0.1.0-1",
+  );
+  // A yurt_N pin is named in full; no list is read for it.
+  const yurt = await fakeRepo(archive);
+  const { host: full, runs } = hostWithInstalled(undefined, PLAN, INSTALLED);
+  await installPackage(
+    { label: "Greet", releases: [{ ...pin, build: "yurt_0" }] },
+    { ...options(full), fetcher: yurt },
+  );
+  assertEquals(runs.length, 2);
+});
+
+Deno.test("a bare-spec pin's plan is held to the pinned build", async () => {
+  const archive = new Uint8Array([1, 2, 3]);
+  const sha256 = await sha256Hex(archive);
+  // Build 2 of the same version, even with the same bytes, is not the pin.
+  const fetcher = await fakeRepo(archive, { build: "1" }, [
+    version("0.1.0", "2", {
+      url: "artifacts/greet/0.1.0/greet-0.1.0-2.yurtpkg",
+      size: archive.byteLength,
+      sha256,
+    }),
+  ]);
+  const pin = await bareSpecPin(archive);
+  const { host, runs } = fakeHost({
+    ...PLAN,
+    stdout: "install greet 0.1.0-2\n",
+  });
+  await assertRejects(
+    () =>
+      installPackage({ label: "Greet", releases: [pin] }, {
+        host,
+        tablet: false,
+        fetcher,
+        progress: () => {},
+      }),
+    Error,
+    "greet 0.1.0-2 in the repository is not the 0.1.0-1 this install expects",
+  );
+  assertEquals(runs[0].script, installScript(["greet@0.1.0"], "official"));
+  assertEquals(runs.length, 1);
+});
+
+Deno.test("verify-all holds a bare-spec pin to pkg's plan", async () => {
+  const archive = new Uint8Array([1, 2, 3]);
+  const { fetcher } = await withLibx(await fakeRepo(archive, { build: "1" }));
+  const pin = await bareSpecPin(archive);
+  const request = {
+    label: "Greet",
+    releases: [pin],
+    othersAllowed: true,
+    verifyAll: true,
+  };
+  const options = (host: PackageHost) => ({
+    host,
+    tablet: false,
+    fetcher,
+    progress: () => {},
+  });
+  // A plan that fetches the pin verifies it.
+  const { host } = hostWithInstalled(
+    "greet\t0.1.0\t1\n",
+    { ...PLAN, stdout: "install greet 0.1.0-1\n" },
+    { ...INSTALLED, stdout: "install greet 0.1.0-1\n" },
+  );
+  await installPackage(request, options(host));
+  // One that fetches only a dependency, not the pin, would not.
+  const { host: partial } = hostWithInstalled("greet\t0.1.0\t1\n", {
+    ...PLAN,
+    stdout: "install libx 1.0.0-yurt_0\n",
+  });
+  await assertRejects(
+    () => installPackage(request, options(partial)),
+    Error,
+    "Greet: pkg's plan does not fetch greet@0.1.0, so it would not verify them",
+  );
+  const { host: done } = hostWithInstalled("greet\t0.1.0\t1\n", {
+    code: 0,
+    stdout: "nothing to install\n",
+    stderr: "",
+  });
+  await assertRejects(
+    () => installPackage(request, options(done)),
+    Error,
+    "Greet: pkg verified nothing: greet@0.1.0 is already installed",
+  );
 });

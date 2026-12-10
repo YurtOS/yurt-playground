@@ -1387,9 +1387,13 @@ async function installWatched(
   if (typeof request === "string" && options.relayed === true) {
     return await installRelayed(request, catalog, options, watcher);
   }
-  // The exact releases, for a set or a pinned list: pkg installs exactly
-  // those (`name@version-build`). A pinned list's plan may hold nothing
-  // else; a set's may also hold the dependencies pkg adds outside it.
+  // The exact releases, for a set or a pinned list, each asked of pkg by
+  // its pkgSpec: `name@version-build` for a yurt_N build, `name@version`
+  // for any other. planReleases holds pkg's plan to each pinned build,
+  // sha256 and size, and checkBareSpecPins holds what is installed after
+  // the run to the pinned build of every `name@version` one. A pinned
+  // list's plan may hold nothing else; a set's may also hold the
+  // dependencies pkg adds outside it.
   const exact = typeof request === "string"
     ? undefined
     : "set" in request
@@ -1471,6 +1475,7 @@ async function installWatched(
         } is already installed`,
       );
     }
+    await checkBareSpecPins(name, exact, host, watcher);
     return `${planned.stdout}${planned.stderr}`.trim();
   }
   const releases = planReleases(
@@ -1597,7 +1602,47 @@ async function installWatched(
   ) {
     await cache?.keepOnly?.(used);
   }
+  await checkBareSpecPins(name, exact, host, watcher);
   return `${result.stdout}${result.stderr}`.trim();
+}
+
+/** pkg takes a release already installed at the version asked for as the
+ * one asked for, whatever its build: a pin asked for by `name@version`
+ * (pkgSpec) is held to its build by pkg's installed list after the run. A
+ * list that cannot be read checks nothing, and is a refusal. */
+async function checkBareSpecPins(
+  name: string,
+  exact: readonly PinnedRelease[] | undefined,
+  host: PackageHost,
+  watcher: InstallWatcher,
+): Promise<void> {
+  const bare = (exact ?? []).filter((r) =>
+    pkgSpec(r) === `${r.name}@${r.version}`
+  );
+  if (bare.length === 0) return;
+  let installed: InstalledRelease[];
+  try {
+    installed = parseInstalledList(
+      await watcher.watched(() => host.readFile(INSTALLED_LIST_PATH)),
+    );
+  } catch (err) {
+    throw new Error(
+      `${name}: cannot read pkg's installed list to check ${
+        bare.map((r) => `${r.name} ${r.version}-${r.build}`).join(", ")
+      }: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  for (const pin of bare) {
+    const got = installed.find((r) => r.name === pin.name);
+    const at = got === undefined
+      ? "is not installed"
+      : `is installed at ${got.version}-${got.build}`;
+    if (got?.version !== pin.version || got?.build !== pin.build) {
+      throw new Error(
+        `${name}: ${pin.name} ${at}, not the pinned ${pin.version}-${pin.build}`,
+      );
+    }
+  }
 }
 
 /** Run `script` in the guest after staging `files`, watched for stalls
