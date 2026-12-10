@@ -1146,12 +1146,12 @@ if (import.meta.main) {
     }, { times: 1 });
     const startButton = page.getByTestId("start-sandbox");
     const probing = page.waitForRequest("**/desktop.json");
-    await page.goto(`${server.url}/`, { waitUntil: "domcontentloaded" });
-    await probing;
-    if (await page.evaluate(() => globalThis.crossOriginIsolated !== true)) {
-      throw new Error("browser page is not cross-origin isolated");
-    }
     try {
+      await page.goto(`${server.url}/`, { waitUntil: "domcontentloaded" });
+      await probing;
+      if (await page.evaluate(() => globalThis.crossOriginIsolated !== true)) {
+        throw new Error("browser page is not cross-origin isolated");
+      }
       if (!await startButton.isDisabled()) {
         throw new Error("Start is enabled while the desktop probe is pending");
       }
@@ -1159,19 +1159,13 @@ if (import.meta.main) {
       probe.resolve();
     }
     await installChoicesWorkByKeyboard(page);
-    const coordinator = page.waitForEvent(
-      "worker",
-      (worker) =>
-        new URL(worker.url()).pathname.endsWith("/coordinator.bundle.js"),
-    );
+    let boots = 0;
+    page.on("worker", (worker) => {
+      if (new URL(worker.url()).pathname.endsWith("/coordinator.bundle.js")) {
+        boots++;
+      }
+    });
     await startButton.click();
-    await coordinator;
-    const boots = page.workers().filter((worker) =>
-      new URL(worker.url()).pathname.endsWith("/coordinator.bundle.js")
-    );
-    if (boots.length !== 1) {
-      throw new Error(`expected one boot, got ${boots.length}`);
-    }
     // The button yields to the boot; the cell is part of the workspace.
     await page.getByTestId("start-sandbox").waitFor({ state: "hidden" });
     await page.getByTestId("notebook-status").waitFor({
@@ -1205,6 +1199,7 @@ if (import.meta.main) {
         } s: status=${status} notebook=${notebook}`,
       );
     }
+    if (boots !== 1) throw new Error(`expected one boot, got ${boots}`);
     console.log(
       `playground e2e: Jupyter ready after ${
         Math.round((Date.now() - started) / 1000)
