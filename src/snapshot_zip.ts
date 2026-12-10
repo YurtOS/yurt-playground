@@ -239,11 +239,7 @@ export class ZipStreamReader {
       return undefined;
     }
     if (signature !== LOCAL) {
-      throw new Error(
-        (signature & 0xffff) === 0x8b1f
-          ? "sandbox snapshot is a gzip, not a zip"
-          : "sandbox snapshot is not a zip (no entry header)",
-      );
+      throw new Error("sandbox snapshot is not a zip (no entry header)");
     }
     const flags = view.getUint16(6, true);
     const method = view.getUint16(8, true);

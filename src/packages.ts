@@ -24,6 +24,7 @@ import {
   parseInstalledList,
 } from "./installed_list.ts";
 import { COMMAND_DIRS } from "./image_tools.ts";
+import { TOOL_PACKAGES } from "./snapshot_pin.ts";
 
 /** Where the page fetches the repository from: GitHub's raw file host,
  * which answers with `Access-Control-Allow-Origin: *`. */
@@ -827,8 +828,9 @@ export function markInstalled(
  * The catalog packages the sandbox already has outside pkg: those whose
  * command is there (src/image_tools.ts) and that pkg's installed list
  * does not name, both read in the same run. The slim image bakes busybox,
- * make, pkg, zsh and zstd into its base without pkg, so pkg refuses to
- * install them ("would overwrite unmanaged path bin/zsh"). The
+ * curl, openssl, pkg and sudo into its base without pkg (zsh, make, jq,
+ * sqlite, zstd and xz are packages: yurt-ports#369), so pkg refuses to
+ * install them ("would overwrite unmanaged path usr/bin/curl"). The
  * repository's metadata names no files -- each archive's own
  * `info/files.json` does, and clang's archive alone is 94 MB -- so the
  * sandbox is asked about the command instead; for every package published
@@ -956,6 +958,19 @@ function planReleases(
   });
 }
 
+/** The `pkg install` spec of one release. `pkg` splits a build off a
+ * spec only when it is `yurt_N`: `jq@1.8.2-1` reads as the semver
+ * prerelease 1.8.2-1, which no release is. A release of another build is
+ * asked for by its version alone; planReleases still holds pkg's plan to
+ * the pinned build, sha256 and size. */
+export function pkgSpec(
+  release: { name: string; version: string; build: string },
+): string {
+  return /^yurt_\d+$/.test(release.build)
+    ? `${release.name}@${release.version}-${release.build}`
+    : `${release.name}@${release.version}`;
+}
+
 /** One release a page pins (artifacts/pins.json `packages`). */
 export type PinnedRelease = {
   name: string;
@@ -1008,6 +1023,10 @@ export function resolveSet(
   names: readonly string[],
   installed: readonly InstalledRelease[] = [],
 ): (PinnedRelease & { url: string })[] {
+  // The command line tools (TOOL_PACKAGES) are not the set's: each is its
+  // own newest release, whatever its build is called (jq, zstd and xz are
+  // build "1"), and they take no part in the set's common build.
+  const members = names.filter((n) => !TOOL_PACKAGES.includes(n));
   const readable = (name: string, release: PackageVersion) => {
     try {
       checkRelease({ ...release, name });
@@ -1023,17 +1042,20 @@ export function resolveSet(
     const file = catalog.metadata.get(name)?.file;
     if (file === undefined) throw new SetNotOffered(`no package named ${name}`);
     const pin = pins.get(name);
+    const tool = TOOL_PACKAGES.includes(name);
     return file.versions.filter((v) =>
-      !v.yanked && /^yurt_\d+$/.test(v.build) && readable(name, v) &&
+      !v.yanked && (tool || /^yurt_\d+$/.test(v.build)) && readable(name, v) &&
       (pin === undefined ||
         (v.version === pin.version && v.build === pin.build))
     );
   });
-  const builds = byName.map((versions) =>
-    new Set(versions.map((v) => buildNumber(v.build)))
+  const builds = members.map((name) =>
+    new Set(byName[names.indexOf(name)].map((v) => buildNumber(v.build)))
   );
-  const common = [...builds[0]].filter((n) => builds.every((b) => b.has(n)));
-  if (common.length === 0) {
+  const common = members.length === 0
+    ? []
+    : [...builds[0]].filter((n) => builds.every((b) => b.has(n)));
+  if (common.length === 0 && members.length > 0) {
     const at = [...pins.values()].map((r) =>
       `${r.name} ${r.version}-${r.build}`
     );
@@ -1051,8 +1073,14 @@ export function resolveSet(
   }
   const newest = Math.max(...common);
   return names.map((name, i) => {
-    const release = byName[i]
-      .filter((v) => buildNumber(v.build) === newest)
+    const tool = TOOL_PACKAGES.includes(name);
+    const candidates = tool
+      ? byName[i]
+      : byName[i].filter((v) => buildNumber(v.build) === newest);
+    if (candidates.length === 0) {
+      throw new SetNotOffered(`no release of ${name} the page can install`);
+    }
+    const release = candidates
       .reduce((a, b) => compareReleases(a, b) >= 0 ? a : b);
     return {
       name,
@@ -1359,9 +1387,13 @@ async function installWatched(
   if (typeof request === "string" && options.relayed === true) {
     return await installRelayed(request, catalog, options, watcher);
   }
-  // The exact releases, for a set or a pinned list: pkg installs exactly
-  // those (`name@version-build`). A pinned list's plan may hold nothing
-  // else; a set's may also hold the dependencies pkg adds outside it.
+  // The exact releases, for a set or a pinned list, each asked of pkg by
+  // its pkgSpec: `name@version-build` for a yurt_N build, `name@version`
+  // for any other. planReleases holds pkg's plan to each pinned build,
+  // sha256 and size, and checkBareSpecPins holds what is installed after
+  // the run to the pinned build of every `name@version` one. A pinned
+  // list's plan may hold nothing else; a set's may also hold the
+  // dependencies pkg adds outside it.
   const exact = typeof request === "string"
     ? undefined
     : "set" in request
@@ -1378,9 +1410,7 @@ async function installWatched(
     : new Set<string>();
   const specs = exact === undefined
     ? [request as string]
-    : exact.filter((r) => !have.has(r.name)).map((r) =>
-      `${r.name}@${r.version}-${r.build}`
-    );
+    : exact.filter((r) => !have.has(r.name)).map(pkgSpec);
   // Only a set's members can all be installed already: a pinned list (a
   // verify-all one included) names at least one release, or the name
   // check above refused it, and none of its releases is skipped.
@@ -1445,6 +1475,7 @@ async function installWatched(
         } is already installed`,
       );
     }
+    await checkBareSpecPins(name, exact, host, watcher);
     return `${planned.stdout}${planned.stderr}`.trim();
   }
   const releases = planReleases(
@@ -1464,7 +1495,7 @@ async function installWatched(
   // a plan names its cause, not the pins it did not get to.
   if (verifyAll) {
     const named = new Set(
-      releases.map((r) => `${r.name}@${r.version}-${r.build}`),
+      releases.map(pkgSpec),
     );
     const missing = specs.filter((spec) => !named.has(spec));
     if (missing.length > 0) {
@@ -1571,7 +1602,47 @@ async function installWatched(
   ) {
     await cache?.keepOnly?.(used);
   }
+  await checkBareSpecPins(name, exact, host, watcher);
   return `${result.stdout}${result.stderr}`.trim();
+}
+
+/** pkg takes a release already installed at the version asked for as the
+ * one asked for, whatever its build: a pin asked for by `name@version`
+ * (pkgSpec) is held to its build by pkg's installed list after the run. A
+ * list that cannot be read checks nothing, and is a refusal. */
+async function checkBareSpecPins(
+  name: string,
+  exact: readonly PinnedRelease[] | undefined,
+  host: PackageHost,
+  watcher: InstallWatcher,
+): Promise<void> {
+  const bare = (exact ?? []).filter((r) =>
+    pkgSpec(r) === `${r.name}@${r.version}`
+  );
+  if (bare.length === 0) return;
+  let installed: InstalledRelease[];
+  try {
+    installed = parseInstalledList(
+      await watcher.watched(() => host.readFile(INSTALLED_LIST_PATH)),
+    );
+  } catch (err) {
+    throw new Error(
+      `${name}: cannot read pkg's installed list to check ${
+        bare.map((r) => `${r.name} ${r.version}-${r.build}`).join(", ")
+      }: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  for (const pin of bare) {
+    const got = installed.find((r) => r.name === pin.name);
+    const at = got === undefined
+      ? "is not installed"
+      : `is installed at ${got.version}-${got.build}`;
+    if (got?.version !== pin.version || got?.build !== pin.build) {
+      throw new Error(
+        `${name}: ${pin.name} ${at}, not the pinned ${pin.version}-${pin.build}`,
+      );
+    }
+  }
 }
 
 /** Run `script` in the guest after staging `files`, watched for stalls

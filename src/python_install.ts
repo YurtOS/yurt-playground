@@ -17,6 +17,7 @@ import type { InstalledRelease } from "./installed_list.ts";
 import { parsePins, type Pins } from "./pins.ts";
 import { IndexUnreadable, layerKey } from "./python_layer.ts";
 import { siteUrl } from "./site_url.ts";
+import { TOOL_PACKAGES } from "./snapshot_pin.ts";
 
 export { IndexUnreadable };
 
@@ -114,7 +115,7 @@ export function pythonInstallRequest(
   const slim = pins.browserImage;
   return slim === undefined ? undefined : {
     label: PYTHON_LABEL,
-    set: [...PYTHON_SET],
+    set: [...PYTHON_SET, ...TOOL_PACKAGES],
     // What a stored install is keyed by (src/python_layer.ts).
     image: slim.sha256,
     ...(slim.python === undefined

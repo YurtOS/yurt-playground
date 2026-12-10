@@ -8,6 +8,21 @@
  * build cache, so its first build compiles the standard library.
  */
 
+import type { InstalledRelease } from "./installed_list.ts";
+
+/** The fallback's install request: `goSet` (src/snapshot_pin.ts
+ * goSetRequest) with what pkg already has in the sandbox, which pins the
+ * set (src/packages.ts resolveSet). A command line tool installed at
+ * another build than its newest, a jq 1.8.2-1 beside a 1.8.2-2 in the
+ * index, is then kept as it is, not refused as an install of another
+ * build. `undefined` (a session whose files cannot be read) pins nothing. */
+export function goFallbackRequest<T extends object>(
+  goSet: T,
+  installed: readonly InstalledRelease[] | undefined,
+): T & { installed: readonly InstalledRelease[] } {
+  return { ...goSet, installed: installed ?? [] };
+}
+
 /** Exit 0 when `go` is on the login user's PATH. */
 export const GO_PROBE_LINE = "exec /bin/sh -c 'command -v go >/dev/null'";
 

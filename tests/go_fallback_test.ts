@@ -1,5 +1,9 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
-import { ensureGo, GO_FALLBACK_NOTE } from "../src/go_fallback.ts";
+import {
+  ensureGo,
+  GO_FALLBACK_NOTE,
+  goFallbackRequest,
+} from "../src/go_fallback.ts";
 
 function fake(
   { has, installFails = false }: {
@@ -52,4 +56,15 @@ Deno.test("a failed go install is said, with what to type, and does not throw", 
   assertEquals(await ensureGo(run.deps), "failed");
   assertStringIncludes(run.said[1], "pkg exited 1");
   assertStringIncludes(run.said[1], "sudo pkg install go");
+});
+
+Deno.test("the fallback's install is pinned by what pkg already has in the sandbox", () => {
+  const goSet = { label: "Go", set: ["go", "jq"], image: "ab" };
+  const jq = { name: "jq", version: "1.8.1", build: "1" };
+  assertEquals(goFallbackRequest(goSet, [jq]), { ...goSet, installed: [jq] });
+  // A session whose files cannot be read pins nothing.
+  assertEquals(goFallbackRequest(goSet, undefined), {
+    ...goSet,
+    installed: [],
+  });
 });

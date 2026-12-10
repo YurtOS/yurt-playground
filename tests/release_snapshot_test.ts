@@ -308,20 +308,26 @@ Deno.test("a damaged or missing snapshot file is a problem to report, never a th
   const built = {
     kernelSha256: "a".repeat(64),
     kernelRev: "r",
-    sealVersion: 2,
+    sealVersion: 4,
     bootSetup: 1,
     imageSha256: "b".repeat(64),
     pythonSealSha256: null,
     pythonSet: null,
   };
   const seal = {
-    version: 2 as const,
+    version: 4 as const,
     kernelToken: 1n,
     kernelMemory: new Uint8Array(1 << 16).fill(7),
     processes: [],
     hostWaits: [],
     monotonicNs: 0n,
     realtimeOffsetNs: 0n,
+    kernelBuildDigest: Uint8Array.from(
+      built.kernelSha256.match(/../g)!,
+      (h) => parseInt(h, 16),
+    ),
+    captureWallNs: 1n,
+    realtimePinNs: null,
     executor: { contexts: [], freeScratch: [] },
   };
   const file = new Uint8Array(
@@ -817,7 +823,7 @@ Deno.test("a full check of a snapshot file reads it once", async () => {
   const built = {
     kernelSha256: "a".repeat(64),
     kernelRev: "r",
-    sealVersion: 2,
+    sealVersion: 4,
     bootSetup: 1,
     imageSha256: "b".repeat(64),
     pythonSealSha256: null,
@@ -825,13 +831,19 @@ Deno.test("a full check of a snapshot file reads it once", async () => {
   };
   const file = new Uint8Array(
     await (await encodeSandboxSnapshot({
-      version: 2,
+      version: 4,
       kernelToken: 1n,
       kernelMemory: new Uint8Array(1 << 12),
       processes: [],
       hostWaits: [],
       monotonicNs: 0n,
       realtimeOffsetNs: 0n,
+      kernelBuildDigest: Uint8Array.from(
+        built.kernelSha256.match(/../g)!,
+        (h) => parseInt(h, 16),
+      ),
+      captureWallNs: 1n,
+      realtimePinNs: null,
       executor: { contexts: [], freeScratch: [] },
     }, built)).arrayBuffer(),
   );
@@ -905,7 +917,7 @@ Deno.test("a snapshot release's notes name everything a restore checks", () => {
   const builtFrom = {
     kernelSha256: "k".repeat(64),
     kernelRev: "rev0123",
-    sealVersion: 2,
+    sealVersion: 4,
     bootSetup: 2,
     imageSha256: "i".repeat(64),
     pythonSealSha256: "p".repeat(64),
@@ -967,20 +979,26 @@ Deno.test("a full check of a snapshot file refuses bytes its zip CRC-32 does not
   const built = {
     kernelSha256: "a".repeat(64),
     kernelRev: "r",
-    sealVersion: 2,
+    sealVersion: 4,
     bootSetup: 1,
     imageSha256: "b".repeat(64),
     pythonSealSha256: null,
     pythonSet: null,
   };
   const seal = {
-    version: 2 as const,
+    version: 4 as const,
     kernelToken: 1n,
     kernelMemory: new Uint8Array(1 << 16).fill(7),
     processes: [],
     hostWaits: [],
     monotonicNs: 0n,
     realtimeOffsetNs: 0n,
+    kernelBuildDigest: Uint8Array.from(
+      built.kernelSha256.match(/../g)!,
+      (h) => parseInt(h, 16),
+    ),
+    captureWallNs: 1n,
+    realtimePinNs: null,
   };
   const file = new Uint8Array(
     await (await encodeSandboxSnapshot(seal, built)).arrayBuffer(),

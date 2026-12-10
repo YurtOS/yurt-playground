@@ -320,7 +320,7 @@ if (import.meta.main) {
     const { executor: _executor, ...noExecutor } = manifest;
     /** The memory a crafted file carries: zeros, the size the kernel
      * starts with (no executor scratch then lies outside it). */
-    const zeros = new Uint8Array(83 * 65536);
+    const zeros = new Uint8Array(84 * 65536);
     const base = { ...noExecutor, memoryBytes: zeros.byteLength };
     const signedZeros = await signInPage(page, base, zeros);
     const editedMemory = zeros.slice();
