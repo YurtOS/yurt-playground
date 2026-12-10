@@ -499,8 +499,8 @@ whose copies restore in 0.8 s.
   such requests an hour from one address without a login. When they are used up,
   the pull fails with an error that ends in
   `listing YurtOS/yurt-playground releases failed (exit status: 22) — the server answered an error`
-  (on macOS, `exit status: 56`). Pull the newest release's image by its URL
-  instead, which is not counted:
+  (on macOS the exit status differs and the hint after it is missing). Pull the
+  newest release's image by its URL instead, which is not counted:
 
   ```sh
   yurt pull https://github.com/YurtOS/yurt-playground/releases/latest/download/playground.yurtimg
