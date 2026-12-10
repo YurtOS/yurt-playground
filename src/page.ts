@@ -1574,9 +1574,9 @@ async function runPage(): Promise<void> {
     void begin();
     return;
   }
-  byId("start-sandbox").addEventListener("click", () => void begin(), {
-    once: true,
-  });
+  const startButton = byId("start-sandbox") as HTMLButtonElement;
+  startButton.addEventListener("click", () => void begin(), { once: true });
+  startButton.disabled = false;
 }
 
 forgetChatOnRefresh();
