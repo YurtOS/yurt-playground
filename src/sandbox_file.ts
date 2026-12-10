@@ -189,7 +189,11 @@ export async function decodeLoadedSnapshot(
   } catch (error) {
     if (error instanceof LoadRefused) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    const version = /holds a seal image of version (\S+);/.exec(message);
+    // The version as sealVersionRefusal names it; a version whose text
+    // has a space or a `;` is not one, and gets the plain refusal below.
+    const version =
+      /holds a seal image of version ([^\s;]+); this page reads version /
+        .exec(message);
     if (error instanceof SnapshotMismatch && version !== null) {
       const earlier = /^[0-9]+$/.test(version[1]) &&
         Number(version[1]) < SEAL_VERSION;

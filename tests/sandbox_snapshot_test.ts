@@ -207,6 +207,18 @@ Deno.test("a version 4 seal of the wrong shape is refused before its memory is r
     ["realtimeOffsetNs", null, "names no realtimeOffsetNs"],
     ["realtimePinNs", 7, "realtimePinNs that is neither a bigint nor null"],
     ["hostWaits", {}, "names no hostWaits list"],
+    // The clock ranges the kernel host's validateSealClocks refuses.
+    ["captureWallNs", { $bigint: U64_OVER }, "captureWallNs above u64"],
+    ["monotonicNs", { $bigint: "-1" }, "monotonicNs outside u64"],
+    ["monotonicNs", { $bigint: U64_OVER }, "monotonicNs outside u64"],
+    ["realtimePinNs", { $bigint: "-3" }, "realtimePinNs outside u64"],
+    ["realtimePinNs", { $bigint: U64_OVER }, "realtimePinNs outside u64"],
+    [
+      "realtimeOffsetNs",
+      { $bigint: `-${U64_OVER}` },
+      "realtimeOffsetNs beyond u64",
+    ],
+    ["realtimeOffsetNs", { $bigint: U64_OVER }, "realtimeOffsetNs beyond u64"],
   ];
   for (const [key, value, why] of bad) {
     const manifest = manifestJson();
@@ -222,14 +234,27 @@ Deno.test("a version 4 seal of the wrong shape is refused before its memory is r
       why,
     );
   }
-  // A realtime pin may be absent (null) or a bigint.
-  for (const realtimePinNs of [null, { $bigint: "-3" }]) {
+  // At the ends of their ranges they are read: a realtime pin absent
+  // (null), 0 or u64 max; an offset as far below 0 as above.
+  const ends: Record<string, unknown>[] = [
+    { realtimePinNs: null },
+    { realtimePinNs: { $bigint: "0" } },
+    { realtimePinNs: { $bigint: U64_MAX } },
+    { monotonicNs: { $bigint: U64_MAX }, captureWallNs: { $bigint: U64_MAX } },
+    { realtimeOffsetNs: { $bigint: `-${U64_MAX}` } },
+    { realtimeOffsetNs: { $bigint: U64_MAX } },
+  ];
+  for (const fields of ends) {
     await decodeSandboxSnapshot(
-      (await rawSnapshot({ ...manifestJson(), realtimePinNs })).stream(),
+      (await rawSnapshot({ ...manifestJson(), ...fields })).stream(),
       BUILT,
     );
   }
 });
+
+/** u64 max, and one past it, as `$bigint` text. */
+const U64_MAX = ((1n << 64n) - 1n).toString();
+const U64_OVER = (1n << 64n).toString();
 
 Deno.test("a seal whose kernel build or version is not the one its builtFrom names is refused", async () => {
   await assertRejects(

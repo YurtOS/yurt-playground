@@ -138,10 +138,16 @@ function hex(bytes: Uint8Array): string {
 /** The length of a seal's `kernelBuildDigest`, a SHA-256. */
 const KERNEL_BUILD_DIGEST_BYTES = 32;
 
+/** The largest value a u64 field of the kernel's clock records holds. */
+const U64_MAX = (1n << 64n) - 1n;
+
 /** Why a manifest's seal fields are not a version {@link SEAL_VERSION}
- * image, or undefined: the shape the kernel host's restore checks, so a
- * bad file is refused before anything changes. A seal of another version
- * is refused by name: nothing converts one. */
+ * image, or undefined. A subset of the kernel host's restore checks, run
+ * before anything changes: the fields' shape, and the clock ranges of
+ * kernel-host-interface-js validateSealClocks (captureWallNs in
+ * (0, u64 max]; monotonicNs and a realtimePinNs in [0, u64 max];
+ * realtimeOffsetNs within u64 max of 0). A seal of another version is
+ * refused by name: nothing converts one. */
 export function sealVersionRefusal(
   manifest: Record<string, unknown>,
 ): string | undefined {
@@ -165,14 +171,26 @@ export function sealVersionRefusal(
   ) {
     if (typeof manifest[key] !== "bigint") return `names no ${key}`;
   }
-  if ((manifest.captureWallNs as bigint) <= 0n) {
+  const wall = manifest.captureWallNs as bigint;
+  if (wall <= 0n) {
     return "names a captureWallNs that is not after the epoch";
   }
+  if (wall > U64_MAX) return "names a captureWallNs above u64";
   if (
     manifest.realtimePinNs !== null &&
     typeof manifest.realtimePinNs !== "bigint"
   ) {
     return "names a realtimePinNs that is neither a bigint nor null";
+  }
+  for (const key of ["monotonicNs", "realtimePinNs"]) {
+    const value = manifest[key] as bigint | null;
+    if (value !== null && (value < 0n || value > U64_MAX)) {
+      return `names a ${key} outside u64`;
+    }
+  }
+  const offset = manifest.realtimeOffsetNs as bigint;
+  if (offset < -U64_MAX || offset > U64_MAX) {
+    return "names a realtimeOffsetNs beyond u64";
   }
   if (!Array.isArray(manifest.hostWaits)) return "names no hostWaits list";
   return undefined;
@@ -582,9 +600,8 @@ export async function decodeSandboxSnapshot(
 /** The Cache API store that keeps a snapshot's parts between visits,
  * each under its own sha256: a repeat visit downloads nothing. */
 export const SNAPSHOT_PARTS_CACHE = "yurt-playground-snapshot-parts-v3";
-/** Earlier part caches, which nothing reads any more: the gzip
- * snapshot's (v1), and the zip's under its whole sha256 (v2). Deleted
- * on a visit; this list can go once no browser still holds them. */
+/** Part caches no page reads (v1, v2): a visit deletes them, so a
+ * browser that still holds one gets its storage back. */
 const OLD_PARTS_CACHES = [
   "yurt-playground-snapshot-parts-v1",
   "yurt-playground-snapshot-parts-v2",

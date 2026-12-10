@@ -483,6 +483,18 @@ Deno.test("a file of a later or unnamed seal version is refused as another versi
   }
 });
 
+Deno.test("a seal version whose text has a space or a `;` gets the plain refusal", async () => {
+  const memory = image().kernelMemory;
+  for (const version of ["1 2", "3;"]) {
+    await refusedUntouched(
+      await storedZip({ ...manifestFor(memory.byteLength), version }, memory),
+      new RegExp(
+        `^not a sandbox snapshot this page loads: sandbox snapshot holds a seal image of version ${version}; this page reads version 4 only$`,
+      ),
+    );
+  }
+});
+
 Deno.test("a damaged, truncated or foreign file is refused before anything changes", async () => {
   const memory = image().kernelMemory;
   const good = new Uint8Array(
