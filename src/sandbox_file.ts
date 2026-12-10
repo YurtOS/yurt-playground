@@ -32,6 +32,7 @@ import {
   encodeSandboxSnapshot,
   manifestSigningBytes,
   memoryHasher,
+  SEAL_VERSION,
   type SnapshotIdentity,
   snapshotIdentity,
   SnapshotMismatch,
@@ -41,9 +42,9 @@ const MIB = 1024 * 1024;
 const WASM_PAGE_BYTES = 64 * 1024;
 
 /** The least kernel memory a Load takes: the memory the kernel host
- * starts a kernel with (`KERNEL_INITIAL_PAGES`, 83 pages of 64 KiB, in
+ * starts a kernel with (`KERNEL_INITIAL_PAGES`, 84 pages of 64 KiB, in
  * its kernel_executor_pool.ts), which its restore refuses to shrink. */
-export const LOAD_MEMORY_MIN_BYTES = 83 * WASM_PAGE_BYTES;
+export const LOAD_MEMORY_MIN_BYTES = 84 * WASM_PAGE_BYTES;
 
 /** The most kernel memory a Load allocates: the memory the kernel's JS host
  * creates a kernel with (`DEFAULT_KERNEL_MEMORY_MAXIMUM_BYTES`, 16,384 pages
@@ -188,6 +189,18 @@ export async function decodeLoadedSnapshot(
   } catch (error) {
     if (error instanceof LoadRefused) throw error;
     const message = error instanceof Error ? error.message : String(error);
+    const version = /holds a seal image of version (\S+);/.exec(message);
+    if (error instanceof SnapshotMismatch && version !== null) {
+      const earlier = /^[0-9]+$/.test(version[1]) &&
+        Number(version[1]) < SEAL_VERSION;
+      throw new LoadRefused(
+        `This file was saved by ${
+          earlier ? "an earlier" : "another"
+        } version of the playground, whose saved sandboxes this one does not load (${
+          message.replace(/^sandbox snapshot /, "")
+        })`,
+      );
+    }
     if (error instanceof SnapshotMismatch && / was built from /.test(message)) {
       throw new LoadRefused(
         "this snapshot was saved by another Yurt build " +

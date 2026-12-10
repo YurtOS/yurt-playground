@@ -14,13 +14,34 @@ import {
 
 function image(memoryBytes: number): SandboxSealImage {
   return {
-    version: 2,
+    version: 4,
     kernelToken: 1n,
     kernelMemory: new Uint8Array(memoryBytes).fill(5),
     processes: [],
     hostWaits: [],
     monotonicNs: 1n,
     realtimeOffsetNs: 0n,
+    kernelBuildDigest: Uint8Array.from(
+      "ab".repeat(32).match(/../g)!,
+      (h) => parseInt(h, 16),
+    ),
+    captureWallNs: 1n,
+    realtimePinNs: null,
+  };
+}
+
+/** `seal`, made by the kernel build `built` names: its kernelBuildDigest
+ * is that build's kernelSha256. */
+function ofBuild<T extends { kernelBuildDigest: Uint8Array }>(
+  seal: T,
+  built: { kernelSha256: string },
+): T {
+  return {
+    ...seal,
+    kernelBuildDigest: Uint8Array.from(
+      built.kernelSha256.match(/../g)!,
+      (h) => parseInt(h, 16),
+    ),
   };
 }
 
@@ -28,13 +49,13 @@ Deno.test("the check before the memory is allocated is told its size", async () 
   const built = {
     kernelSha256: "ab".repeat(32),
     kernelRev: "r",
-    sealVersion: 2,
+    sealVersion: 4,
     bootSetup: 2,
     imageSha256: "cd".repeat(32),
     pythonSealSha256: null,
     pythonSet: null,
   };
-  const file = await encodeSandboxSnapshot(image(1024), built);
+  const file = await encodeSandboxSnapshot(ofBuild(image(1024), built), built);
   const told: number[] = [];
   await decodeSandboxSnapshot(
     file.stream(),
@@ -57,7 +78,8 @@ Deno.test("a snapshot whose manifest names another memory size than its pin is r
     pythonSet: null,
   };
   const file = new Uint8Array(
-    await (await encodeSandboxSnapshot(image(1024), built)).arrayBuffer(),
+    await (await encodeSandboxSnapshot(ofBuild(image(1024), built), built))
+      .arrayBuffer(),
   );
   const name = "snapshot/sandbox.seal.zip";
   const pin = {

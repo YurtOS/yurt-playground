@@ -3,7 +3,7 @@ import type { SandboxSealImage } from "@yurt/kernel-host-interface-js";
 import { IMAGE_PART_BYTES, partDigests } from "../src/image_parts.ts";
 import { restoreSnapshot, snapshotOrBoot } from "../src/boot.ts";
 import { sha256Hex } from "../src/integrity.ts";
-import { writeZip } from "../src/snapshot_zip.ts";
+import { writeZip, ZipStreamReader } from "../src/snapshot_zip.ts";
 import { parsePins } from "../src/pins.ts";
 import {
   BOOT_SETUP,
@@ -27,7 +27,7 @@ function image(memoryBytes: number): SandboxSealImage {
   const kernelMemory = new Uint8Array(memoryBytes);
   for (let i = 0; i < memoryBytes; i += 4093) kernelMemory[i] = i % 251;
   return {
-    version: 2,
+    version: 4,
     kernelToken: 0xfedcba9876543210n,
     kernelMemory,
     processes: [],
@@ -42,6 +42,9 @@ function image(memoryBytes: number): SandboxSealImage {
     }],
     monotonicNs: 9_000_000_000n,
     realtimeOffsetNs: -5n,
+    kernelBuildDigest: new Uint8Array(32).fill(0xab),
+    captureWallNs: 1_765_000_000_000_000_000n,
+    realtimePinNs: 1_765_000_000_123_456_789n,
     executor: {
       contexts: [{ handle: 3n, descriptor: {} as never }],
       freeScratch: [{ start: 64, length: 128 }],
@@ -52,11 +55,24 @@ function image(memoryBytes: number): SandboxSealImage {
 const BUILT: BuiltFrom = {
   kernelSha256: "ab".repeat(32),
   kernelRev: "3d32068f59dcbbffd1aa7a9482e6b5e6f75472b1",
-  sealVersion: 2,
+  sealVersion: 4,
   bootSetup: BOOT_SETUP,
   imageSha256: "cd".repeat(32),
   pythonSealSha256: "ef".repeat(32),
   pythonSet: "cd/python@3.14.7-yurt_0:0123456789abcdef",
+};
+
+/** A version 4 seal's own manifest fields, as the encoder writes them:
+ * for raw manifests that test the snapshot's other fields. */
+const SEAL_JSON = {
+  version: SEAL_VERSION,
+  kernelToken: { $bigint: "1" },
+  hostWaits: [],
+  monotonicNs: { $bigint: "1" },
+  realtimeOffsetNs: { $bigint: "0" },
+  kernelBuildDigest: { $bytes: "ab".repeat(32) },
+  captureWallNs: { $bigint: "1" },
+  realtimePinNs: null,
 };
 
 /** A snapshot zip made of `manifest` as written, with `memory` after it:
@@ -81,13 +97,193 @@ Deno.test("a sandbox snapshot round-trips its seal image under the build it was 
   assertEquals(await decodeSandboxSnapshot(file.stream(), BUILT), sealed);
 });
 
+Deno.test("the manifest carries the seal's kernelBuildDigest as hex bytes, and reads it back as bytes", async () => {
+  const sealed = image(4096);
+  const file = await encodeSandboxSnapshot(sealed, BUILT);
+  const { name, bytes } = await firstEntry(file);
+  assertEquals(name, "snapshot.json");
+  const manifest = JSON.parse(new TextDecoder().decode(bytes));
+  assertEquals(manifest.version, SEAL_VERSION);
+  assertEquals(
+    manifest.kernelBuildDigest,
+    {
+      $bytes: Array.from(
+        sealed.kernelBuildDigest,
+        (b) => b.toString(16).padStart(2, "0"),
+      ).join(""),
+    },
+  );
+  const back = await decodeSandboxSnapshot(file.stream(), BUILT);
+  assert(back.kernelBuildDigest instanceof Uint8Array);
+  assertEquals(back.kernelBuildDigest, sealed.kernelBuildDigest);
+  assertEquals(back.captureWallNs, sealed.captureWallNs);
+  assertEquals(back.realtimePinNs, sealed.realtimePinNs);
+});
+
+/** The zip's first entry, whole. */
+async function firstEntry(
+  file: Blob,
+): Promise<{ name: string; bytes: Uint8Array }> {
+  const reader = file.stream().getReader();
+  try {
+    const zip = new ZipStreamReader(reader);
+    const entry = (await zip.next())!;
+    return { name: entry.name, bytes: await zip.readWhole(entry, 1 << 20) };
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+/** A manifest the encoder writes for `image(0)`, as plain JSON values. */
+function manifestJson(): Record<string, unknown> {
+  return {
+    ...SEAL_JSON,
+    format: FORMAT,
+    builtFrom: BUILT,
+    memoryBytes: 0,
+  };
+}
+
+Deno.test("a seal image of any other version is refused by name, not converted", async () => {
+  for (const version of [2, 3, SEAL_VERSION + 1]) {
+    const error = await assertRejects(
+      async () =>
+        await decodeSandboxSnapshot(
+          (await rawSnapshot({ ...manifestJson(), version })).stream(),
+          BUILT,
+        ),
+      SnapshotMismatch,
+    );
+    assertEquals(
+      error.message,
+      `sandbox snapshot holds a seal image of version ${version}; this page reads version ${SEAL_VERSION} only`,
+    );
+  }
+});
+
+Deno.test("a manifest without a 32-byte kernelBuildDigest, or with bytes that are not hex, is refused", async () => {
+  for (
+    const digest of [undefined, { $bytes: "ab".repeat(31) }, "ab".repeat(32)]
+  ) {
+    const manifest = manifestJson();
+    if (digest === undefined) delete manifest.kernelBuildDigest;
+    else manifest.kernelBuildDigest = digest;
+    await assertRejects(
+      async () =>
+        await decodeSandboxSnapshot(
+          (await rawSnapshot(manifest)).stream(),
+          BUILT,
+        ),
+      SnapshotMismatch,
+      "names no kernelBuildDigest of 32 bytes",
+    );
+  }
+  for (const text of ["AB".repeat(32), "abc", "zz".repeat(32)]) {
+    await assertRejects(
+      async () =>
+        await decodeSandboxSnapshot(
+          (await rawSnapshot({
+            ...manifestJson(),
+            kernelBuildDigest: { $bytes: text },
+          })).stream(),
+          BUILT,
+        ),
+      Error,
+      "holds bytes that are not hex",
+    );
+  }
+});
+
+Deno.test("a version 4 seal of the wrong shape is refused before its memory is read", async () => {
+  const bad: [string, unknown, string][] = [
+    ["kernelToken", 1, "names no kernelToken"],
+    ["monotonicNs", undefined, "names no monotonicNs"],
+    ["captureWallNs", "1", "names no captureWallNs"],
+    [
+      "captureWallNs",
+      { $bigint: "0" },
+      "captureWallNs that is not after the epoch",
+    ],
+    ["realtimeOffsetNs", null, "names no realtimeOffsetNs"],
+    ["realtimePinNs", 7, "realtimePinNs that is neither a bigint nor null"],
+    ["hostWaits", {}, "names no hostWaits list"],
+  ];
+  for (const [key, value, why] of bad) {
+    const manifest = manifestJson();
+    if (value === undefined) delete manifest[key];
+    else manifest[key] = value;
+    await assertRejects(
+      async () =>
+        await decodeSandboxSnapshot(
+          (await rawSnapshot({ ...manifest, memoryBytes: 2 ** 52 })).stream(),
+          BUILT,
+        ),
+      SnapshotMismatch,
+      why,
+    );
+  }
+  // A realtime pin may be absent (null) or a bigint.
+  for (const realtimePinNs of [null, { $bigint: "-3" }]) {
+    await decodeSandboxSnapshot(
+      (await rawSnapshot({ ...manifestJson(), realtimePinNs })).stream(),
+      BUILT,
+    );
+  }
+});
+
+Deno.test("a seal whose kernel build or version is not the one its builtFrom names is refused", async () => {
+  await assertRejects(
+    async () =>
+      await decodeSandboxSnapshot(
+        (await rawSnapshot({
+          ...manifestJson(),
+          kernelBuildDigest: { $bytes: "cd".repeat(32) },
+        })).stream(),
+        BUILT,
+      ),
+    SnapshotMismatch,
+    `sandbox snapshot's seal is of kernel build ${
+      "cd".repeat(32)
+    }, and its builtFrom names kernelSha256 ${BUILT.kernelSha256}`,
+  );
+  // A builtFrom that names another seal version than the seal's own, under
+  // an expectation that asks for it.
+  const other = { ...BUILT, sealVersion: 5 };
+  await assertRejects(
+    async () =>
+      await decodeSandboxSnapshot(
+        (await rawSnapshot({ ...manifestJson(), builtFrom: other })).stream(),
+        other,
+      ),
+    SnapshotMismatch,
+    "sandbox snapshot's seal is version 4, and its builtFrom names sealVersion 5",
+  );
+});
+
+Deno.test("a bigint that is not a decimal integer is refused", async () => {
+  for (const text of ["1.5", "0x10", "01", "", "-", " 1", "1e3"]) {
+    await assertRejects(
+      async () =>
+        await decodeSandboxSnapshot(
+          (await rawSnapshot({
+            ...manifestJson(),
+            monotonicNs: { $bigint: text },
+          })).stream(),
+          BUILT,
+        ),
+      Error,
+      "holds a bigint that is not a decimal integer",
+    );
+  }
+});
+
 Deno.test("a sandbox snapshot built from anything else is refused, by name", async () => {
   const file = await encodeSandboxSnapshot(image(4096), BUILT);
   const others: Partial<BuiltFrom> = {
     pythonSet: "cd/python@3.14.8-yurt_0:fedcba9876543210",
     kernelSha256: "00".repeat(32),
     kernelRev: "0000000",
-    sealVersion: 3,
+    sealVersion: 5,
     bootSetup: BOOT_SETUP + 1,
     imageSha256: "00".repeat(32),
     pythonSealSha256: "00".repeat(32),
@@ -112,6 +308,7 @@ Deno.test("a sandbox snapshot built from anything else is refused, by name", asy
 
 Deno.test("a sandbox snapshot that does not say what it was built from is refused", async () => {
   const file = await rawSnapshot({
+    ...SEAL_JSON,
     format: FORMAT,
     kernelSha256: BUILT.kernelSha256,
     memoryBytes: 16,
@@ -126,6 +323,7 @@ Deno.test("a sandbox snapshot that does not say what it was built from is refuse
 Deno.test("a mismatched sandbox snapshot is refused before its memory is allocated", async () => {
   // 4 PiB: allocating it first would throw a RangeError, not the mismatch.
   const file = await rawSnapshot({
+    ...SEAL_JSON,
     format: FORMAT,
     builtFrom: { ...BUILT, kernelSha256: "00".repeat(32) },
     memoryBytes: 2 ** 52,
@@ -609,7 +807,7 @@ Deno.test("a verified cache outlives a visit that stops for another reason than 
   assertEquals(partFetches, 0, "the verified parts were kept");
 });
 
-Deno.test("a gzip of before the zip is refused with the format's own advice", async () => {
+Deno.test("a file that is not a zip is refused as such", async () => {
   const gzip = await new Response(
     new Blob([new Uint8Array(64)]).stream().pipeThrough(
       new CompressionStream("gzip"),
@@ -617,8 +815,8 @@ Deno.test("a gzip of before the zip is refused with the format's own advice", as
   ).blob();
   await assertRejects(
     () => decodeSandboxSnapshot(gzip.stream(), BUILT),
-    SnapshotMismatch,
-    "format 3, not 4: a gzip of the kernel memory, from before the zip",
+    Error,
+    "sandbox snapshot is not a zip (no entry header)",
   );
 });
 
@@ -701,7 +899,7 @@ Deno.test("a snapshot's header records what it holds, read without its memory", 
 Deno.test("a manifest that names no memory size is refused as such", async () => {
   for (const memoryBytes of [undefined, -1, 1.5, "16"]) {
     const file = await rawSnapshot(
-      { format: FORMAT, builtFrom: BUILT, memoryBytes },
+      { ...SEAL_JSON, format: FORMAT, builtFrom: BUILT, memoryBytes },
       new Uint8Array(16),
     );
     await assertRejects(
@@ -716,6 +914,7 @@ Deno.test("a check still pending refuses the snapshot before its memory is alloc
   // More memory than any allocation gets: allocating it would throw a
   // RangeError, so the gate's own refusal shows it came first.
   const file = await rawSnapshot({
+    ...SEAL_JSON,
     format: FORMAT,
     builtFrom: BUILT,
     memoryBytes: 2 ** 52,
@@ -1069,7 +1268,7 @@ Deno.test("the part cache keeps every pinned kind's parts, and a malformed entry
     builtFrom: {
       kernelSha256: "ab".repeat(32),
       kernelRev: "3d32068f59dcbbffd1aa7a9482e6b5e6f75472b1",
-      sealVersion: 2,
+      sealVersion: 4,
       bootSetup: BOOT_SETUP,
       imageSha256: "cd".repeat(32),
       pythonSealSha256: null,
