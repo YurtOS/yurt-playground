@@ -2407,3 +2407,101 @@ Deno.test("verify-all holds a bare-spec pin to pkg's plan", async () => {
     "Greet: pkg verified nothing: greet@0.1.0 is already installed",
   );
 });
+
+/** A repository of command line tools (TOOL_PACKAGES), served from
+ * memory: each release's archive is its own name. */
+async function toolRepo(releases: Record<string, [string, string][]>) {
+  const enc = (value: unknown) =>
+    new TextEncoder().encode(JSON.stringify(value));
+  const files: Record<string, Uint8Array> = {
+    "index.json.bundle": enc("index bundle"),
+  };
+  const packages: Record<string, unknown> = {};
+  for (const [name, list] of Object.entries(releases)) {
+    const versions = [];
+    for (const [v, b] of list) {
+      const url = `artifacts/${name}/${v}/${name}-${v}-${b}.yurtpkg`;
+      const archive = enc(`${name} ${v}-${b}`);
+      files[url] = archive;
+      files[`${url}.bundle`] = enc("archive bundle");
+      versions.push(version(v, b, {
+        url,
+        size: archive.byteLength,
+        sha256: await sha256Hex(archive),
+      }));
+    }
+    const meta = enc({ name, versions });
+    files[`packages/${name}.json`] = meta;
+    packages[name] = {
+      sha256: await sha256Hex(meta),
+      size: 1,
+      url: `packages/${name}.json`,
+    };
+  }
+  files["index.json"] = enc({
+    schema: 1,
+    index_version: 4,
+    expires_at: "2099-01-01T00:00:00Z",
+    packages,
+  });
+  return (requested: string) => {
+    const bytes = files[requested.slice(PACKAGE_REPO_URL.length)];
+    return bytes === undefined
+      ? Promise.reject(new Error(`404 ${requested}`))
+      : Promise.resolve(bytes);
+  };
+}
+
+Deno.test("a set's tools of a non-yurt_N build are held to the set's releases by pkg's installed list", async () => {
+  const fetcher = await toolRepo({
+    jq: [["1.8.1", "1"], ["1.8.2", "1"]],
+    zstd: [["1.5.7", "1"]],
+  });
+  const options = (host: PackageHost) => ({
+    host,
+    tablet: false,
+    fetcher,
+    progress: () => {},
+  });
+  const plan = (...lines: string[]) => ({
+    ...PLAN,
+    stdout: lines.map((l) => `install ${l}\n`).join(""),
+  });
+  const done = (...lines: string[]) => ({
+    ...INSTALLED,
+    stdout: lines.map((l) => `install ${l}\n`).join(""),
+  });
+  const request = { label: "Tools", set: ["jq", "zstd"] };
+  // A fresh sandbox: the newest of each, asked for by version alone.
+  const { host, runs } = hostWithInstalled(
+    "jq\t1.8.2\t1\nzstd\t1.5.7\t1\n",
+    plan("jq 1.8.2-1", "zstd 1.5.7-1"),
+    done("jq 1.8.2-1", "zstd 1.5.7-1"),
+  );
+  await installPackage(request, options(host));
+  assertEquals(
+    runs[1].script,
+    installScript(["jq@1.8.2", "zstd@1.5.7"], "official"),
+  );
+  // pkg kept an older jq the set was not told of: refused by name.
+  const { host: older } = hostWithInstalled(
+    "jq\t1.8.1\t1\nzstd\t1.5.7\t1\n",
+    plan("zstd 1.5.7-1"),
+    done("zstd 1.5.7-1"),
+  );
+  await assertRejects(
+    () => installPackage(request, options(older)),
+    Error,
+    "Tools: jq is installed at 1.8.1-1, not the pinned 1.8.2-1",
+  );
+  // Told of it (the sandbox's installed list, as the Go fallback passes
+  // it), the set keeps that jq and asks pkg for zstd alone.
+  const jq = { name: "jq", version: "1.8.1", build: "1" };
+  const { host: told, runs: toldRuns } = hostWithInstalled(
+    "jq\t1.8.1\t1\nzstd\t1.5.7\t1\n",
+    plan("zstd 1.5.7-1"),
+    done("zstd 1.5.7-1"),
+  );
+  await installPackage({ ...request, installed: [jq] }, options(told));
+  assertEquals(toldRuns[1].script, installScript(["zstd@1.5.7"], "official"));
+});
