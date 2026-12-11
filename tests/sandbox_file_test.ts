@@ -460,10 +460,12 @@ Deno.test("a file saved by an earlier playground (seal version 2) is refused by 
     ...savedBuiltFrom(PINS),
     sealVersion: 2,
   });
-  await refusedUntouched(
-    await storedZip({ ...earlier, version: 2 }, memory),
-    /^This file was saved by an earlier version of the playground, whose saved sandboxes this one does not load \(holds a seal image of version 2; this page reads version 4 only\)$/,
-  );
+  for (const key of [TEST_KEY, null, OTHER_KEY]) {
+    await refusedUntouched(
+      await storedZip({ ...earlier, version: 2 }, memory, key),
+      /^This file was saved by an earlier version of the playground, whose saved sandboxes this one does not load \(holds a seal image of version 2; this page reads version 4 only\)$/,
+    );
+  }
 });
 
 Deno.test("a file of a later or unnamed seal version is refused as another version's, before anything changes", async () => {
