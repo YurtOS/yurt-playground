@@ -71,12 +71,11 @@ and [Benchmarks](docs/BENCHMARKS.md) has the dated numbers.
 The browser boots the **slim image** (its release file is 6.3 MB): BusyBox
 1.37.0 (151 applets, `ash` among them), `curl`, `openssl`, CA certificates, the
 `pkg` package client and a passwordless `sudo` for the default user. `zsh`,
-`make`, `jq`, `sqlite3`, `zstd` and `xz` are packages (yurt-ports#369): every
-snapshot installs them with its other packages, and a fresh boot installs them
-with the Python set. By default it restores a snapshot of that image instead of
-booting it: on a desktop with the Python set installed (or, when Go is chosen,
-with `go` and a warm build cache instead), on a tablet or phone with Python
-alone.
+`make`, `jq`, `sqlite3`, `zstd` and `xz` are packages: every snapshot installs
+them with its other packages, and a fresh boot installs them with the Python
+set. By default it restores a snapshot of that image instead of booting it: on a
+desktop with the Python set installed (or, when Go is chosen, with `go` and a
+warm build cache instead), on a tablet or phone with Python alone.
 
 The desktop app and `yurt run playground` boot the **full image** (a 49.6 MB
 download): the slim image plus the Python set, Node.js, Datasette and `zsh`,

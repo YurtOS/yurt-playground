@@ -36,6 +36,7 @@ mounted read-only at `/work`, and ports 8080 to 8083 are published so that
 
 ```sh
 mkdir yurt-demo && cd yurt-demo
+docker pull yurtos/yurt && docker pull yurtos/yurt-sdk
 docker run -d --name doc-yurt -v "$PWD:/work:ro" -p 8080-8083:8080-8083 yurtos/yurt
 yurt() { docker exec -i -u yurt -w /work doc-yurt yurt "$@"; }
 until yurt daemon status >/dev/null 2>&1; do sleep 1; done
@@ -49,8 +50,10 @@ pulling https://github.com/YurtOS/yurt-playground/releases/download/desktop-play
 compiling node and python3 in the background (log: /var/lib/yurt/.yurt/state/warm.log)
 ```
 
-That is the output in the 12-10 release. A later `yurt` takes the playground
-image of its own train first, and says so with `(this CLI's train)`.
+That is the output of `yurt` `0.1.3+playground.2026.12.10.e7aee5a` (what
+`yurt --version` prints; the `docker pull` lines make sure your cached `latest`
+is not an older one). The next release (not out yet) takes the playground image
+of its own train first, and says so with `(this CLI's train)`.
 
 The names here start with `doc-` so that they cannot clash with containers or
 images of your own. The `yurt` shell function runs the `yurt` command in the
@@ -182,11 +185,12 @@ python count=5 started_ms=1796942159145
 ```
 
 The `init:` and `starting pid` lines are the playground init's console, which
-`yurt checkpoint` printed in the 12-10 release; later releases leave them out.
-Every copy answers `count=4` with the same `started_ms`: it is the program that
-answered the first three requests, carrying on from its memory at the
-checkpoint. The copies are separate from then on: a second request to one of
-them is its `count=5`, and the others do not see it.
+`yurt checkpoint` prints in `yurt` `0.1.3+playground.2026.12.10.e7aee5a`; the
+next release (not out yet) leaves them out. Every copy answers `count=4` with
+the same `started_ms`: it is the program that answered the first three requests,
+carrying on from its memory at the checkpoint. The copies are separate from then
+on: a second request to one of them is its `count=5`, and the others do not see
+it.
 
 ```sh
 yurt rm py-8081 py-8082 py-8083
@@ -420,11 +424,15 @@ rust-8083
 
 Measured on 2026-12-10 (UTC) in a run that used only public pages and images: on
 an Apple Silicon Mac (arm64), in Docker (colima, 6 CPUs, 12 GiB), with the
-released images `yurtos/yurt:latest` (yurt 0.1.3+playground.2026.12.09.4e5c630)
-and `yurtos/yurt-sdk:latest` (SDK 0.0.51, Rust 1.98.1), and programs like the
-ones above. "First answer" runs from `yurt run` to the first HTTP answer, and
-"restore" from `yurt restore` to the restored copy's first answer, for each of
-three copies.
+released images `yurtos/yurt:latest` (yurt 0.1.3+playground.2026.12.09.4e5c630,
+then `latest`; the guide's own run below used
+0.1.3+playground.2026.12.10.e7aee5a) and `yurtos/yurt-sdk:latest` (SDK 0.0.51,
+Rust 1.98.1), and programs like the ones above. "First answer" runs from
+`yurt run` to the first HTTP answer, and "restore" from `yurt restore` to the
+restored copy's first answer, for each of three copies: each time was taken by
+running the command, then `curl` in a loop until the service answered. That
+answering `curl` is a request like any other, so it counts toward the service's
+request counter.
 
 | Service                          | Build                                                                      | First answer                                | Checkpoint      | Restore (3 copies) |
 | -------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------- | --------------- | ------------------ |
@@ -490,14 +498,15 @@ whose copies restore in 0.8 s.
   pay it again; a new container does.
 - **The playground image's sandboxes can be checkpointed.** The Python service
   above runs in a sandbox of the playground image, with its init and shell, and
-  its checkpoint and restores work. In the 12-10 release, `yurt checkpoint`
-  prints that init's console lines (`init: can't log to /dev/tty5`, ...); they
-  are harmless.
+  its checkpoint and restores work. In `yurt`
+  `0.1.3+playground.2026.12.10.e7aee5a`, `yurt checkpoint` prints that init's
+  console lines (`init: can't log to /dev/tty5`, ...); they are harmless.
 - **`yurt pull playground` may ask GitHub's API which release is the newest.**
-  In the 12-10 release it always does; later releases first take the image of
-  the CLI's own train and ask the API only when that fails. GitHub allows 60
-  such requests an hour from one address without a login. When they are used up,
-  the pull fails with an error that ends in
+  In `yurt` `0.1.3+playground.2026.12.10.e7aee5a` it always does; the next
+  release (not out yet) first takes the image of the CLI's own train and asks
+  the API only when that fails. GitHub allows 60 such requests an hour from one
+  address without a login. When they are used up, the pull fails with an error
+  that ends in
   `listing YurtOS/yurt-playground releases failed (exit status: 22) — the server answered an error`
   (on macOS the exit status differs and the hint after it is missing). Pull the
   newest release's image by its URL instead, which is not counted:
