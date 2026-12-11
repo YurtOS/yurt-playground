@@ -143,8 +143,7 @@
         <p>Some of what we are working on:</p>
         <ul>
           <li>Run an existing Docker image natively: <code>yurt migrate</code> reads a Python or Node image you already run in Docker and rebuilds it to run as WebAssembly on Yurt.</li>
-          <li>Suspend and resume a whole sandbox from the <code>yurt</code> command line, not only in the browser.</li>
-          <li>Faster sandbox start for large images.</li>
+                    <li>Faster sandbox start for large images.</li>
           <li>Files that survive a page reload.</li>
           <li>Python native extensions loaded at run time.</li>
           <li>Ctrl-C that reaches a busy Python program.</li>
@@ -152,7 +151,7 @@
       </article>
       <article class="pane" id="packages">
         <h1>Packages</h1>
-        <p class="date">Updated 2026-11-24 · released independently of trains</p>
+        <p class="date">Updated 2026-12-10 · released independently of trains</p>
         <p>
           Packages come from the signed
           <a href="https://github.com/YurtOS/yurt-packages">YurtOS/yurt-packages</a>
@@ -186,14 +185,18 @@
             <tr><td>gettext</td><td>1.0.0</td><td>7.3 MB</td><td><code>msgfmt</code> and friends</td></tr>
             <tr><td>rtk</td><td>0.50.0</td><td>3.9 MB</td><td></td></tr>
             <tr><td>pkgconf</td><td>3.0.7</td><td>0.12 MB</td><td></td></tr>
-            <tr><td>make</td><td>4.4.1</td><td>0.2 MB</td><td>also in the base image</td></tr>
-            <tr><td>zstd</td><td>1.5.7</td><td>0.55 MB</td><td>also in the base image</td></tr>
+            <tr><td>make</td><td>4.4.1</td><td>0.2 MB</td><td></td></tr>
+            <tr><td>zstd</td><td>1.5.7</td><td>0.55 MB</td><td></td></tr>
+            <tr><td>git</td><td>2.55.0 (yurt_1)</td><td>10.9 MB</td><td>not in the image any more: <code>sudo pkg install git</code></td></tr>
+            <tr><td>jq</td><td>1.8.2</td><td>0.48 MB</td><td></td></tr>
+            <tr><td>sqlite</td><td>3.53.1 (yurt_2)</td><td>1.62 MB</td><td><code>sqlite3</code> and the library</td></tr>
+            <tr><td>xz</td><td>5.8.1</td><td>0.29 MB</td><td></td></tr>
             <tr><td>ncurses</td><td>6.5.0</td><td>0.28 MB</td><td>library and headers</td></tr>
-            <tr><td>zsh</td><td>5.9.0 (yurt_3)</td><td>0.80 MB</td><td>also in the base image; needs ncurses. yurt_3 (2026-10-31) no longer dies with "Illegal instruction" on the first key; <code>sudo pkg upgrade</code> picks it up</td></tr>
-            <tr><td>go</td><td>1.28.0-devel (yurt_4)</td><td>59.9 MB</td><td><code>go build</code> runs inside the sandbox; one thread. yurt_4 (2026-11-24) compiles one package at a time, so a first <code>go build</code> in the browser (it compiles the standard library, about 13 minutes) no longer runs out of memory</td></tr>
+            <tr><td>zsh</td><td>5.9.0 (yurt_3)</td><td>0.80 MB</td><td>needs ncurses. yurt_3 (2026-10-31) no longer dies with "Illegal instruction" on the first key; <code>sudo pkg upgrade</code> picks it up</td></tr>
+            <tr><td>go</td><td>1.28.0-devel (yurt_5)</td><td>59.9 MB</td><td><code>go build</code> runs inside the sandbox; one thread. yurt_5 (2026-12-10) builds programs that can be checkpointed. A first <code>go build</code> in the browser compiles the standard library (about 13 minutes); the Go page starts from a snapshot that has it already</td></tr>
             <tr><td>clang</td><td>23.1.3</td><td>54.2 MB</td><td>new 2026-10-31: C and C++ compiler and linker with the sandbox's headers and libraries (<code>cc hello.c -o hello</code>); works in the browser. Use <code>llvm-ar</code> for static libraries</td></tr>
-            <tr><td>gh</td><td>2.102.0 (yurt_1)</td><td>15.8 MB</td><td>needs git and ca-certificates (in the base image). yurt_1 (2026-10-31) runs in the browser too</td></tr>
-            <tr><td>openssl</td><td>3.5.8</td><td>2.97 MB</td><td>new 2026-10-31: static <code>libssl.a</code>/<code>libcrypto.a</code> and headers, for building with clang (Python, curl and git already have it built in); replaces the unusable 4.0.0, which is yanked</td></tr>
+            <tr><td>gh</td><td>2.102.0 (yurt_1)</td><td>15.8 MB</td><td>needs git and ca-certificates (ca-certificates is in the base image). yurt_1 (2026-10-31) runs in the browser too</td></tr>
+            <tr><td>openssl</td><td>3.5.8</td><td>2.97 MB</td><td>new 2026-10-31: static <code>libssl.a</code>/<code>libcrypto.a</code> and headers, for building with clang (Python and curl already have it built in); replaces the unusable 4.0.0, which is yanked</td></tr>
             <tr><td>zlib</td><td>1.3.1</td><td>0.07 MB</td><td>library and headers</td></tr>
             <tr><td>yurtos-x86</td><td>0.1.0</td><td>4.0 MB</td><td>new 2026-10-31: runs x86-64 Linux programs by emulating the CPU (<code>yurtos-x86 hello</code>, <code>yurtos-x86 busybox uname -a</code>); includes an x86-64 BusyBox and its source</td></tr>
           </table>
@@ -204,6 +207,44 @@
           Install them together, at the same build.
         </p>
       </article>
+      <article class="pane" id="playground-2026.12.10-e7aee5a">
+        <h1>playground-2026.12.10-e7aee5a</h1>
+        <p class="date">2026-12-10 · browser and desktop · kernel 0.0.24, build e7aee5a</p>
+        <p class="summary">Checkpoint and restore a running sandbox from the command line, Docker images, a new saved-sandbox format with correct clocks, and the shell's tools come as packages.</p>
+        <h2>Highlights</h2>
+        <ul>
+          <li>
+            <strong>Clocks after a resume.</strong> When the suspend/resume notebook resumes, or a saved sandbox is loaded, the sandbox's clocks carry on correctly: the uptime clock continues from where it was saved, the time spent stored counts as time since boot, the wall clock is the current time, and timers that came due while it was stored fire.
+          </li>
+          <li>
+            <strong>New saved-sandbox format.</strong> A file saved with <em>Save sandbox</em> by an earlier version of the playground does not load in this one; the page says so by name and changes nothing. Save the sandbox again on this release.
+          </li>
+          <li>
+            <strong>Save names what it cannot keep.</strong> <em>Save sandbox</em> and the notebook's Suspend are refused, with the reason, while a network connection through the relay is open.
+          </li>
+          <li>
+            <strong>zsh, make, jq, sqlite3, zstd and xz are packages.</strong> Every snapshot installs them, so the terminal has them as before, at the exact builds the page pins; a sandbox that holds a different build is refused by name rather than passing silently.
+          </li>
+          <li>
+            <strong>git is a package.</strong> It is no longer in the image: <code>sudo pkg install git</code>.
+          </li>
+          <li>
+            New snapshots for desktop (143.1 MB), tablet and phone (84.5 MB), Go (233.4 MB) and Playwright (67.8 MB). The playground is at <a href="https://play.yurtos.com/">play.yurtos.com</a>.
+          </li>
+        </ul>
+        <h2>Desktop app and <code>yurt</code> command line</h2>
+        <ul>
+          <li><strong>Checkpoint and restore.</strong> <code>yurt checkpoint</code> writes a running sandbox, with its processes and their memory, to a file, and each <code>yurt restore</code> starts a new sandbox from it, carrying on where it was. The <a href="https://github.com/YurtOS/yurt-playground/blob/main/docs/BUILD_YOUR_OWN.md">build-your-own guide</a> builds a Python, Go or Rust web service, checkpoints it and restores three copies.</li>
+          <li><strong>Docker images.</strong> <a href="https://hub.docker.com/r/yurtos/yurt">yurtos/yurt</a> runs the daemon and the <code>yurt</code> command line in a container that needs no privileges, and <a href="https://hub.docker.com/r/yurtos/yurt-sdk">yurtos/yurt-sdk</a> builds C, C++ and Rust programs for Yurt. Both are for Linux on arm64 and x86_64.</li>
+          <li><code>yurt image import</code> adds an image from a <code>docker save</code> archive built for <code>linux/wasm32</code>, and <code>yurt run</code> applies the image's launch configuration.</li>
+          <li><code>yurt restore -p</code> publishes ports on a restored sandbox, and a restore reuses the checkpoint's own ports.</li>
+          <li><code>yurt run --memory</code> sets a sandbox's memory size.</li>
+          <li><code>yurt prune</code> removes stored images and checkpoints that no sandbox uses.</li>
+          <li>A warm <code>yurt run</code> starts sooner: it no longer reads the whole image or pauses 100 ms.</li>
+          <li>A sandbox started with <code>--init</code> that prints a lot no longer stalls: its output goes to its log.</li>
+          <li>The desktop release carries the <code>yurt</code> command line as a <code>.tar.xz</code> (smaller than the earlier <code>.tar.gz</code>).</li>
+        </ul>
+      </article>
       <article class="pane" id="playground-2026.11.24-d1b6f29">
         <h1>playground-2026.11.24-d1b6f29</h1>
         <p class="date">2026-11-24 · browser and desktop · kernel 0.0.20, build d1b6f29</p>
@@ -211,7 +252,7 @@
         <h2>Highlights</h2>
         <ul>
           <li>
-            <strong>Save sandbox and Load sandbox.</strong> Save the running sandbox, its files and its running programs, to a file on your computer, and load it back later in a fresh tab.
+            <strong>Save sandbox and Load sandbox.</strong> Save the sandbox, its files and installed packages, to a file on your computer, and load it back later in a fresh tab.
           </li>
           <li>
             <strong>Go builds in the browser again.</strong> The Go page starts from a new snapshot, and <code>go build</code> compiles one package at a time in the tab, so the first build no longer runs out of memory.
