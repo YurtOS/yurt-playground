@@ -609,7 +609,7 @@ Deno.test("the saved file's name says when it was saved", () => {
   );
 });
 
-Deno.test("only a file this browser signed loads: unsigned or another browser's is refused first, before any other check or allocation", async () => {
+Deno.test("a current seal must be signed by this browser before build checks or allocation", async () => {
   const memory = image().kernelMemory;
   // Unsigned, and signed by another browser.
   for (const key of [null, OTHER_KEY]) {
@@ -632,6 +632,23 @@ Deno.test("only a file this browser signed loads: unsigned or another browser's 
     // Before the allocation: 4 PiB named, none allocated.
     await refusedUntouched(
       await storedZip(manifestFor(2 ** 52), new Uint8Array(), key),
+      new RegExp(RegExp.escape(NOT_SAVED_HERE)),
+    );
+  }
+});
+
+Deno.test("unsigned files with an unrecognized format or seal version get the signature refusal", async () => {
+  for (
+    const fields of [
+      { format: FORMAT + 1, version: 2 },
+      { version: 0 },
+      { version: "2" },
+      { version: 2.5 },
+      { version: 5 },
+    ]
+  ) {
+    await refusedUntouched(
+      await storedZip({ ...manifestFor(0), ...fields }, new Uint8Array(), null),
       new RegExp(RegExp.escape(NOT_SAVED_HERE)),
     );
   }

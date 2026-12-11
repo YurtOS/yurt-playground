@@ -30,9 +30,11 @@ import {
   type BuiltFrom,
   decodeSandboxSnapshot,
   encodeSandboxSnapshot,
+  FORMAT,
   manifestSigningBytes,
   memoryHasher,
   SEAL_VERSION,
+  sealVersionRefusal,
   type SnapshotIdentity,
   snapshotIdentity,
   SnapshotMismatch,
@@ -170,6 +172,14 @@ export async function decodeLoadedSnapshot(
       false,
       true,
       async (manifest) => {
+        // An obsolete seal can only be refused, even when it predates signing.
+        const version = manifest.version;
+        if (
+          manifest.format === FORMAT && typeof version === "number" &&
+          Number.isInteger(version) && version > 0 && version < SEAL_VERSION
+        ) {
+          throw new SnapshotMismatch(sealVersionRefusal(manifest));
+        }
         const tag = manifest.signature;
         if (
           typeof tag !== "string" ||
