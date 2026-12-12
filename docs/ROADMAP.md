@@ -1,7 +1,7 @@
 # Yurt playground roadmap
 
-The [Yurt playground](https://yurt-playground.pages.dev) is a Linux sandbox that
-runs inside a browser tab. Yurt, an original Linux-compatible kernel compiled to
+The [Yurt playground](https://play.yurtos.com) is a Linux sandbox that runs
+inside a browser tab. Yurt, an original Linux-compatible kernel compiled to
 WebAssembly, runs BusyBox, CPython, NumPy, Jupyter, Node.js and Gemini CLI, with
 nothing running on a server. The desktop app runs the same sandbox natively,
 with network access.
