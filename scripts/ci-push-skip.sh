@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# May this push to main skip work the merged pull request already ran green?
+#
+# A pull request's CI runs again on main after the merge. When the merge
+# commit has exactly the tree the pull request's run tested, that second run
+# repeats a green result. This script says when that is so, for the jobs a
+# workflow names. The owner accepted the trade-off (CI cost plan, item B,
+# 2026-12-13): a conflict between two merges that land close together is
+# caught one push later, or by the next pull request or scheduled run.
+#
+# Writes the step output `skip=true` or `skip=false`, and, when GITHUB_ENV is
+# set, CI_PUSH_SKIP with the same value for the job's later steps.
+#
+# skip=true only when every one of these holds:
+#
+#   1. the event is a push to refs/heads/main that added a single commit:
+#      BEFORE (github.event.before) is the pushed commit's only parent;
+#   2. the pushed commit is the merge commit of exactly one merged pull
+#      request into main;
+#   3. that pull request's head has the pushed commit's tree, and contains
+#      the parent (it was up to date with main when it merged). Its
+#      pull_request runs then tested this tree: their merge ref is the head
+#      merged with an older main, which the head already contains;
+#   4. a pull_request run of this workflow on that head has every job in
+#      PUSH_SKIP_JOBS green, and no run of it on that head has one of them
+#      failed (a cancelled or skipped job counts neither way);
+#   5. if PUSH_SKIP_CACHE_PATHS is set, no file the push changed matches it
+#      (the inputs of a cache key only main saves, so a changed key is saved
+#      by a full run), and if PUSH_SKIP_CACHE_PREFIX is set, main holds a
+#      cache entry whose key starts with it (an evicted entry is saved again).
+#
+# Anything else, an API error included, is skip=false: the job runs as it
+# did before. The script never fails the step.
+#
+# Environment:
+#   GH_TOKEN                token with contents, pull-requests and actions read
+#   BEFORE                  github.event.before
+#   PUSH_SKIP_JOBS          job names as the checks list shows them, one per line
+#   PUSH_SKIP_CACHE_PATHS   optional extended regex over changed paths
+#   PUSH_SKIP_CACHE_PREFIX  optional cache key prefix main must hold
+# and the runner's GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA,
+# GITHUB_REPOSITORY, GITHUB_WORKFLOW_REF and GITHUB_OUTPUT.
+set -uo pipefail
+
+out() { # out SKIP REASON
+  echo "skip=$1" >> "${GITHUB_OUTPUT:-/dev/null}"
+  if [[ -n "${GITHUB_ENV:-}" ]]; then echo "CI_PUSH_SKIP=$1" >> "$GITHUB_ENV"; fi
+  echo "ci-push-skip: skip=$1 ($2)"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    echo "Push to main: skip=\`$1\` ($2)" >> "$GITHUB_STEP_SUMMARY"
+  fi
+  exit 0
+}
+run() { out false "$1"; }
+
+[[ "${GITHUB_EVENT_NAME:-}" == push ]] || run "not a push"
+[[ "${GITHUB_REF:-}" == refs/heads/main ]] || run "not a push to main"
+repo=${GITHUB_REPOSITORY:-}
+sha=${GITHUB_SHA:-}
+before=${BEFORE:-}
+hex='^[0-9a-f]{40}$'
+[[ -n "$repo" && "$sha" =~ $hex && "$before" =~ $hex ]] || run "no repository, commit or previous head"
+workflow=${GITHUB_WORKFLOW_REF:-}
+workflow=${workflow%@*}
+workflow=${workflow##*/}
+[[ "$workflow" =~ ^[A-Za-z0-9._-]+\.ya?ml$ ]] || run "cannot tell this workflow's file"
+jobs=$(printf '%s\n' "${PUSH_SKIP_JOBS:-}" | sed '/^[[:space:]]*$/d')
+[[ -n "$jobs" ]] || run "PUSH_SKIP_JOBS names no job"
+
+# 1. One commit on top of the previous head.
+commit=$(gh api "repos/$repo/commits/$sha") || run "could not read commit $sha"
+summary=$(jq -r '[(.parents | length), (.parents[0].sha // ""), .commit.tree.sha, (.files | length)] | @tsv' <<< "$commit") \
+  || run "could not parse commit $sha"
+IFS=$'\t' read -r parents parent tree nfiles <<< "$summary"
+[[ "$parents" == 1 ]] || run "the commit has $parents parents"
+[[ "$parent" == "$before" ]] || run "the push added more than one commit"
+
+# 5a. No cache key input changed. The first page lists at most 300 files.
+if [[ -n "${PUSH_SKIP_CACHE_PATHS:-}" ]]; then
+  [[ "$nfiles" =~ ^[0-9]+$ && "$nfiles" -lt 300 ]] || run "too many changed files to check"
+  files=$(jq -r '.files[] | .filename, (.previous_filename // empty)' <<< "$commit") \
+    || run "could not list the changed files"
+  hit=$(grep -E -m1 -- "$PUSH_SKIP_CACHE_PATHS" <<< "$files")
+  case $? in
+    0) run "$hit changed, an input of a cache main saves" ;;
+    1) ;;
+    *) run "could not match the changed files" ;;
+  esac
+fi
+
+# 2. The one pull request this commit merged.
+pr=$(gh api "repos/$repo/commits/$sha/pulls" \
+  --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$sha\" and .base.ref == \"main\")]
+        | if length == 1 then \"\(.[0].number)\t\(.[0].head.sha)\" else \"\" end") \
+  || run "could not read the commit's pull requests"
+[[ -n "$pr" ]] || run "no single merged pull request for this commit"
+IFS=$'\t' read -r number head <<< "$pr"
+[[ "$head" =~ $hex ]] || run "pull request #$number has no head commit"
+
+# 3. Same tree, and the head was up to date with main.
+head_tree=$(gh api "repos/$repo/git/commits/$head" --jq .tree.sha) \
+  || run "could not read #$number's head"
+[[ "$head_tree" == "$tree" ]] || run "#$number's head $head has another tree"
+behind=$(gh api "repos/$repo/compare/$parent...$head" --jq .behind_by) \
+  || run "could not compare #$number's head with main"
+[[ "$behind" == 0 ]] || run "#$number's head was $behind commit(s) behind main"
+
+# 4. The pull request's runs of this workflow on that head.
+ids=$(gh api "repos/$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&per_page=100" \
+  --jq '.workflow_runs[].id') || run "could not list #$number's runs"
+[[ -n "$ids" ]] || run "#$number has no $workflow run on $head"
+results=""
+for id in $ids; do
+  got=$(gh api --paginate "repos/$repo/actions/runs/$id/jobs?per_page=100" \
+    --jq '.jobs[] | "\(.conclusion // "none")\t\(.name)"') || run "could not read run $id's jobs"
+  results+="$got"$'\n'
+done
+while IFS= read -r job; do
+  green=$(awk -F '\t' -v j="$job" '$2 == j && $1 == "success"' <<< "$results" | wc -l)
+  red=$(awk -F '\t' -v j="$job" '$2 == j && ($1 == "failure" || $1 == "timed_out" || $1 == "action_required" || $1 == "startup_failure")' <<< "$results" | wc -l)
+  [[ "$red" -eq 0 ]] || run "'$job' failed in a run of #$number on $head"
+  [[ "$green" -gt 0 ]] || run "'$job' did not pass in a run of #$number on $head"
+done <<< "$jobs"
+
+# 5b. Main still holds the cache this job would save.
+if [[ -n "${PUSH_SKIP_CACHE_PREFIX:-}" ]]; then
+  count=$(gh api -X GET "repos/$repo/actions/caches" -f ref=refs/heads/main \
+    -f key="$PUSH_SKIP_CACHE_PREFIX" -f per_page=1 --jq .total_count) \
+    || run "could not list main's caches"
+  [[ "$count" =~ ^[1-9][0-9]*$ ]] || run "main holds no cache '$PUSH_SKIP_CACHE_PREFIX*'"
+fi
+
+out true "#$number tested this tree green at $head (https://github.com/$repo/pull/$number)"

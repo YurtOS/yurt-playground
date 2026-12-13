@@ -74,8 +74,10 @@ Deno.test("a Markdown-only pull request runs only fmt / lint (yurt-sandbox#367)"
     true,
   );
   // The test shards and every acceptance scene skip; fmt / lint does not.
+  // (`tests` also skips on a push the merged pull request tested:
+  // ci_push_skip_test.ts.)
   const legGate =
-    "if: ${{ !cancelled() && needs.checks.outputs.present == 'true' && needs.checks.outputs.docs_only != 'true' }}";
+    "if: ${{ !cancelled() && needs.checks.outputs.present == 'true' && needs.checks.outputs.docs_only != 'true'";
   assertEquals(text.split(legGate).length - 1, 2, "tests + acceptance");
   // The required gate passes on the skip only when docs_only said so.
   assertEquals(
