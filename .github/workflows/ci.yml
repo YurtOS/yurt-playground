@@ -18,7 +18,12 @@ name: CI
 #
 # A push to main runs everything: every acceptance scene and the test shards
 # (deploy-pages.yml's own deno test does not set PLAYGROUND_REQUIRE_ARTIFACTS,
-# so it cannot stand in for them). The desktop installers and their GitHub release are cut by
+# so it cannot stand in for them), unless the merged pull request already ran
+# them: when its run of this workflow tested this very tree green (one
+# commit, its head up to date with main, main green before it;
+# scripts/ci-push-skip.sh), the push skips the test shards and the
+# pull-request-tier scenes and runs the merge tier alone. Any doubt runs
+# everything. The desktop installers and their GitHub release are cut by
 # release-desktop.yml when the release train asks
 # (scripts/release-playground.sh).
 on:
@@ -28,8 +33,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# The workflow token can read the repository and nothing else; the
-# cross-repo credentials come from named secrets.
+# The workflow token can only read: the repository, pull requests and
+# Actions runs (the push-skip step); the cross-repo credentials come from
+# named secrets.
 # A push on top of a push to a pull request runs the newest tree only: the
 # superseded run's test and acceptance legs are cancelled. Each push to main
 # has a group of its own: a group holds one running and one waiting run, and
@@ -43,6 +49,8 @@ permissions:
   contents: read
   # Read only: the tier step reads the pull request's labels.
   pull-requests: read
+  # Read only: the push-skip step reads the merged pull request's runs.
+  actions: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -61,12 +69,18 @@ jobs:
     # than on a runner of its own.
     outputs:
       present: ${{ steps.token.outputs.present }}
-      exclude: ${{ steps.tier.outputs.exclude }}
+      # The push-skip step's, when it skips the pull-request-tier scenes.
+      exclude: ${{ steps.push-skip.outputs.exclude || steps.tier.outputs.exclude }}
       docs_only: ${{ steps.docs.outputs.docs_only }}
+      push_skip: ${{ steps.push-skip.outputs.skip }}
+    env:
+      # The acceptance scenes a pull request leaves out (see the top).
+      MERGE_TIER: playground jupyterlite slim browser_bridge
     steps:
       # Which acceptance scenes this run leaves out, as the matrix's
       # `exclude`: the merge tier on a pull request without `ci:full`,
-      # nothing otherwise. First, so a later step's failure (fmt, lint)
+      # nothing otherwise (a push the merged pull request tested gets the
+      # push-skip step's instead). First, so a later step's failure (fmt, lint)
       # still leaves the legs a valid matrix; if this step fails, `present`
       # is unset too, the legs are skipped and the gate fails on `checks`.
       # layout_test.ts checks MERGE_TIER against the scene list.
@@ -78,7 +92,6 @@ jobs:
       - name: Choose the tier
         id: tier
         env:
-          MERGE_TIER: playground jupyterlite slim browser_bridge
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
@@ -169,6 +182,38 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # A push to main: did the merged pull request run the test shards and
+      # the pull-request-tier scenes green on this very tree? Then `tests`
+      # skips, and the acceptance matrix leaves those scenes out too, so only
+      # the merge tier runs (the integration gate accepts that). Any doubt,
+      # or an error here, runs everything: the step never fails.
+      - name: Did the merged pull request test this tree?
+        id: push-skip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -uo pipefail
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          plan="deno run --allow-read --allow-env scripts/ci-push-skip-plan.ts"
+          if ! PUSH_SKIP_JOBS=$($plan jobs) || ! exclude=$($plan exclude); then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::could not list the jobs a push may skip; running everything"
+            exit 0
+          fi
+          export PUSH_SKIP_JOBS
+          verdict="$RUNNER_TEMP/push-skip"
+          GITHUB_OUTPUT="$verdict" bash scripts/ci-push-skip.sh
+          if [ "$(tail -n 1 "$verdict" 2>/dev/null)" = skip=true ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "exclude=$exclude" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: fmt
         run: deno fmt --check
       - name: lint
@@ -178,6 +223,9 @@ jobs:
       # the classifier into "Markdown-only" would judge itself and go green.
       - name: Markdown-only classifier test
         run: deno test --no-check --allow-read tests/ci_docs_only_test.ts
+      # The push-skip step's decisions, against a fake gh.
+      - name: Push-skip selftest
+        run: python3 scripts/ci-push-skip-selftest.py
       # The tests that read Markdown (scripts/ci-docs-only.ts MARKDOWN_TESTS),
       # whose shard does not run on a Markdown-only pull request.
       - name: Tests that read Markdown
@@ -194,7 +242,8 @@ jobs:
     # The token step runs first in `checks`, and this gate does not wait for
     # fmt/lint to pass: a formatting nit must not hide the integration result
     # (review). `!cancelled()` overrides the implicit success() on `needs`.
-    if: ${{ !cancelled() && needs.checks.outputs.present == 'true' && needs.checks.outputs.docs_only != 'true' }}
+    # A push the merged pull request tested skips the shards (see `checks`).
+    if: ${{ !cancelled() && needs.checks.outputs.present == 'true' && needs.checks.outputs.docs_only != 'true' && needs.checks.outputs.push_skip != 'true' }}
     runs-on: ubuntu-24.04
     # Above the step cap plus setup, so a slow leg fails at the step -- with
     # its log tail and a named timeout -- rather than as a bare cancelled
@@ -379,9 +428,10 @@ jobs:
           TESTS: ${{ needs.tests.result }}
           ACCEPTANCE: ${{ needs.acceptance.result }}
           DOCS_ONLY: ${{ needs.checks.outputs.docs_only }}
+          PUSH_SKIP: ${{ needs.checks.outputs.push_skip }}
         run: |
           set -euo pipefail
-          echo "checks=$CHECKS token=$TOKEN_PRESENT docs_only=$DOCS_ONLY tests=$TESTS acceptance=$ACCEPTANCE"
+          echo "checks=$CHECKS token=$TOKEN_PRESENT docs_only=$DOCS_ONLY push_skip=$PUSH_SKIP tests=$TESTS acceptance=$ACCEPTANCE"
           # `checks` decides whether the legs run at all, so its own failure
           # has to fail here: otherwise a checkout or setup error before the
           # token step leaves `present` empty, the legs skipped, and this
@@ -408,6 +458,12 @@ jobs:
           # `checks`); any other skip is a failure.
           if [ "$DOCS_ONLY" = true ] && [ "$TESTS" = skipped ] && [ "$ACCEPTANCE" = skipped ]; then
             echo "Markdown-only pull request: the legs were skipped by design"
+            exit 0
+          fi
+          # A push to main the merged pull request tested on this tree skips
+          # the shards by design (see `checks`); the merge tier still ran.
+          if [ "$PUSH_SKIP" = true ] && [ "$TESTS" = skipped ] && [ "$ACCEPTANCE" = success ]; then
+            echo "Push to main: the merged pull request ran the shards and its scenes green on this tree"
             exit 0
           fi
           [ "$TESTS" = "success" ] && [ "$ACCEPTANCE" = "success" ]
