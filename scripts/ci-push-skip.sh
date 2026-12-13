@@ -4,9 +4,10 @@
 # A pull request's CI runs again on main after the merge. When the merge
 # commit has exactly the tree the pull request's run tested, that second run
 # repeats a green result. This script says when that is so, for the jobs a
-# workflow names. The owner accepted the trade-off (CI cost plan, item B,
-# 2026-12-13): a conflict between two merges that land close together is
-# caught one push later, or by the next pull request or scheduled run.
+# workflow names (CI cost plan, item B, 2026-12-13). The owner accepted
+# that a conflict between two merges landing close together may be caught
+# one push later; the checks below go further and run in full whenever the
+# merged head did not contain main as it stood before the push.
 #
 # Writes the step output `skip=true` or `skip=false`, and, when GITHUB_ENV is
 # set, CI_PUSH_SKIP with the same value for the job's later steps.
@@ -14,7 +15,8 @@
 # skip=true only when every one of these holds:
 #
 #   1. the event is a push to refs/heads/main that added a single commit:
-#      BEFORE (github.event.before) is the pushed commit's only parent;
+#      BEFORE (github.event.before) is the pushed commit's only parent; and
+#      this is the run's first attempt (a rerun always runs everything);
 #   2. the pushed commit is the merge commit of exactly one merged pull
 #      request into main, from a branch of this repository and not by
 #      Dependabot: those runs get the repository secrets, so a job that
@@ -79,6 +81,8 @@ run() { out false "$1"; }
 
 [[ "${GITHUB_EVENT_NAME:-}" == push ]] || run "not a push"
 [[ "${GITHUB_REF:-}" == refs/heads/main ]] || run "not a push to main"
+# A rerun is someone asking for the work again, maybe after a red attempt.
+[[ "${GITHUB_RUN_ATTEMPT:-1}" == 1 ]] || run "a rerun (attempt $GITHUB_RUN_ATTEMPT) runs everything"
 repo=${GITHUB_REPOSITORY:-}
 sha=${GITHUB_SHA:-}
 before=${BEFORE:-}

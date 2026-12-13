@@ -157,6 +157,7 @@ def run(api, **env):
                 "GITHUB_OUTPUT": str(output),
                 "GITHUB_ENV": str(genv),
                 "BEFORE": PARENT,
+                "GITHUB_RUN_ATTEMPT": "1",
                 "PUSH_SKIP_JOBS": "build",
             }
         )
@@ -197,6 +198,10 @@ class PushSkip(unittest.TestCase):
         self.assertSkip(table(), "false", GITHUB_EVENT_NAME="pull_request")
         self.assertSkip(table(), "false", GITHUB_EVENT_NAME="workflow_dispatch")
         self.assertSkip(table(), "false", GITHUB_REF="refs/heads/other")
+
+    def test_a_rerun_runs(self):
+        self.assertSkip(table(), "true", GITHUB_RUN_ATTEMPT="1")
+        self.assertSkip(table(), "false", GITHUB_RUN_ATTEMPT="2")
 
     def test_a_push_of_several_commits_runs(self):
         self.assertSkip(table(), "false", BEFORE="e" * 40)
