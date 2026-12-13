@@ -1,0 +1,260 @@
+py n=1 random #0 i=1 cli=1.0904 answer=1.1052 ok=True
+py n=1 random #1 i=1 cli=1.0665 answer=1.068 ok=True
+py n=1 random #2 i=1 cli=1.0614 answer=1.0628 ok=True
+py n=1 random #3 i=1 cli=1.0683 answer=1.0698 ok=True
+py n=1 random #4 i=1 cli=1.0687 answer=1.0702 ok=True
+py n=1 random #5 i=1 cli=1.0787 answer=1.0805 ok=True
+py n=1 random #6 i=1 cli=1.0833 answer=1.0849 ok=True
+py n=1 random #7 i=1 cli=1.0745 answer=1.0761 ok=True
+py n=1 random #8 i=1 cli=1.0773 answer=1.0787 ok=True
+py n=1 random #9 i=1 cli=1.0777 answer=1.0792 ok=True
+py n=1 oldest #0 i=1 cli=1.091 answer=1.0925 ok=True
+py n=1 oldest #1 i=1 cli=1.0751 answer=1.0769 ok=True
+py n=1 oldest #2 i=1 cli=1.0792 answer=1.0808 ok=True
+py n=1 oldest #3 i=1 cli=1.0688 answer=1.0704 ok=True
+py n=1 oldest #4 i=1 cli=1.0671 answer=1.0688 ok=True
+py n=1 oldest #5 i=1 cli=1.0694 answer=1.0713 ok=True
+py n=1 oldest #6 i=1 cli=1.0715 answer=1.0732 ok=True
+py n=1 oldest #7 i=1 cli=1.0825 answer=1.084 ok=True
+py n=1 oldest #8 i=1 cli=1.0834 answer=1.0851 ok=True
+py n=1 oldest #9 i=1 cli=1.1265 answer=1.128 ok=True
+sh n=1 random #0 i=1 cli=0.106 answer=0.1209 ok=True
+sh n=1 random #1 i=1 cli=0.0957 answer=0.0963 ok=True
+sh n=1 random #2 i=1 cli=0.0953 answer=0.0959 ok=True
+sh n=1 random #3 i=1 cli=0.0983 answer=0.0989 ok=True
+sh n=1 random #4 i=1 cli=0.0967 answer=0.0974 ok=True
+sh n=1 random #5 i=1 cli=0.0965 answer=0.0971 ok=True
+sh n=1 random #6 i=1 cli=0.1013 answer=0.1019 ok=True
+sh n=1 random #7 i=1 cli=0.0986 answer=0.0993 ok=True
+sh n=1 random #8 i=1 cli=0.1051 answer=0.1057 ok=True
+sh n=1 random #9 i=1 cli=0.0948 answer=0.0954 ok=True
+sh n=1 oldest #0 i=1 cli=0.0944 answer=0.0951 ok=True
+sh n=1 oldest #1 i=1 cli=0.0978 answer=0.0986 ok=True
+sh n=1 oldest #2 i=1 cli=0.1024 answer=0.103 ok=True
+sh n=1 oldest #3 i=1 cli=0.0997 answer=0.1003 ok=True
+sh n=1 oldest #4 i=1 cli=0.0983 answer=0.0989 ok=True
+sh n=1 oldest #5 i=1 cli=0.0957 answer=0.0964 ok=True
+sh n=1 oldest #6 i=1 cli=0.1025 answer=0.1032 ok=True
+sh n=1 oldest #7 i=1 cli=0.0972 answer=0.0978 ok=True
+sh n=1 oldest #8 i=1 cli=0.0997 answer=0.1003 ok=True
+sh n=1 oldest #9 i=1 cli=0.0991 answer=0.0996 ok=True
+py n=10 random #0 i=9 cli=1.0898 answer=1.1044 ok=True
+py n=10 random #1 i=8 cli=1.0813 answer=1.0827 ok=True
+py n=10 random #2 i=9 cli=1.0896 answer=1.0912 ok=True
+py n=10 random #3 i=3 cli=1.0924 answer=1.0948 ok=True
+py n=10 random #4 i=6 cli=1.1025 answer=1.1043 ok=True
+py n=10 random #5 i=10 cli=1.1134 answer=1.1151 ok=True
+py n=10 random #6 i=10 cli=1.1233 answer=1.125 ok=True
+py n=10 random #7 i=7 cli=1.1081 answer=1.1096 ok=True
+py n=10 random #8 i=4 cli=1.1124 answer=1.1141 ok=True
+py n=10 random #9 i=9 cli=1.1087 answer=1.1104 ok=True
+py n=10 oldest #0 i=1 cli=1.1123 answer=1.1139 ok=True
+py n=10 oldest #1 i=1 cli=1.0971 answer=1.0989 ok=True
+py n=10 oldest #2 i=1 cli=1.101 answer=1.1028 ok=True
+py n=10 oldest #3 i=1 cli=1.099 answer=1.1005 ok=True
+py n=10 oldest #4 i=1 cli=1.1191 answer=1.1209 ok=True
+py n=10 oldest #5 i=1 cli=1.0943 answer=1.0959 ok=True
+py n=10 oldest #6 i=1 cli=1.0952 answer=1.0969 ok=True
+py n=10 oldest #7 i=1 cli=1.093 answer=1.0951 ok=True
+py n=10 oldest #8 i=1 cli=1.1012 answer=1.1026 ok=True
+py n=10 oldest #9 i=1 cli=1.1107 answer=1.1121 ok=True
+sh n=10 random #0 i=9 cli=0.1043 answer=0.1187 ok=True
+sh n=10 random #1 i=8 cli=0.1066 answer=0.1075 ok=True
+sh n=10 random #2 i=9 cli=0.1042 answer=0.1048 ok=True
+sh n=10 random #3 i=3 cli=0.1055 answer=0.1061 ok=True
+sh n=10 random #4 i=6 cli=0.107 answer=0.1078 ok=True
+sh n=10 random #5 i=10 cli=0.1048 answer=0.1055 ok=True
+sh n=10 random #6 i=10 cli=0.1059 answer=0.1065 ok=True
+sh n=10 random #7 i=7 cli=0.1058 answer=0.1066 ok=True
+sh n=10 random #8 i=4 cli=0.1038 answer=0.1044 ok=True
+sh n=10 random #9 i=9 cli=0.1022 answer=0.1027 ok=True
+sh n=10 oldest #0 i=1 cli=0.098 answer=0.0987 ok=True
+sh n=10 oldest #1 i=1 cli=0.1014 answer=0.1021 ok=True
+sh n=10 oldest #2 i=1 cli=0.1024 answer=0.1029 ok=True
+sh n=10 oldest #3 i=1 cli=0.0975 answer=0.0982 ok=True
+sh n=10 oldest #4 i=1 cli=0.0976 answer=0.0982 ok=True
+sh n=10 oldest #5 i=1 cli=0.1046 answer=0.1052 ok=True
+sh n=10 oldest #6 i=1 cli=0.1005 answer=0.1012 ok=True
+sh n=10 oldest #7 i=1 cli=0.0998 answer=0.1004 ok=True
+sh n=10 oldest #8 i=1 cli=0.0938 answer=0.0945 ok=True
+sh n=10 oldest #9 i=1 cli=0.0998 answer=0.1003 ok=True
+made 50
+made 100
+registered 50
+registered 100
+py n=100 random #0 i=66 cli=1.0585 answer=1.0738 ok=True
+py n=100 random #1 i=64 cli=1.0609 answer=1.0624 ok=True
+py n=100 random #2 i=70 cli=1.059 answer=1.0606 ok=True
+py n=100 random #3 i=20 cli=1.0689 answer=1.0706 ok=True
+py n=100 random #4 i=43 cli=1.0681 answer=1.0696 ok=True
+py n=100 random #5 i=79 cli=1.0604 answer=1.0619 ok=True
+py n=100 random #6 i=74 cli=1.0648 answer=1.0663 ok=True
+py n=100 random #7 i=51 cli=1.0826 answer=1.084 ok=True
+py n=100 random #8 i=25 cli=1.0674 answer=1.0688 ok=True
+py n=100 random #9 i=66 cli=1.0649 answer=1.067 ok=True
+py n=100 oldest #0 i=1 cli=1.0799 answer=1.0814 ok=True
+py n=100 oldest #1 i=1 cli=1.0572 answer=1.0586 ok=True
+py n=100 oldest #2 i=1 cli=1.0589 answer=1.0603 ok=True
+py n=100 oldest #3 i=1 cli=1.0569 answer=1.0583 ok=True
+py n=100 oldest #4 i=1 cli=1.0554 answer=1.0568 ok=True
+py n=100 oldest #5 i=1 cli=1.0592 answer=1.0607 ok=True
+py n=100 oldest #6 i=1 cli=1.0574 answer=1.0588 ok=True
+py n=100 oldest #7 i=1 cli=1.0565 answer=1.058 ok=True
+py n=100 oldest #8 i=1 cli=1.062 answer=1.0634 ok=True
+py n=100 oldest #9 i=1 cli=1.0602 answer=1.0616 ok=True
+made 50
+made 100
+registered 50
+registered 100
+sh n=100 random #0 i=66 cli=0.0973 answer=0.1106 ok=True
+sh n=100 random #1 i=64 cli=0.097 answer=0.0977 ok=True
+sh n=100 random #2 i=70 cli=0.0961 answer=0.0967 ok=True
+sh n=100 random #3 i=20 cli=0.0957 answer=0.0964 ok=True
+sh n=100 random #4 i=43 cli=0.0969 answer=0.0975 ok=True
+sh n=100 random #5 i=79 cli=0.0972 answer=0.0977 ok=True
+sh n=100 random #6 i=74 cli=0.0956 answer=0.0963 ok=True
+sh n=100 random #7 i=51 cli=0.0968 answer=0.0973 ok=True
+sh n=100 random #8 i=25 cli=0.0966 answer=0.0972 ok=True
+sh n=100 random #9 i=66 cli=0.0958 answer=0.0964 ok=True
+sh n=100 oldest #0 i=1 cli=0.1004 answer=0.1011 ok=True
+sh n=100 oldest #1 i=1 cli=0.0968 answer=0.0974 ok=True
+sh n=100 oldest #2 i=1 cli=0.0971 answer=0.0977 ok=True
+sh n=100 oldest #3 i=1 cli=0.097 answer=0.0976 ok=True
+sh n=100 oldest #4 i=1 cli=0.0959 answer=0.0965 ok=True
+sh n=100 oldest #5 i=1 cli=0.0964 answer=0.097 ok=True
+sh n=100 oldest #6 i=1 cli=0.0967 answer=0.0973 ok=True
+sh n=100 oldest #7 i=1 cli=0.096 answer=0.0966 ok=True
+sh n=100 oldest #8 i=1 cli=0.0958 answer=0.0964 ok=True
+sh n=100 oldest #9 i=1 cli=0.0946 answer=0.0952 ok=True
+made 150
+made 200
+made 250
+made 300
+made 350
+made 400
+made 450
+made 500
+made 550
+made 600
+made 650
+made 700
+made 750
+made 800
+made 850
+made 900
+made 950
+made 1000
+registered 150
+registered 200
+registered 250
+registered 300
+registered 350
+registered 400
+registered 450
+registered 500
+registered 550
+registered 600
+registered 650
+registered 700
+registered 750
+registered 800
+registered 850
+registered 900
+registered 950
+registered 1000
+py n=1000 random #0 i=527 cli=1.1089 answer=1.1272 ok=True
+py n=1000 random #1 i=879 cli=1.141 answer=1.1428 ok=True
+py n=1000 random #2 i=505 cli=1.1249 answer=1.1264 ok=True
+py n=1000 random #3 i=558 cli=1.1224 answer=1.1241 ok=True
+py n=1000 random #4 i=160 cli=1.1431 answer=1.1449 ok=True
+py n=1000 random #5 i=341 cli=1.1341 answer=1.1358 ok=True
+py n=1000 random #6 i=625 cli=1.1422 answer=1.1439 ok=True
+py n=1000 random #7 i=587 cli=1.1608 answer=1.1625 ok=True
+py n=1000 random #8 i=408 cli=1.1596 answer=1.1612 ok=True
+py n=1000 random #9 i=198 cli=1.1413 answer=1.1429 ok=True
+py n=1000 oldest #0 i=1 cli=1.146 answer=1.1477 ok=True
+py n=1000 oldest #1 i=1 cli=1.1513 answer=1.1531 ok=True
+py n=1000 oldest #2 i=1 cli=1.1535 answer=1.1552 ok=True
+py n=1000 oldest #3 i=1 cli=1.1082 answer=1.1096 ok=True
+py n=1000 oldest #4 i=1 cli=1.144 answer=1.1457 ok=True
+py n=1000 oldest #5 i=1 cli=1.1598 answer=1.1614 ok=True
+py n=1000 oldest #6 i=1 cli=1.1016 answer=1.1036 ok=True
+py n=1000 oldest #7 i=1 cli=1.118 answer=1.1197 ok=True
+py n=1000 oldest #8 i=1 cli=1.1253 answer=1.127 ok=True
+py n=1000 oldest #9 i=1 cli=1.1303 answer=1.1317 ok=True
+made 150
+made 200
+made 250
+made 300
+made 350
+made 400
+made 450
+made 500
+made 550
+made 600
+made 650
+made 700
+made 750
+made 800
+made 850
+made 900
+made 950
+made 1000
+registered 150
+registered 200
+registered 250
+registered 300
+registered 350
+registered 400
+registered 450
+registered 500
+registered 550
+registered 600
+registered 650
+registered 700
+registered 750
+registered 800
+registered 850
+registered 900
+registered 950
+registered 1000
+sh n=1000 random #0 i=527 cli=0.1061 answer=0.1234 ok=True
+sh n=1000 random #1 i=879 cli=0.1051 answer=0.1058 ok=True
+sh n=1000 random #2 i=505 cli=0.1057 answer=0.1064 ok=True
+sh n=1000 random #3 i=558 cli=0.108 answer=0.1087 ok=True
+sh n=1000 random #4 i=160 cli=0.1066 answer=0.1073 ok=True
+sh n=1000 random #5 i=341 cli=0.1072 answer=0.1079 ok=True
+sh n=1000 random #6 i=625 cli=0.1072 answer=0.1079 ok=True
+sh n=1000 random #7 i=587 cli=0.1098 answer=0.1106 ok=True
+sh n=1000 random #8 i=408 cli=0.108 answer=0.1087 ok=True
+sh n=1000 random #9 i=198 cli=0.1071 answer=0.1078 ok=True
+sh n=1000 oldest #0 i=1 cli=0.1074 answer=0.1081 ok=True
+sh n=1000 oldest #1 i=1 cli=0.1057 answer=0.1064 ok=True
+sh n=1000 oldest #2 i=1 cli=0.1031 answer=0.1039 ok=True
+sh n=1000 oldest #3 i=1 cli=0.1055 answer=0.1062 ok=True
+sh n=1000 oldest #4 i=1 cli=0.1047 answer=0.1054 ok=True
+sh n=1000 oldest #5 i=1 cli=0.105 answer=0.1057 ok=True
+sh n=1000 oldest #6 i=1 cli=0.1034 answer=0.1041 ok=True
+sh n=1000 oldest #7 i=1 cli=0.1066 answer=0.1074 ok=True
+sh n=1000 oldest #8 i=1 cli=0.1051 answer=0.1058 ok=True
+sh n=1000 oldest #9 i=1 cli=0.1039 answer=0.1046 ok=True
+slot 0 i=527 cli=2.6271 answer=2.6288 ok=True
+slot 1 i=879 cli=2.4917 answer=2.5157 ok=True
+slot 2 i=505 cli=2.598 answer=2.5996 ok=True
+slot 3 i=558 cli=2.5893 answer=2.5909 ok=True
+slot 4 i=160 cli=2.581 answer=2.5828 ok=True
+slot 5 i=341 cli=2.5445 answer=2.5471 ok=True
+slot 6 i=625 cli=2.5553 answer=2.5585 ok=True
+slot 7 i=587 cli=2.6578 answer=2.6596 ok=True
+slot 8 i=408 cli=2.6393 answer=2.6408 ok=True
+slot 9 i=198 cli=2.6132 answer=2.615 ok=True
+slot 0 i=527 cli=0.1348 answer=0.1681 ok=True
+slot 1 i=879 cli=0.1458 answer=0.1711 ok=True
+slot 2 i=505 cli=0.1572 answer=0.1773 ok=True
+slot 3 i=558 cli=0.2212 answer=0.2218 ok=True
+slot 4 i=160 cli=0.283 answer=0.2837 ok=True
+slot 5 i=341 cli=0.2029 answer=0.2035 ok=True
+slot 6 i=625 cli=0.1952 answer=0.1958 ok=True
+slot 7 i=587 cli=0.1714 answer=0.1721 ok=True
+slot 8 i=408 cli=0.184 answer=0.1846 ok=True
+slot 9 i=198 cli=0.2497 answer=0.2504 ok=True
