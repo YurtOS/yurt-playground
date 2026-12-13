@@ -19,10 +19,11 @@ name: CI
 # A push to main runs everything: every acceptance scene and the test shards
 # (deploy-pages.yml's own deno test does not set PLAYGROUND_REQUIRE_ARTIFACTS,
 # so it cannot stand in for them), unless the merged pull request already ran
-# them: when its run of this workflow tested this very tree green (one squash
-# commit, its head up to date with main; scripts/ci-push-skip.sh), the push
-# skips the test shards and the pull-request-tier scenes and runs the merge
-# tier alone. Any doubt runs everything. The desktop installers and their GitHub release are cut by
+# them: when its run of this workflow tested this very tree green (one
+# commit, its head up to date with main, main green before it;
+# scripts/ci-push-skip.sh), the push skips the test shards and the
+# pull-request-tier scenes and runs the merge tier alone. Any doubt runs
+# everything. The desktop installers and their GitHub release are cut by
 # release-desktop.yml when the release train asks
 # (scripts/release-playground.sh).
 on:
@@ -101,7 +102,7 @@ jobs:
           fi
           if [ "$FULL" = true ]; then
             exclude='[]'
-            echo "### Tier: full (every acceptance scene)" >> "$GITHUB_STEP_SUMMARY"
+            echo "### Tier: full (every acceptance scene, unless a push skips what its pull request ran: see below)" >> "$GITHUB_STEP_SUMMARY"
           else
             read -ra scenes <<< "$MERGE_TIER"
             exclude=$(printf '%s\n' "${scenes[@]}" | jq -Rnc '[inputs | {scene: .}]')
@@ -149,6 +150,36 @@ jobs:
               echo "to main runs them."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+      # yurtos-kernel and yurt-jupyter are PRIVATE, and the default
+      # GITHUB_TOKEN cannot read another private repository. Without a PAT stored as
+      # REPO_READ_TOKEN the integration job cannot check them out at all, so
+      # it announces that loudly instead of dying at "Repository not found".
+      - name: Check for the cross-repo checkout token
+        id: token
+        env:
+          REPO_READ_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -n "${REPO_READ_TOKEN:-}" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Integration did not run::REPO_READ_TOKEN is not set, so the private YurtOS siblings could not be checked out. No kernel, image, or Jupyter payload was built and no artifact-backed test ran."
+            {
+              echo "### Integration: **not run**"
+              echo
+              echo '`REPO_READ_TOKEN` is unset, so the private'
+              echo '`yurtos-kernel` and `yurt-jupyter` checkouts'
+              echo 'were skipped. Nothing was built and no artifact-backed test'
+              echo 'ran — this is not coverage.'
+              echo
+              echo 'Add the `ci-yurt-playground` PAT (Contents read on'
+              echo '`yurtos-kernel`, `yurt-jupyter` and the private release'
+              echo 'repos in `artifacts/pins.json`: `yurt-sandbox`, `yurt-ports`)'
+              echo 'as the `REPO_READ_TOKEN` repository secret to enable it.'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       # A push to main: did the merged pull request run the test shards and
       # the pull-request-tier scenes green on this very tree? Then `tests`
       # skips, and the acceptance matrix leaves those scenes out too, so only
@@ -180,38 +211,6 @@ jobs:
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
-      # The push-skip step's decisions, against a fake gh.
-      - name: Push-skip selftest
-        run: python3 scripts/ci-push-skip-selftest.py
-      # yurtos-kernel and yurt-jupyter are PRIVATE, and the default
-      # GITHUB_TOKEN cannot read another private repository. Without a PAT stored as
-      # REPO_READ_TOKEN the integration job cannot check them out at all, so
-      # it announces that loudly instead of dying at "Repository not found".
-      - name: Check for the cross-repo checkout token
-        id: token
-        env:
-          REPO_READ_TOKEN: ${{ secrets.REPO_READ_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -n "${REPO_READ_TOKEN:-}" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::warning title=Integration did not run::REPO_READ_TOKEN is not set, so the private YurtOS siblings could not be checked out. No kernel, image, or Jupyter payload was built and no artifact-backed test ran."
-            {
-              echo "### Integration: **not run**"
-              echo
-              echo '`REPO_READ_TOKEN` is unset, so the private'
-              echo '`yurtos-kernel` and `yurt-jupyter` checkouts'
-              echo 'were skipped. Nothing was built and no artifact-backed test'
-              echo 'ran — this is not coverage.'
-              echo
-              echo 'Add the `ci-yurt-playground` PAT (Contents read on'
-              echo '`yurtos-kernel`, `yurt-jupyter` and the private release'
-              echo 'repos in `artifacts/pins.json`: `yurt-sandbox`, `yurt-ports`)'
-              echo 'as the `REPO_READ_TOKEN` repository secret to enable it.'
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
 
       - name: fmt
         run: deno fmt --check
@@ -222,6 +221,9 @@ jobs:
       # the classifier into "Markdown-only" would judge itself and go green.
       - name: Markdown-only classifier test
         run: deno test --no-check --allow-read tests/ci_docs_only_test.ts
+      # The push-skip step's decisions, against a fake gh.
+      - name: Push-skip selftest
+        run: python3 scripts/ci-push-skip-selftest.py
       # The tests that read Markdown (scripts/ci-docs-only.ts MARKDOWN_TESTS),
       # whose shard does not run on a Markdown-only pull request.
       - name: Tests that read Markdown
@@ -427,7 +429,7 @@ jobs:
           PUSH_SKIP: ${{ needs.checks.outputs.push_skip }}
         run: |
           set -euo pipefail
-          echo "checks=$CHECKS token=$TOKEN_PRESENT docs_only=$DOCS_ONLY tests=$TESTS acceptance=$ACCEPTANCE"
+          echo "checks=$CHECKS token=$TOKEN_PRESENT docs_only=$DOCS_ONLY push_skip=$PUSH_SKIP tests=$TESTS acceptance=$ACCEPTANCE"
           # `checks` decides whether the legs run at all, so its own failure
           # has to fail here: otherwise a checkout or setup error before the
           # token step leaves `present` empty, the legs skipped, and this
@@ -462,4 +464,4 @@ jobs:
             echo "Push to main: the merged pull request ran the shards and its scenes green on this tree"
             exit 0
           fi
-                    [ "$TESTS" = "success" ] && [ "$ACCEPTANCE" = "success" ]
+          [ "$TESTS" = "success" ] && [ "$ACCEPTANCE" = "success" ]

@@ -25,21 +25,27 @@
 #      merged with an older main, which the head already contains. The
 #      pull request never changed its base, so no run merged it elsewhere;
 #   4. a pull_request run of this workflow on that head, from the pull
-#      request's own branch in this repository (not a fork's copy of it), has every job in PUSH_SKIP_JOBS green, and no
-#      such run has one of them failed or still running (a cancelled or
-#      skipped job counts neither way);
+#      request's own branch in this repository (not a fork's copy of it, nor
+#      a Dependabot branch or run), started after the pull request was
+#      opened, has every job in PUSH_SKIP_JOBS green; and every such run has
+#      completed, none failed, and none has one of those jobs failed or
+#      still running (a cancelled run or job counts neither way). "Green"
+#      includes a job its tier left with nothing to do (a Markdown-only
+#      pull request, or no change in the paths it watches): the tree then
+#      differs from the parent only there, and 6 makes the parent green.
+#      Known limit: another open pull request from the same branch and
+#      head, to another base, could supply the green run;
 #   5. if PUSH_SKIP_CACHE_PATHS is set, no file the push changed matches it
 #      (the inputs of a cache key only main saves, so a changed key is saved
 #      by a full run), and if PUSH_SKIP_CACHE_PREFIX is set, main holds a
-#      cache entry whose key starts with it (when every such entry is evicted,
-#      the next push saves one again).
-#      Known limit: any entry with the prefix passes, not only the current
-#      key's (an evicted current entry beside an older one is not saved
-#      again until the next key-input change). A key-input change whose run failed is followed by full runs
-#      (6) until one passes and saves; one that passed but whose save itself
-#      failed (rust-cache only warns) leaves main on the older entry until
-#      the next key-input change: pull requests then restore a partial
-#      cache, which costs time, not correctness.
+#      cache entry whose key starts with it (when every such entry is
+#      evicted, the next push saves one again). Known limit: any entry with
+#      the prefix passes, not only the current key's. A key-input change
+#      whose run failed is followed by full runs (6) until one passes and
+#      saves. But an evicted current entry beside an older one, or a passing
+#      run whose save itself failed (rust-cache only warns), leaves main on
+#      the older entry until the next key-input change: pull requests then
+#      restore a partial cache, which costs time, not correctness;
 #   6. main was green at the parent: the newest push run of this workflow
 #      on the parent completed with success. So a red main stays red on its
 #      next push, and a push whose run failed before saving a cache is
@@ -53,7 +59,7 @@
 # Environment:
 #   GH_TOKEN                token with contents, pull-requests and actions read
 #   BEFORE                  github.event.before
-#   PUSH_SKIP_JOBS          job names as the checks list shows them, one per line
+#   PUSH_SKIP_JOBS          job names as the checks show them, one per line
 #   PUSH_SKIP_CACHE_PATHS   optional extended regex over changed paths
 #   PUSH_SKIP_CACHE_PREFIX  optional cache key prefix main must hold
 # and the runner's GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA,
@@ -111,12 +117,14 @@ fi
 pr=$(gh api "repos/$repo/commits/$sha/pulls" \
   --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$sha\" and .base.ref == \"main\"
           and .head.repo.full_name == \"$repo\" and .user.login != \"dependabot[bot]\")]
-        | if length == 1 then \"\(.[0].number)\t\(.[0].head.sha)\t\(.[0].head.ref)\" else \"\" end") \
+        | if length == 1 then \"\(.[0].number)\t\(.[0].head.sha)\t\(.[0].head.ref)\t\(.[0].created_at)\" else \"\" end") \
   || run "could not read the commit's pull requests"
 [[ -n "$pr" ]] || run "no single merged pull request for this commit"
-IFS=$'\t' read -r number head branch <<< "$pr"
+IFS=$'\t' read -r number head branch created <<< "$pr"
 [[ "$head" =~ $hex ]] || run "pull request #$number has no head commit"
 [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || run "pull request #$number's branch name is unusual"
+[[ "$branch" != dependabot/* ]] || run "#$number is a Dependabot branch"
+[[ "$created" =~ ^[0-9T:Z-]+$ ]] || run "pull request #$number has no creation time"
 
 # 3. Same tree, and the head was up to date with main.
 head_tree=$(gh api "repos/$repo/git/commits/$head" --jq .tree.sha) \
@@ -127,17 +135,32 @@ behind=$(gh api "repos/$repo/compare/$parent...$head" --jq .behind_by) \
 [[ "$behind" == 0 ]] || run "#$number's head was $behind commit(s) behind main"
 
 # 3b. Never retargeted: a run from before a base change tested the head
-# merged with another branch.
-retargets=$(gh api --paginate "repos/$repo/issues/$number/events?per_page=100" \
-  --jq '.[] | select(.event == "base_ref_changed") | .event') \
-  || run "could not read #$number's events"
-[[ -z "$retargets" ]] || run "#$number changed its base branch"
+# merged with another branch. The REST issue events omit this event.
+# shellcheck disable=SC2016 # GraphQL variables, not shell ones
+retargets=$(gh api graphql -F number="$number" -f owner="${repo%%/*}" -f name="${repo#*/}" \
+  -f query='query($owner: String!, $name: String!, $number: Int!) {
+    repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+      timelineItems(itemTypes: [BASE_REF_CHANGED_EVENT]) { totalCount } } } }' \
+  --jq '.data.repository.pullRequest.timelineItems.totalCount') \
+  || run "could not read #$number's timeline"
+[[ "$retargets" == 0 ]] || run "#$number changed its base branch ($retargets)"
 
-# 4. The pull request's runs of this workflow on that head.
-ids=$(gh api "repos/$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&per_page=100" \
-  --jq ".workflow_runs[] | select(.head_branch == \"$branch\" and .head_repository.full_name == \"$repo\") | .id") \
+# 4. The pull request's runs of this workflow on that head: from its
+# branch in this repository, started after it was opened, and not run by
+# Dependabot (whose runs get no repository secrets).
+runs=$(gh api "repos/$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&per_page=100" \
+  --jq ".workflow_runs[] | select(.head_branch == \"$branch\" and .head_repository.full_name == \"$repo\"
+          and .created_at >= \"$created\" and .actor.login != \"dependabot[bot]\"
+          and .triggering_actor.login != \"dependabot[bot]\")
+        | \"\(.id)\t\(.status)\t\(.conclusion // \"none\")\"") \
   || run "could not list #$number's runs"
-[[ -n "$ids" ]] || run "#$number has no $workflow run on $head"
+[[ -n "$runs" ]] || run "#$number has no $workflow run on $head"
+# A run still going, or one that failed as a whole (some fail before any
+# job starts), is doubt; a cancelled run counts neither way.
+if bad=$(awk -F '\t' '$2 != "completed" || ($3 != "success" && $3 != "cancelled" && $3 != "skipped") { print $1 "=" $2 "/" $3; exit }' <<< "$runs") && [[ -n "$bad" ]]; then
+  run "run $bad of #$number on $head did not pass"
+fi
+ids=$(cut -f1 <<< "$runs")
 results=""
 for id in $ids; do
   got=$(gh api --paginate "repos/$repo/actions/runs/$id/jobs?per_page=100" \
@@ -146,7 +169,7 @@ for id in $ids; do
 done
 while IFS= read -r job; do
   green=$(awk -F '\t' -v j="$job" '$2 == j && $1 == "success"' <<< "$results" | wc -l)
-  red=$(awk -F '\t' -v j="$job" '$2 == j && ($1 == "failure" || $1 == "timed_out" || $1 == "action_required" || $1 == "startup_failure" || $1 == "none")' <<< "$results" | wc -l)
+  red=$(awk -F '\t' -v j="$job" '$2 == j && ($1 == "failure" || $1 == "timed_out" || $1 == "none")' <<< "$results" | wc -l)
   [[ "$red" -eq 0 ]] || run "'$job' failed or is still running in a run of #$number on $head"
   [[ "$green" -gt 0 ]] || run "'$job' did not pass in a run of #$number on $head"
 done <<< "$jobs"

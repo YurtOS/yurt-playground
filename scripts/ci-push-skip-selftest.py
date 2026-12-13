@@ -34,7 +34,7 @@ while args:
     a = args.pop(0)
     if a == "--jq":
         jq = args.pop(0)
-    elif a == "-f":
+    elif a in ("-f", "-F"):
         fields.append(args.pop(0))
     elif a == "-X":
         args.pop(0)
@@ -42,7 +42,10 @@ while args:
         pass
     else:
         path = a
-if fields:
+if path == "graphql":
+    # Keyed by the pull request number: the query text is the script's.
+    path = "graphql:" + next(f for f in fields if f.startswith("number="))[7:]
+elif fields:
     path += "?" + "&".join(fields)
 with open(os.environ["FAKE_GH_LOG"], "a") as log:
     log.write(path + "\n")
@@ -77,6 +80,7 @@ def table(
             {
                 "number": 7,
                 "merged_at": "2026-12-13T00:00:00Z",
+                "created_at": "2026-12-12T00:00:00Z",
                 "merge_commit_sha": SHA,
                 "base": {"ref": "main"},
                 "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": REPO}},
@@ -94,11 +98,22 @@ def table(
         f"repos/{REPO}/compare/{PARENT}...{HEAD}": {"behind_by": behind},
         f"repos/{REPO}/actions/workflows/ci.yml/runs?event=pull_request&head_sha={HEAD}&per_page=100": {
             "workflow_runs": [
-                {"id": r, "head_branch": "feature", "head_repository": {"full_name": REPO}}
+                {
+                    "id": r,
+                    "head_branch": "feature",
+                    "head_repository": {"full_name": REPO},
+                    "created_at": "2026-12-12T01:00:00Z",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "actor": {"login": "someone"},
+                    "triggering_actor": {"login": "someone"},
+                }
                 for r in runs
             ]
         },
-        f"repos/{REPO}/issues/7/events?per_page=100": [{"event": "labeled"}],
+        "graphql:7": {
+            "data": {"repository": {"pullRequest": {"timelineItems": {"totalCount": 0}}}}
+        },
         f"repos/{REPO}/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={PARENT}&per_page=100": {
             "workflow_runs": [
                 {"run_number": n, "status": st, "conclusion": c}
@@ -245,11 +260,46 @@ class PushSkip(unittest.TestCase):
         api[key]["workflow_runs"][0]["head_repository"] = {"full_name": "fork/example"}
         self.assertSkip(api, "false")
 
+    def test_a_run_from_before_the_pull_request_was_opened_does_not_count(self):
+        # Another pull request from the same branch, closed before this one.
+        api = table()
+        key = f"repos/{REPO}/actions/workflows/ci.yml/runs?event=pull_request&head_sha={HEAD}&per_page=100"
+        api[key]["workflow_runs"][0]["created_at"] = "2026-12-11T00:00:00Z"
+        self.assertSkip(api, "false")
+
+    def test_a_run_not_completed_or_failed_as_a_whole_runs(self):
+        key = f"repos/{REPO}/actions/workflows/ci.yml/runs?event=pull_request&head_sha={HEAD}&per_page=100"
+        for status, conclusion in (
+            ("queued", None),
+            ("in_progress", None),
+            ("completed", "failure"),
+            ("completed", "startup_failure"),
+            ("completed", "action_required"),
+        ):
+            api = table(runs=(1, 2))
+            api[key]["workflow_runs"][1].update(status=status, conclusion=conclusion)
+            self.assertSkip(api, "false")
+        api = table(runs=(1, 2))
+        api[key]["workflow_runs"][1].update(conclusion="cancelled")
+        self.assertSkip(api, "true")
+
+    def test_dependabot_runs_and_branches_do_not_count(self):
+        key = f"repos/{REPO}/actions/workflows/ci.yml/runs?event=pull_request&head_sha={HEAD}&per_page=100"
+        for field in ("actor", "triggering_actor"):
+            api = table()
+            api[key]["workflow_runs"][0][field] = {"login": "dependabot[bot]"}
+            self.assertSkip(api, "false")
+        pr = table()[f"repos/{REPO}/commits/{SHA}/pulls"][0]
+        head = dict(pr["head"], ref="dependabot/cargo/x-1.2")
+        api = table(pulls=[dict(pr, head=head)])
+        api[key]["workflow_runs"][0]["head_branch"] = "dependabot/cargo/x-1.2"
+        self.assertSkip(api, "false")
+
     def test_a_retargeted_pull_request_runs(self):
         api = table()
-        api[f"repos/{REPO}/issues/7/events?per_page=100"].append(
-            {"event": "base_ref_changed"}
-        )
+        api["graphql:7"]["data"]["repository"]["pullRequest"]["timelineItems"] = {
+            "totalCount": 1
+        }
         self.assertSkip(api, "false")
 
     def test_main_must_have_been_green_at_the_parent(self):
@@ -294,7 +344,7 @@ class PushSkip(unittest.TestCase):
             f"repos/{REPO}/git/commits/{HEAD}",
             f"repos/{REPO}/compare/{PARENT}...{HEAD}",
             f"repos/{REPO}/actions/runs/1/jobs?per_page=100",
-            f"repos/{REPO}/issues/7/events?per_page=100",
+            "graphql:7",
             f"repos/{REPO}/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={PARENT}&per_page=100",
         ):
             api = table()
