@@ -16,18 +16,26 @@
 #   1. the event is a push to refs/heads/main that added a single commit:
 #      BEFORE (github.event.before) is the pushed commit's only parent;
 #   2. the pushed commit is the merge commit of exactly one merged pull
-#      request into main;
+#      request into main, from a branch of this repository and not by
+#      Dependabot: those runs get the repository secrets, so a job that
+#      needs one did its work rather than skipping it as untrusted;
 #   3. that pull request's head has the pushed commit's tree, and contains
 #      the parent (it was up to date with main when it merged). Its
 #      pull_request runs then tested this tree: their merge ref is the head
 #      merged with an older main, which the head already contains;
-#   4. a pull_request run of this workflow on that head has every job in
-#      PUSH_SKIP_JOBS green, and no run of it on that head has one of them
-#      failed (a cancelled or skipped job counts neither way);
+#   4. a pull_request run of this workflow on that head, from the pull
+#      request's own branch, has every job in PUSH_SKIP_JOBS green, and no
+#      such run has one of them failed (a cancelled or skipped job counts
+#      neither way);
+#   6. main was green at the parent: the newest push run of this workflow
+#      on the parent completed with success. So a red main stays red on its
+#      next push, and a push whose run failed before saving a cache is
+#      followed by full runs until one passes;
 #   5. if PUSH_SKIP_CACHE_PATHS is set, no file the push changed matches it
 #      (the inputs of a cache key only main saves, so a changed key is saved
 #      by a full run), and if PUSH_SKIP_CACHE_PREFIX is set, main holds a
-#      cache entry whose key starts with it (an evicted entry is saved again).
+#      cache entry whose key starts with it (an evicted one is saved again;
+#      a newer key whose run failed before saving is covered by 6).
 #
 # Anything else, an API error included, is skip=false: the job runs as it
 # did before. The script never fails the step.
@@ -77,7 +85,8 @@ IFS=$'\t' read -r parents parent tree nfiles <<< "$summary"
 
 # 5a. No cache key input changed. The first page lists at most 300 files.
 if [[ -n "${PUSH_SKIP_CACHE_PATHS:-}" ]]; then
-  [[ "$nfiles" =~ ^[0-9]+$ && "$nfiles" -lt 300 ]] || run "too many changed files to check"
+  [[ "$nfiles" =~ ^[0-9]+$ && "$nfiles" -gt 0 && "$nfiles" -lt 300 ]] \
+    || run "cannot check $nfiles changed files"
   files=$(jq -r '.files[] | .filename, (.previous_filename // empty)' <<< "$commit") \
     || run "could not list the changed files"
   hit=$(grep -E -m1 -- "$PUSH_SKIP_CACHE_PATHS" <<< "$files")
@@ -90,12 +99,14 @@ fi
 
 # 2. The one pull request this commit merged.
 pr=$(gh api "repos/$repo/commits/$sha/pulls" \
-  --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$sha\" and .base.ref == \"main\")]
-        | if length == 1 then \"\(.[0].number)\t\(.[0].head.sha)\" else \"\" end") \
+  --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$sha\" and .base.ref == \"main\"
+          and .head.repo.full_name == \"$repo\" and .user.login != \"dependabot[bot]\")]
+        | if length == 1 then \"\(.[0].number)\t\(.[0].head.sha)\t\(.[0].head.ref)\" else \"\" end") \
   || run "could not read the commit's pull requests"
 [[ -n "$pr" ]] || run "no single merged pull request for this commit"
-IFS=$'\t' read -r number head <<< "$pr"
+IFS=$'\t' read -r number head branch <<< "$pr"
 [[ "$head" =~ $hex ]] || run "pull request #$number has no head commit"
+[[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || run "pull request #$number's branch name is unusual"
 
 # 3. Same tree, and the head was up to date with main.
 head_tree=$(gh api "repos/$repo/git/commits/$head" --jq .tree.sha) \
@@ -107,7 +118,8 @@ behind=$(gh api "repos/$repo/compare/$parent...$head" --jq .behind_by) \
 
 # 4. The pull request's runs of this workflow on that head.
 ids=$(gh api "repos/$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&per_page=100" \
-  --jq '.workflow_runs[].id') || run "could not list #$number's runs"
+  --jq ".workflow_runs[] | select(.head_branch == \"$branch\") | .id") \
+  || run "could not list #$number's runs"
 [[ -n "$ids" ]] || run "#$number has no $workflow run on $head"
 results=""
 for id in $ids; do
@@ -129,5 +141,11 @@ if [[ -n "${PUSH_SKIP_CACHE_PREFIX:-}" ]]; then
     || run "could not list main's caches"
   [[ "$count" =~ ^[1-9][0-9]*$ ]] || run "main holds no cache '$PUSH_SKIP_CACHE_PREFIX*'"
 fi
+
+# 6. Main was green at the parent.
+state=$(gh api "repos/$repo/actions/workflows/$workflow/runs?event=push&branch=main&head_sha=$parent&per_page=100" \
+  --jq '[.workflow_runs[]] | max_by(.run_number) // {} | "\(.status // "none")/\(.conclusion // "none")"') \
+  || run "could not read main's run on the parent"
+[[ "$state" == completed/success ]] || run "main's $workflow run on the parent is $state"
 
 out true "#$number tested this tree green at $head (https://github.com/$repo/pull/$number)"

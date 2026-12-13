@@ -70,6 +70,7 @@ def table(
     pulls=None,
     runs=(1,),
     caches=1,
+    parent_runs=(("completed", "success"),),
 ):
     if pulls is None:
         pulls = [
@@ -78,7 +79,8 @@ def table(
                 "merged_at": "2026-12-13T00:00:00Z",
                 "merge_commit_sha": SHA,
                 "base": {"ref": "main"},
-                "head": {"sha": HEAD},
+                "head": {"sha": HEAD, "ref": "feature", "repo": {"full_name": REPO}},
+                "user": {"login": "someone"},
             }
         ]
     t = {
@@ -91,7 +93,13 @@ def table(
         f"repos/{REPO}/git/commits/{HEAD}": {"tree": {"sha": head_tree}},
         f"repos/{REPO}/compare/{PARENT}...{HEAD}": {"behind_by": behind},
         f"repos/{REPO}/actions/workflows/ci.yml/runs?event=pull_request&head_sha={HEAD}&per_page=100": {
-            "workflow_runs": [{"id": r} for r in runs]
+            "workflow_runs": [{"id": r, "head_branch": "feature"} for r in runs]
+        },
+        f"repos/{REPO}/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={PARENT}&per_page=100": {
+            "workflow_runs": [
+                {"run_number": n, "status": st, "conclusion": c}
+                for n, (st, c) in enumerate(parent_runs)
+            ]
         },
         f"repos/{REPO}/actions/caches?ref=refs/heads/main&key=v0-rust-build-&per_page=1": {
             "total_count": caches
@@ -193,6 +201,12 @@ class PushSkip(unittest.TestCase):
         self.assertSkip(table(pulls=[dict(pr, merged_at=None)]), "false")
         self.assertSkip(table(pulls=[dict(pr, merge_commit_sha="e" * 40)]), "false")
         self.assertSkip(table(pulls=[dict(pr, base={"ref": "other"})]), "false")
+        # A fork's or Dependabot's run has no repository secrets: a job that
+        # needs one went green without doing its work.
+        fork = dict(pr["head"], repo={"full_name": "someone/example"})
+        self.assertSkip(table(pulls=[dict(pr, head=fork)]), "false")
+        bot = {"login": "dependabot[bot]"}
+        self.assertSkip(table(pulls=[dict(pr, user=bot)]), "false")
 
     def test_a_job_that_did_not_pass_runs(self):
         for conclusion in ("failure", "skipped", "cancelled", None, "timed_out"):
@@ -212,6 +226,26 @@ class PushSkip(unittest.TestCase):
         }
         self.assertSkip(api, "true")
 
+    def test_only_runs_from_the_pull_requests_branch_count(self):
+        api = table()
+        key = f"repos/{REPO}/actions/workflows/ci.yml/runs?event=pull_request&head_sha={HEAD}&per_page=100"
+        api[key]["workflow_runs"][0]["head_branch"] = "other"
+        self.assertSkip(api, "false")
+
+    def test_main_must_have_been_green_at_the_parent(self):
+        for runs in (
+            (),
+            (("completed", "failure"),),
+            (("in_progress", None),),
+            (("completed", "cancelled"),),
+            # The newest run counts: a red rerun after a green one.
+            (("completed", "success"), ("completed", "failure")),
+        ):
+            self.assertSkip(table(parent_runs=runs), "false")
+        self.assertSkip(
+            table(parent_runs=(("completed", "failure"), ("completed", "success"))), "true"
+        )
+
     def test_a_changed_cache_input_runs(self):
         paths = r"^(Cargo\.(lock|toml)|.*/Cargo\.toml|\.github/)"
         self.assertSkip(table(), "true", PUSH_SKIP_CACHE_PATHS=paths)
@@ -224,6 +258,8 @@ class PushSkip(unittest.TestCase):
             "false",
             PUSH_SKIP_CACHE_PATHS=paths,
         )
+        # A commit API answer without its file list.
+        self.assertSkip(table(files=()), "false", PUSH_SKIP_CACHE_PATHS=paths)
         # A pattern grep cannot read runs too.
         self.assertSkip(table(), "false", PUSH_SKIP_CACHE_PATHS="(")
 
@@ -238,6 +274,7 @@ class PushSkip(unittest.TestCase):
             f"repos/{REPO}/git/commits/{HEAD}",
             f"repos/{REPO}/compare/{PARENT}...{HEAD}",
             f"repos/{REPO}/actions/runs/1/jobs?per_page=100",
+            f"repos/{REPO}/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={PARENT}&per_page=100",
         ):
             api = table()
             del api[missing]
