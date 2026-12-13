@@ -220,6 +220,11 @@ class PushSkip(unittest.TestCase):
             "jobs": [{"name": "build", "conclusion": "failure"}]
         }
         self.assertSkip(api, "false")
+        # A run still going may yet fail.
+        api[f"repos/{REPO}/actions/runs/2/jobs?per_page=100"] = {
+            "jobs": [{"name": "build", "conclusion": None}]
+        }
+        self.assertSkip(api, "false")
         # A cancelled duplicate neither counts nor blocks.
         api[f"repos/{REPO}/actions/runs/2/jobs?per_page=100"] = {
             "jobs": [{"name": "build", "conclusion": "cancelled"}]

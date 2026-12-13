@@ -25,17 +25,24 @@
 #      merged with an older main, which the head already contains;
 #   4. a pull_request run of this workflow on that head, from the pull
 #      request's own branch, has every job in PUSH_SKIP_JOBS green, and no
-#      such run has one of them failed (a cancelled or skipped job counts
-#      neither way);
-#   6. main was green at the parent: the newest push run of this workflow
-#      on the parent completed with success. So a red main stays red on its
-#      next push, and a push whose run failed before saving a cache is
-#      followed by full runs until one passes;
+#      such run has one of them failed or still running (a cancelled or
+#      skipped job counts neither way);
 #   5. if PUSH_SKIP_CACHE_PATHS is set, no file the push changed matches it
 #      (the inputs of a cache key only main saves, so a changed key is saved
 #      by a full run), and if PUSH_SKIP_CACHE_PREFIX is set, main holds a
-#      cache entry whose key starts with it (an evicted one is saved again;
-#      a newer key whose run failed before saving is covered by 6).
+#      cache entry whose key starts with it (an evicted one is saved again).
+#      Known limit: any entry with the prefix passes, not only the current
+#      key's. A key-input change whose run failed is followed by full runs
+#      (6) until one passes and saves; one that passed but whose save itself
+#      failed (rust-cache only warns) leaves main on the older entry until
+#      the next key-input change: pull requests then restore a partial
+#      cache, which costs time, not correctness.
+#   6. main was green at the parent: the newest push run of this workflow
+#      on the parent completed with success. So a red main stays red on its
+#      next push, and a push whose run failed before saving a cache is
+#      followed by full runs until one passes.
+#
+# The checks run cheapest first, not in this order.
 #
 # Anything else, an API error included, is skip=false: the job runs as it
 # did before. The script never fails the step.
@@ -129,8 +136,8 @@ for id in $ids; do
 done
 while IFS= read -r job; do
   green=$(awk -F '\t' -v j="$job" '$2 == j && $1 == "success"' <<< "$results" | wc -l)
-  red=$(awk -F '\t' -v j="$job" '$2 == j && ($1 == "failure" || $1 == "timed_out" || $1 == "action_required" || $1 == "startup_failure")' <<< "$results" | wc -l)
-  [[ "$red" -eq 0 ]] || run "'$job' failed in a run of #$number on $head"
+  red=$(awk -F '\t' -v j="$job" '$2 == j && ($1 == "failure" || $1 == "timed_out" || $1 == "action_required" || $1 == "startup_failure" || $1 == "none")' <<< "$results" | wc -l)
+  [[ "$red" -eq 0 ]] || run "'$job' failed or is still running in a run of #$number on $head"
   [[ "$green" -gt 0 ]] || run "'$job' did not pass in a run of #$number on $head"
 done <<< "$jobs"
 
