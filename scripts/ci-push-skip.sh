@@ -16,7 +16,8 @@
 #
 #   1. the event is a push to refs/heads/main that added a single commit:
 #      BEFORE (github.event.before) is the pushed commit's only parent; and
-#      this is the run's first attempt (a rerun always runs everything);
+#      this is the run's first attempt (re-running all jobs runs everything;
+#      re-running failed jobs reuses the first attempt's verdict);
 #   2. the pushed commit is the merge commit of exactly one merged pull
 #      request into main, from a branch of this repository and not by
 #      Dependabot: those runs get the repository secrets, so a job that
@@ -94,7 +95,8 @@ fi
 
 [[ "${GITHUB_EVENT_NAME:-}" == push ]] || run "not a push"
 [[ "${GITHUB_REF:-}" == refs/heads/main ]] || run "not a push to main"
-# A rerun is someone asking for the work again, maybe after a red attempt.
+# Re-running all jobs is someone asking for the work again, maybe after a red
+# attempt. (Re-running failed jobs reuses this step's first-attempt verdict.)
 [[ "${GITHUB_RUN_ATTEMPT:-1}" == 1 ]] || run "a rerun (attempt $GITHUB_RUN_ATTEMPT) runs everything"
 repo=${GITHUB_REPOSITORY:-}
 sha=${GITHUB_SHA:-}

@@ -33,8 +33,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# The workflow token can read the repository and nothing else; the
-# cross-repo credentials come from named secrets.
+# The workflow token can only read: the repository, pull requests and
+# Actions runs (the push-skip step); the cross-repo credentials come from
+# named secrets.
 # A push on top of a push to a pull request runs the newest tree only: the
 # superseded run's test and acceptance legs are cancelled. Each push to main
 # has a group of its own: a group holds one running and one waiting run, and
