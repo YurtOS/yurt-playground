@@ -270,12 +270,12 @@ Linux VM.
 21:54-22:13 UTC (2.4-5.3). Nothing else heavy ran (`ps` checked before each
 batch; the load is in each log line).
 
-|          | Yurt                                                                                                                                                                                                                                                                                                                                | Unkernel                                                                                                                                                                                                                   |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Native   | released CLI `yurt 0.1.3+playground.2026.12.10.e7aee5a` (train `playground-2026.12.10-e7aee5a`, tarball sha256 `065de780…`), private daemon (`YURT_HOME=/tmp/yhb2`), 4 vCPUs (the CLI's default, as many as the host has up to 4; `nproc` in a sandbox printed 4); full playground image for Python and shell, slim image for clang | npm `unkernel@0.3.0-261211-8c60aa6` (commit `8c60aa6`) under Node 24.24.0 (JSPI on by default; the package needs Node 24.20 or later), Alpine 3.24 (`alpine.erofs` of that release), one CPU (the SDK's default), 2048 MiB |
-| Browser  | the same train's page served from this checkout (main at `2a8d0eb`; the page commits after the train's `32ae7bb` do not touch the `?start` boot path) by `scripts/serve.ts` on 127.0.0.1, Playwright 1.55.0's Chromium 140.0.7339.16, headless, 1280x800, 1 CPU                                                                     | <https://unkernel.dev/> as served that day: kernel `7.3.8+ #bdb9ff8723eb SMP Tue Dec 8 09:12:39 UTC 2026`, Debian 13, 4 CPUs, same Chromium                                                                                |
-| Python   | CPython 3.14.7, NumPy 2.5.0 (in the image)                                                                                                                                                                                                                                                                                          | native: Alpine's `python3`, NumPy 2.4.6 (`apk`); browser: Debian's `python3`, NumPy 2.2.4 (`apt`)                                                                                                                          |
-| Compiler | clang 23.1.3 (`pkg install clang`), emitting wasm                                                                                                                                                                                                                                                                                   | native: Alpine's `clang` + `build-base`; browser: Debian's clang; both emitting aarch64                                                                                                                                    |
+|          | Yurt                                                                                                                                                                                                                                                                                                                                                 | Unkernel                                                                                                                                                                                                                   |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Native   | released CLI `yurt 0.1.3+playground.2026.12.10.e7aee5a` (train `playground-2026.12.10-e7aee5a`, tarball sha256 `065de780…`), private daemon (`YURT_HOME=/tmp/yhb2`), 4 vCPUs (the CLI's default, as many as the host has up to 4; `nproc` in a sandbox printed 4, checked by hand); full playground image for Python and shell, slim image for clang | npm `unkernel@0.3.0-261211-8c60aa6` (commit `8c60aa6`) under Node 24.24.0 (JSPI on by default; the package needs Node 24.20 or later), Alpine 3.24 (`alpine.erofs` of that release), one CPU (the SDK's default), 2048 MiB |
+| Browser  | the same train's page served from this checkout (main at `2a8d0eb`; the page commits after the train's `32ae7bb` do not touch the `?start` boot path) by `scripts/serve.ts` on 127.0.0.1, Playwright 1.55.0's Chromium 140.0.7339.16, headless, 1280x800, 1 CPU                                                                                      | <https://unkernel.dev/> as served that day: kernel `7.3.8+ #bdb9ff8723eb SMP Tue Dec 8 09:12:39 UTC 2026`, Debian 13, 4 CPUs, same Chromium                                                                                |
+| Python   | CPython 3.14.7, NumPy 2.5.0 (in the image)                                                                                                                                                                                                                                                                                                           | native: Alpine's `python3`, NumPy 2.4.6 (`apk`); browser: Debian's `python3`, NumPy 2.2.4 (`apt`)                                                                                                                          |
+| Compiler | clang 23.1.3 (`pkg install clang`), emitting wasm                                                                                                                                                                                                                                                                                                    | native: Alpine's `clang` + `build-base`; browser: Debian's clang; both emitting aarch64                                                                                                                                    |
 
 The browser rows use the train's page served locally from this checkout, as on
 12-06, not the live site (play.yurtos.com).
@@ -339,8 +339,8 @@ only: the train's `yurt-x86_64-unknown-linux-gnu.deb` (sha256 `326140766c…`,
 `yurt 0.1.3+playground.2026.12.10.e7aee5a`) installed with `apt`, and npm
 `unkernel@0.3.0-261211-8c60aa6` under Node 24.24.0 (nodejs.org's linux-x64
 build). Yurt ran with 4 vCPUs (the CLI's default; `nproc` in a sandbox on the VM
-printed 4), Unkernel on one CPU. The VM was deleted after the run. There is no
-12-06 run to compare it with.
+printed 4, checked by hand), Unkernel on one CPU. The VM was deleted after the
+run. There is no 12-06 run to compare it with.
 
 One difference from the Mac: Yurt's cold sessions pull the playground image from
 the same release file copied to the VM (`PLAYGROUND_IMG`, 0.03 s), not from
@@ -399,12 +399,14 @@ set from the network on every load instead of restoring the snapshot.
 
 **These browser rows predate yurt-playground#455.** On 2026-12-13 it re-pinned
 all four snapshots to the `yurt_3` set, and the site was redeployed with it.
-With #455, a local check
-(`scripts/measure-boot.ts --device desktop --engine
-chromium`) reached a prompt
-in 2.31 s cold and 1.77 s warm, so the Yurt TTFO rows below overstate today's
-playground and should be measured again; the steady rows do not depend on the
-snapshot.
+With #455, a manual check on 2026-12-13 on the same Mac (#455's head `4bf420d`,
+served locally; `scripts/measure-boot.ts --device desktop --engine
+chromium`, no
+committed log) reached a prompt in 2.31 s cold and 1.77 s warm. That is the time
+to a prompt as that tool measures it, not this harness's TTFO. So the Yurt TTFO
+rows above overstate today's playground and should be measured again. The steady
+rows ran after the install finished and should not depend on the snapshot (not
+measured); the peak renderer memory includes the Python install.
 
 What else changed on the Yurt page between the trains:
 
@@ -468,8 +470,8 @@ in 2-3 s on 9.5 MB, keeps its packages across reloads, and uses 1.4-3.7x less
 renderer memory. In these runs the playground restored no snapshot (its pin was
 stale), so Yurt loads installed Python first (45-51 s cold, about 9 s warm), and
 that, not compute, dominated Yurt's first output in the browser; #455 re-pinned
-the snapshots on 12-13 (a prompt in 2.31 s cold in a local check), so those rows
-are due to be measured again.
+the snapshots on 12-13 (a prompt in 2.31 s cold in a manual check on 12-13), so
+those rows are due to be measured again.
 
 ### Harness changes since 12-06
 
