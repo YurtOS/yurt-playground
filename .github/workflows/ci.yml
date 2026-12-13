@@ -206,7 +206,7 @@ jobs:
           export PUSH_SKIP_JOBS
           verdict="$RUNNER_TEMP/push-skip"
           GITHUB_OUTPUT="$verdict" bash scripts/ci-push-skip.sh
-          if grep -qx 'skip=true' "$verdict"; then
+          if [ "$(tail -n 1 "$verdict" 2>/dev/null)" = skip=true ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "exclude=$exclude" >> "$GITHUB_OUTPUT"
           else

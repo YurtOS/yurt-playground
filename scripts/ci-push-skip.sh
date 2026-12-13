@@ -66,8 +66,11 @@
 #   PUSH_SKIP_JOBS          job names as the checks show them, one per line
 #   PUSH_SKIP_CACHE_PATHS   optional extended regex over changed paths
 #   PUSH_SKIP_CACHE_PREFIX  optional cache key prefix main must hold
+#   CI_PUSH_SKIP_TIMEOUT    optional limit in seconds (default 120; tests)
 # and the runner's GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA,
-# GITHUB_REPOSITORY, GITHUB_WORKFLOW_REF and GITHUB_OUTPUT.
+# GITHUB_REPOSITORY, GITHUB_WORKFLOW_REF, GITHUB_RUN_ATTEMPT, GITHUB_OUTPUT,
+# GITHUB_ENV and GITHUB_STEP_SUMMARY. A caller reading the verdict from a
+# file of its own should read its last line.
 set -uo pipefail
 
 out() { # out SKIP REASON
@@ -84,7 +87,7 @@ run() { out false "$1"; }
 # The whole check gets two minutes: a hung API call must run the job, not
 # time it out (the outer run writes skip=false if the inner one is killed).
 if [[ -z "${CI_PUSH_SKIP_INNER:-}" ]]; then
-  CI_PUSH_SKIP_INNER=1 timeout "${CI_PUSH_SKIP_TIMEOUT:-120}" bash "${BASH_SOURCE[0]}" \
+  CI_PUSH_SKIP_INNER=1 timeout -k 10 "${CI_PUSH_SKIP_TIMEOUT:-120}" bash "${BASH_SOURCE[0]}" \
     || run "the check did not finish (exit $?)"
   exit 0
 fi
