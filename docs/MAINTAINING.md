@@ -393,15 +393,21 @@ every snapshot (`YURT_INSTALL_SNAPSHOT=1`), and a problem with one never fails
 the deploy. CI's jupyterlite scene fetches only the desktop's
 (`YURT_INSTALL_SNAPSHOT=snapshot`): the notebook cannot start without it.
 
-A publish of the Python set in YurtOS/yurt-packages (a new `yurt_N` of python,
-numpy, pyzmq or jupyter-kernel) needs a snapshot re-pin. The page matches each
-snapshot's `builtFrom.pythonSet` against the set the live index offers, so the
-publish makes the `snapshot` and `tabletSnapshot` pins stale at once. Desktop,
-tablet and phone then boot the image and install Python on every visit, and CI's
-`memory_budget` and `sandbox_file` scenes fail on every PR. Capture both again
-with a new `--tag` (`snapshot-<train>-2`, `snapshot-tablet-<train>-2`), pin
-them, and deploy. `release-snapshot.ts --check-pin --kind desktop` (and
-`--kind tablet`) says whether the pins still match the index.
+A publish in YurtOS/yurt-packages of any package a snapshot holds needs a
+snapshot re-pin. The page matches each snapshot's `builtFrom.pythonSet` against
+the set the live index offers, and that set is the snapshot's own packages plus
+the tool packages every snapshot installs (`TOOL_PACKAGES` in
+`src/snapshot_pin.ts`: zsh, make, jq, sqlite, zstd, xz). A new `yurt_N` of
+python, numpy, pyzmq or jupyter-kernel makes the `snapshot` and `tabletSnapshot`
+pins stale at once; one of go or node makes `goSnapshot` or `playwrightSnapshot`
+stale; and one of a tool package makes all four stale. Every visit of an
+affected kind then boots the image and installs its packages, and CI's
+`memory_budget` and `sandbox_file` scenes fail on every PR. Capture each refused
+kind again with a new `--tag` (`snapshot-<train>-2`,
+`snapshot-tablet-<train>-2`, `snapshot-go-<train>-2`,
+`snapshot-playwright-<train>-2`; `-3` when `-2` is taken), pin them, and deploy.
+`release-snapshot.ts --check-pin --kind K` says whether a kind's pin still
+matches the index; run it for desktop, tablet, go and playwright.
 
 Never add `&platform` to a capture URL. The capture kind alone (`capture`,
 `capture-tablet`, `capture-go`, `capture-playwright`) picks what is captured,
