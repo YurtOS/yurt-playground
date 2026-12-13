@@ -76,4 +76,4 @@ for r in recs:
     ph = {}
     for a, b in zip(order, order[1:]):
         ph[f"{a}->{b}"] = None if m[a] is None or m[b] is None else round((m[b] - m[a]) * 1000, 1)
-    print(json.dumps({"svc": r["svc"], "i": r["i"], "n": r.get("n"), "which": r.get("which"), "answer_ms": round(r["answer_s"] * 1000, 1), **ph}))
+    print(json.dumps({"svc": r["svc"], "i": r["i"], "n": r.get("n"), "which": r.get("which"), "tag": r.get("tag"), "answer_ms": round(r["answer_s"] * 1000, 1), **ph}))

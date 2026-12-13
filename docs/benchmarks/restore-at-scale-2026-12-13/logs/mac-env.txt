@@ -1,0 +1,23 @@
+# Mac and colima host facts, recorded 2026-12-13 after the runs (same machine, same downloads)
+## sw_vers
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+## hardware
+hw.model: Mac16,3
+machdep.cpu.brand_string: Apple M4
+hw.memsize: 34359738368
+hw.perflevel0.physicalcpu: 4
+hw.perflevel1.physicalcpu: 6
+## colima
+colima version 0.10.3
+PROFILE    STATUS     ARCH       CPUS    MEMORY    DISK     RUNTIME    ADDRESS
+default    Running    aarch64    6       12GiB     80GiB    docker
+## sha256 of the downloaded release files (compare artifacts/pins.json yurtCli.sha256 and image.sha256)
+09f75372989a4fe45280c300afbf8fc5151d94180c1ffec652bffde41ed3db69  yurt-aarch64-apple-darwin.tar.xz
+4bf4e09e178d4adf8c18a4bf077e94276d4bc73f7d929c47cca164a7a7e2afa5  yurt_0.1.3+playground.2026.12.10.e7aee5a_arm64.deb
+6c760452587f59833c4d4e3c0b5f3fac5d142a45924ae8b83afcc1b12008792e  playground-image.yurtimg
+4dcb591fd67a2cd5a08a8bcf1eb276236bd8ebfd1e889eeb83b0d9b541fbdb01  playground-slim.yurtimg
+80837de5c108c62e93938e482f16bfa17f0dbb1c210cf52761b3dfeca8b86f64  mac/yurt/lib/yurt/yurt_kernel.wasm
+## yurt --version
+yurt 0.1.3+playground.2026.12.10.e7aee5a

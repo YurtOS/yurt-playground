@@ -1,0 +1,26 @@
+yurt 0.1.3+playground.2026.12.10.e7aee5a
+6.8.0-117-generic
+Ubuntu 24.04.5 LTS
+6
+               total        used        free      shared  buff/cache   available
+Mem:           11935         953         389          34       10844       10981
+overlay         118G   82G   31G  73% /
+overlay
+-rw-r--r-- 0/0             391 1970-01-01 00:00 manifest.json
+-rw-r--r-- 0/0        51275972 1970-01-01 00:00 memory.bin
+-rw-r--r-- 0/0         1291607 1970-01-01 00:00 guest.wasm
+-rw-r--r-- 0/0            2146 1970-01-01 00:00 l2/manifest.json
+drwxr-xr-x 0/0               0 1970-01-01 00:00 l2/objects
+-rw-r--r-- 0/0              61 1970-01-01 00:00 l2/objects/6fdc30caa39794d18cca1379c07d825cb2d83c21de6ad07fe9aa26904e775a5e
+-rw-r--r-- 0/0               0 1970-01-01 00:00 l2/objects/e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+104
+Removed 0 unused images and checkpoints (0 B)
+pre-read 20 f37ceadccfa5
+pre-read 25 2c88e241531d
+pre-read 43 f6a6ef99c994
+pre-read 51 1696a4d81220
+pre-read 64 d5505b82544e
+pre-read 66 29af8bb540eb
+pre-read 70 275dffcd732b
+pre-read 74 69afbdfd79ae
+pre-read 79 9ec482a5d29a

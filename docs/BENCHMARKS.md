@@ -268,16 +268,17 @@ shell service, and it did not grow with the number of stored checkpoints. With
 1, 10, 100 and 1000 checkpoints in the daemon's store, the median stayed between
 1060 and 1143 ms (Python) and 97 and 108 ms (shell) on the Mac, and between 1090
 and 1179 ms and 90 and 97 ms on Linux. Restoring the oldest checkpoint took as
-long as a random one, or up to 6 % less. The service answers as soon as
-`yurt restore` returns: the first request comes back 1-2 ms later. Almost all of
-the Python time is fixed work for each restore. The worker's preflight, starting
-the kernel on the image and loading the guest programs' compiled modules take
-about 0.9 s of the 1.05 s. Restores started at the same time slow each other
-down: 10 Python restores started at once each answered after 2.0-2.7 s. What
-does grow with the number of checkpoints is disk: each Python checkpoint is a 50
-MiB file, and the daemon keeps a second full copy of every checkpoint it has
-restored. Nothing is shared between checkpoints, so 1000 Python checkpoints took
-98 GiB: 49 GiB of files and 49 GiB in the store.
+long as a random one, except in one Linux case that a re-check did not reproduce
+(below). The service answers as soon as `yurt restore` returns: the first
+request comes back within 2 ms (median; the first restore of a batch took 9-18
+ms). Almost all of the Python time is fixed work for each restore. The worker's
+preflight, starting the kernel on the image and loading the guest programs'
+compiled modules take about 0.9 s of the 1.05 s. Restores started at the same
+time slow each other down: 10 Python restores started at once each answered
+after 2.0-2.7 s. What does grow with the number of checkpoints is disk: each
+Python checkpoint is a 50 MiB file, and the daemon keeps a second full copy of
+every checkpoint it has restored. Nothing is shared between checkpoints, so 1000
+Python checkpoints took 98 GiB: 49 GiB of files and 49 GiB in the store.
 
 ### Versions, machines and method
 
@@ -285,18 +286,23 @@ restored. Nothing is shared between checkpoints, so 1000 Python checkpoints took
   (`yurt 0.1.3+playground.2026.12.10.e7aee5a`), with its daemon, runtime and
   kernel: the macOS tarball and the arm64 `.deb` of the release
   `yurt-cli-playground-2026.12.10-e7aee5a`. Their sha256 match
-  `artifacts/pins.json`. The images are that train's playground image (sha256
-  `6c760452…`, the pin) and slim image from
-  `playground-image-playground-2026.12.10-e7aee5a`.
-- **Mac.** Apple M4 (4 performance and 6 efficiency cores), 32 GB, macOS 27.2.1.
+  `artifacts/pins.json`
+  ([`mac-env.txt`](benchmarks/restore-at-scale-2026-12-13/logs/mac-env.txt)).
+  The images are that train's playground image (sha256 `6c760452…`, the pin) and
+  slim image from `playground-image-playground-2026.12.10-e7aee5a`.
+- **Mac.** Apple M4 (4 performance and 6 efficiency cores), 32 GB, macOS 27.2.1
+  ([`mac-env.txt`](benchmarks/restore-at-scale-2026-12-13/logs/mac-env.txt)).
   Private daemon (`YURT_HOME=/tmp/yrs`), checkpoints on the internal SSD. Before
   each timed batch the 1-minute load average was 1.7-4.5, and no `cargo`,
-  `rustc`, `clang` or linker was running. Other people's idle `yurt-sandboxd`
-  daemons were running.
+  `rustc`, `clang` or linker was running. Both are recorded in the logs; the
+  script records nothing else about the machine's processes. Other people's idle
+  `yurt-sandboxd` daemons were running (checked by hand).
 - **Linux.** Linux arm64 in colima 0.10.3 (6 CPUs, 12 GiB, kernel 6.8.0-117), in
-  an `ubuntu:24.04` container with the released `.deb` installed. The load
-  average inside the VM was 0.4-1.8, and the VM's other containers were idle
-  (0-0.25 % CPU).
+  an `ubuntu:24.04` container with the released `.deb` installed
+  ([`mac-env.txt`](benchmarks/restore-at-scale-2026-12-13/logs/mac-env.txt),
+  [`linux-recheck-env.txt`](benchmarks/restore-at-scale-2026-12-13/logs/linux-recheck-env.txt)).
+  The load average inside the VM was 0.4-1.8 (logged). The VM's other containers
+  were idle, 0-0.25 % CPU in `docker stats` (checked by hand).
 - **Python service.** The counter service from
   [Build your own service](BUILD_YOUR_OWN.md#2-a-python-service)
   ([`app.py`](benchmarks/restore-at-scale-2026-12-13/scripts/app.py)). It is
@@ -312,17 +318,21 @@ restored. Nothing is shared between checkpoints, so 1000 Python checkpoints took
   checkpoint different: a later one remembers more requests. A restore counts as
   ready at the first HTTP 200 on `/ping` that carries the next count and, for
   Python, the original `started_ms`. Every restore in these logs passed that
-  check: 0 failures in 3,560 logged restores, plus 1,000 unlogged ones in the
-  daemon-age check below, which would have stopped at the first failure.
+  check: 0 failures in 3,560 logged restores. The daemon-age check below also
+  ran 1,000 shell restores that are not logged one by one. Its script checked
+  each answer, would have stopped at the first failure, and finished.
 - **"Stored."** `yurt restore FILE` copies a checkpoint into the daemon's store
   (`state/artifacts/<sha256>`) the first time it is restored. To reach N stored
   checkpoints, the script first restored each of the N files once and removed
   the sandbox. Those first restores are timed too (table below). Then, on the
   same running daemon, it restored a random one of the N 10 times and the oldest
   10 times, with `yurt rm` after each. N grew 1 → 10 → 100 → 1000 on one daemon.
+  "Random" uses a fixed seed (1213), so each N, machine and service restores the
+  same sequence, with repeats. At N = 10 it picks 7 distinct files, and at N =
+  100 it picks file 66 twice. At N = 1, "random" and "oldest" are the same file.
 - **Linux, Python at N = 1000 was not run.** It needed about 100 GB, and the
-  colima disk had 42 GB free. Linux has Python up to N = 100 and the shell
-  service up to N = 1000.
+  colima disk had 42 GB free (`df`, checked by hand). Linux has Python up to N =
+  100 and the shell service up to N = 1000.
 
 ### Restore to answer, by number of stored checkpoints
 
@@ -346,18 +356,43 @@ Median, p90 and min-max of 10 restores, in ms.
 |                100 | 1179, p90 1195 (1134-1209) | 1103, p90 1146 (1094-1339) | 92, p90 98 (86-99)   | 93, p90 96 (86-97)   |
 |               1000 | not run (disk)             | not run (disk)             | 97, p90 102 (87-102) | 92, p90 97 (88-100)  |
 
-The two highest Python medians, Mac N = 1000 (+6 % on N = 1) and Linux N = 100
-random (+6 %), did not come back when measured again:
+The two highest Python medians are Mac N = 1000 (+6 % on N = 1) and Linux N =
+100 random (+6 %).
 
-- On the Mac, the daemon was restarted with the same 1000 checkpoints in its
-  store. It measured 1110 ms for a random one and 1048 ms for the oldest
+- **Mac N = 1000 did not come back.** The daemon was restarted, without debug
+  logging, with the same 1000 checkpoints in its store. Before the logged batch,
+  one random and one oldest Python restore ran on it, unlogged. The batch then
+  measured 1110 ms for a random one and 1048 ms for the oldest
   ([`mac-restarted-daemon.jsonl`](benchmarks/restore-at-scale-2026-12-13/logs/mac-restarted-daemon.jsonl)).
-  The random one is the slower here because a restarted daemon hashes a file it
-  has not seen since it started (next section).
-- To check whether a long-running daemon slows down, a fresh daemon did 10
-  Python restores (median 1069 ms), then 1000 shell restores, then 10 more
-  Python restores (1078 ms)
+  The random one is slower because a restarted daemon hashes a file it has not
+  restored since it started (next section). The warm-up had already restored the
+  oldest one, so it skipped the hash.
+- **A long-running daemon does not slow down.** A fresh daemon did 20 Python
+  restores, all of the oldest file (at N = 1, "random" is that file too): median
+  1069 ms. Then it did 1000 shell restores, then 20 more Python restores: median
+  1078 ms
   ([`mac-daemon-age.jsonl`](benchmarks/restore-at-scale-2026-12-13/logs/mac-daemon-age.jsonl)).
+- **The Linux gap at N = 100 came back once, then not again, and is
+  unexplained.**
+  - **First phase run (below).** Random was still about 5 % slower than oldest
+    after the hash was taken out: 1157 against 1098 ms. Almost all of the
+    difference was in the last daemon-and-CLI step, 6-68 ms for random against
+    3-4 ms for oldest
+    ([`linux-phases.jsonl`](benchmarks/restore-at-scale-2026-12-13/logs/linux-phases.jsonl)).
+  - **Re-check.** A fresh container ran the same steps: 100 new checkpoints,
+    each restored once, then the same seed
+    ([`run-linux-recheck.sh`](benchmarks/restore-at-scale-2026-12-13/scripts/run-linux-recheck.sh),
+    [`linux-recheck.jsonl`](benchmarks/restore-at-scale-2026-12-13/logs/linux-recheck.jsonl)).
+    It found no gap: random 1173 ms and oldest 1167 ms, with debug logging on.
+    Every phase matched to within 4 ms. Reading the random picks' files into the
+    page cache first changed nothing (1171 and 1170 ms).
+  - **Cold page cache.** Dropping the VM's page cache before each of 5 restores
+    of the oldest file made them slower: median 1370 ms, and 2431 ms for the
+    first. This is the cost of a checkpoint that is not in memory. It does not
+    explain the gap, which did not come back while the files were cached.
+  - **Run-to-run variation.** In the re-check the Linux level was itself about 6
+    % above the ladder's 1103 ms for the oldest. Differences of that size
+    between Linux runs are within run-to-run variation.
 
 The first restore of each checkpoint, the one that copies it into the store,
 also stayed flat:
@@ -370,9 +405,10 @@ also stayed flat:
 | with 500-999 already stored                    | 1174 (1228) |  104 (109) |       not run |    102 (110) |
 
 On the Mac, the Python first restores drifted from about 1140 ms (100-699
-stored) to 1180-1206 ms (700-999 stored). By then about 85 GB of checkpoints and
-store copies had been written on a 32 GB machine. The restores of an
-already-stored checkpoint did not show the same drift.
+stored) to 1180-1206 ms (700-999 stored). Over those restores, 74-105 GB of
+checkpoints and store copies had been written on a 32 GB machine, so they could
+not all stay in memory. That is a hypothesis, not a measurement. The restores of
+an already-stored checkpoint did not show the same drift.
 
 Taking a checkpoint (`yurt checkpoint`, service running) took a median of 168 ms
 for Python and 33 ms for the shell on the Mac, and 151 ms and 22 ms on Linux.
@@ -387,7 +423,12 @@ released runtime with debug logs
 [`phases.py`](benchmarks/restore-at-scale-2026-12-13/scripts/phases.py)). The
 runs were 5 restores of the oldest checkpoint and 5 of random ones, with the
 store holding 1000 checkpoints (Mac; Linux shell) or 100 (Linux Python). Each
-row is the median, in ms, of the 5 restores of the oldest checkpoint.
+row is the median, in ms, of the 5 restores of the oldest checkpoint. Before
+each daemon's batches, unlogged warm-up restores ran: on the Mac one random and
+one oldest Python restore, on Linux two Python restores of the oldest file. So
+the oldest Python file had already been restored and skipped the hash. The shell
+had no warm-up, so the first of its oldest restores includes the hash (6 ms or
+less), which does not change the median.
 
 | Phase (log line where it ends)                                                            | Mac, Python | Linux, Python | Mac, shell | Linux, shell |
 | ----------------------------------------------------------------------------------------- | ----------: | ------------: | ---------: | -----------: |
@@ -409,9 +450,10 @@ around them. The memory install is a single 51 MB uncompressed memory file:
 programs in the sandbox, not with the number of checkpoints. A daemon that has
 not seen the checkpoint file since it started first hashes it (sha256) before it
 admits it. That took 66-76 ms (Mac) and 58-94 ms (Linux) for the 50 MiB Python
-checkpoint and 5-8 ms for the shell one. It is the difference between "random"
-and "oldest" in these runs. A daemon that has already restored the file skips
-it, and so did every timed restore in the tables above.
+checkpoint and 5-8 ms for the shell one. On the Mac that is the whole difference
+between "random" and "oldest" in these runs. On Linux, random was slower beyond
+the hash (see above). A daemon that has already restored the file skips the
+hash, and every timed restore in the tables above skipped it.
 
 ### Disk
 
@@ -423,15 +465,21 @@ it, and so did every timed restore in the tables above.
 |               1000 |       49 GiB |                          + 49 GiB |     3.7 GiB |    + 3.7 GiB |
 
 `du` of the checkpoint directory and of `state/artifacts` gave the same figures
-on both machines. On the Mac with both services at N = 1000, `du` showed 52.6
-GiB of checkpoint files and 52.8 GiB in the store, including the images. Nothing
-is shared between checkpoints. Each one is a tar holding its own memory file,
-uncompressed (51 MB for Python), and the guest module. The image is not in the
-checkpoint: the checkpoint names it by digest. The store names entries by
-sha256, so restoring the same file twice keeps one copy. No two real checkpoints
-are the same file, though, so every distinct checkpoint restored adds a full
-copy. `yurt prune` frees store copies no sandbox uses, but it keeps anything
-registered in the last hour. Here it removed nothing, as designed.
+on both machines up to N = 100. The 1000-Python row is from the Mac only. On the
+Mac with both services at N = 1000, `du` showed 52.6 GiB of checkpoint files and
+52.8 GiB in the store, including the images. Nothing is shared between
+checkpoints. Each one is a tar holding its own memory file, uncompressed (51 MB
+for Python), and the guest module. The image is not in the checkpoint: the
+checkpoint names it by digest (`tar -tvf` in
+[`linux-recheck-env.txt`](benchmarks/restore-at-scale-2026-12-13/logs/linux-recheck-env.txt)).
+The store names entries by sha256, so restoring the same file twice keeps one
+copy. No two real checkpoints are the same file, though, so every distinct
+checkpoint restored adds a full copy. `yurt prune` frees store copies no sandbox
+uses, but it keeps any copy used in the last hour. A use is the first restore,
+which stores the copy, or any later restore of the same checkpoint, which renews
+it. So a checkpoint restored every few minutes is never pruned. Right after the
+re-check's 100 first restores, `yurt prune` removed nothing, as designed
+([`linux-recheck-env.txt`](benchmarks/restore-at-scale-2026-12-13/logs/linux-recheck-env.txt)).
 
 ### Ten restores at once
 
@@ -446,8 +494,8 @@ to answer, in seconds, sorted:
 | Linux, Python, 100       | 2.04, 2.20, 2.29, 2.39, 2.45, 2.49, 2.52, 2.60, 2.68, 2.69 |
 | Linux, shell, 1000       | 0.22, 0.23, 0.24, 0.24, 0.25, 0.25, 0.26, 0.26, 0.27, 0.29 |
 
-All 10 Python restores finished within 2.7 s on both machines. That is 2.4× the
-time of one restore, for 10× the work. All 10 were correct.
+All 10 Python restores finished within 2.7 s on both machines. That is about
+2.3-2.4× the time of one restore, for 10× the work. All 10 were correct.
 
 ### Reproduce
 
@@ -465,7 +513,7 @@ $YURT commit py-build py-server && $YURT rm py-build
 $YURT run -d --name py -p 127.0.0.1:18080:8080 py-server python3 /home/user/app.py
 $YURT run -d --name shs -p 127.0.0.1:18090:8080 slim sh -c "$(cat $B/sh-service.sh)"
 # Send each service three requests, then:
-$B/run-ladder.sh mac.jsonl         # N = 1, 10, 100, 1000; about 45 min, 108 GB in /tmp
+$B/run-ladder.sh mac.jsonl         # N = 1, 10, 100, 1000; about 28 min, 105 GiB in /tmp
 python3 $B/summarize.py mac.jsonl
 ```
 

@@ -54,17 +54,20 @@ def load_expected(svc):
 
 
 def quiet_check():
-    """Load average and the busiest processes; wait while a build runs."""
+    """Load average, and whether a build was running; wait while one runs.
+
+    Only build tools are looked for and nothing else about the machine's
+    processes is recorded."""
+    waited = 0
     for _ in range(120):
-        ps = subprocess.run(["ps", "-Ao", "pcpu,comm"], capture_output=True, text=True).stdout
+        ps = subprocess.run(["ps", "-Ao", "comm"], capture_output=True, text=True).stdout
         busy = [l for l in ps.splitlines() if re.search(r"\b(cargo|rustc|clang|cc1|ld|lld|wasm-opt)\b", l)]
         if not busy:
             break
-        print("waiting for builds:", busy[:3], file=sys.stderr)
+        print("waiting for a build to finish", file=sys.stderr)
         time.sleep(10)
-    top = sorted(ps.splitlines()[1:], key=lambda l: -float(l.split()[0]))[:5]
-    load = os.getloadavg()
-    return {"load1": round(load[0], 2), "top": [" ".join(t.split()[:1] + [os.path.basename(" ".join(t.split()[1:]))]) for t in top]}
+        waited += 10
+    return {"load1": round(os.getloadavg()[0], 2), "build_running": bool(busy), "waited_s": waited}
 
 
 def make(a):
@@ -147,13 +150,13 @@ def register(a):
 def timed(a):
     exp = load_expected(a.svc)
     q = quiet_check()
-    log(a.log, {"op": "batch", "svc": a.svc, "n": a.n, **q})
+    log(a.log, {"op": "batch", "svc": a.svc, "n": a.n, "tag": a.tag, **q})
     rnd = random.Random(a.seed)
-    for which in ("random", "oldest"):
+    for which in ("random", "oldest") if a.which == "both" else (a.which,):
         for k in range(a.reps):
             i = rnd.randint(1, a.n) if which == "random" else 1
             rec = restore_once(a.svc, i, f"t-{a.svc}", PORT0, exp)
-            rec.update({"op": "restore", "n": a.n, "which": which, "rep": k})
+            rec.update({"op": "restore", "n": a.n, "which": which, "rep": k, "tag": a.tag})
             log(a.log, rec)
             print(f"{a.svc} n={a.n} {which} #{k} i={i} cli={rec['cli_s']} answer={rec.get('answer_s')} ok={rec.get('state_ok')}", file=sys.stderr)
 
@@ -208,6 +211,8 @@ def main():
     p.add_argument("--k", type=int, default=10)
     p.add_argument("--reps", type=int, default=10)
     p.add_argument("--seed", type=int, default=1213)
+    p.add_argument("--which", default="both", choices=["both", "random", "oldest"])
+    p.add_argument("--tag", default=None)
     p.add_argument("--log", required=True)
     a = p.parse_args()
     {"make": make, "register": register, "timed": timed, "conc": conc, "du": du}[a.cmd](a)

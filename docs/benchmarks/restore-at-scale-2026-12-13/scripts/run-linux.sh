@@ -1,3 +1,7 @@
+#!/bin/sh
+# The Linux ladder, run inside the ubuntu:24.04 container with the released
+# .deb installed: YURT_HOME=/yrs, these scripts mounted at /scripts, and the
+# source sandboxes py and shs running. Python stops at N = 100 (disk).
 set -eu
 export YURT_HOME=/yrs YURT=/usr/lib/yurt/yurt
 L=/tmp/linux.jsonl; B=/scripts/bench.py
