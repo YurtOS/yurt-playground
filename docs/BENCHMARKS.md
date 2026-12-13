@@ -2,7 +2,7 @@
 
 _Measured between 2026-10-29 and 2026-12-12. Every number has its own date,
 train, hardware and command; nothing here is an average over time. Where a
-number is older than the train `playground-2026.11.24-d1b6f29` (the one
+number is older than the train `playground-2026.12.10-e7aee5a` (the one
 `artifacts/pins.json` names), the row says so._
 
 These are measurements on the machines named, not guarantees. One section
@@ -267,18 +267,18 @@ Linux VM.
 
 **Machine and versions.** Apple M4 (10 cores), 32 GB, macOS 27.2.1, measured
 2026-12-12: native 21:38-21:52 UTC (1-minute load average 1.2-2.9), browser
-21:53-22:13 UTC (2.4-5.3). Nothing else heavy ran (`ps` checked before each
+21:54-22:13 UTC (2.4-5.3). Nothing else heavy ran (`ps` checked before each
 batch; the load is in each log line).
 
-|          | Yurt                                                                                                                                                                                                                                                            | Unkernel                                                                                                                                                                                                                   |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Native   | released CLI `yurt 0.1.3+playground.2026.12.10.e7aee5a` (train `playground-2026.12.10-e7aee5a`, tarball sha256 `065de780…`), private daemon (`YURT_HOME=/tmp/yhb2`); full playground image for Python and shell, slim image for clang                           | npm `unkernel@0.3.0-261211-8c60aa6` (commit `8c60aa6`) under Node 24.24.0 (JSPI on by default; the package needs Node 24.20 or later), Alpine 3.24 (`alpine.erofs` of that release), one CPU (the SDK's default), 2048 MiB |
-| Browser  | the same train's page served from this checkout (main at `2a8d0eb`; the page commits after the train's `32ae7bb` do not touch the `?start` boot path) by `scripts/serve.ts` on 127.0.0.1, Playwright 1.55.0's Chromium 140.0.7339.16, headless, 1280x800, 1 CPU | <https://unkernel.dev/> as served that day: kernel `7.3.8+ #bdb9ff8723eb SMP Tue Dec 8 09:12:39 UTC 2026`, Debian 13, 4 CPUs, same Chromium                                                                                |
-| Python   | CPython 3.14.7, NumPy 2.5.0 (in the image)                                                                                                                                                                                                                      | native: Alpine's `python3`, NumPy 2.4.6 (`apk`); browser: Debian's `python3`, NumPy 2.2.4 (`apt`)                                                                                                                          |
-| Compiler | clang 23.1.3 (`pkg install clang`), emitting wasm                                                                                                                                                                                                               | native: Alpine's `clang` + `build-base`; browser: Debian's clang; both emitting aarch64                                                                                                                                    |
+|          | Yurt                                                                                                                                                                                                                                                                                                                                | Unkernel                                                                                                                                                                                                                   |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Native   | released CLI `yurt 0.1.3+playground.2026.12.10.e7aee5a` (train `playground-2026.12.10-e7aee5a`, tarball sha256 `065de780…`), private daemon (`YURT_HOME=/tmp/yhb2`), 4 vCPUs (the CLI's default, as many as the host has up to 4; `nproc` in a sandbox printed 4); full playground image for Python and shell, slim image for clang | npm `unkernel@0.3.0-261211-8c60aa6` (commit `8c60aa6`) under Node 24.24.0 (JSPI on by default; the package needs Node 24.20 or later), Alpine 3.24 (`alpine.erofs` of that release), one CPU (the SDK's default), 2048 MiB |
+| Browser  | the same train's page served from this checkout (main at `2a8d0eb`; the page commits after the train's `32ae7bb` do not touch the `?start` boot path) by `scripts/serve.ts` on 127.0.0.1, Playwright 1.55.0's Chromium 140.0.7339.16, headless, 1280x800, 1 CPU                                                                     | <https://unkernel.dev/> as served that day: kernel `7.3.8+ #bdb9ff8723eb SMP Tue Dec 8 09:12:39 UTC 2026`, Debian 13, 4 CPUs, same Chromium                                                                                |
+| Python   | CPython 3.14.7, NumPy 2.5.0 (in the image)                                                                                                                                                                                                                                                                                          | native: Alpine's `python3`, NumPy 2.4.6 (`apk`); browser: Debian's `python3`, NumPy 2.2.4 (`apt`)                                                                                                                          |
+| Compiler | clang 23.1.3 (`pkg install clang`), emitting wasm                                                                                                                                                                                                                                                                                   | native: Alpine's `clang` + `build-base`; browser: Debian's clang; both emitting aarch64                                                                                                                                    |
 
-The live playground was again not used (`yurt-playground.pages.dev` is blocked
-from this network); see the 12-06 section.
+The browser rows use the train's page served locally from this checkout, as on
+12-06, not the live site (play.yurtos.com).
 
 Every run gave the same checksums as on 12-06
 (`nbody -0.169075164 -0.169083713`, `matmul … 100659197.0`,
@@ -289,14 +289,14 @@ Every run gave the same checksums as on 12-06
 Columns as on 12-06: TTFO cold is one session, TTFO warm the median of 3
 sessions, steady the median of 5 runs after a warm-up (min-max), peak the
 resident set of the warm session with the 5 runs (cold in brackets where it
-differs much).
+differs from it by more than 25%).
 
 | Workload | TTFO cold, Yurt / Unkernel | TTFO warm, Yurt    | TTFO warm, Unkernel | Steady, Yurt       | Steady, Unkernel   | Steady ratio | Peak MiB, Yurt / Unkernel          |
 | -------- | -------------------------- | ------------------ | ------------------- | ------------------ | ------------------ | ------------ | ---------------------------------- |
 | boot     | 4.34 s / 1.03 s            | 0.24 s (0.23-0.25) | 0.18 s (0.17-0.18)  | 0.01 s (0.01-0.01) | <0.01 s            | n/a          | 102 / 258                          |
 | shell    | 7.77 s / 14.3 s            | 3.16 s (3.15-3.17) | 13.5 s (13.5-13.7)  | 2.92 s (2.89-2.92) | 12.7 s (12.6-12.8) | Yurt 4.3x    | 155 / 379                          |
-| nbody    | 7.20 s / 17.1 s            | 3.10 s (3.09-3.12) | 12.3 s (12.2-12.5)  | 2.53 s (2.53-2.54) | 11.6 s (11.5-11.6) | Yurt 4.6x    | 225 / 310                          |
-| numpy    | 7.18 s / 10.0 s            | 1.36 s (1.36-1.37) | 2.55 s (2.54-2.56)  | 0.22 s (0.22-0.24) | 1.99 s (1.96-2.03) | Yurt 9.0x    | 224 / 388                          |
+| nbody    | 7.20 s / 17.1 s            | 3.10 s (3.09-3.12) | 12.3 s (12.2-12.5)  | 2.53 s (2.53-2.54) | 11.6 s (11.5-11.6) | Yurt 4.6x    | 225 / 310 (418 cold)               |
+| numpy    | 7.18 s / 10.0 s            | 1.36 s (1.36-1.37) | 2.55 s (2.54-2.56)  | 0.22 s (0.22-0.24) | 1.99 s (1.96-2.03) | Yurt 9.1x    | 224 / 388 (544 cold)               |
 | compile  | 127 s / 41.2 s             | 11.1 s (10.9-11.3) | 29.6 s (29.4-29.6)  | 2.07 s (2.07-2.11) | 29.6 s (29.3-29.7) | Yurt 14x     | 1111 (3368 cold) / 607 (1052 cold) |
 
 **Change since 12-06** (12-06 → 12-12; lower is better everywhere):
@@ -316,12 +316,14 @@ TTFO cold, 12-06 → 12-12: Yurt boot 11.9 → 4.34 s, shell 15.0 → 7.77, nbod
 - Yurt's warm start (`yurt run -d` returning) is now 0.23-0.25 s, from about 2.5
   s; it is within 0.06 s of Unkernel's warm boot. Its cold TTFO still includes
   `yurt pull playground` (49.6 MB now, 2.5-4.1 s) and the first create.
-- Yurt's resident set fell 3-7x for the same process (the sandbox's one
-  `yurt-runtime-wasmtime` worker; checked with `ps` that a sandbox still runs in
-  that one process). The cause was not investigated here.
+- Yurt's resident set fell 4-7x (1.7x for compile) for the same process (the
+  sandbox's one `yurt-runtime-wasmtime` worker; checked with `ps` that a sandbox
+  still runs in that one process). The cause was not investigated here.
 - Yurt's warm compile still includes `pkg install clang` (54.2 MB, unchanged) in
   every new sandbox; the cold compile is still mostly compiling clang's wasm
   once.
+- Yurt ran with 4 vCPUs and Unkernel on one CPU, as on 12-06; every workload but
+  the shell pipeline is single-threaded.
 - Unkernel's numpy row improved most (steady 3.18 → 1.99 s); its other rows
   improved 6-14% (shell 14.8 → 12.7 s, nbody 12.3 → 11.6 s, compile 33.4 → 29.6
   s).
@@ -336,8 +338,9 @@ VM in `us-central1-a`: 4 vCPUs (2 cores with 2 threads each) of an Intel Xeon @
 only: the train's `yurt-x86_64-unknown-linux-gnu.deb` (sha256 `326140766c…`,
 `yurt 0.1.3+playground.2026.12.10.e7aee5a`) installed with `apt`, and npm
 `unkernel@0.3.0-261211-8c60aa6` under Node 24.24.0 (nodejs.org's linux-x64
-build). The VM was deleted after the run. There is no 12-06 run to compare it
-with.
+build). Yurt ran with 4 vCPUs (the CLI's default; `nproc` in a sandbox on the VM
+printed 4), Unkernel on one CPU. The VM was deleted after the run. There is no
+12-06 run to compare it with.
 
 One difference from the Mac: Yurt's cold sessions pull the playground image from
 the same release file copied to the VM (`PLAYGROUND_IMG`, 0.03 s), not from
@@ -346,16 +349,16 @@ s).
 
 | Workload | TTFO cold, Yurt / Unkernel | TTFO warm, Yurt    | TTFO warm, Unkernel | Steady, Yurt       | Steady, Unkernel   | Steady ratio | Peak MiB, Yurt / Unkernel         |
 | -------- | -------------------------- | ------------------ | ------------------- | ------------------ | ------------------ | ------------ | --------------------------------- |
-| boot     | 9.85 s / 1.23 s            | 0.97 s (0.95-1.34) | 0.59 s (0.58-0.60)  | 0.02 s (0.02-0.03) | 0.01 s (0.00-0.03) | n/a          | 393 / 224                         |
+| boot     | 9.85 s / 1.23 s            | 0.97 s (0.95-1.34) | 0.59 s (0.58-0.60)  | 0.02 s (0.02-0.03) | 0.01 s (0.00-0.03) | n/a          | 393 (292 cold) / 224              |
 | shell    | 23.1 s / 49.4 s            | 14.1 s (14.0-14.3) | 48.7 s (48.1-49.0)  | 13.0 s (13.0-13.1) | 46.1 s (45.9-46.6) | Yurt 3.5x    | 119 (350 cold) / 323              |
-| nbody    | 19.5 s / 44.8 s            | 10.4 s (10.3-10.7) | 39.7 s (39.3-40.0)  | 8.23 s (8.20-8.24) | 38.4 s (37.6-41.8) | Yurt 4.7x    | 207 (470 cold) / 281              |
+| nbody    | 19.5 s / 44.8 s            | 10.4 s (10.3-10.7) | 39.7 s (39.3-40.0)  | 8.23 s (8.20-8.24) | 38.4 s (37.6-41.8) | Yurt 4.7x    | 207 (470 cold) / 281 (365 cold)   |
 | numpy    | 15.0 s / 23.6 s            | 5.64 s (5.61-6.02) | 9.75 s (9.67-9.80)  | 0.90 s (0.88-0.90) | 7.82 s (7.74-7.98) | Yurt 8.7x    | 207 (423 cold) / 341 (469 cold)   |
 | compile  | 422 s / 137 s              | 38.2 s (38.1-39.1) | 104 s (104-106)     | 8.64 s (8.60-8.75) | 109 s (106-109)    | Yurt 13x     | 1160 (3326 cold) / 480 (898 cold) |
 
 - The steady ratios are close to the Mac's: 3.5-13x here, 4.3-14x there.
-- Both systems are 3-4x slower here than on the M4 (Yurt shell 13.0 s against
-  2.92 s, nbody 8.23 against 2.53; Unkernel shell 46.1 against 12.7, nbody 38.4
-  against 11.6).
+- Both systems are 3.3-4.5x slower here than on the M4 (Yurt shell 13.0 s
+  against 2.92 s, nbody 8.23 against 2.53; Unkernel shell 46.1 against 12.7,
+  nbody 38.4 against 11.6).
 - Yurt's warm start is 0.95-1.34 s here (Mac 0.24 s) and its cold compile 422 s
   (Mac 127 s), most of it compiling clang's wasm to native code once.
 - Yurt's warm boot session peaked at 393 MiB here and 102 MiB on the Mac; the
@@ -392,19 +395,28 @@ live index offers …; booting the image instead`:
 the snapshot holds the `yurt_2` builds of python, numpy, pyzmq and
 jupyter-kernel (and make `yurt_0`), and the package index has since moved to
 `yurt_3` (`yurt_1`). So the page boots the slim image and installs the Python
-set from the network on every load instead of restoring the snapshot. The live
-site pins the same train, so it should do the same; that could not be checked
-from here.
+set from the network on every load instead of restoring the snapshot.
+
+**These browser rows predate yurt-playground#455.** On 2026-12-13 it re-pinned
+all four snapshots to the `yurt_3` set, and the site was redeployed with it.
+With #455, a local check
+(`scripts/measure-boot.ts --device desktop --engine
+chromium`) reached a prompt
+in 2.31 s cold and 1.77 s warm, so the Yurt TTFO rows below overstate today's
+playground and should be measured again; the steady rows do not depend on the
+snapshot.
 
 What else changed on the Yurt page between the trains:
 
-- The page now shows its `running` status only once the Python set is installed,
-  and the harness waits for that status and a `$` prompt (unchanged since
-  12-06). On 12-06 the prompt counted at about 2 s, before the install; now
-  every Yurt TTFO includes the install: about 45-50 s cold, 8.7 s warm. That is
-  why Yurt's cold boot went from 2.1 s to 45.4 s and its cold compile from 42.4
-  s to 77.5 s; the warm rows, which included the install both times, are steady
-  or better (warm compile 85 → 34.7 s).
+- In these runs the page showed its `running` status only once the Python set
+  was installed, and the harness waits for that status and a `$` prompt
+  (unchanged since 12-06). On 12-06 the prompt counted at about 2 s, before the
+  install; here the Yurt TTFO includes the install: 45-51 s cold, 8.6-9.3 s in
+  nine of ten warm reloads. One warm reload ("yurt warm shell 2") reached
+  `running` and a prompt at 1.0 s, before the install; why was not investigated.
+  That is why Yurt's cold boot went from 2.1 s to 45.4 s and its cold compile
+  from 42.4 s to 77.5 s; the warm rows, which included the install both times,
+  are about the same or better (warm compile 85 → 34.7 s).
 - A warm reload now transfers 0.5-0.6 MB in six of ten sessions (12-06: 63-126
   MB in every one): the Python set and clang come from the browser cache. The
   other four transferred 21-63 MB.
@@ -414,7 +426,7 @@ What else changed on the Yurt page between the trains:
   Where both runs included it (shell, nbody, numpy), Yurt's peak fell 3-9%; for
   compile it rose 9% (3080 → 3371 MiB).
 
-On the Unkernel page, a reload takes 2.0-2.1 s to a prompt (12-06: 1.4-1.8 s),
+On the Unkernel page, a reload takes 2.0-2.2 s to a prompt (12-06: 1.4-1.9 s),
 so its warm TTFO rose by 0.8-1.8 s for boot, shell, nbody and numpy; the steady
 `echo boot ok` went from 0.03 to 0.26 s. Its steady nbody and compile improved
 6% (8.97 → 8.46 s, 29.5 → 27.6 s), shell did not change, and numpy got 20%
@@ -425,16 +437,20 @@ slower (2.07 → 2.48 s).
 packages (22.6-173.9). A warm reload: Yurt 0.5-63 MB (63-126); Unkernel 0-3 MB
 (0-15).
 
-### Gaps the owner asked about (12-06 → 12-12)
+### Remaining gaps (12-06 → 12-12)
 
-| Gap                                | Yurt                                                                                                                                                                                                               | Unkernel                                            |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
-| Memory per sandbox, native, warm   | 102-1111 MiB (12-06: 704-1846)                                                                                                                                                                                     | 258-607 MiB (222-593)                               |
-| Memory, browser renderers, cold    | 2104-3371 MiB (732-3080; boot not comparable, see above)                                                                                                                                                           | 571-2329 MiB (472-2180)                             |
-| Download, native                   | CLI for macOS 139.5 MB (176.7), Linux x86-64 .deb 109.6 MB (206.9), playground image 49.6 MB (94.3), slim image 6.3 MB (25.9), clang package 54.2 MB (54.2)                                                        | npm package 6.6 MB (6.5), Alpine image 3.9 MB (4.0) |
-| Download, browser, cold to a shell | 127 MB (112)                                                                                                                                                                                                       | 9.5 MB (9.3)                                        |
-| Warm boot, native                  | 0.24 s (2.51)                                                                                                                                                                                                      | 0.18 s (0.28)                                       |
-| Resume latency                     | not measured by this harness; the 12-10 row under [Restore with the released CLI and images](#restore-with-the-released-cli-and-images) has 1.54-1.74 s for a Python service in the playground image of this train | n/a (not measured)                                  |
+Where Unkernel was ahead on 12-06. Download sizes are the sizes of the release
+files and the npm tarball, not bytes captured on the wire; the browser row is a
+capture, as above.
+
+| Gap                                | Yurt                                                                                                                                                                                                        | Unkernel                                            |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Memory per sandbox, native, warm   | 102-1111 MiB (12-06: 704-1846)                                                                                                                                                                              | 258-607 MiB (222-593)                               |
+| Memory, browser renderers, cold    | 2104-3371 MiB (732-3080; boot not comparable, see above)                                                                                                                                                    | 571-2329 MiB (472-2180)                             |
+| Download, native (file sizes)      | CLI for macOS 139.5 MB (176.7), Linux x86-64 .deb 109.6 MB (206.9), playground image 49.6 MB (94.3), slim image 6.3 MB (25.9), clang package 54.2 MB (54.2)                                                 | npm package 6.6 MB (6.5), Alpine image 3.9 MB (4.0) |
+| Download, browser, cold to a shell | 127 MB (112)                                                                                                                                                                                                | 9.5 MB (9.3)                                        |
+| Warm boot, native                  | 0.24 s (2.51)                                                                                                                                                                                               | 0.18 s (0.28)                                       |
+| Resume latency                     | not measured by this harness; [Restore with the released CLI and images](#restore-with-the-released-cli-and-images) has 1.54-1.74 s for a Python service (2026-12-10, in Docker under colima, CLI of 12-09) | n/a (not measured)                                  |
 
 ### Conclusion (2026-12-12)
 
@@ -443,16 +459,17 @@ wasm on Yurt ran the n-body loop 4.6x (native) and 3.6x (browser) faster than
 Unkernel's emulated aarch64, clang 14x and 9.7x, and the BusyBox pipeline 4.3x
 natively; the x86-64 VM gives the same ratios (3.5-13x). Unkernel improved its
 own native numbers by 6-14% and its NumPy row by a third, but closed none of the
-gaps the owner asked about; Yurt did most of the closing. Natively, Yurt's warm
-start fell from 2.5 s to 0.24 s (Unkernel 0.18 s), and its resident set from
-704-1846 MiB to 102-1111 MiB, now below Unkernel's for every workload but
-compile. Its native download is smaller (CLI for macOS 139.5 MB, image 49.6 MB)
-but still far above Unkernel's 6.6 MB package and 3.9 MB image. In the browser,
-Unkernel still boots to a shell in 2-3 s on 9.5 MB, keeps its packages across
-reloads, and uses 1.4-3.7x less renderer memory; the playground again restores
-no snapshot on this train, so every Yurt load installs Python first (45-50 s
-cold, 8.7 s warm), and that, not compute, is still what dominates Yurt's first
-output in the browser.
+gaps; Yurt did most of the closing. Natively, Yurt's warm start fell from 2.5 s
+to 0.24 s (Unkernel 0.18 s), and its resident set from 704-1846 MiB to 102-1111
+MiB, now below Unkernel's for every workload but compile. Its native download is
+smaller (CLI for macOS 139.5 MB, image 49.6 MB) but still far above Unkernel's
+6.6 MB package and 3.9 MB image. In the browser, Unkernel still boots to a shell
+in 2-3 s on 9.5 MB, keeps its packages across reloads, and uses 1.4-3.7x less
+renderer memory. In these runs the playground restored no snapshot (its pin was
+stale), so Yurt loads installed Python first (45-51 s cold, about 9 s warm), and
+that, not compute, dominated Yurt's first output in the browser; #455 re-pinned
+the snapshots on 12-13 (a prompt in 2.31 s cold in a local check), so those rows
+are due to be measured again.
 
 ### Harness changes since 12-06
 
@@ -466,7 +483,9 @@ from the 12-06 ones; the workloads are byte-identical. Changes:
   the load average is read from `/proc/loadavg` on Linux; and, for the GCE run
   only, `PLAYGROUND_IMG` makes the playground image's pull read the release file
   from disk (`yurt pull -t playground FILE`), because the image's repository is
-  private and the VM had no GitHub token.
+  private and the VM had no GitHub token. For the same reason, readers outside
+  the project cannot reproduce Yurt's cold pull (`yurt pull playground` needs
+  access to that repository).
 - `yurt-native.mjs`: `YURT_TAG` names the tag of an image given as a file (for
   `PLAYGROUND_IMG`).
 - `uk-native.mjs`: also logs the guest's CPU count (`vm.stats().cpus`, 1 in
