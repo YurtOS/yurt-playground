@@ -294,9 +294,12 @@ Python checkpoints took 98 GiB: 49 GiB of files and 49 GiB in the store.
   ([`mac-env.txt`](benchmarks/restore-at-scale-2026-12-13/logs/mac-env.txt)).
   Private daemon (`YURT_HOME=/tmp/yrs`), checkpoints on the internal SSD. Before
   each timed batch the 1-minute load average was 1.7-4.5, and no `cargo`,
-  `rustc`, `clang` or linker was running. Both are recorded in the logs; the
-  script records nothing else about the machine's processes. Other people's idle
-  `yurt-sandboxd` daemons were running (checked by hand).
+  `rustc`, `clang` or linker was running. The current script records both
+  (`load`, `build_running`); in the original batch logs `build_running` and
+  `waited_s` were filled in afterwards from the script's wait-for-builds rule
+  and the console logs, which show no waits. Nothing else about the machine's
+  processes is recorded. Other people's idle `yurt-sandboxd` daemons were
+  running (checked by hand).
 - **Linux.** Linux arm64 in colima 0.10.3 (6 CPUs, 12 GiB, kernel 6.8.0-117), in
   an `ubuntu:24.04` container with the released `.deb` installed
   ([`mac-env.txt`](benchmarks/restore-at-scale-2026-12-13/logs/mac-env.txt),
@@ -388,8 +391,12 @@ The two highest Python medians are Mac N = 1000 (+6 % on N = 1) and Linux N =
     page cache first changed nothing (1171 and 1170 ms).
   - **Cold page cache.** Dropping the VM's page cache before each of 5 restores
     of the oldest file made them slower: median 1370 ms, and 2431 ms for the
-    first. This is the cost of a checkpoint that is not in memory. It does not
-    explain the gap, which did not come back while the files were cached.
+    first. Dropping the page cache also evicts the runtime, the kernel and the
+    compiled modules, and that is where the time went: installing the
+    checkpoint's memory took only about 2 ms longer, while the kernel start (+90
+    ms), guest module load (+56 ms), preflight, worker start and first answer
+    took the rest. It does not explain the gap, which did not come back while
+    the files were cached.
   - **Run-to-run variation.** In the re-check the Linux level was itself about 6
     % above the ladder's 1103 ms for the oldest. Differences of that size
     between Linux runs are within run-to-run variation.
