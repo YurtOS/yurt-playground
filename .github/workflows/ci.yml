@@ -78,7 +78,8 @@ jobs:
     steps:
       # Which acceptance scenes this run leaves out, as the matrix's
       # `exclude`: the merge tier on a pull request without `ci:full`,
-      # nothing otherwise. First, so a later step's failure (fmt, lint)
+      # nothing otherwise (a push the merged pull request tested gets the
+      # push-skip step's instead). First, so a later step's failure (fmt, lint)
       # still leaves the legs a valid matrix; if this step fails, `present`
       # is unset too, the legs are skipped and the gate fails on `checks`.
       # layout_test.ts checks MERGE_TIER against the scene list.
@@ -102,7 +103,7 @@ jobs:
           fi
           if [ "$FULL" = true ]; then
             exclude='[]'
-            echo "### Tier: full (every acceptance scene, unless a push skips what its pull request ran: see below)" >> "$GITHUB_STEP_SUMMARY"
+            echo "### Tier: full (every acceptance scene)" >> "$GITHUB_STEP_SUMMARY"
           else
             read -ra scenes <<< "$MERGE_TIER"
             exclude=$(printf '%s\n' "${scenes[@]}" | jq -Rnc '[inputs | {scene: .}]')

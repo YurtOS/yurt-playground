@@ -50,6 +50,9 @@ elif fields:
 with open(os.environ["FAKE_GH_LOG"], "a") as log:
     log.write(path + "\n")
 table = json.load(open(os.environ["FAKE_GH_TABLE"]))
+if table.get("hang"):
+    import time
+    time.sleep(30)
 if path not in table:
     print(f"gh: HTTP 404 for {path}", file=sys.stderr)
     sys.exit(1)
@@ -355,6 +358,13 @@ class PushSkip(unittest.TestCase):
             api = table()
             del api[missing]
             self.assertSkip(api, "false")
+
+    def test_a_hung_api_runs(self):
+        api = table()
+        api["hang"] = True
+        code, out, genv, log = run(api, CI_PUSH_SKIP_TIMEOUT="2")
+        self.assertEqual((code, out, genv), (0, "skip=false\n", "CI_PUSH_SKIP=false\n"), log)
+        self.assertIn("did not finish", log)
 
     def test_missing_inputs_run(self):
         self.assertSkip(table(), "false", BEFORE=None)

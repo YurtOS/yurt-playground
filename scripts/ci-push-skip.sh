@@ -31,11 +31,13 @@
 #      a Dependabot branch or run), started after the pull request was
 #      opened, has every job in PUSH_SKIP_JOBS green; and every such run has
 #      completed, none failed, and none has one of those jobs failed or
-#      still running (a cancelled run or job counts neither way). "Green"
-#      includes a job its tier left with nothing to do (a Markdown-only
-#      pull request, or no change in the paths it watches): the tree then
-#      differs from the parent only there, and 6 makes the parent green.
-#      Known limit: another open pull request from the same branch and
+#      still running (a cancelled run or job counts neither way). Where a
+#      job reports success with nothing to do (its tier skipped every step,
+#      for a Markdown-only pull request or no change in the paths it
+#      watches), that counts as green: the tree then differs from the
+#      parent only there, and 6 makes the parent green. A job skipped as a
+#      whole never counts;
+#      known limit: another open pull request from the same branch and
 #      head, to another base, could supply the green run;
 #   5. if PUSH_SKIP_CACHE_PATHS is set, no file the push changed matches it
 #      (the inputs of a cache key only main saves, so a changed key is saved
@@ -78,6 +80,14 @@ out() { # out SKIP REASON
   exit 0
 }
 run() { out false "$1"; }
+
+# The whole check gets two minutes: a hung API call must run the job, not
+# time it out (the outer run writes skip=false if the inner one is killed).
+if [[ -z "${CI_PUSH_SKIP_INNER:-}" ]]; then
+  CI_PUSH_SKIP_INNER=1 timeout "${CI_PUSH_SKIP_TIMEOUT:-120}" bash "${BASH_SOURCE[0]}" \
+    || run "the check did not finish (exit $?)"
+  exit 0
+fi
 
 [[ "${GITHUB_EVENT_NAME:-}" == push ]] || run "not a push"
 [[ "${GITHUB_REF:-}" == refs/heads/main ]] || run "not a push to main"
@@ -161,9 +171,9 @@ runs=$(gh api "repos/$repo/actions/workflows/$workflow/runs?event=pull_request&h
 [[ -n "$runs" ]] || run "#$number has no $workflow run on $head"
 # A run still going, or one that failed as a whole (some fail before any
 # job starts), is doubt; a cancelled run counts neither way.
-if bad=$(awk -F '\t' '$2 != "completed" || ($3 != "success" && $3 != "cancelled" && $3 != "skipped") { print $1 "=" $2 "/" $3; exit }' <<< "$runs") && [[ -n "$bad" ]]; then
-  run "run $bad of #$number on $head did not pass"
-fi
+bad=$(awk -F '\t' '$2 != "completed" || ($3 != "success" && $3 != "cancelled" && $3 != "skipped") { print $1 "=" $2 "/" $3; exit }' <<< "$runs") \
+  || run "could not check #$number's runs"
+[[ -z "$bad" ]] || run "run $bad of #$number on $head did not pass"
 ids=$(cut -f1 <<< "$runs")
 results=""
 for id in $ids; do
