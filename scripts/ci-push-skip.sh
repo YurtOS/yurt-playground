@@ -22,17 +22,20 @@
 #   3. that pull request's head has the pushed commit's tree, and contains
 #      the parent (it was up to date with main when it merged). Its
 #      pull_request runs then tested this tree: their merge ref is the head
-#      merged with an older main, which the head already contains;
+#      merged with an older main, which the head already contains. The
+#      pull request never changed its base, so no run merged it elsewhere;
 #   4. a pull_request run of this workflow on that head, from the pull
-#      request's own branch, has every job in PUSH_SKIP_JOBS green, and no
+#      request's own branch in this repository (not a fork's copy of it), has every job in PUSH_SKIP_JOBS green, and no
 #      such run has one of them failed or still running (a cancelled or
 #      skipped job counts neither way);
 #   5. if PUSH_SKIP_CACHE_PATHS is set, no file the push changed matches it
 #      (the inputs of a cache key only main saves, so a changed key is saved
 #      by a full run), and if PUSH_SKIP_CACHE_PREFIX is set, main holds a
-#      cache entry whose key starts with it (an evicted one is saved again).
+#      cache entry whose key starts with it (when every such entry is evicted,
+#      the next push saves one again).
 #      Known limit: any entry with the prefix passes, not only the current
-#      key's. A key-input change whose run failed is followed by full runs
+#      key's (an evicted current entry beside an older one is not saved
+#      again until the next key-input change). A key-input change whose run failed is followed by full runs
 #      (6) until one passes and saves; one that passed but whose save itself
 #      failed (rust-cache only warns) leaves main on the older entry until
 #      the next key-input change: pull requests then restore a partial
@@ -123,9 +126,16 @@ behind=$(gh api "repos/$repo/compare/$parent...$head" --jq .behind_by) \
   || run "could not compare #$number's head with main"
 [[ "$behind" == 0 ]] || run "#$number's head was $behind commit(s) behind main"
 
+# 3b. Never retargeted: a run from before a base change tested the head
+# merged with another branch.
+retargets=$(gh api --paginate "repos/$repo/issues/$number/events?per_page=100" \
+  --jq '.[] | select(.event == "base_ref_changed") | .event') \
+  || run "could not read #$number's events"
+[[ -z "$retargets" ]] || run "#$number changed its base branch"
+
 # 4. The pull request's runs of this workflow on that head.
 ids=$(gh api "repos/$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&per_page=100" \
-  --jq ".workflow_runs[] | select(.head_branch == \"$branch\") | .id") \
+  --jq ".workflow_runs[] | select(.head_branch == \"$branch\" and .head_repository.full_name == \"$repo\") | .id") \
   || run "could not list #$number's runs"
 [[ -n "$ids" ]] || run "#$number has no $workflow run on $head"
 results=""

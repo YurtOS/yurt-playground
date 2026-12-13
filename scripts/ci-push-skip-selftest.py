@@ -93,8 +93,12 @@ def table(
         f"repos/{REPO}/git/commits/{HEAD}": {"tree": {"sha": head_tree}},
         f"repos/{REPO}/compare/{PARENT}...{HEAD}": {"behind_by": behind},
         f"repos/{REPO}/actions/workflows/ci.yml/runs?event=pull_request&head_sha={HEAD}&per_page=100": {
-            "workflow_runs": [{"id": r, "head_branch": "feature"} for r in runs]
+            "workflow_runs": [
+                {"id": r, "head_branch": "feature", "head_repository": {"full_name": REPO}}
+                for r in runs
+            ]
         },
+        f"repos/{REPO}/issues/7/events?per_page=100": [{"event": "labeled"}],
         f"repos/{REPO}/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={PARENT}&per_page=100": {
             "workflow_runs": [
                 {"run_number": n, "status": st, "conclusion": c}
@@ -236,6 +240,17 @@ class PushSkip(unittest.TestCase):
         key = f"repos/{REPO}/actions/workflows/ci.yml/runs?event=pull_request&head_sha={HEAD}&per_page=100"
         api[key]["workflow_runs"][0]["head_branch"] = "other"
         self.assertSkip(api, "false")
+        # A fork's copy of the branch, at the same commit, without secrets.
+        api = table()
+        api[key]["workflow_runs"][0]["head_repository"] = {"full_name": "fork/example"}
+        self.assertSkip(api, "false")
+
+    def test_a_retargeted_pull_request_runs(self):
+        api = table()
+        api[f"repos/{REPO}/issues/7/events?per_page=100"].append(
+            {"event": "base_ref_changed"}
+        )
+        self.assertSkip(api, "false")
 
     def test_main_must_have_been_green_at_the_parent(self):
         for runs in (
@@ -279,6 +294,7 @@ class PushSkip(unittest.TestCase):
             f"repos/{REPO}/git/commits/{HEAD}",
             f"repos/{REPO}/compare/{PARENT}...{HEAD}",
             f"repos/{REPO}/actions/runs/1/jobs?per_page=100",
+            f"repos/{REPO}/issues/7/events?per_page=100",
             f"repos/{REPO}/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={PARENT}&per_page=100",
         ):
             api = table()
