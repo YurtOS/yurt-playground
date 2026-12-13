@@ -390,18 +390,33 @@ train keeps the pin only while `release-snapshot.ts --check-pin` accepts it, and
 otherwise drops it and says to run the script again; so does a change to the
 page's boot setup (`BOOT_SETUP` in `src/snapshot_pin.ts`). The deploy fetches
 every snapshot (`YURT_INSTALL_SNAPSHOT=1`), and a problem with one never fails
-the deploy. CI's jupyterlite scene fetches only the desktop's
-(`YURT_INSTALL_SNAPSHOT=snapshot`): the notebook cannot start without it.
+the deploy. CI's jupyterlite and sandbox_file scenes fetch the desktop's
+(`YURT_INSTALL_SNAPSHOT=snapshot`; the notebook cannot start without it), and
+its memory_budget scene the tablet's (`tabletSnapshot`); no PR scene fetches the
+go or playwright snapshot.
 
-A publish of the Python set in YurtOS/yurt-packages (a new `yurt_N` of python,
-numpy, pyzmq or jupyter-kernel) needs a snapshot re-pin. The page matches each
-snapshot's `builtFrom.pythonSet` against the set the live index offers, so the
-publish makes the `snapshot` and `tabletSnapshot` pins stale at once. Desktop,
-tablet and phone then boot the image and install Python on every visit, and CI's
-`memory_budget` and `sandbox_file` scenes fail on every PR. Capture both again
-with a new `--tag` (`snapshot-<train>-2`, `snapshot-tablet-<train>-2`), pin
-them, and deploy. `release-snapshot.ts --check-pin --kind desktop` (and
-`--kind tablet`) says whether the pins still match the index.
+A publish in YurtOS/yurt-packages of a package in a snapshot's set needs a
+snapshot re-pin. The page matches each snapshot's `builtFrom.pythonSet` against
+the set the live index offers now. That set is the kind's own packages plus the
+tool packages every snapshot installs (`TOOL_PACKAGES` in `src/snapshot_pin.ts`:
+zsh, make, jq, sqlite, zstd, xz); a dependency pkg adds on its own (pip,
+ncurses, ca-certificates) is not part of it. So:
+
+- the desktop's (`snapshot`) goes stale once python, numpy, pyzmq and
+  jupyter-kernel are all published at a new `yurt_N` (a partly published set is
+  never chosen);
+- the tablet's (`tabletSnapshot`) goes stale with a new python;
+- the go and playwright snapshots go stale with a new go or node;
+- all four go stale with a newer release of any tool package.
+
+Every visit of a stale kind then boots the image and installs its packages. A
+stale desktop or tablet snapshot also fails CI's `sandbox_file` or
+`memory_budget` scene on every PR; a stale go or playwright snapshot shows only
+on the page. Capture each refused kind again with a new `--tag`
+(`snapshot-<train>-2`, `snapshot-tablet-<train>-2`, `snapshot-go-<train>-2`,
+`snapshot-playwright-<train>-2`; `-3` when `-2` is taken), pin them, and deploy.
+`release-snapshot.ts --check-pin --kind K` says whether a kind's pin still
+matches the index; run it for desktop, tablet, go and playwright.
 
 Never add `&platform` to a capture URL. The capture kind alone (`capture`,
 `capture-tablet`, `capture-go`, `capture-playwright`) picks what is captured,
