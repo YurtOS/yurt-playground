@@ -1,10 +1,21 @@
 # shellcheck shell=bash
-# Resolve the immutable kernel-v* release input for yurt-sandbox's workflow.
-resolve_kernel_release() {
+# The immutable kernel-v* release input for yurt-sandbox's workflow.
+#
+# yurtos-kernel's release-kernel.yml is dispatch-only: pushing a kernel-v* tag
+# releases nothing. The train reuses a kernel-v* release that already names
+# its kernel commit, and otherwise cuts one itself: it dispatches
+# release-kernel.yml with publish=true, the next kernel-v<X.Y.Z> tag and the
+# commit, which must be yurtos-kernel main's head (that workflow releases only
+# the commit it was dispatched at, and refuses another sha).
+
+# The newest release tag (kernel-v<X.Y.Z>, the only shape release-kernel.yml
+# takes) that names SHA in DIR's checkout and on its remote, or nothing.
+existing_kernel_release() {
   local dir=$1 sha=$2 tag local_sha refs remote_sha
   git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 \
     || die "no checkout at $dir to resolve a kernel-v* tag from; pass --kernel-sha with a checkout present, or set YURT_KERNEL_ROOT"
-  git -C "$dir" fetch -q origin --tags \
+  # --force: a tag moved on the remote replaces the checkout's copy.
+  git -C "$dir" fetch -q --force origin --tags \
     || die "could not fetch kernel-v* tags from $dir"
 
   local matches=()
@@ -12,7 +23,7 @@ resolve_kernel_release() {
   tags=$(git -C "$dir" for-each-ref --format='%(refname:short)' "refs/tags/kernel-v*") \
     || die "could not list kernel-v* tags in $dir"
   while IFS= read -r tag; do
-    [ -n "$tag" ] || continue
+    [[ "$tag" =~ ^kernel-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
     local_sha=$(git -C "$dir" rev-parse "$tag^{commit}") || continue
     [ "$local_sha" = "$sha" ] || continue
 
@@ -26,23 +37,75 @@ resolve_kernel_release() {
     [ "$remote_sha" = "$sha" ] && matches+=("$tag")
   done <<< "$tags"
 
-  [ "${#matches[@]}" -gt 0 ] \
-    || die "no kernel-v* release tag in yurtos-kernel points at $sha; cut one there first"
+  [ "${#matches[@]}" -gt 0 ] || return 0
   printf '%s\n' "${matches[@]}" | sort -V | tail -1
 }
 
-# Wait for yurtos-kernel's release of TAG (at SHA): pushing a kernel-v*
-# tag starts release-kernel.yml, which takes minutes to publish it, and
-# yurt-sandbox's release-kernel-wasm.yml fails on a tag with no release yet
-# (#326). Stops when the push's run ends without success, and after
-# YURT_KERNEL_RELEASE_TIMEOUT_SECS (30 minutes) otherwise. A failed look
+# The next release tag: the newest kernel-v<X.Y.Z> in DIR's checkout (fetched
+# by existing_kernel_release) with its last number + 1.
+next_kernel_tag() {
+  local dir=$1 newest
+  newest=$(git -C "$dir" for-each-ref --format='%(refname:short)' "refs/tags/kernel-v*" \
+    | grep -E '^kernel-v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1) || true
+  [ -n "$newest" ] || die "no kernel-v<X.Y.Z> tag in $dir to number the next kernel release from"
+  newest=${newest#kernel-v}
+  printf 'kernel-v%s.%s\n' "${newest%.*}" "$((${newest##*.} + 1))"
+}
+
+# The kernel-v* release of SHA, published: the one that already names SHA, or
+# one this train cuts. The tag and the dispatch's correlation id are recorded
+# in the state (step kernel_release) before the dispatch, so a --resume
+# follows the run it started and never cuts a second release; a run that
+# ended without success is forgotten, and the next --resume dispatches again.
+kernel_release_for() {
+  local dir=$1 sha=$2 tag cid head
+  [[ "${YURT_KERNEL_RELEASE_TIMEOUT_SECS:-1800}" =~ ^[0-9]+$ ]] \
+    || die "YURT_KERNEL_RELEASE_TIMEOUT_SECS must be a whole number of seconds; set it so, then $(resume_command)"
+  tag=$(step_get kernel_release tag)
+  if [ -z "$tag" ]; then
+    tag=$(existing_kernel_release "$dir" "$sha")
+    [ -n "$tag" ] || tag=$(next_kernel_tag "$dir")
+    step_set kernel_release tag "\"$tag\""
+  fi
+  cid=$(step_get kernel_release correlation_id)
+  local draft err
+  if [ -z "$cid" ]; then
+    err=$(mktemp)
+    if draft=$(gh api "repos/YurtOS/yurtos-kernel/releases/tags/$tag" --jq .draft 2>"$err"); then
+      rm -f "$err"
+      [ "$draft" = false ] \
+        || die "yurtos-kernel's $tag release is a draft: publish or delete it, then $(resume_command)"
+      printf '%s\n' "$tag"
+      return
+    fi
+    draft=$(cat "$err"); rm -f "$err"
+    [[ "$draft" == *"(HTTP 404)"* ]] \
+      || die "could not look up yurtos-kernel's $tag release ($draft); $(resume_command)"
+    head=$(gh api repos/YurtOS/yurtos-kernel/commits/main --jq .sha) \
+      || die "could not read yurtos-kernel main's head to cut $tag; $(resume_command)"
+    [ "$head" = "$sha" ] \
+      || die "yurtos-kernel releases only main's head, and the train's kernel $sha is not it (main is $head) and has no published kernel-v* release: start a train at --kernel-sha $head"
+    cid="kernel-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM$RANDOM"
+    step_set kernel_release correlation_id "\"$cid\""
+    say "dispatch YurtOS/yurtos-kernel release-kernel.yml publish=true tag=$tag sha=$sha ($cid)"
+    gh workflow run release-kernel.yml --repo YurtOS/yurtos-kernel --ref main \
+      -f publish=true -f "tag=$tag" -f "sha=$sha" -f "correlation_id=$cid" \
+      || die "the release-kernel.yml dispatch for $tag failed and may not have happened; $(resume_command) looks for its run ($cid)"
+  fi
+  wait_for_kernel_release "$tag" "$cid" >&2
+  printf '%s\n' "$tag"
+}
+
+# Wait for yurtos-kernel's release of TAG: release-kernel.yml takes minutes to
+# publish it, and yurt-sandbox's release-kernel-wasm.yml fails on a tag with
+# no release yet (#326). CID names the train's dispatch (empty when the
+# release already existed). Stops when that run ends without success, and
+# after YURT_KERNEL_RELEASE_TIMEOUT_SECS (30 minutes) otherwise. A failed look
 # (a 5xx, no answer) is only a look: each new state, errors included, is
 # printed as it changes, and the stop names the last one.
 wait_for_kernel_release() {
-  local tag=$1 sha=$2 timeout=${YURT_KERNEL_RELEASE_TIMEOUT_SECS:-1800}
-  local start=$SECONDS release run state shown="" err
-  [[ "$timeout" =~ ^[0-9]+$ ]] \
-    || die "YURT_KERNEL_RELEASE_TIMEOUT_SECS must be a whole number of seconds; set it so, then $(resume_command)"
+  local tag=$1 cid=$2 timeout=${YURT_KERNEL_RELEASE_TIMEOUT_SECS:-1800}
+  local start=$SECONDS release run look shown="" err
   # gh's stderr, apart from its output: a 404 prints the error's JSON body
   # on stdout, and a debug or warning line can come with any answer.
   err=$(mktemp)
@@ -54,23 +117,26 @@ wait_for_kernel_release() {
     else
       release=$(cat "$err")
     fi
-    # The tag push's run at SHA, not a build-only workflow_dispatch on
-    # the tag.
-    run=$(gh run list --repo YurtOS/yurtos-kernel --workflow release-kernel.yml --branch "$tag" \
-      --commit "$sha" --event push --limit 1 --json status,conclusion,url \
-      --jq '.[0] // empty | "\(.status) \(.conclusion // "" | if . == "" then "-" else . end) \(.url)"' 2>"$err") \
-      || run="lookup failed: $(cat "$err")"
+    # The train's dispatch, by the correlation id in its run name.
+    run=""
+    if [ -n "$cid" ]; then
+      run=$(gh run list --repo YurtOS/yurtos-kernel --workflow release-kernel.yml --limit 20 \
+        --json displayTitle,status,conclusion,url \
+        --jq ".[] | select(.displayTitle | contains(\"$cid\")) | \"\(.status) \(.conclusion // \"\" | if . == \"\" then \"-\" else . end) \(.url)\"" 2>"$err" | head -1) \
+        || run="lookup failed: $(cat "$err")"
+    fi
     case $run in
       "completed success "*) ;;
       "completed "*)
         run=${run#completed }
-        die "yurtos-kernel release-kernel.yml for $tag ended ${run%% *} (${run#* }), so it has no release; fix it, then $(resume_command)" ;;
+        step_set kernel_release correlation_id null
+        die "yurtos-kernel release-kernel.yml for $tag ended ${run%% *} (${run#* }), so it has no release; fix it, then $(resume_command) (it dispatches again)" ;;
     esac
-    state="release: $release; release-kernel.yml: ${run:-no run yet}"
+    look="release: $release; release-kernel.yml: ${run:-no run yet}"
     [ $((SECONDS - start)) -lt "$timeout" ] \
-      || die "yurtos-kernel's release of $tag is not published after ${timeout}s ($state); once it is, $(resume_command)"
-    [ "$state" = "$shown" ] || say "waiting for yurtos-kernel's release of $tag ($state)"
-    shown=$state
+      || die "yurtos-kernel's release of $tag is not published after ${timeout}s ($look); once it is, $(resume_command)"
+    [ "$look" = "$shown" ] || say "waiting for yurtos-kernel's release of $tag ($look)"
+    shown=$look
     sleep "${YURT_RELEASE_POLL_SECS:-5}"
   done
 }
