@@ -34,10 +34,10 @@ it applies to and links its issue when one is public. What does work is in the
   saved in the same browser by the same playground release; after a playground
   update, files saved before it are refused, by name, and nothing changes.
 - **The first visit is a large download.** A desktop browser downloads a 143.1
-  MB snapshot with Python and Jupyter, plus the kernel (11.3 MB as a file), and
-  a tablet or phone an 84.5 MB snapshot on the home page, plus the kernel; a
+  MB snapshot with Python and Jupyter, plus the kernel (11.7 MB as a file), and
+  a tablet or phone an 84.1 MB snapshot on the home page, plus the kernel; a
   tablet's Notebook and JupyterLab pages restore the desktop snapshot instead.
-  Go's environment (`?env=go`) downloads a 233.4 MB snapshot. Later visits load
+  Go's environment (`?env=go`) downloads a 233.8 MB snapshot. Later visits load
   these from the browser's cache.
 - **Firefox is not supported.** Use Chrome or Edge on a desktop, or Safari on a
   Mac, iPhone or iPad.
@@ -69,9 +69,9 @@ it applies to and links its issue when one is public. What does work is in the
   no build for Windows or for Intel Macs.
 - **The macOS app is not notarized.** macOS blocks its first open. Allow it
   under _System Settings → Privacy & Security → Open Anyway_.
-- **The install is large and needs `sudo`.** The `yurt` command line is an 86.3
-  MB download on macOS (109.6 MB `.deb` on x86_64 Linux, 86.6 MB on arm64), and
-  `yurt pull playground` adds 49.6 MB. Most of it is programs compiled ahead of
+- **The install is large and needs `sudo`.** The `yurt` command line is an 85.7
+  MB download on macOS (110.3 MB `.deb` on x86_64 Linux, 88.7 MB on arm64), and
+  `yurt pull playground` adds 49.5 MB. Most of it is programs compiled ahead of
   time, so that they start fast.
 - **BusyBox `wget` does not verify TLS certificates.** Python does.
 - **Two pages that share one desktop kernel can disturb each other.** Two starts

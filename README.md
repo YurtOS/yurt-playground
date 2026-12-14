@@ -368,10 +368,10 @@ The desktop's holds the Python set and starts the Notebook, the tablet's, which 
 
 | Kind | Restored by | Release | Download | Kernel memory | RAM to restore (peak) | This Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g` | `snapshot-playground-2026.12.14-959e35c` | 143.1 MB in 7 parts | 584.2 MiB | 1856 MiB | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 9 more packages (pkg list); also curl |
-| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.14-959e35c` | 84.1 MB in 5 parts | 253.3 MiB | 720 MiB | BusyBox shell, Python 3.14.7, 9 more packages (pkg list); also curl; no Jupyter |
-| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.14-959e35c` | 233.8 MB in 12 parts | 791.9 MiB | 1897 MiB | BusyBox shell, Go 1.28.0-devel, 8 more packages (pkg list); also curl; no Python, no Jupyter |
-| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.14-959e35c` | 67.3 MB in 4 parts | 184.8 MiB | 613 MiB | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g` | `snapshot-playground-2026.12.14-959e35c` | 143.1 MB in 7 parts | 584.2 MiB | 1819 MiB | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 9 more packages (pkg list); also curl |
+| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.14-959e35c` | 84.1 MB in 5 parts | 253.3 MiB | 726 MiB | BusyBox shell, Python 3.14.7, 9 more packages (pkg list); also curl; no Jupyter |
+| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.14-959e35c` | 233.8 MB in 12 parts | 791.9 MiB | 1953 MiB | BusyBox shell, Go 1.28.0-devel, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.14-959e35c` | 67.3 MB in 4 parts | 184.8 MiB | 597 MiB | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
 
 <!-- deno-fmt-ignore-end -->
 <!-- snapshot-table:end -->
@@ -385,9 +385,10 @@ note, anywhere else), and `?snapshot=0` boots the slim image instead of
 restoring a snapshot. Each download comes with the kernel (11.7 MB as a file).
 
 The RAM figures above are the higher of two peak renderer RSS measurements
-during a cold and a warm restore, including the page and its workers. We ran
-`scripts/measure-boot.ts` on Linux ARM64 with headless Chromium 140.0.7339.16 on
-2026-12-14.
+during a cold and a warm restore, including the page and its workers. Sampling
+continued through the shell probe and, for desktop Python, until Jupyter was
+ready. We ran `scripts/measure-boot.ts` on Linux ARM64 with headless Chromium
+140.0.7339.16 on 2026-12-14.
 
 The timing table below uses earlier local runs of the same tool. Downloads were
 local. The phone rows are from 2026-11-17, when phones started restoring the
