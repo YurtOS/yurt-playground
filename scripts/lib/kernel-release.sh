@@ -132,8 +132,9 @@ kernel_release_for() {
 # after YURT_KERNEL_RELEASE_TIMEOUT_SECS (30 minutes) otherwise. A dispatch
 # whose run has not appeared after YURT_KERNEL_RUN_APPEAR_SECS (2 minutes)
 # never started one: its id is cleared from the state, and the next --resume
-# dispatches again. A failed look (a 5xx, no answer) is only a look: each new state, errors included, is
-# printed as it changes, and the stop names the last one.
+# dispatches again. A failed look (a 5xx, no answer) is only a look: each
+# new state, errors included, is printed as it changes, and the stop names
+# the last one.
 wait_for_kernel_release() {
   local tag=$1 cid=$2 timeout=${YURT_KERNEL_RELEASE_TIMEOUT_SECS:-1800}
   local appear=${YURT_KERNEL_RUN_APPEAR_SECS:-120}
