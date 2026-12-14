@@ -22,8 +22,8 @@ own.
   Chromium; WebKit, Safari's engine, takes about 7 s to Jupyter; see
   [Benchmarks](docs/BENCHMARKS.md)).
 - **First visit.** A desktop browser downloads a 143.1 MB snapshot with Python
-  and Jupyter once, plus the kernel (11.3 MB as a file). A tablet or phone
-  downloads an 84.5 MB snapshot with Python on the home page, plus the kernel. A
+  and Jupyter once, plus the kernel (11.7 MB as a file). A tablet or phone
+  downloads an 84.1 MB snapshot with Python on the home page, plus the kernel. A
   repeat visit takes them from the browser's cache.
 - **Phones and tablets boot too**: both get the shell and Python. On a tablet
   the Notebook and JupyterLab run too, each restoring the desktop's snapshot in
@@ -33,7 +33,7 @@ own.
   sandbox comes with `go` and its standard library already compiled, so the
   first `go run` of a small program (one that imports `fmt`, `bufio`, `os`,
   `strings`) takes about 10 s instead of about 10 minutes (measured in headless
-  Chromium). It holds no Python or Jupyter, downloads a 233.4 MB snapshot once,
+  Chromium). It holds no Python or Jupyter, downloads a 233.8 MB snapshot once,
   and is never offered on a phone or tablet.
 
 The Notebook and JupyterLab links at the top of the page open the full Jupyter
@@ -77,7 +77,7 @@ set. By default it restores a snapshot of that image instead of booting it: on a
 desktop with the Python set installed (or, when Go is chosen, with `go` and a
 warm build cache instead), on a tablet or phone with Python alone.
 
-The desktop app and `yurt run playground` boot the **full image** (a 49.6 MB
+The desktop app and `yurt run playground` boot the **full image** (a 49.5 MB
 download): the slim image plus the Python set, Node.js, Datasette and `zsh`,
 `make`, `jq`, `sqlite3`, `zstd` and `xz`. Gemini CLI is a package in both:
 `sudo pkg install gemini-cli`.
@@ -382,16 +382,18 @@ phone's kernel the 1 GiB a tablet's has and lets its Notebook and JupyterLab
 restore the desktop's snapshot (the home page carries it on to those links),
 `?env=go` restores Go's snapshot on a desktop browser (and is ignored, with a
 note, anywhere else), and `?snapshot=0` boots the slim image instead of
-restoring a snapshot. Each download comes with the kernel (11.3 MB as a file).
+restoring a snapshot. Each download comes with the kernel (11.7 MB as a file).
 
-Measured with `scripts/measure-boot.ts` (headless, served locally, so the
-download is fast) on 2026-10-29, except the phone rows: those are from
-2026-11-17, when a phone started restoring the tablet's snapshot. An iPad Pro 11
-measured alongside them took 3.55 s / 3.47 s in Chromium and 2.99 s / 2.80 s in
-WebKit, about what the phone did and slower than its own row from 2026-10-29, so
-compare the phone rows with those figures, not with the tablet rows below. "RAM
-to restore" is the peak resident memory of Chromium's renderer processes while
-the page restores and starts its shell, the page itself included.
+The RAM figures above are the higher of two peak renderer RSS measurements
+during a cold and a warm restore, including the page and its workers. We ran
+`scripts/measure-boot.ts` on Linux ARM64 with headless Chromium 140.0.7339.16 on
+2026-12-14.
+
+The timing table below uses earlier local runs of the same tool. Downloads were
+local. The phone rows are from 2026-11-17, when phones started restoring the
+tablet snapshot. The other rows are from 2026-10-29. An iPad Pro 11 tested
+alongside the phones took 3.55 s / 3.47 s in Chromium and 2.99 s / 2.80 s in
+WebKit, close to the phone timings and slower than the October tablet rows.
 
 | Platform                                        | Engine   | Time to a prompt, cold / warm | Jupyter ready |
 | ----------------------------------------------- | -------- | ----------------------------- | ------------- |
