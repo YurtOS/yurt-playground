@@ -44,10 +44,11 @@
 #                   override the paths), so the checkouts must exist.
 #                   The kernel commit's kernel-v* release is reused when
 #                   one names it; otherwise [1] cuts it: it dispatches
-#                   yurtos-kernel's release-kernel.yml (publish=true, the
-#                   next kernel-v<X.Y.Z>), which releases only main's head,
-#                   then waits (30 minutes, YURT_KERNEL_RELEASE_TIMEOUT_SECS)
-#                   for the release, and stops sooner when that run fails
+#                   yurtos-kernel's release-kernel.yml from main
+#                   (publish=true, the next kernel-v<X.Y.Z>, sha=the kernel
+#                   commit, which must be on main), then waits (30
+#                   minutes, YURT_KERNEL_RELEASE_TIMEOUT_SECS) for the
+#                   release, and stops sooner when that run fails
 #   --image-release pin this playground-image release instead of building
 #                   one ([2] is skipped; the pythonSeal pin is carried
 #                   through unchanged unless --python-seal-release names a

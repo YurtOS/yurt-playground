@@ -212,6 +212,184 @@ Deno.test("kernel release lookup verifies tags from linked worktrees", async () 
   }
 });
 
+/** kernel_release_for on its own: a kernel checkout whose origin has
+ * kernel-v0.0.5 (and, when `extraTag`, kernel-v0.0.08) on an older commit and
+ * `sha` untagged, the train's state, and a fake gh. `remoteTags` are tags
+ * yurtos-kernel has that the checkout does not ("tag sha" per line). */
+async function kernelReleaseFor(opts: {
+  /** The state's recorded kernel_release step. */
+  recorded?: { tag?: string; correlation_id?: string };
+  remoteTags?: (shas: { sha: string; other: string }) => string;
+  /** The dispatched run never appears (gh run list lists nothing). */
+  noRun?: boolean;
+  /** The checkout's origin is gone (its fetch fails). */
+  noOrigin?: boolean;
+  extraTag?: boolean;
+  env?: Record<string, string>;
+}) {
+  const dir = await Deno.makeTempDir({ prefix: "kernel-release-for-" });
+  const origin = join(dir, "origin");
+  await command("git", ["init", "-q", "-b", "main", origin]);
+  const commit = (msg: string) =>
+    git(
+      origin,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      msg,
+    );
+  await commit("released");
+  await git(origin, "tag", "kernel-v0.0.5");
+  if (opts.extraTag) await git(origin, "tag", "kernel-v0.0.08");
+  await commit("train");
+  const sha = await git(origin, "rev-parse", "HEAD");
+  const other = "d".repeat(40);
+  await command("git", ["clone", "-q", origin, join(dir, "kernel")]);
+  if (opts.noOrigin) await Deno.remove(origin, { recursive: true });
+  const state = join(dir, "state.json");
+  await Deno.writeTextFile(
+    state,
+    JSON.stringify({
+      steps: opts.recorded ? { kernel_release: opts.recorded } : {},
+    }),
+  );
+  const bin = join(dir, "bin");
+  await Deno.mkdir(bin);
+  await Deno.writeTextFile(
+    join(dir, "remote-tags"),
+    opts.remoteTags?.({ sha, other }) ?? "",
+  );
+  await Deno.writeTextFile(
+    join(bin, "gh"),
+    `#!/bin/bash
+printf '%s\\n' "$*" >> "${dir}/gh.log"
+tagged() { awk -v t="$1" '$1 == t { print $2 }' "${dir}/remote-tags"; }
+case "$*" in
+  "api repos/YurtOS/yurtos-kernel/git/ref/tags/"*)
+    t=\${2#repos/YurtOS/yurtos-kernel/git/ref/tags/}
+    [ -n "$(tagged "$t")" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    echo '{}';;
+  "api repos/YurtOS/yurtos-kernel/commits/refs/tags/"*)
+    t=\${2#repos/YurtOS/yurtos-kernel/commits/refs/tags/}; tagged "$t";;
+  "api repos/YurtOS/yurtos-kernel/releases/tags/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+  "workflow run release-kernel.yml "*) ;;
+  "run list "*) ${
+      opts.noRun ? ":" : 'echo "in_progress - https://example.invalid/run"'
+    };;
+  *) echo "unexpected gh call: $*" >&2; exit 2;;
+esac
+`,
+  );
+  await Deno.chmod(join(bin, "gh"), 0o755);
+  const result = await command("bash", [
+    "-c",
+    `set -euo pipefail
+state=$2
+say() { echo "==> $*" >&2; }
+die() { echo "release-playground: $*" >&2; exit 1; }
+resume_command() { echo RESUME; }
+step_get() { jq -r ".steps[\\"$1\\"].$2 // empty" "$state"; }
+step_set() { local tmp; tmp=$(mktemp); jq ".steps[\\"$1\\"].$2 = $3" "$state" > "$tmp" && mv "$tmp" "$state"; }
+source "$1"
+tag=$(kernel_release_for "$3" "$4")
+echo "TAG=$tag"`,
+    "kernel-release-for",
+    join(repoRoot, "scripts/lib/kernel-release.sh"),
+    state,
+    join(dir, "kernel"),
+    sha,
+  ], {
+    env: {
+      PATH: `${bin}:${Deno.env.get("PATH") ?? ""}`,
+      YURT_RELEASE_POLL_SECS: "0",
+      YURT_KERNEL_RELEASE_TIMEOUT_SECS: "0",
+      ...opts.env,
+    },
+  });
+  const decode = (b: Uint8Array) => new TextDecoder().decode(b);
+  const calls = (await Deno.readTextFile(join(dir, "gh.log")).catch(() => ""))
+    .split("\n").filter((l) => l);
+  const out = {
+    code: result.code,
+    output: decode(result.stdout) + decode(result.stderr),
+    calls,
+    dispatches: calls.filter((c) => c.startsWith("workflow run")),
+    state: JSON.parse(await Deno.readTextFile(state)).steps.kernel_release ??
+      {},
+    sha,
+    other,
+  };
+  await Deno.remove(dir, { recursive: true });
+  return out;
+}
+
+Deno.test("kernel release: a failed tag fetch stops the train before it numbers or dispatches a release", async () => {
+  const f = await kernelReleaseFor({ noOrigin: true });
+  assertEquals(f.code, 1, f.output);
+  assertStringIncludes(f.output, "could not fetch kernel-v* tags");
+  assertEquals(f.dispatches, [], f.output);
+  assertEquals(f.output.includes("TAG="), false, f.output);
+  assertEquals(f.state.tag, undefined);
+});
+
+Deno.test("kernel release: the next tag is numbered in base 10 and dispatched for the train's commit", async () => {
+  const f = await kernelReleaseFor({ extraTag: true });
+  // The timeout (0) stops the wait; the dispatch happened once, for v0.0.9.
+  assertEquals(f.dispatches.length, 1, f.output);
+  assertStringIncludes(
+    f.dispatches[0],
+    `-f publish=true -f tag=kernel-v0.0.9 -f sha=${f.sha} -f correlation_id=kernel-`,
+  );
+  assertEquals(f.state.tag, "kernel-v0.0.9");
+});
+
+Deno.test("kernel release: a recorded tag that now names another commit is numbered again", async () => {
+  const f = await kernelReleaseFor({
+    recorded: { tag: "kernel-v0.0.6", correlation_id: "kernel-old" },
+    remoteTags: ({ other }) => `kernel-v0.0.6 ${other}\n`,
+  });
+  assertStringIncludes(f.output, "now names");
+  assertStringIncludes(f.output, "numbering the release again");
+  // kernel-v0.0.6 is taken on the remote: the checkout's tags say v0.0.6
+  // next, which the remote refuses.
+  assertEquals(f.code, 1, f.output);
+  assertStringIncludes(
+    f.output,
+    "the next kernel release tag, kernel-v0.0.6, already names",
+  );
+  assertEquals(f.dispatches, [], f.output);
+});
+
+Deno.test("kernel release: a recorded tag that names the train's commit is kept", async () => {
+  const f = await kernelReleaseFor({
+    recorded: { tag: "kernel-v0.0.6" },
+    remoteTags: ({ sha }) => `kernel-v0.0.6 ${sha}\n`,
+  });
+  assertEquals(f.dispatches.length, 1, f.output);
+  assertStringIncludes(f.dispatches[0], "-f tag=kernel-v0.0.6 ");
+});
+
+Deno.test("kernel release: a dispatch whose run never appears is cleared, and says how", async () => {
+  const f = await kernelReleaseFor({
+    noRun: true,
+    env: {
+      YURT_KERNEL_RELEASE_TIMEOUT_SECS: "60",
+      YURT_KERNEL_RUN_APPEAR_SECS: "0",
+    },
+  });
+  assertEquals(f.code, 1, f.output);
+  assertStringIncludes(f.output, "started no run in 0s");
+  assertStringIncludes(f.output, ".steps.kernel_release.correlation_id");
+  assertStringIncludes(f.output, "RESUME dispatches again");
+  assertEquals(f.dispatches.length, 1, f.output);
+  assertEquals(f.state.correlation_id, null);
+  assertEquals(f.state.tag, "kernel-v0.0.6");
+});
+
 Deno.test("resume watches a recorded kernel run without resolving its tag", async () => {
   const dir = await Deno.makeTempDir({ prefix: "release-resume-" });
   try {
@@ -713,8 +891,7 @@ async function imageStepFixture(
     /** The kernel's main commit has no kernel-v* tag: the newest release
      * tag is kernel-v0.0.9 (elsewhere), so the train cuts kernel-v0.0.10. */
     kernelUntagged?: boolean;
-    /** yurtos-kernel main has moved past the train's kernel commit. */
-    kernelMainMoved?: boolean;
+
     /** YURT_KERNEL_RELEASE_TIMEOUT_SECS for the script. */
     kernelReleaseTimeout?: string;
     /** Pass --browser-only. */
@@ -922,21 +1099,19 @@ ${
   "api repos/YurtOS/"*"/git/refs/heads/"*)
     repo=\${2#repos/YurtOS/}; repo=\${repo%%/*}
     [ -d "${refs}/\$repo/\${2#repos/YurtOS/*/git/refs/heads/}" ];;
-  "api repos/YurtOS/yurtos-kernel/releases/tags/${kernelTag} --jq .draft")
+  "api repos/YurtOS/yurtos-kernel/git/ref/tags/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+  "api repos/YurtOS/yurtos-kernel/releases/tags/${kernelTag} --jq .tag_name")
     n=$(($(cat "${dir}/release-looks" 2>/dev/null || echo 0) + 1))
     echo "$n" > "${dir}/release-looks"
     case ${kernelRelease}:$n in
-      published:*|later:3|later:[4-9]|slow:3|slow:[4-9]|flaky:3|flaky:[4-9]) echo "a gh warning on stderr" >&2; echo false;;
+      published:*|later:3|later:[4-9]|slow:3|slow:[4-9]|flaky:3|flaky:[4-9]) echo "a gh warning on stderr" >&2; echo ${kernelTag};;
       flaky:2) echo "gh: Server Error (HTTP 502)" >&2; exit 1;;
       error:*) echo "gh: Bad credentials (HTTP 401)" >&2; exit 1;;
       *) echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
     esac;;
-  "api repos/YurtOS/yurtos-kernel/commits/main --jq .sha") echo ${
-      opts.kernelMainMoved ? "d".repeat(40) : shas.kernel.main
-    };;
   "workflow run release-kernel.yml --repo YurtOS/yurtos-kernel --ref main -f publish=true -f tag=${kernelTag} -f sha=${shas.kernel.main} -f correlation_id=kernel-"*)
     echo "\${15#correlation_id=}" > "${dir}/kernel-cid";;
-  "run list --repo YurtOS/yurtos-kernel --workflow release-kernel.yml --limit 20 --json displayTitle,status,conclusion,url --jq "*)
+  "run list --repo YurtOS/yurtos-kernel --workflow release-kernel.yml --event workflow_dispatch --limit 20 --json displayTitle,status,conclusion,url --jq "*)
     # The run named by the train's dispatch: the jq filter must ask for
     # the correlation id the dispatch sent.
     case "$*" in *"$(cat "${dir}/kernel-cid" 2>/dev/null || echo no-dispatch)"*) ;; *) exit 0;; esac
@@ -1273,25 +1448,6 @@ Deno.test("a new train names the next kernel-v* release when no tag names its ke
       `-f tag=kernel-v0.0.10 -f sha=${f.shas.kernel.main}`,
     );
     assertStringIncludes(f.dispatches[1], "-f kernel_release=kernel-v0.0.10");
-  } finally {
-    await f.cleanup();
-  }
-});
-
-Deno.test("a new train cuts no kernel release for a commit that is not yurtos-kernel main's head", async () => {
-  const f = await imageStepFixture({
-    validate: 0,
-    ports: "main",
-    kernel: "main",
-    fresh: true,
-    kernelRelease: "pending",
-    kernelMainMoved: true,
-  });
-  try {
-    assertEquals(f.code, 1, f.output);
-    assertStringIncludes(f.output, "yurtos-kernel releases only main's head");
-    assertStringIncludes(f.output, `--kernel-sha ${"d".repeat(40)}`);
-    assertEquals(f.dispatches, [], f.calls.join("\n"));
   } finally {
     await f.cleanup();
   }
