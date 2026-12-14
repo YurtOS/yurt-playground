@@ -42,10 +42,13 @@
 #                   Each commit is checked against its checkout's origin/main
 #                   (YURT_KERNEL_ROOT, YURT_PORTS_ROOT, YURT_SANDBOX_ROOT
 #                   override the paths), so the checkouts must exist.
-#                   The kernel commit needs a kernel-v* tag; [1] waits (30
-#                   minutes, YURT_KERNEL_RELEASE_TIMEOUT_SECS) for the tag's
-#                   release to be published, and stops sooner when the
-#                   tag push's release-kernel.yml run failed
+#                   The kernel commit's kernel-v* release is reused when
+#                   one names it; otherwise [1] cuts it: it dispatches
+#                   yurtos-kernel's release-kernel.yml from main
+#                   (publish=true, the next kernel-v<X.Y.Z>, sha=the kernel
+#                   commit, which must be on main), then waits (30
+#                   minutes, YURT_KERNEL_RELEASE_TIMEOUT_SECS) for the
+#                   release, and stops sooner when that run fails
 #   --image-release pin this playground-image release instead of building
 #                   one ([2] is skipped; the pythonSeal pin is carried
 #                   through unchanged unless --python-seal-release names a
@@ -1205,9 +1208,8 @@ dispatch_and_watch() {
   if [ -z "$run_id" ]; then
     if [ -n "$kernel_sha_to_resolve" ]; then
       local kernel_release
-      kernel_release=$(resolve_kernel_release "$kernel_dir" "$kernel_sha_to_resolve")
+      kernel_release=$(kernel_release_for "$kernel_dir" "$kernel_sha_to_resolve")
       say "kernel release $kernel_release"
-      wait_for_kernel_release "$kernel_release" "$kernel_sha_to_resolve"
       set -- "$@" -f "kernel_release=$kernel_release"
     fi
     local cid="rel-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM$RANDOM"
