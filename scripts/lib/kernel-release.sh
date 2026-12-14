@@ -10,8 +10,8 @@
 # verifies and tags that commit).
 #
 # These functions run inside $(...), where `set -e` does not apply: every
-# command substitution in them ends in `|| exit 1`, so a die inside one
-# stops the train instead of returning an empty value.
+# call in them that can die, and every state write, ends in `|| exit 1`, so a
+# die inside one stops the train instead of returning an empty value.
 
 # The newest release tag (kernel-v<X.Y.Z>, the only shape release-kernel.yml
 # takes) that names SHA in DIR's checkout and on its remote, or nothing.
@@ -51,7 +51,8 @@ existing_kernel_release() {
 next_kernel_tag() {
   local dir=$1 newest
   newest=$(git -C "$dir" for-each-ref --format='%(refname:short)' "refs/tags/kernel-v*" \
-    | grep -E '^kernel-v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1) || true
+    | { grep -E '^kernel-v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1) \
+    || die "could not list the kernel-v* tags in $dir"
   [ -n "$newest" ] || die "no kernel-v<X.Y.Z> tag in $dir to number the next kernel release from"
   newest=${newest#kernel-v}
   printf 'kernel-v%s.%s\n' "${newest%.*}" "$((10#${newest##*.} + 1))"
@@ -86,8 +87,8 @@ kernel_release_for() {
     tagged=$(remote_kernel_tag_commit "$tag") || exit 1
     if [ -n "$tagged" ] && [ "$tagged" != "$sha" ]; then
       say "yurtos-kernel's $tag now names $tagged, not $sha: numbering the release again"
-      step_set kernel_release tag null
-      step_set kernel_release correlation_id null
+      step_set kernel_release tag null || exit 1
+      step_set kernel_release correlation_id null || exit 1
       tag=""
     fi
   fi
@@ -99,7 +100,7 @@ kernel_release_for() {
       [ -z "$tagged" ] || [ "$tagged" = "$sha" ] \
         || die "the next kernel release tag, $tag, already names $tagged on yurtos-kernel; fetch its tags into $dir, then $(resume_command)"
     fi
-    step_set kernel_release tag "\"$tag\""
+    step_set kernel_release tag "\"$tag\"" || exit 1
   fi
   cid=$(step_get kernel_release correlation_id) || exit 1
   if [ -z "$cid" ]; then
@@ -114,7 +115,7 @@ kernel_release_for() {
     [[ "$release" == *"(HTTP 404)"* ]] \
       || die "could not look up yurtos-kernel's $tag release ($release); $(resume_command)"
     cid="kernel-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM$RANDOM"
-    step_set kernel_release correlation_id "\"$cid\""
+    step_set kernel_release correlation_id "\"$cid\"" || exit 1
     say "dispatch YurtOS/yurtos-kernel release-kernel.yml publish=true tag=$tag sha=$sha ($cid)"
     gh workflow run release-kernel.yml --repo YurtOS/yurtos-kernel --ref main \
       -f publish=true -f "tag=$tag" -f "sha=$sha" -f "correlation_id=$cid" \
@@ -131,13 +132,12 @@ kernel_release_for() {
 # after YURT_KERNEL_RELEASE_TIMEOUT_SECS (30 minutes) otherwise. A dispatch
 # whose run has not appeared after YURT_KERNEL_RUN_APPEAR_SECS (2 minutes)
 # never started one: its id is cleared from the state, and the next --resume
-# dispatches again. A failed look
-# (a 5xx, no answer) is only a look: each new state, errors included, is
+# dispatches again. A failed look (a 5xx, no answer) is only a look: each new state, errors included, is
 # printed as it changes, and the stop names the last one.
 wait_for_kernel_release() {
   local tag=$1 cid=$2 timeout=${YURT_KERNEL_RELEASE_TIMEOUT_SECS:-1800}
   local appear=${YURT_KERNEL_RUN_APPEAR_SECS:-120}
-  local start=$SECONDS release run look shown="" err
+  local start=$SECONDS release run look shown="" err succeeded=0
   [[ "$appear" =~ ^[0-9]+$ ]] \
     || die "YURT_KERNEL_RUN_APPEAR_SECS must be a whole number of seconds; set it so, then $(resume_command)"
   # gh's stderr, apart from its output: a 404 prints the error's JSON body
@@ -161,14 +161,21 @@ wait_for_kernel_release() {
         || run="lookup failed: $(cat "$err")"
     fi
     case $run in
-      "completed success "*) ;;
+      "completed success "*)
+        # The run publishes the release before it ends: a release still
+        # missing a look later was deleted (or made a draft) since.
+        succeeded=$((succeeded + 1))
+        if [ "$succeeded" -ge 2 ]; then
+          step_set kernel_release correlation_id null || exit 1
+          die "yurtos-kernel release-kernel.yml for $tag succeeded (${run##* }) but $tag has no published release (deleted or a draft?): its id is cleared from $state (.steps.kernel_release.correlation_id), and $(resume_command) dispatches again"
+        fi ;;
       "completed "*)
         run=${run#completed }
-        step_set kernel_release correlation_id null
+        step_set kernel_release correlation_id null || exit 1
         die "yurtos-kernel release-kernel.yml for $tag ended ${run%% *} (${run#* }), so it has no release; fix it, then $(resume_command) (it dispatches again)" ;;
     esac
     if [ -n "$cid" ] && [ -z "$run" ] && [ $((SECONDS - start)) -ge "$appear" ]; then
-      step_set kernel_release correlation_id null
+      step_set kernel_release correlation_id null || exit 1
       die "the release-kernel.yml dispatch $cid for $tag started no run in ${appear}s, so it never happened: its id is cleared from $state (.steps.kernel_release.correlation_id), and $(resume_command) dispatches again"
     fi
     look="release: $release; release-kernel.yml: ${run:-no run yet}"

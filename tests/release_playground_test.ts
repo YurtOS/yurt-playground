@@ -222,6 +222,12 @@ async function kernelReleaseFor(opts: {
   remoteTags?: (shas: { sha: string; other: string }) => string;
   /** The dispatched run never appears (gh run list lists nothing). */
   noRun?: boolean;
+  /** The dispatched run is listed as succeeded (its release still 404s). */
+  runSucceeded?: boolean;
+  /** The origin has kernel-v0.0.6 on another commit (and the fake remote too). */
+  originTakesNext?: boolean;
+  /** yurtos-kernel's tag lookups fail with a 502. */
+  tagLookupError?: boolean;
   /** The checkout's origin is gone (its fetch fails). */
   noOrigin?: boolean;
   extraTag?: boolean;
@@ -245,9 +251,13 @@ async function kernelReleaseFor(opts: {
   await commit("released");
   await git(origin, "tag", "kernel-v0.0.5");
   if (opts.extraTag) await git(origin, "tag", "kernel-v0.0.08");
+  await commit("elsewhere");
+  if (opts.originTakesNext) await git(origin, "tag", "kernel-v0.0.6");
+  const elsewhere = await git(origin, "rev-parse", "HEAD");
+  await git(origin, "reset", "-q", "--hard", "HEAD~1");
   await commit("train");
   const sha = await git(origin, "rev-parse", "HEAD");
-  const other = "d".repeat(40);
+  const other = opts.originTakesNext ? elsewhere : "d".repeat(40);
   await command("git", ["clone", "-q", origin, join(dir, "kernel")]);
   if (opts.noOrigin) await Deno.remove(origin, { recursive: true });
   const state = join(dir, "state.json");
@@ -270,6 +280,7 @@ printf '%s\\n' "$*" >> "${dir}/gh.log"
 tagged() { awk -v t="$1" '$1 == t { print $2 }' "${dir}/remote-tags"; }
 case "$*" in
   "api repos/YurtOS/yurtos-kernel/git/ref/tags/"*)
+    ${opts.tagLookupError ? 'echo "gh: HTTP 502" >&2; exit 1' : ":"}
     t=\${2#repos/YurtOS/yurtos-kernel/git/ref/tags/}
     [ -n "$(tagged "$t")" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     echo '{}';;
@@ -278,7 +289,11 @@ case "$*" in
   "api repos/YurtOS/yurtos-kernel/releases/tags/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
   "workflow run release-kernel.yml "*) ;;
   "run list "*) ${
-      opts.noRun ? ":" : 'echo "in_progress - https://example.invalid/run"'
+      opts.noRun
+        ? ":"
+        : opts.runSucceeded
+        ? 'echo "completed success https://example.invalid/run"'
+        : 'echo "in_progress - https://example.invalid/run"'
     };;
   *) echo "unexpected gh call: $*" >&2; exit 2;;
 esac
@@ -362,6 +377,52 @@ Deno.test("kernel release: a recorded tag that now names another commit is numbe
     "the next kernel release tag, kernel-v0.0.6, already names",
   );
   assertEquals(f.dispatches, [], f.output);
+});
+
+Deno.test("kernel release: a recorded tag taken by another commit is replaced by the next free one", async () => {
+  const f = await kernelReleaseFor({
+    recorded: { tag: "kernel-v0.0.6", correlation_id: "kernel-old" },
+    originTakesNext: true,
+    remoteTags: ({ other }) => `kernel-v0.0.5 x\nkernel-v0.0.6 ${other}\n`,
+  });
+  assertStringIncludes(f.output, "numbering the release again");
+  assertEquals(f.dispatches.length, 1, f.output);
+  assertStringIncludes(
+    f.dispatches[0],
+    `-f tag=kernel-v0.0.7 -f sha=${f.sha} `,
+  );
+  assertEquals(f.state.tag, "kernel-v0.0.7");
+  assertEquals(
+    f.state.correlation_id.startsWith("kernel-") &&
+      f.state.correlation_id !== "kernel-old",
+    true,
+  );
+});
+
+for (const recorded of [{ tag: "kernel-v0.0.6" }, undefined]) {
+  Deno.test(`kernel release: a failed lookup of ${recorded ? "a recorded" : "a new"} tag stops the train`, async () => {
+    const f = await kernelReleaseFor({ recorded, tagLookupError: true });
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(
+      f.output,
+      "could not look up yurtos-kernel's tag kernel-v0.0.6 (gh: HTTP 502)",
+    );
+    assertEquals(f.dispatches, [], f.output);
+  });
+}
+
+Deno.test("kernel release: a run that succeeded without a published release is cleared", async () => {
+  const f = await kernelReleaseFor({
+    runSucceeded: true,
+    env: { YURT_KERNEL_RELEASE_TIMEOUT_SECS: "60" },
+  });
+  assertEquals(f.code, 1, f.output);
+  assertStringIncludes(
+    f.output,
+    "succeeded (https://example.invalid/run) but kernel-v0.0.6 has no published release",
+  );
+  assertStringIncludes(f.output, "RESUME dispatches again");
+  assertEquals(f.state.correlation_id, null);
 });
 
 Deno.test("kernel release: a recorded tag that names the train's commit is kept", async () => {
