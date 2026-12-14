@@ -89,17 +89,32 @@ function rendererMiB(profile: string): number {
       stdout: "piped",
     }).outputSync().stdout,
   );
+  return rendererMiBFromPs(profile, out);
+}
+
+export function rendererMiBFromPs(profile: string, out: string): number {
   const rows = out.split("\n").filter(Boolean).map((line) => {
     const [pid, ppid, rss, ...command] = line.trim().split(/\s+/);
     return { pid, ppid, rss: Number(rss), command: command.join(" ") };
   });
-  const browsers = new Set(
+  const parents = new Set(
     rows.filter((row) =>
       row.command.includes(profile) && !row.command.includes("--type=")
     ).map((row) => row.pid),
   );
+  // Linux Chromium forks renderers through zygotes. ps can list a child
+  // before its parent, so follow the chain until no new parent is found.
+  let previousSize;
+  do {
+    previousSize = parents.size;
+    for (const row of rows) {
+      if (parents.has(row.ppid) && row.command.includes("--type=zygote")) {
+        parents.add(row.pid);
+      }
+    }
+  } while (parents.size !== previousSize);
   return rows.filter((row) =>
-    browsers.has(row.ppid) && row.command.includes("--type=renderer")
+    parents.has(row.ppid) && row.command.includes("--type=renderer")
   ).reduce((sum, row) => sum + row.rss, 0) / 1024;
 }
 

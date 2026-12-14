@@ -69,7 +69,7 @@ What you can use today.
 - **Upload files** from your device into the browser sandbox
   ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068)).
 - **Desktop app** for macOS (Apple Silicon) and Debian/Ubuntu. The sandbox runs
-  natively, boots in seconds and has real network access. Its image (a 49.6 MB
+  natively, boots in seconds and has real network access. Its image (a 49.5 MB
   download) is the slim image plus the Python set, Node.js, Datasette and the
   command-line tools; the CPython headers and static library are the
   `python-dev` package.
@@ -189,8 +189,8 @@ Bigger directions. Each needs design work, and the order is not fixed.
 - **Gemini CLI is slow to start the first time in the browser**, after it is
   installed; it starts faster in the desktop app.
 - **The first visit downloads a lot**: a 143.1 MB snapshot with Python and
-  Jupyter on a desktop, and an 84.5 MB snapshot with Python on a tablet or
-  phone, each plus the kernel (11.3 MB as a file). A later visit takes them from
+  Jupyter on a desktop, and an 84.1 MB snapshot with Python on a tablet or
+  phone, each plus the kernel (11.7 MB as a file). A later visit takes them from
   the browser's cache.
 
 ## How it ships
