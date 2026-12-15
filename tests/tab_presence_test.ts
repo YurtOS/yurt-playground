@@ -146,26 +146,53 @@ Deno.test("an announcing tab can probe in the same turn a neighbour leaves", asy
   }
 });
 
+// Wait for what the callbacks recorded. A busy runner can take longer
+// than a short sleep to deliver even the initial reply.
+async function waitForWarning(action: string, observed: () => boolean) {
+  const deadline = performance.now() + 5_000;
+  while (!observed()) {
+    if (performance.now() > deadline) {
+      throw new Error(`warning did not ${action}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 Deno.test("neighbour silence hides the warning only once", async () => {
   const name = "yurt-test-warning-silence";
   const { stopNeighbour, stopBoth } = tabPair(name);
   let shown = 0;
   let hidden = 0;
+  const intervalMs = 400; // Longer than the default 300 ms probe.
+  let observer: BroadcastChannel | undefined;
   const stop = watchForAnotherSandbox(
     () => shown++,
     () => hidden++,
-    { intervalMs: 20, name, timeoutMs: 10 },
+    { intervalMs, name },
   );
   try {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await waitForWarning("show", () => shown > 0);
     assertEquals(shown, 1);
+    assertEquals(hidden, 0);
     stopNeighbour();
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    assertEquals(hidden, 1, "three silent rounds hide the note once");
+    // Count actual questions after departure without answering any.
+    let unanswered = 0;
+    observer = new BroadcastChannel(name);
+    observer.onmessage = (event) => {
+      if (event.data?.type === "who") unanswered++;
+    };
+    await waitForWarning("hide", () => hidden > 0);
+    assertEquals(unanswered, 3, "hide after three silent rounds");
+    // Give a watcher that failed to stop time to finish another probe.
+    await new Promise((resolve) => setTimeout(resolve, 2 * intervalMs));
+    assertEquals(shown, 1);
+    assertEquals(hidden, 1, "silence hides the note only once");
+    assertEquals(unanswered, 3, "the watcher stopped asking");
     stop();
     assertEquals(hidden, 1, "stopping after silence does not hide twice");
   } finally {
     stop();
+    observer?.close();
     stopBoth();
   }
 });
@@ -178,11 +205,12 @@ Deno.test("stopping a visible warning hides it", async () => {
   const stop = watchForAnotherSandbox(
     () => shown++,
     () => hidden++,
-    { intervalMs: 100, name, timeoutMs: 100 },
+    { name },
   );
   try {
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    await waitForWarning("show", () => shown > 0);
     assertEquals(shown, 1);
+    assertEquals(hidden, 0);
     stop();
     assertEquals(hidden, 1);
     stop();
