@@ -117,6 +117,18 @@ Deno.test("stopping the initial probe suppresses its delayed warning", async () 
   }
 });
 
+Deno.test("a probe can start in the same turn a neighbour leaves", async () => {
+  const name = "yurt-test-leave-and-probe";
+  const stopNeighbour = neighbour(name);
+  try {
+    assertEquals(await anotherSandboxRunning(300, name), true);
+    stopNeighbour();
+    assertEquals(await anotherSandboxRunning(20, name), false);
+  } finally {
+    stopNeighbour();
+  }
+});
+
 Deno.test("neighbour silence hides the warning only once", async () => {
   const name = "yurt-test-warning-silence";
   const stopNeighbour = neighbour(name);
