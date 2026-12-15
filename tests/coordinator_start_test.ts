@@ -757,3 +757,21 @@ Deno.test("the worker installs the set pinned to the sandbox's own installed lis
     "the request carries the installed list",
   );
 });
+
+Deno.test("the Go fallback reads its pins inside the install queue", async () => {
+  // Like the Python set above, check the worker wiring here. A Packages
+  // install ahead of Go can replace the installed list before Go's turn.
+  const source = await Deno.readTextFile(
+    new URL("../src/coordinator_worker.ts", import.meta.url),
+  );
+  const go = source.indexOf("await ensureGo({");
+  const queue = source.indexOf("await installs(", go);
+  const end = source.indexOf("});", queue);
+  assert(go >= 0 && queue > go && end > queue, "the Go install moved");
+  const turn = source.slice(queue, end);
+  const read = turn.indexOf(
+    "const have = await installedReleases(goSession.files)",
+  );
+  const install = turn.indexOf("installPackage(goFallbackRequest(goSet, have)");
+  assert(read >= 0 && install > read, "read and install in one turn");
+});
