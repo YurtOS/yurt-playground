@@ -1179,25 +1179,26 @@ pr_checks_rerunnable() {
 }
 
 # The native publisher can reuse an existing host only on the same run.
-# Check live jobs even on resume after a killed watch or a failed rerun.
+# Look for releases (including drafts) from any attempt. A publish job
+# can fail its preflight without creating anything, or a later attempt
+# can skip it entirely. Neither conclusion tells us what was uploaded.
 check_native_recovery() {
-  local step=$1 repo=$2 run_id=$3 info attempt
+  local step=$1 repo=$2 run_id=$3 tags attempt latest
   [ "$step" = native ] && [ "$native_publish" = true ] || return 0
-  info=$(gh run view "$run_id" --repo "$repo" --json attempt,jobs) ||
-    die "cannot check publication on native run $run_id; retry $(resume_command)"
-  attempt=$(jq -er '.attempt | select(type == "number" and . >= 1)' <<<"$info") ||
-    die "cannot read the attempt for native run $run_id; retry $(resume_command)"
-  # A full rerun can skip publication even though a previous attempt
-  # already uploaded the host. Only redispatch after checking them all.
-  while :; do
-    if ! jq -e '(.jobs | length > 0) and all(.jobs[]; .name != "publish" or .conclusion == "skipped")' >/dev/null <<<"$info"; then
-      die "Native run $run_id attempt $attempt may have published assets. Inspect both releases and resolve any interrupted drafts. For a partial release run gh run rerun $run_id --repo $repo --failed, then $(resume_command) after success. A new run cannot reuse the host."
-    fi
-    [ "$attempt" -gt 1 ] || break
-    attempt=$((attempt - 1))
-    info=$(gh run view "$run_id" --repo "$repo" --attempt "$attempt" --json jobs) ||
-      die "cannot check native run $run_id attempt $attempt; retry $(resume_command)"
-  done
+  attempt=$(gh run view "$run_id" --repo "$repo" --json attempt --jq .attempt) ||
+    die "cannot read native run $run_id; retry $(resume_command)"
+  tags=$(gh api "repos/$repo/releases" --paginate --jq '.[].tag_name') ||
+    die "cannot check native releases for $train; retry $(resume_command)"
+  latest=$(gh run view "$run_id" --repo "$repo" --json status,conclusion,attempt) ||
+    die "cannot check native run $run_id; retry $(resume_command)"
+  jq -e --arg attempt "$attempt" '
+    .status == "completed" and (.attempt | tostring) == $attempt and
+    (.conclusion | IN("failure", "timed_out", "cancelled", "startup_failure"))
+  ' >/dev/null <<<"$latest" ||
+    die "Native run $run_id changed or is still active; check its status, then $(resume_command)"
+  if grep -Fxq -e "desktop-host-$train" -e "yurt-cli-$train" <<<"$tags"; then
+    die "Native run $run_id has existing releases or drafts for $train. Inspect both tags and resolve any interrupted drafts. For a host-only release run gh run rerun $run_id --repo $repo --failed, then $(resume_command) after success. A new run cannot reuse the host."
+  fi
 }
 
 # ---- dispatch + watch one workflow by correlation id ---------------------
@@ -1236,7 +1237,7 @@ dispatch_and_watch() {
       say "kernel release $kernel_release"
       set -- "$@" -f "kernel_release=$kernel_release"
     fi
-    local cid="" limit=20
+    local cid="" limit=20 dispatch_error
     if [ "$step" = native ] && [ "$native_publish" = true ]; then
       cid=$(step_get native correlation_id)
     fi
@@ -1253,7 +1254,17 @@ dispatch_and_watch() {
           die "could not record native dispatch in $state"
       fi
       say "dispatch $repo $workflow on $ref ($cid)"
-      gh workflow run "$workflow" --repo "$repo" --ref "$ref" "$@" -f "correlation_id=$cid"
+      if [ "$step" = native ] && [ "$native_publish" = true ]; then
+        if ! dispatch_error=$(gh workflow run "$workflow" --repo "$repo" --ref "$ref" "$@" -f "correlation_id=$cid" 2>&1); then
+          if [[ "$dispatch_error" == *"(HTTP 422)"* ]]; then
+            step_set native correlation_id null
+            die "$dispatch_error; GitHub refused the dispatch. Correct the inputs, then $(resume_command)"
+          fi
+          die "$dispatch_error; $(resume_command) will look for the original dispatch ($cid)"
+        fi
+      else
+        gh workflow run "$workflow" --repo "$repo" --ref "$ref" "$@" -f "correlation_id=$cid"
+      fi
     fi
     local tries=0
     # The run takes seconds to appear; the tests' stub gh has it at once and

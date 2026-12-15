@@ -531,7 +531,7 @@ async function resumeFixture(
   gh: {
     runView: string;
     watchExit: number;
-    native?: "failure" | "skipped" | "earlier";
+    native?: "failure" | "skipped" | "earlier" | "active" | "refused";
   },
 ) {
   const dir = await Deno.makeTempDir({ prefix: "release-resume-" });
@@ -583,16 +583,23 @@ async function resumeFixture(
     join(bin, "gh"),
     `#!/bin/sh
 case "$*" in
-  'run view 456 '*'--attempt 1 --json jobs')
-    echo '{"jobs":[{"name":"publish","conclusion":"failure"}]}'
+  'run view 456 '*'--json attempt --jq .attempt') echo 2; exit 0;;
+  'api repos/YurtOS/yurt-sandbox/releases '*)
+    case "${gh.native}" in
+      failure|earlier) echo "desktop-host-${trains[0].train}";;
+    esac
     exit 0;;
-  'run view 456 '*'--json '*attempt,jobs)
-    echo '{"status":"completed","conclusion":"failure","attempt":${
-      gh.native === "earlier" ? 2 : 1
-    },"jobs":[{"name":"publish","conclusion":"${
-      gh.native === "failure" ? "failure" : "skipped"
-    }","steps":[]}]}'
+  'run view 456 '*'--json status,conclusion,attempt')
+    echo '{"status":"${
+      gh.native === "active" ? "in_progress" : "completed"
+    }","conclusion":"failure","attempt":2}'
     exit 0;;
+  'run view 456 '*'--json status,conclusion,attempt,jobs')
+    echo '{"status":"completed","conclusion":"failure","attempt":1,"jobs":[{"name":"publish","conclusion":"failure","steps":[]}]}'
+    exit 0;;
+  'workflow run release-native.yml '*)
+    if [ "${gh.native}" = refused ]; then echo "invalid input (HTTP 422)" >&2; exit 1; fi
+    echo "unexpected gh call: $*" >&2; exit 1;;
   'run list '*'rel-'*) echo 789; exit 0;;
   'run watch 789 '*) exit 0;;
   'run rerun '*) touch "${dir}/rerun"; exit 1;;
@@ -698,7 +705,33 @@ Deno.test("native resume checks publication on earlier attempts", async () => {
   ], { runView: "completed/failure", watchExit: 1, native: "earlier" });
   try {
     const { output } = await fixture.run("--resume");
-    assertStringIncludes(output, "Native run 456 attempt 1 may have published");
+    assertStringIncludes(output, "Native run 456 has existing releases");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("native resume stops if a manual rerun is active", async () => {
+  const fixture = await resumeFixture([
+    { train: `playground-${today}-5ddc591`, validate: 0 },
+  ], { runView: "completed/failure", watchExit: 1, native: "active" });
+  try {
+    const { output } = await fixture.run("--resume");
+    assertStringIncludes(output, "Native run 456 changed or is still active");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("rejected native dispatch leaves no pending lookup", async () => {
+  const fixture = await resumeFixture([
+    { train: `playground-${today}-5ddc591`, validate: 0 },
+  ], { runView: "completed/failure", watchExit: 1, native: "refused" });
+  try {
+    for (let n = 0; n < 2; n++) {
+      const { output } = await fixture.run("--resume");
+      assertStringIncludes(output, "GitHub refused the dispatch");
+    }
   } finally {
     await fixture.cleanup();
   }
