@@ -374,9 +374,10 @@ offers, publishes it as the prerelease `snapshot-<train>`
 what it holds. Go's capture installs `go` with pkg and then builds a warm-up
 program as the login user, so `~/.cache/go-build` holds the compiled standard
 library when it is sealed: a user's first `go run` then compiles only their own
-package. That build is the slow part of the capture (about 10 min in headless
-Chromium), so Go's capture waits up to an hour. Run `scripts/measure-boot.ts`
-with `--query 'start&platform=desktop&env=go'` for its `restorePeakMiB`, and
+package. On December 14 the warm-up took 47 minutes of a 49-minute hosted
+capture. Go gets 75 minutes for capture, leaving 15 minutes of the job for
+setup, verification and publication. Run `scripts/measure-boot.ts` with
+`--query 'start&platform=desktop&env=go'` for its `restorePeakMiB`, and
 `scripts/verify-snapshots.ts --live --kind go` checks that a first build
 compiles nothing of the standard library. Playwright's capture installs `node`
 with pkg, then stages playwright-core (the site's own `playwright-core.tgz`),

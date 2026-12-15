@@ -20,7 +20,7 @@ name: Release snapshots
 #
 # Dispatch only. Memory use: a capture holds 1 GiB+ of kernel memory, so the
 # runner is the public repository's 4 vCPU / 16 GB; the legs take about 2 min
-# (desktop, tablet) and about 10 min (go, playwright) of capture on a laptop.
+# (desktop, tablet, playwright). Go took 49 min on the December 14 runner.
 #
 #   gh workflow run release-snapshots.yml \
 #     -f playground_sha=<40 hex> -f train=playground-2026.11.28-abcdef0 -f publish=false
@@ -61,7 +61,7 @@ jobs:
     name: capture ${{ matrix.kind }}
     runs-on: ubuntu-24.04
     # Go's capture compiles its standard library into the build cache and
-    # gets an hour (captureTimeoutMs); the others finish in minutes.
+    # gets 75 minutes (captureTimeoutMs); the others finish in minutes.
     timeout-minutes: ${{ matrix.kind == 'go' && 90 || 40 }}
     # Release creation (publish=true) needs contents: write (a permissions
     # block takes no expression); with publish=false the script is run with

@@ -102,12 +102,11 @@ import {
 
 const REPO = "YurtOS/yurt-playground";
 const ASSET = "sandbox.seal.zip";
-/** A capture is a boot, a Python install and a seal: ~2 min on a laptop.
- * Go's also compiles its standard library into the build cache (Go's
- * warm-up, src/capture_outcome.ts): about 10 min in headless
- * Chromium, so it gets an hour. */
+/** Go warms its standard library cache before sealing. This took 47 minutes
+ * on December 14. The December 10 capture timed out after an hour (#442).
+ * Reserve 15 minutes of the 90-minute job for setup and publication. */
 export function captureTimeoutMs(kind: SnapshotKind): number {
-  return (kind === "go" ? 60 : 15) * 60_000;
+  return (kind === "go" ? 75 : 15) * 60_000;
 }
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");

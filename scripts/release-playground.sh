@@ -1040,7 +1040,7 @@ fi
 #     script before a --resume) or already in the state file's auto_reruns.
 # Also the steps that fetch a release by name (a missing release or asset is
 # the same on every attempt) and the kernel tier gate.
-deterministic_refusal_steps='Inputs are well-formed|Is this run trusted|requested commit|checkouts are the requested|Resolve the kernel-v|carry the precompiled set|Require the full CI tier|Download yurt_kernel.wasm|Fetch the kernel wasm and playground image|Fetch the playground image of this train|Fetch the pinned|Install the yurt CLI the image is smoked with|Read pins'
+deterministic_refusal_steps='sandbox_sha supports xz|Inputs are well-formed|Is this run trusted|requested commit|checkouts are the requested|Resolve the kernel-v|carry the precompiled set|Require the full CI tier|Download yurt_kernel.wasm|Fetch the kernel wasm and playground image|Fetch the playground image of this train|Fetch the pinned|Install the yurt CLI the image is smoked with|Read pins'
 step_append_rerun() { # step json
   local tmp; tmp=$(mktemp)
   jq --arg s "$1" --argjson v "$2" '.steps[$s].auto_reruns = ((.steps[$s].auto_reruns // []) + [$v])' "$state" > "$tmp" && mv "$tmp" "$state"
@@ -1178,6 +1178,34 @@ pr_checks_rerunnable() {
   echo $ids
 }
 
+failed_native_attempt() {
+  gh run view "$1" --repo "$2" --json status,conclusion,attempt |
+    jq -er 'select(.status == "completed" and
+      (.conclusion | IN("failure", "timed_out", "cancelled", "startup_failure")))
+      | .attempt | select(type == "number" and . >= 1)'
+}
+
+# The native publisher can reuse an existing host only on the same run.
+# Look for releases (including drafts) from any attempt. A publish job
+# can fail its preflight without creating anything, or a later attempt
+# can skip it entirely. Neither conclusion tells us what was uploaded.
+check_native_recovery() {
+  local step=$1 repo=$2 run_id=$3 tags attempt latest
+  [ "$step" = native ] && [ "$native_publish" = true ] || return 0
+  # The release list omits drafts for users without push access.
+  [ "$(gh api "repos/$repo" --jq .permissions.push)" = true ] ||
+    die "Cannot confirm draft visibility. Resume with push access to $repo."
+  attempt=$(failed_native_attempt "$run_id" "$repo") ||
+    die "Native run $run_id changed or is still active; check its status, then $(resume_command)"
+  tags=$(gh api "repos/$repo/releases" --paginate --jq '.[].tag_name') ||
+    die "cannot check native releases for $train; retry $(resume_command)"
+  latest=$(failed_native_attempt "$run_id" "$repo") && [ "$latest" = "$attempt" ] ||
+    die "Native run $run_id changed or is still active; check its status, then $(resume_command)"
+  if grep -Fxq -e "desktop-host-$train" -e "yurt-cli-$train" <<<"$tags"; then
+    die "Native run $run_id has existing releases or drafts for $train. Inspect both tags and resolve any interrupted drafts. For a host-only release run gh run rerun $run_id --repo $repo --failed, then $(resume_command) after success. If rebuilt assets differ, use a fresh train. A new run cannot reuse the host."
+  fi
+}
+
 # ---- dispatch + watch one workflow by correlation id ---------------------
 # gh workflow run returns nothing; the run is found by the id stamped in its
 # run-name (the workflows set run-name from the correlation_id input).
@@ -1196,13 +1224,15 @@ dispatch_and_watch() {
   local run_id
   run_id=$(step_get "$step" run_id)
   # A recorded run that finished without success (failed, cancelled) is
-  # what --resume is for: forget it and dispatch again.
+  # redispatched unless the original native publication must be recovered.
   if [ -n "$run_id" ]; then
     local status
     status=$(gh run view "$run_id" --repo "$repo" --json status,conclusion --jq '"\(.status)/\(.conclusion)"')
     case $status in
       completed/success) ;;
-      completed/*) say "run $run_id ended ${status#completed/}; dispatching again"; run_id="" ;;
+      completed/*)
+        check_native_recovery "$step" "$repo" "$run_id"
+        say "run $run_id ended ${status#completed/}; dispatching again"; run_id="" ;;
     esac
   fi
   if [ -z "$run_id" ]; then
@@ -1212,18 +1242,49 @@ dispatch_and_watch() {
       say "kernel release $kernel_release"
       set -- "$@" -f "kernel_release=$kernel_release"
     fi
-    local cid="rel-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM$RANDOM"
-    say "dispatch $repo $workflow on $ref ($cid)"
-    gh workflow run "$workflow" --repo "$repo" --ref "$ref" "$@" -f "correlation_id=$cid"
+    local cid="" limit=20 dispatch_error
+    if [ "$step" = native ] && [ "$native_publish" = true ]; then
+      cid=$(step_get native correlation_id)
+    fi
+    if [ -n "$cid" ] && [ -z "$(step_get native run_id)" ]; then
+      say "recovering $workflow dispatch ($cid)"
+      limit=100
+    else
+      cid="rel-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM$RANDOM"
+      if [ "$step" = native ] && [ "$native_publish" = true ]; then
+        # Save the lookup key before GitHub can accept the dispatch. Replace
+        # a previous failed run and its correlation ID together.
+        local tmp; tmp=$(mktemp "$state.XXXXXX")
+        jq --arg cid "$cid" '.steps.native |= (.run_id = null | .correlation_id = $cid)' "$state" >"$tmp" && mv "$tmp" "$state" ||
+          die "could not record native dispatch in $state"
+      fi
+      say "dispatch $repo $workflow on $ref ($cid)"
+      if [ "$step" = native ] && [ "$native_publish" = true ]; then
+        if ! dispatch_error=$(gh workflow run "$workflow" --repo "$repo" --ref "$ref" "$@" -f "correlation_id=$cid" 2>&1); then
+          if [[ "$dispatch_error" == *"(HTTP 422)"* || "$dispatch_error" == *"HTTP 422:"* ]]; then
+            step_set native correlation_id null
+            die "$dispatch_error; GitHub refused the dispatch. Correct the inputs, then $(resume_command)"
+          fi
+          die "$dispatch_error; $(resume_command) will look for the original dispatch ($cid)"
+        fi
+      else
+        gh workflow run "$workflow" --repo "$repo" --ref "$ref" "$@" -f "correlation_id=$cid"
+      fi
+    fi
     local tries=0
     # The run takes seconds to appear; the tests' stub gh has it at once and
     # sets YURT_RELEASE_POLL_SECS=0 (every dispatch here paid 5 s in them).
     while [ -z "$run_id" ]; do
       sleep "${YURT_RELEASE_POLL_SECS:-5}"
-      run_id=$(gh run list --repo "$repo" --workflow "$workflow" --limit 20 \
+      run_id=$(gh run list --repo "$repo" --workflow "$workflow" --limit "$limit" \
         --json databaseId,displayTitle --jq ".[] | select(.displayTitle | contains(\"$cid\")) | .databaseId" | head -1)
       tries=$((tries + 1))
-      [ "$tries" -lt 24 ] || die "the run for $cid never appeared"
+      if [ -z "$run_id" ] && [ "$tries" -ge 24 ]; then
+        if [ "$step" = native ] && [ "$native_publish" = true ]; then
+          die "No native run found for $cid. Inspect $repo Actions before retrying. Record its run ID in .steps.native.run_id in $state, or clear .steps.native.correlation_id only if no dispatch happened, then $(resume_command)"
+        fi
+        die "the run for $cid never appeared"
+      fi
     done
     step_set "$step" run_id "$run_id"
     step_set "$step" correlation_id "\"$cid\""
@@ -1236,6 +1297,7 @@ dispatch_and_watch() {
   local why; why=$(rerun_blocker "$step" "$repo" "$run_id")
   if [ -n "$why" ]; then
     step_set "$step" conclusion '"failure"'
+    check_native_recovery "$step" "$repo" "$run_id"
     die "$workflow run $run_id failed; fix it, then $(resume_command) (the step reruns). Not rerun automatically: $why"
   fi
   if rerun_once "$step" "$repo" "$run_id"; then
@@ -1243,6 +1305,7 @@ dispatch_and_watch() {
     say "$workflow run $run_id passed on its automatic rerun (recorded in $state)"
   else
     step_set "$step" conclusion '"failure"'
+    check_native_recovery "$step" "$repo" "$run_id"
     die "$workflow run $run_id failed twice (attempt 1: https://github.com/$repo/actions/runs/$run_id/attempts/1, attempt 2: https://github.com/$repo/actions/runs/$run_id/attempts/2); fix it, then $(resume_command) (the step reruns)"
   fi
 }

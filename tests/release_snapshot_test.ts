@@ -794,7 +794,7 @@ Deno.test("a capture does not start on an index it cannot read or without a comp
   );
 });
 
-Deno.test("Go's capture asks about the go package, and gets an hour for its warm-up", () => {
+Deno.test("Go's capture asks about the go package, and gets 75 minutes for the capture", () => {
   assertEquals(
     captureSetProblem(NO_COMPLETE_SET, "go")?.includes(
       "no complete go package",
@@ -806,7 +806,7 @@ Deno.test("Go's capture asks about the go package, and gets an hour for its warm
     undefined,
   );
   assertEquals(captureTimeoutMs("desktop"), 15 * 60_000);
-  assertEquals(captureTimeoutMs("go"), 60 * 60_000);
+  assertEquals(captureTimeoutMs("go"), 75 * 60_000);
   // Playwright's installs node and unpacks playwright-core: no compile.
   assertEquals(captureTimeoutMs("playwright"), 15 * 60_000);
   assertEquals(
