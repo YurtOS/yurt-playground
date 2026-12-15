@@ -1294,9 +1294,9 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
         },
         install: async () => {
           const cache = await browserArchiveCache();
-          // What pkg already has here pins the set, as for Python's.
-          const have = await installedReleases(goSession.files);
-          await installs(() => {
+          await installs(async () => {
+            // An earlier queued install may have changed what pins the set.
+            const have = await installedReleases(goSession.files);
             pkgTouched.add(goSession);
             return installPackage(goFallbackRequest(goSet, have), {
               host: workerPackageHost(goSession),
