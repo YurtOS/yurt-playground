@@ -531,7 +531,14 @@ async function resumeFixture(
   gh: {
     runView: string;
     watchExit: number;
-    native?: "failure" | "skipped" | "earlier" | "active" | "refused";
+    native?:
+      | "failure"
+      | "skipped"
+      | "earlier"
+      | "active"
+      | "refused"
+      | "hidden"
+      | "changed";
   },
 ) {
   const dir = await Deno.makeTempDir({ prefix: "release-resume-" });
@@ -583,13 +590,19 @@ async function resumeFixture(
     join(bin, "gh"),
     `#!/bin/sh
 case "$*" in
-  'run view 456 '*'--json attempt --jq .attempt') echo 2; exit 0;;
+  'api repos/YurtOS/yurt-sandbox --jq .permissions.push')
+    echo ${gh.native !== "hidden"}; exit 0;;
   'api repos/YurtOS/yurt-sandbox/releases '*)
     case "${gh.native}" in
       failure|earlier) echo "desktop-host-${trains[0].train}";;
     esac
     exit 0;;
   'run view 456 '*'--json status,conclusion,attempt')
+    if [ "${gh.native}" = changed ] && [ ! -e "${dir}/queried" ]; then
+      touch "${dir}/queried"
+      echo '{"status":"completed","conclusion":"failure","attempt":1}'
+      exit 0
+    fi
     echo '{"status":"${
       gh.native === "active" ? "in_progress" : "completed"
     }","conclusion":"failure","attempt":2}'
@@ -711,15 +724,22 @@ Deno.test("native resume checks publication on earlier attempts", async () => {
   }
 });
 
-Deno.test("native resume stops if a manual rerun is active", async () => {
-  const fixture = await resumeFixture([
-    { train: `playground-${today}-5ddc591`, validate: 0 },
-  ], { runView: "completed/failure", watchExit: 1, native: "active" });
-  try {
-    const { output } = await fixture.run("--resume");
-    assertStringIncludes(output, "Native run 456 changed or is still active");
-  } finally {
-    await fixture.cleanup();
+Deno.test("native resume stops on hidden drafts or concurrent reruns", async () => {
+  for (const native of ["active", "changed", "hidden"] as const) {
+    const fixture = await resumeFixture([
+      { train: `playground-${today}-5ddc591`, validate: 0 },
+    ], { runView: "completed/failure", watchExit: 1, native });
+    try {
+      const { output } = await fixture.run("--resume");
+      assertStringIncludes(
+        output,
+        native === "hidden"
+          ? "Cannot confirm draft visibility"
+          : "Native run 456 changed or is still active",
+      );
+    } finally {
+      await fixture.cleanup();
+    }
   }
 });
 

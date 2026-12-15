@@ -1178,6 +1178,13 @@ pr_checks_rerunnable() {
   echo $ids
 }
 
+failed_native_attempt() {
+  gh run view "$1" --repo "$2" --json status,conclusion,attempt |
+    jq -er 'select(.status == "completed" and
+      (.conclusion | IN("failure", "timed_out", "cancelled", "startup_failure")))
+      | .attempt | select(type == "number" and . >= 1)'
+}
+
 # The native publisher can reuse an existing host only on the same run.
 # Look for releases (including drafts) from any attempt. A publish job
 # can fail its preflight without creating anything, or a later attempt
@@ -1185,19 +1192,17 @@ pr_checks_rerunnable() {
 check_native_recovery() {
   local step=$1 repo=$2 run_id=$3 tags attempt latest
   [ "$step" = native ] && [ "$native_publish" = true ] || return 0
-  attempt=$(gh run view "$run_id" --repo "$repo" --json attempt --jq .attempt) ||
-    die "cannot read native run $run_id; retry $(resume_command)"
+  # The release list omits drafts for users without push access.
+  [ "$(gh api "repos/$repo" --jq .permissions.push)" = true ] ||
+    die "Cannot confirm draft visibility. Resume with push access to $repo."
+  attempt=$(failed_native_attempt "$run_id" "$repo") ||
+    die "Native run $run_id changed or is still active; check its status, then $(resume_command)"
   tags=$(gh api "repos/$repo/releases" --paginate --jq '.[].tag_name') ||
     die "cannot check native releases for $train; retry $(resume_command)"
-  latest=$(gh run view "$run_id" --repo "$repo" --json status,conclusion,attempt) ||
-    die "cannot check native run $run_id; retry $(resume_command)"
-  jq -e --arg attempt "$attempt" '
-    .status == "completed" and (.attempt | tostring) == $attempt and
-    (.conclusion | IN("failure", "timed_out", "cancelled", "startup_failure"))
-  ' >/dev/null <<<"$latest" ||
+  latest=$(failed_native_attempt "$run_id" "$repo") && [ "$latest" = "$attempt" ] ||
     die "Native run $run_id changed or is still active; check its status, then $(resume_command)"
   if grep -Fxq -e "desktop-host-$train" -e "yurt-cli-$train" <<<"$tags"; then
-    die "Native run $run_id has existing releases or drafts for $train. Inspect both tags and resolve any interrupted drafts. For a host-only release run gh run rerun $run_id --repo $repo --failed, then $(resume_command) after success. A new run cannot reuse the host."
+    die "Native run $run_id has existing releases or drafts for $train. Inspect both tags and resolve any interrupted drafts. For a host-only release run gh run rerun $run_id --repo $repo --failed, then $(resume_command) after success. If rebuilt assets differ, use a fresh train. A new run cannot reuse the host."
   fi
 }
 
