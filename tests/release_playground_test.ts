@@ -528,7 +528,11 @@ Deno.test("resume watches a recorded kernel run without resolving its tag", asyn
  * written `minutesAgo` before now (the order a bare --resume goes by). */
 async function resumeFixture(
   trains: { train: string; validate: 0 | 1; minutesAgo?: number }[],
-  gh: { runView: string; watchExit: number },
+  gh: {
+    runView: string;
+    watchExit: number;
+    native?: "failure" | "skipped" | "earlier";
+  },
 ) {
   const dir = await Deno.makeTempDir({ prefix: "release-resume-" });
   const root = join(dir, "project");
@@ -542,7 +546,10 @@ async function resumeFixture(
   await Deno.writeTextFile(
     scriptPath,
     `${
-      source.split("# [2] the image and the sealable cpython, one run.")[0]
+      gh.native
+        ? source.split("# [1] the kernel wasm (reused: nothing to build)")[0] +
+          'dispatch_and_watch native "$sandbox_repo" release-native.yml'
+        : source.split("# [2] the image and the sealable cpython, one run.")[0]
     }\nfi\nprintf 'REACHED_IMAGE_STEP\\n'\n`,
   );
   const stateDir = join(dir, "state/yurt-playground/releases");
@@ -561,7 +568,10 @@ async function resumeFixture(
         validate,
         // Where [3] builds, recorded at the start (as every train since
         // that record does).
-        steps: { kernel_wasm: { run_id: 123 }, native: { ref: "main" } },
+        steps: {
+          kernel_wasm: { run_id: 123 },
+          native: { ref: "main", ...(gh.native ? { run_id: 456 } : {}) },
+        },
       }),
     );
     const written = new Date(Date.now() - minutesAgo * 60_000);
@@ -571,7 +581,29 @@ async function resumeFixture(
   await Deno.mkdir(bin);
   await Deno.writeTextFile(
     join(bin, "gh"),
-    `#!/bin/sh\ncase "$1 $2" in\n  'auth status') exit 0;;\n  'run view') echo ${gh.runView};;\n  'run watch') exit ${gh.watchExit};;\n  *) echo "unexpected gh call: $*" >&2; exit 1;;\nesac\n`,
+    `#!/bin/sh
+case "$*" in
+  'run view 456 '*'--attempt 1 --json jobs')
+    echo '{"jobs":[{"name":"publish","conclusion":"failure"}]}'
+    exit 0;;
+  'run view 456 '*'--json '*attempt,jobs)
+    echo '{"status":"completed","conclusion":"failure","attempt":${
+      gh.native === "earlier" ? 2 : 1
+    },"jobs":[{"name":"publish","conclusion":"${
+      gh.native === "failure" ? "failure" : "skipped"
+    }","steps":[]}]}'
+    exit 0;;
+  'run list '*'rel-'*) echo 789; exit 0;;
+  'run watch 789 '*) exit 0;;
+  'run rerun '*) touch "${dir}/rerun"; exit 1;;
+esac
+case "$1 $2" in
+  'auth status') exit 0;;
+  'run view') echo ${gh.runView};;
+  'run watch') exit ${gh.watchExit};;
+  *) echo "unexpected gh call: $*" >&2; exit 1;;
+esac
+`,
   );
   await Deno.chmod(join(bin, "gh"), 0o755);
   const run = async (...args: string[]) => {
@@ -588,7 +620,9 @@ async function resumeFixture(
         new TextDecoder().decode(result.stderr),
     };
   };
-  return { run, cleanup: () => Deno.remove(dir, { recursive: true }) };
+  const reran = () =>
+    Deno.stat(join(dir, "rerun")).then(() => true, () => false);
+  return { run, reran, cleanup: () => Deno.remove(dir, { recursive: true }) };
 }
 
 const today = new Date().toISOString().slice(0, 10).replaceAll("-", ".");
@@ -633,6 +667,58 @@ Deno.test("a bare --resume does not pick a train that started on another day", a
     );
     assertEquals(named.code, 0, named.output);
     assertStringIncludes(named.output, "REACHED_IMAGE_STEP");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("native publication failure keeps the original run on watch and resume", async () => {
+  for (const runView of ["in_progress/", "completed/failure"]) {
+    const fixture = await resumeFixture([
+      { train: `playground-${today}-5ddc591`, validate: 0 },
+    ], { runView, watchExit: 1, native: "failure" });
+    try {
+      const { code, output } = await fixture.run("--resume");
+      assertEquals(code, 1, output);
+      assertStringIncludes(
+        output,
+        "gh run rerun 456 --repo YurtOS/yurt-sandbox --failed",
+      );
+      assertEquals(output.includes("dispatching again"), false);
+      assertEquals(await fixture.reran(), false);
+    } finally {
+      await fixture.cleanup();
+    }
+  }
+});
+
+Deno.test("native resume checks publication on earlier attempts", async () => {
+  const fixture = await resumeFixture([
+    { train: `playground-${today}-5ddc591`, validate: 0 },
+  ], { runView: "completed/failure", watchExit: 1, native: "earlier" });
+  try {
+    const { output } = await fixture.run("--resume");
+    assertStringIncludes(output, "Native run 456 attempt 1 may have published");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("native resume permits redispatch when publish was skipped", async () => {
+  const fixture = await resumeFixture([
+    { train: `playground-${today}-5ddc591`, validate: 0 },
+  ], { runView: "completed/failure", watchExit: 1, native: "skipped" });
+  try {
+    const { output } = await fixture.run("--resume");
+    assertStringIncludes(
+      output,
+      "unexpected gh call: workflow run release-native.yml",
+    );
+    // Simulate an accepted dispatch with a lost response. Resume must
+    // locate it by the saved correlation ID instead of dispatching again.
+    const recovered = await fixture.run("--resume");
+    assertEquals(recovered.code, 0, recovered.output);
+    assertStringIncludes(recovered.output, "watch release-native.yml run 789");
   } finally {
     await fixture.cleanup();
   }
