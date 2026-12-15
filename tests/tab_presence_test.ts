@@ -74,7 +74,7 @@ Deno.test("a raw neighbour reply without a sender field counts", async () => {
   }
 });
 
-Deno.test("stopping one role keeps the shared channel open for another", async () => {
+Deno.test("the channel stays open for its last role and reopens for a later probe", async () => {
   const name = "yurt-test-shared-channel-lifetime";
   const stopNeighbour = neighbour(name);
   const probe = anotherSandboxRunning(300, name);
@@ -82,6 +82,8 @@ Deno.test("stopping one role keeps the shared channel open for another", async (
   try {
     stopAnnouncing();
     assertEquals(await probe, true);
+    // The probe was this tab's last listener. Only the neighbour remains.
+    assertEquals(await anotherSandboxRunning(300, name), true);
   } finally {
     stopAnnouncing();
     stopNeighbour();
@@ -132,7 +134,7 @@ function tabPair(name: string) {
   };
 }
 
-Deno.test("a probe can start in the same turn a neighbour leaves", async () => {
+Deno.test("an announcing tab can probe in the same turn a neighbour leaves", async () => {
   const name = "yurt-test-leave-and-probe";
   const { stopNeighbour, stopBoth } = tabPair(name);
   try {
