@@ -611,7 +611,7 @@ case "$*" in
     echo '{"status":"completed","conclusion":"failure","attempt":1,"jobs":[{"name":"publish","conclusion":"failure","steps":[]}]}'
     exit 0;;
   'workflow run release-native.yml '*)
-    if [ "${gh.native}" = refused ]; then echo "invalid input (HTTP 422)" >&2; exit 1; fi
+    if [ "${gh.native}" = refused ]; then echo "could not create workflow dispatch event: HTTP 422: Unexpected inputs provided" >&2; exit 1; fi
     echo "unexpected gh call: $*" >&2; exit 1;;
   'run list '*'rel-'*) echo 789; exit 0;;
   'run watch 789 '*) exit 0;;

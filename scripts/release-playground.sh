@@ -1261,7 +1261,7 @@ dispatch_and_watch() {
       say "dispatch $repo $workflow on $ref ($cid)"
       if [ "$step" = native ] && [ "$native_publish" = true ]; then
         if ! dispatch_error=$(gh workflow run "$workflow" --repo "$repo" --ref "$ref" "$@" -f "correlation_id=$cid" 2>&1); then
-          if [[ "$dispatch_error" == *"(HTTP 422)"* ]]; then
+          if [[ "$dispatch_error" == *"(HTTP 422)"* || "$dispatch_error" == *"HTTP 422:"* ]]; then
             step_set native correlation_id null
             die "$dispatch_error; GitHub refused the dispatch. Correct the inputs, then $(resume_command)"
           fi
