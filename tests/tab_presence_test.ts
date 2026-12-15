@@ -117,21 +117,36 @@ Deno.test("stopping the initial probe suppresses its delayed warning", async () 
   }
 });
 
+/** Like page.ts, keep this tab announcing while it probes after a neighbour
+ * leaves. Closing the last BroadcastChannel and reopening one in the same
+ * turn races Deno 2.7.14's async unsubscribe with its next send (#374). */
+function tabPair(name: string) {
+  const stopNeighbour = neighbour(name);
+  const stopAnnouncing = announceSandbox(name);
+  return {
+    stopNeighbour,
+    stopBoth() {
+      stopNeighbour();
+      stopAnnouncing();
+    },
+  };
+}
+
 Deno.test("a probe can start in the same turn a neighbour leaves", async () => {
   const name = "yurt-test-leave-and-probe";
-  const stopNeighbour = neighbour(name);
+  const { stopNeighbour, stopBoth } = tabPair(name);
   try {
     assertEquals(await anotherSandboxRunning(300, name), true);
     stopNeighbour();
     assertEquals(await anotherSandboxRunning(20, name), false);
   } finally {
-    stopNeighbour();
+    stopBoth();
   }
 });
 
 Deno.test("neighbour silence hides the warning only once", async () => {
   const name = "yurt-test-warning-silence";
-  const stopNeighbour = neighbour(name);
+  const { stopNeighbour, stopBoth } = tabPair(name);
   let shown = 0;
   let hidden = 0;
   const stop = watchForAnotherSandbox(
@@ -149,7 +164,7 @@ Deno.test("neighbour silence hides the warning only once", async () => {
     assertEquals(hidden, 1, "stopping after silence does not hide twice");
   } finally {
     stop();
-    stopNeighbour();
+    stopBoth();
   }
 });
 
@@ -180,7 +195,7 @@ Deno.test("stopping a visible warning hides it", async () => {
 // kept saying it was there.
 Deno.test("the note is taken down once the neighbour is gone", async () => {
   const name = "yurt-test-watch";
-  const stopNeighbour = neighbour(name);
+  const { stopNeighbour, stopBoth } = tabPair(name);
   let gone = false;
   const stopWatching = whileAnotherSandboxRuns(
     () => gone = true,
@@ -197,7 +212,7 @@ Deno.test("the note is taken down once the neighbour is gone", async () => {
     assertEquals(gone, true, "the neighbour left and the note stayed");
   } finally {
     stopWatching();
-    stopNeighbour();
+    stopBoth();
   }
 });
 
@@ -207,7 +222,7 @@ Deno.test("the note is taken down once the neighbour is gone", async () => {
 // warning that is still true, with no way back.
 Deno.test("a single silent round does not take the note down", async () => {
   const name = "yurt-test-patient";
-  const stopNeighbour = neighbour(name);
+  const { stopNeighbour, stopBoth } = tabPair(name);
   let gone = 0;
   // Three rounds of silence required; the neighbour goes quiet for one.
   const stopWatching = whileAnotherSandboxRuns(
@@ -227,7 +242,7 @@ Deno.test("a single silent round does not take the note down", async () => {
     assertEquals(gone, 1, "three silent rounds must take it down, once");
   } finally {
     stopWatching();
-    stopNeighbour();
+    stopBoth();
   }
 });
 
