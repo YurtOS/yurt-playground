@@ -163,12 +163,14 @@ Deno.test("neighbour silence hides the warning only once", async () => {
   const { stopNeighbour, stopBoth } = tabPair(name);
   let shown = 0;
   let hidden = 0;
-  const intervalMs = 400; // Longer than the default 300 ms probe.
+  // Finish each probe before the next tick. Falling back to the default
+  // 300 ms timeout would overlap probes and produce a fourth question.
+  const intervalMs = 200;
   let observer: BroadcastChannel | undefined;
   const stop = watchForAnotherSandbox(
     () => shown++,
     () => hidden++,
-    { intervalMs, name },
+    { intervalMs, name, timeoutMs: 100 },
   );
   try {
     await waitForWarning("show", () => shown > 0);
