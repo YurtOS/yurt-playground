@@ -1389,3 +1389,61 @@ Deno.test("a cancelled snapshot download starts no part once its cancel settled"
   assertEquals(events, atCancel, "a part was asked for after the cancel");
   assertEquals(cache.store.size, keptAtCancel, "a part was kept after it");
 });
+
+Deno.test("a cancel during the end-of-download cache clean-up stops it", async () => {
+  const bytes = 1024;
+  const file = crypto.getRandomValues(new Uint8Array(bytes));
+  const pin = {
+    size: bytes,
+    parts: { bytes, sha256: [await sha256Hex(file)] },
+  };
+  const fetchImpl = ((input: RequestInfo | URL) =>
+    Promise.resolve(
+      new Response(
+        String(input).endsWith(".parts.json")
+          ? JSON.stringify({
+            size: bytes,
+            partBytes: bytes,
+            parts: ["s.zip.0"],
+          })
+          : file.slice(),
+      ),
+    )) as typeof fetch;
+  // The clean-up lists the cache slowly and finds a part no pin names.
+  const deleted: string[] = [];
+  const store = {
+    match: () => Promise.resolve(undefined),
+    put: () => Promise.resolve(),
+    keys: () =>
+      new Promise((done) =>
+        setTimeout(
+          () =>
+            done([new Request("https://yurt-snapshot-parts.invalid/stale")]),
+          50,
+        )
+      ),
+    delete: (request: Request) => {
+      deleted.push(request.url);
+      return Promise.resolve(true);
+    },
+  };
+  const cache = {
+    open: () => Promise.resolve(store),
+    delete: () => Promise.resolve(true),
+  } as unknown as CacheStorage;
+  const reader = (await fetchVerifiedSnapshot(
+    "https://pg.invalid/s.zip",
+    pin,
+    fetchImpl,
+    undefined,
+    cache,
+  )).getReader();
+  assertEquals((await reader.read()).value?.byteLength, bytes);
+  // The next read runs the clean-up: the cancel comes while it lists.
+  const reading = reader.read();
+  await new Promise((done) => setTimeout(done, 5));
+  await reader.cancel(new Error("refused"));
+  await reading.catch(() => {});
+  await new Promise((done) => setTimeout(done, 200));
+  assertEquals(deleted, [], "the clean-up went on after the cancel");
+});
