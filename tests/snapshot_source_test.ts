@@ -344,11 +344,13 @@ Deno.test("a refused ?snapshot=<id> settles only once the parts it started are d
       }),
     delete: () => Promise.resolve(true),
   } as unknown as CacheStorage;
+  let delayed = 0;
   await withFetch(files, async () => {
     const answer = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const response = await answer(input);
       if (!/\.zip\.\d+$/.test(String(input))) return response;
+      delayed++;
       const bytes = new Uint8Array(await response.arrayBuffer());
       return new Response(
         new ReadableStream({
@@ -370,6 +372,9 @@ Deno.test("a refused ?snapshot=<id> settles only once the parts it started are d
       SnapshotMismatch,
     );
     const atRefusal = kept.length;
+    // The test held a part back, and the restore waited for it.
+    assertEquals(delayed, 1, "one part's bytes were held back");
+    assertEquals(atRefusal, 1, "the held-back part was had before the refusal");
     await new Promise((done) => setTimeout(done, 200));
     assertEquals(kept.length, atRefusal, "a part was still at work");
   });
