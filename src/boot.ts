@@ -874,24 +874,33 @@ export async function restoreSnapshot(
   let memoryBytes = 0;
   let image: SandboxSealImage | undefined;
   let restored: Awaited<ReturnType<typeof restorePlaygroundKernel>>;
+  // The download into the decoder: a failed restore waits for it to stop,
+  // so no part it started is still at work once the restore has failed.
+  let download: Promise<void> | undefined;
   try {
-    image = await (async () =>
-      decodeSandboxSnapshot(
-        (await fetchVerifiedSnapshot(
-          source.path,
-          pin,
-          source.fetch,
-          (loaded, total) => {
-            if (loaded === total) downloaded = performance.now();
-            env.show(
-              `loading snapshot ${(loaded / MIB).toFixed(1)} of ${
-                (total / MIB).toFixed(1)
-              } MiB`,
-            );
-          },
-          env.snapshotCache,
-          pinnedPartDigests(pins),
-        )).pipeThrough(new TransformStream(), { signal: stop.signal }),
+    image = await (async () => {
+      const piped = new TransformStream<
+        Uint8Array<ArrayBuffer>,
+        Uint8Array<ArrayBuffer>
+      >();
+      download = (await fetchVerifiedSnapshot(
+        source.path,
+        pin,
+        source.fetch,
+        (loaded, total) => {
+          if (loaded === total) downloaded = performance.now();
+          env.show(
+            `loading snapshot ${(loaded / MIB).toFixed(1)} of ${
+              (total / MIB).toFixed(1)
+            } MiB`,
+          );
+        },
+        env.snapshotCache,
+        pinnedPartDigests(pins),
+      )).pipeTo(piped.writable, { signal: stop.signal });
+      download.catch(() => {});
+      return decodeSandboxSnapshot(
+        piped.readable,
         pin.builtFrom,
         undefined,
         // The live index's verdict before the memory is allocated: a
@@ -908,11 +917,12 @@ export async function restoreSnapshot(
           }
         },
         store ?? false,
-      ))().catch(async (error) => {
-        // A refused set says so, rather than the aborted download's reason.
-        await checked;
-        throw error;
-      });
+      );
+    })().catch(async (error) => {
+      // A refused set says so, rather than the aborted download's reason.
+      await checked;
+      throw error;
+    });
     await checked;
     fetched = performance.now();
     memoryBytes = image.kernelMemory.byteLength;
@@ -934,6 +944,7 @@ export async function restoreSnapshot(
       throw new Error("a sandbox snapshot must hold no process");
     }
   } catch (error) {
+    await download?.catch(() => {});
     await target?.discard();
     throw error;
   } finally {

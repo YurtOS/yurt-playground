@@ -726,54 +726,78 @@ export async function fetchVerifiedSnapshot(
     return bytes;
   };
   const pending: Promise<Uint8Array<ArrayBuffer>>[] = [];
+  /** What the stream has under way and not yet settled: the parts asked
+   * for, the one being read included (a settled part's bytes are not held
+   * here), and the read step itself. */
+  const running = new Set<Promise<unknown>>();
+  const track = (task: Promise<unknown>) => {
+    running.add(task);
+    const settled = () => running.delete(task);
+    task.then(settled, settled);
+  };
   let asked = 0;
   const askMore = () => {
     while (
-      asked < names.length &&
+      asked < names.length && !giveUp.signal.aborted &&
       pending.length < SNAPSHOT_PARTS_IN_FLIGHT
     ) {
       const next = part(asked++);
-      next.catch(() => {});
       pending.push(next);
+      track(next);
     }
   };
+  /** Abort the parts still downloading and wait for everything under way
+   * to settle, so nothing (a digest, a cache put or delete) outlives the
+   * stream. Every way the stream ends comes here. */
+  const stop = async (reason: unknown) => {
+    giveUp.abort(reason);
+    await Promise.allSettled(running);
+  };
   let loaded = 0;
+  /** One read: the next part, or at the end the cache's clean-up. Once
+   * the download is given up it says nothing more. */
+  const step = async (
+    controller: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>,
+  ) => {
+    const next = pending.shift();
+    if (next === undefined) {
+      // Every part is had: parts no pin names go (another deploy's,
+      // another layout's). Before the end is seen, so the cache is
+      // settled when it is.
+      const keep = new Set([
+        ...names.map((_, at) => keyOf(at)),
+        ...keepDigests.map((digest) => `${PART_KEY_ORIGIN}${digest}`),
+      ]);
+      for (const request of await store?.keys().catch(() => []) ?? []) {
+        if (giveUp.signal.aborted) return;
+        if (!keep.has(request.url)) {
+          await store!.delete(request).catch(() => {});
+        }
+      }
+      if (!giveUp.signal.aborted) controller.close();
+      return;
+    }
+    const bytes = await next;
+    if (giveUp.signal.aborted) return;
+    askMore();
+    loaded += bytes.byteLength;
+    onProgress?.(loaded, pin.size);
+    controller.enqueue(bytes);
+  };
   return new ReadableStream<Uint8Array<ArrayBuffer>>({
     start() {
       askMore();
     },
     async pull(controller) {
-      const next = pending.shift();
-      if (next === undefined) {
-        // Every part is had: parts no pin names go (another deploy's,
-        // another layout's). Before the end is seen, so the cache is
-        // settled when it is.
-        const keep = new Set([
-          ...names.map((_, at) => keyOf(at)),
-          ...keepDigests.map((digest) => `${PART_KEY_ORIGIN}${digest}`),
-        ]);
-        for (const request of await store?.keys().catch(() => []) ?? []) {
-          if (!keep.has(request.url)) {
-            await store!.delete(request).catch(() => {});
-          }
-        }
-        controller.close();
-        return;
-      }
-      let bytes: Uint8Array<ArrayBuffer>;
+      const reading = step(controller);
+      track(reading);
       try {
-        bytes = await next;
+        await reading;
       } catch (error) {
-        giveUp.abort(error);
+        await stop(error);
         throw error;
       }
-      askMore();
-      loaded += bytes.byteLength;
-      onProgress?.(loaded, pin.size);
-      controller.enqueue(bytes);
     },
-    cancel(reason) {
-      giveUp.abort(reason);
-    },
+    cancel: stop,
   });
 }

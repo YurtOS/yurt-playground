@@ -325,6 +325,61 @@ Deno.test("?snapshot=<id> of another set is refused, the parts downloading besid
   });
 });
 
+Deno.test("a refused ?snapshot=<id> settles only once the parts it started are done", async () => {
+  const { files } = await upload(BUILT, 1024);
+  // A part whose bytes are still on their way when the refusal comes:
+  // they arrive (and are checked and kept) after it, as an answer already
+  // under way does when its fetch is aborted.
+  const kept: string[] = [];
+  const cache = {
+    open: () =>
+      Promise.resolve({
+        match: () => Promise.resolve(undefined),
+        put: (key: string) => {
+          kept.push(key);
+          return Promise.resolve();
+        },
+        keys: () => Promise.resolve([]),
+        delete: () => Promise.resolve(true),
+      }),
+    delete: () => Promise.resolve(true),
+  } as unknown as CacheStorage;
+  let delayed = 0;
+  await withFetch(files, async () => {
+    const answer = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const response = await answer(input);
+      if (!/\.zip\.\d+$/.test(String(input))) return response;
+      delayed++;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return new Response(
+        new ReadableStream({
+          async start(controller) {
+            await new Promise((done) => setTimeout(done, 50));
+            controller.enqueue(bytes);
+            controller.close();
+          },
+        }),
+      );
+    }) as typeof fetch;
+    await assertRejects(
+      () =>
+        restoreSnapshot(
+          { ...env("another set"), snapshotCache: cache },
+          new Uint8Array(),
+          uploadedSnapshotPath(ID),
+        ),
+      SnapshotMismatch,
+    );
+    const atRefusal = kept.length;
+    // The test held a part back, and the restore waited for it.
+    assertEquals(delayed, 1, "one part's bytes were held back");
+    assertEquals(atRefusal, 1, "the held-back part was had before the refusal");
+    await new Promise((done) => setTimeout(done, 200));
+    assertEquals(kept.length, atRefusal, "a part was still at work");
+  });
+});
+
 Deno.test("an uploaded snapshot that cannot be had boots the image, as ?snapshot=1 does", async () => {
   const other = await upload({ ...BUILT, imageSha256: "11".repeat(32) }, 1024);
   for (
