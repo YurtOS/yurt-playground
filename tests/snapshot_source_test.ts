@@ -348,7 +348,7 @@ Deno.test("a refused ?snapshot=<id> settles only once the parts it started are d
     const answer = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const response = await answer(input);
-      if (!String(input).includes(".part")) return response;
+      if (!/\.zip\.\d+$/.test(String(input))) return response;
       const bytes = new Uint8Array(await response.arrayBuffer());
       return new Response(
         new ReadableStream({
