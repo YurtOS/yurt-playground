@@ -74,7 +74,7 @@ Deno.test("a raw neighbour reply without a sender field counts", async () => {
   }
 });
 
-Deno.test("stopping one role keeps the shared channel open for another", async () => {
+Deno.test("the channel stays open for its last role and reopens for a later probe", async () => {
   const name = "yurt-test-shared-channel-lifetime";
   const stopNeighbour = neighbour(name);
   const probe = anotherSandboxRunning(300, name);
@@ -82,6 +82,8 @@ Deno.test("stopping one role keeps the shared channel open for another", async (
   try {
     stopAnnouncing();
     assertEquals(await probe, true);
+    // The probe was this tab's last listener. Only the neighbour remains.
+    assertEquals(await anotherSandboxRunning(300, name), true);
   } finally {
     stopAnnouncing();
     stopNeighbour();
@@ -117,27 +119,83 @@ Deno.test("stopping the initial probe suppresses its delayed warning", async () 
   }
 });
 
+/** Like page.ts, keep this tab announcing while it probes after a neighbour
+ * leaves. Closing the last BroadcastChannel and reopening one in the same
+ * turn races Deno 2.7.14's async unsubscribe with its next send (#374). */
+function tabPair(name: string) {
+  const stopNeighbour = neighbour(name);
+  const stopAnnouncing = announceSandbox(name);
+  return {
+    stopNeighbour,
+    stopBoth() {
+      stopNeighbour();
+      stopAnnouncing();
+    },
+  };
+}
+
+Deno.test("an announcing tab can probe in the same turn a neighbour leaves", async () => {
+  const name = "yurt-test-leave-and-probe";
+  const { stopNeighbour, stopBoth } = tabPair(name);
+  try {
+    assertEquals(await anotherSandboxRunning(300, name), true);
+    stopNeighbour();
+    assertEquals(await anotherSandboxRunning(20, name), false);
+  } finally {
+    stopBoth();
+  }
+});
+
+// Wait for what the callbacks recorded. A busy runner can take longer
+// than a short sleep to deliver even the initial reply.
+async function waitForWarning(action: string, observed: () => boolean) {
+  const deadline = performance.now() + 5_000;
+  while (!observed()) {
+    if (performance.now() > deadline) {
+      throw new Error(`warning did not ${action}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 Deno.test("neighbour silence hides the warning only once", async () => {
   const name = "yurt-test-warning-silence";
-  const stopNeighbour = neighbour(name);
+  const { stopNeighbour, stopBoth } = tabPair(name);
   let shown = 0;
   let hidden = 0;
+  // Finish each probe before the next tick. Falling back to the default
+  // 300 ms timeout would overlap probes and produce a fourth question.
+  const intervalMs = 200;
+  let observer: BroadcastChannel | undefined;
   const stop = watchForAnotherSandbox(
     () => shown++,
     () => hidden++,
-    { intervalMs: 20, name, timeoutMs: 10 },
+    { intervalMs, name, timeoutMs: 100 },
   );
   try {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await waitForWarning("show", () => shown > 0);
     assertEquals(shown, 1);
+    assertEquals(hidden, 0);
     stopNeighbour();
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    assertEquals(hidden, 1, "three silent rounds hide the note once");
+    // Count actual questions after departure without answering any.
+    let unanswered = 0;
+    observer = new BroadcastChannel(name);
+    observer.onmessage = (event) => {
+      if (event.data?.type === "who") unanswered++;
+    };
+    await waitForWarning("hide", () => hidden > 0);
+    assertEquals(unanswered, 3, "hide after three silent rounds");
+    // Give a watcher that failed to stop time to finish another probe.
+    await new Promise((resolve) => setTimeout(resolve, 2 * intervalMs));
+    assertEquals(shown, 1);
+    assertEquals(hidden, 1, "silence hides the note only once");
+    assertEquals(unanswered, 3, "the watcher stopped asking");
     stop();
     assertEquals(hidden, 1, "stopping after silence does not hide twice");
   } finally {
     stop();
-    stopNeighbour();
+    observer?.close();
+    stopBoth();
   }
 });
 
@@ -149,11 +207,12 @@ Deno.test("stopping a visible warning hides it", async () => {
   const stop = watchForAnotherSandbox(
     () => shown++,
     () => hidden++,
-    { intervalMs: 100, name, timeoutMs: 100 },
+    { name },
   );
   try {
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    await waitForWarning("show", () => shown > 0);
     assertEquals(shown, 1);
+    assertEquals(hidden, 0);
     stop();
     assertEquals(hidden, 1);
     stop();
@@ -168,7 +227,7 @@ Deno.test("stopping a visible warning hides it", async () => {
 // kept saying it was there.
 Deno.test("the note is taken down once the neighbour is gone", async () => {
   const name = "yurt-test-watch";
-  const stopNeighbour = neighbour(name);
+  const { stopNeighbour, stopBoth } = tabPair(name);
   let gone = false;
   const stopWatching = whileAnotherSandboxRuns(
     () => gone = true,
@@ -185,7 +244,7 @@ Deno.test("the note is taken down once the neighbour is gone", async () => {
     assertEquals(gone, true, "the neighbour left and the note stayed");
   } finally {
     stopWatching();
-    stopNeighbour();
+    stopBoth();
   }
 });
 
@@ -195,7 +254,7 @@ Deno.test("the note is taken down once the neighbour is gone", async () => {
 // warning that is still true, with no way back.
 Deno.test("a single silent round does not take the note down", async () => {
   const name = "yurt-test-patient";
-  const stopNeighbour = neighbour(name);
+  const { stopNeighbour, stopBoth } = tabPair(name);
   let gone = 0;
   // Three rounds of silence required; the neighbour goes quiet for one.
   const stopWatching = whileAnotherSandboxRuns(
@@ -215,7 +274,7 @@ Deno.test("a single silent round does not take the note down", async () => {
     assertEquals(gone, 1, "three silent rounds must take it down, once");
   } finally {
     stopWatching();
-    stopNeighbour();
+    stopBoth();
   }
 });
 
