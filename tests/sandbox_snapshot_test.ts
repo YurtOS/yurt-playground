@@ -1536,7 +1536,9 @@ Deno.test("a cancel waits for a cache clean-up delete already under way", async 
   // The next read runs the clean-up; its delete is held open.
   const reading = reader.read();
   reading.catch(() => {});
+  const deadline = Date.now() + 1000;
   while (!events.includes("delete started")) {
+    assert(Date.now() < deadline, "the clean-up never deleted");
     await new Promise((done) => setTimeout(done, 1));
   }
   const cancelled = reader.cancel(new Error("refused")).then(() =>
