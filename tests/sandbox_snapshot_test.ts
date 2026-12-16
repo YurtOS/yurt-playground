@@ -1326,3 +1326,66 @@ Deno.test("the part cache keeps every pinned kind's parts, and a malformed entry
     [],
   );
 });
+
+Deno.test("a cancelled snapshot download starts no part once its cancel settled", async () => {
+  // Six small parts; part 0's bytes are already on their way when the
+  // cancel comes (its fetch ignores the abort), so the read waiting on it
+  // still resolves after the cancel.
+  const bytes = 1024;
+  const count = 6;
+  const file = crypto.getRandomValues(new Uint8Array(bytes * count));
+  const names = [...Array(count).keys()].map((at) => `s.zip.${at}`);
+  const pin = {
+    size: file.byteLength,
+    parts: {
+      bytes,
+      sha256: await Promise.all(
+        names.map((_, at) =>
+          sha256Hex(file.slice(at * bytes, (at + 1) * bytes))
+        ),
+      ),
+    },
+  };
+  const events: string[] = [];
+  const fetchImpl = ((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(".parts.json")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ size: pin.size, partBytes: bytes, parts: names }),
+        ),
+      );
+    }
+    const at = Number(url.split(".").pop());
+    events.push(`fetch ${at}`);
+    const body = file.slice(at * bytes, (at + 1) * bytes);
+    return Promise.resolve(
+      new Response(
+        new ReadableStream({
+          async start(controller) {
+            await new Promise((done) => setTimeout(done, at === 0 ? 50 : 1));
+            controller.enqueue(body);
+            controller.close();
+          },
+        }),
+      ),
+    );
+  }) as typeof fetch;
+  const cache = memoryCaches();
+  const reader = (await fetchVerifiedSnapshot(
+    "https://pg.invalid/s.zip",
+    pin,
+    fetchImpl,
+    undefined,
+    cache,
+  )).getReader();
+  const reading = reader.read();
+  await new Promise((done) => setTimeout(done, 5));
+  await reader.cancel(new Error("refused"));
+  const atCancel = [...events];
+  const keptAtCancel = cache.store.size;
+  await reading.catch(() => {});
+  await new Promise((done) => setTimeout(done, 200));
+  assertEquals(events, atCancel, "a part was asked for after the cancel");
+  assertEquals(cache.store.size, keptAtCancel, "a part was kept after it");
+});
