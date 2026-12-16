@@ -765,6 +765,8 @@ export async function fetchVerifiedSnapshot(
           ...keepDigests.map((digest) => `${PART_KEY_ORIGIN}${digest}`),
         ]);
         for (const request of await store?.keys().catch(() => []) ?? []) {
+          // A cancel stops the clean-up too: nothing outlives the stream.
+          if (giveUp.signal.aborted) return;
           if (!keep.has(request.url)) {
             await store!.delete(request).catch(() => {});
           }
