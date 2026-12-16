@@ -1447,3 +1447,102 @@ Deno.test("a cancel during the end-of-download cache clean-up stops it", async (
   await new Promise((done) => setTimeout(done, 200));
   assertEquals(deleted, [], "the clean-up went on after the cancel");
 });
+
+/** `count` small parts of random bytes, their pin, and a fetch that serves
+ * them, logging `fetch <at>` to `events`. */
+async function smallParts(count: number, events: string[]) {
+  const bytes = 1024;
+  const file = crypto.getRandomValues(new Uint8Array(bytes * count));
+  const names = [...Array(count).keys()].map((at) => `s.zip.${at}`);
+  const pin = {
+    size: file.byteLength,
+    parts: {
+      bytes,
+      sha256: await Promise.all(
+        names.map((_, at) =>
+          sha256Hex(file.slice(at * bytes, (at + 1) * bytes))
+        ),
+      ),
+    },
+  };
+  const fetchImpl = ((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(".parts.json")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ size: pin.size, partBytes: bytes, parts: names }),
+        ),
+      );
+    }
+    const at = Number(url.split(".").pop());
+    events.push(`fetch ${at}`);
+    return Promise.resolve(
+      new Response(file.slice(at * bytes, (at + 1) * bytes)),
+    );
+  }) as typeof fetch;
+  return { pin, fetchImpl };
+}
+
+Deno.test("a progress report that throws stops the download like any failure", async () => {
+  const events: string[] = [];
+  const { pin, fetchImpl } = await smallParts(6, events);
+  const cache = memoryCaches();
+  const reader = (await fetchVerifiedSnapshot(
+    "https://pg.invalid/s.zip",
+    pin,
+    fetchImpl,
+    () => {
+      throw new Error("the status line is gone");
+    },
+    cache,
+  )).getReader();
+  await assertRejects(() => reader.read(), Error, "the status line is gone");
+  const atFailure = [...events];
+  const keptAtFailure = cache.store.size;
+  await new Promise((done) => setTimeout(done, 200));
+  assertEquals(events, atFailure, "a part was asked for after the failure");
+  assertEquals(cache.store.size, keptAtFailure, "a part was kept after it");
+});
+
+Deno.test("a cancel waits for a cache clean-up delete already under way", async () => {
+  const events: string[] = [];
+  const { pin, fetchImpl } = await smallParts(1, events);
+  let release = () => {};
+  const held = new Promise<void>((done) => release = done);
+  const store = {
+    match: () => Promise.resolve(undefined),
+    put: () => Promise.resolve(),
+    keys: () =>
+      Promise.resolve([new Request("https://yurt-snapshot-parts.invalid/old")]),
+    delete: async () => {
+      events.push("delete started");
+      await held;
+      events.push("delete done");
+      return true;
+    },
+  };
+  const cache = {
+    open: () => Promise.resolve(store),
+    delete: () => Promise.resolve(true),
+  } as unknown as CacheStorage;
+  const reader = (await fetchVerifiedSnapshot(
+    "https://pg.invalid/s.zip",
+    pin,
+    fetchImpl,
+    undefined,
+    cache,
+  )).getReader();
+  await reader.read();
+  // The next read runs the clean-up; its delete is held open.
+  const reading = reader.read();
+  reading.catch(() => {});
+  while (!events.includes("delete started")) {
+    await new Promise((done) => setTimeout(done, 1));
+  }
+  const cancelled = reader.cancel(new Error("refused")).then(() =>
+    events.push("cancel settled")
+  );
+  setTimeout(release, 50);
+  await cancelled;
+  assertEquals(events.slice(-2), ["delete done", "cancel settled"]);
+});
