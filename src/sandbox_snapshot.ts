@@ -732,7 +732,7 @@ export async function fetchVerifiedSnapshot(
   let asked = 0;
   const askMore = () => {
     while (
-      asked < names.length &&
+      asked < names.length && !giveUp.signal.aborted &&
       pending.length < SNAPSHOT_PARTS_IN_FLIGHT
     ) {
       const next = part(asked++);
@@ -779,6 +779,8 @@ export async function fetchVerifiedSnapshot(
         await stop(error);
         throw error;
       }
+      // Cancelled while this part was on its way: nothing more is said.
+      if (giveUp.signal.aborted) return;
       askMore();
       loaded += bytes.byteLength;
       onProgress?.(loaded, pin.size);
