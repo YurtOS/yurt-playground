@@ -726,6 +726,9 @@ export async function fetchVerifiedSnapshot(
     return bytes;
   };
   const pending: Promise<Uint8Array<ArrayBuffer>>[] = [];
+  /** The parts asked for and not yet settled, the one being read
+   * included (a settled part's bytes are not held here). */
+  const running = new Set<Promise<unknown>>();
   let asked = 0;
   const askMore = () => {
     while (
@@ -735,7 +738,16 @@ export async function fetchVerifiedSnapshot(
       const next = part(asked++);
       next.catch(() => {});
       pending.push(next);
+      running.add(next);
+      const settled = () => running.delete(next);
+      next.then(settled, settled);
     }
+  };
+  /** Abort the parts still downloading and wait for every part started
+   * to settle, so nothing (a digest, a cache put) outlives the stream. */
+  const stop = async (reason: unknown) => {
+    giveUp.abort(reason);
+    await Promise.allSettled(running);
   };
   let loaded = 0;
   return new ReadableStream<Uint8Array<ArrayBuffer>>({
@@ -764,7 +776,7 @@ export async function fetchVerifiedSnapshot(
       try {
         bytes = await next;
       } catch (error) {
-        giveUp.abort(error);
+        await stop(error);
         throw error;
       }
       askMore();
@@ -772,8 +784,6 @@ export async function fetchVerifiedSnapshot(
       onProgress?.(loaded, pin.size);
       controller.enqueue(bytes);
     },
-    cancel(reason) {
-      giveUp.abort(reason);
-    },
+    cancel: stop,
   });
 }
