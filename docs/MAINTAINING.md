@@ -186,6 +186,28 @@ before the merge; the installers stage after the deploy still builds the real
 ones and runs the test on macOS too. `--validate` builds everything and
 publishes nothing; `--pins-only` regenerates the pins from releases cut by hand.
 
+A train is finished only when every step here is done. The script does steps 1
+and 4; the others are by hand, and nothing checks them yet:
+
+1. Run `scripts/release-playground.sh` up to its question: the releases, the pin
+   PR and the snapshots.
+2. Write the release notes: a new entry at the top of `index.html` on the
+   `gh-pages` branch, plus its Upcoming and Packages parts when they changed.
+   Claim only what the train's own releases hold.
+3. Publish the copyleft source release, `gpl-sources-<train>`, and point the
+   page's footer at it (see the end of this section).
+4. Merge the pin PR and deploy, then run `scripts/release-playground.sh --check`
+   and start a sandbox on the live page.
+5. Update the Docker Hub image `yurtos/yurt`. In yurt-sandbox, redo both notices
+   files for the train's `yurt-cli-<train>` release
+   (`docker/yurt/THIRD_PARTY_NOTICES.md` and
+   `docker/yurt/aot/THIRD_PARTY_NOTICES.md`; the build refuses a release they do
+   not name) and merge that. Then, with the owner's OK, run
+   `gh workflow run docker-base-image.yml -R YurtOS/yurt-sandbox --ref main -f cli_release=yurt-cli-<train> -f push=true`.
+6. When there is a new guest SDK or Yurt Rust release, update `yurtos/yurt-sdk`
+   too: pin it in `docker/yurt-sdk/PINS`, then run `sdk-image.yml` with
+   `push=true`.
+
 `--browser-only` cuts a train for the page alone, in about 30 minutes instead of
 one to two hours: the kernel wasm, the image and the Python seal, the pin PR and
 the deploy, but not yurt-sandbox's desktop host and CLI or the desktop
@@ -240,14 +262,12 @@ had fixed weeks earlier, in releases the kernel did not pin.
 Each train also needs its own copyleft source release, `gpl-sources-<train>` in
 this repository. It holds the corresponding source of the GPL, LGPL and MPL
 components in the train's images and snapshots, plus a `THIRD_PARTY_SOURCES.md`;
-the `gpl-sources-playground-2026.11.17-cb7a4b7.4` release shows the layout.
-`release-playground.sh` merges the pin PR and deploys from one prompt, and the
-new snapshots, when a train needs them, are captured after that, so cut the
-release once the train's snapshots are pinned. Then point the footer's
-"Third-party licenses and source" link in `public/index.html` at it (README's
-License section links the list of all such releases and needs no change). Until
-then the footer names the previous train's release. Nothing generates that
-release or checks the link's train yet.
+the `gpl-sources-playground-2026.11.17-cb7a4b7.4` release shows the layout. Cut
+it once the train's snapshots are pinned on the pin PR, before the merge, and
+point the footer's "Third-party licenses and source" link in `public/index.html`
+at it in the same PR (README's License section links the list of all such
+releases and needs no change). Nothing generates that release or checks the
+link's train yet.
 
 ## The network relay
 
