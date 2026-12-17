@@ -207,6 +207,60 @@
           Install them together, at the same build.
         </p>
       </article>
+      <article class="pane" id="playground-2026.12.17-937f82a">
+        <h1>playground-2026.12.17-937f82a</h1>
+        <p class="date">2026-12-17 · browser and desktop · kernel 0.0.26, build 937f82a</p>
+        <p class="summary">A newer kernel in the browser, and a desktop <code>yurt</code> that fits more sandboxes on a machine and holds up better when memory runs out.</p>
+        <h2>Highlights</h2>
+        <ul>
+          <li>
+            <strong>Kernel 0.0.26.</strong> Many small fixes that bring signals, pipes, sockets and System V messages and semaphores closer to Linux.
+          </li>
+          <li>
+            <strong>Saved sandboxes.</strong> A file saved with <em>Save sandbox</em> loads only in the release that saved it, so files from earlier releases do not load here. The files of an earlier agent session are not carried over either.
+          </li>
+          <li>
+            <strong>Go alongside another install.</strong> Installing Go while the Packages panel is installing something else no longer fails because the package list changed in between.
+          </li>
+          <li>
+            New snapshots for desktop (142.0 MB), tablet and phone (83.9 MB), Go (234.1 MB) and Playwright (67.5 MB). The image and its packages are those of 2026-12-14.
+          </li>
+        </ul>
+        <h2>Desktop app and <code>yurt</code> command line</h2>
+        <ul>
+          <li><strong>Shared memory is counted once.</strong> On Linux, files that several sandboxes map, such as the runtime and compiled programs, count once for the whole machine when <code>yurt</code> decides whether another sandbox fits.</li>
+          <li><strong>Room to grow.</strong> On a full machine, <code>yurt</code> keeps at least 20 MiB free for each running sandbox.</li>
+          <li><strong>Out of memory.</strong> When a Linux machine runs out of memory, the system is now more likely to stop a single sandbox than the <code>yurt</code> daemon, which would take every sandbox with it.</li>
+          <li><strong>Restored sandboxes keep their main command.</strong> <code>yurt logs</code>, <code>stop</code>, <code>wait</code>, <code>kill</code> and <code>restart</code> work on a restored sandbox as on the original. This needs a checkpoint taken with this release.</li>
+        </ul>
+      </article>
+      <article class="pane" id="playground-2026.12.14-959e35c">
+        <h1>playground-2026.12.14-959e35c</h1>
+        <p class="date">2026-12-14 · browser and desktop · kernel 0.0.25, build 959e35c</p>
+        <p class="summary">Smaller shared checkpoints, many more sandboxes per machine by default, and a faster first run in Docker.</p>
+        <h2>Highlights</h2>
+        <ul>
+          <li>
+            <strong>Kernel 0.0.25.</strong> File locks and more kinds of open files survive a save and restore, and more interrupted waits restart as they do on Linux.
+          </li>
+          <li>
+            <strong>Older saved files are named as such.</strong> Loading a sandbox saved by an earlier version says so, even when the file was saved in another browser. The running sandbox is left as it is.
+          </li>
+          <li>
+            New snapshots for desktop (143.1 MB), tablet and phone (84.1 MB), Go (233.8 MB) and Playwright (67.3 MB).
+          </li>
+        </ul>
+        <h2>Desktop app and <code>yurt</code> command line</h2>
+        <ul>
+          <li><strong>Shared checkpoints.</strong> <code>yurt checkpoint --shared</code> stores what checkpoints have in common once and leaves you a small index file. Sandboxes restored from a shared checkpoint can also share its memory. <code>yurt prune</code> removes a shared checkpoint that has gone unused for 7 days.</li>
+          <li><strong>More sandboxes by default.</strong> The default limit on running sandboxes goes from 32 to 1024; free memory decides how many fit. Many starts at the same time wait their turn instead of failing.</li>
+          <li><strong>Restore on another network.</strong> A restored sandbox keeps the name servers and the number of CPUs it was saved with, so a checkpoint restores on a machine with different name servers.</li>
+          <li><strong>Faster first run in Docker.</strong> The <a href="https://hub.docker.com/r/yurtos/yurt">yurtos/yurt</a> image, published 2026-12-11 from the 12-10 release, carries its programs already compiled.</li>
+          <li><code>yurt run -d</code> of a program that does not exist or cannot run now fails with an error, as <code>docker run -d</code> does.</li>
+          <li><code>yurt checkpoint</code> no longer prints the sandbox's output; read it with <code>yurt logs</code>.</li>
+          <li><code>yurt rm -f</code> is accepted.</li>
+        </ul>
+      </article>
       <article class="pane" id="playground-2026.12.10-e7aee5a">
         <h1>playground-2026.12.10-e7aee5a</h1>
         <p class="date">2026-12-10 · browser and desktop · kernel 0.0.24, build e7aee5a</p>
