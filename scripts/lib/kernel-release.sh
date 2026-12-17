@@ -117,8 +117,9 @@ kernel_release_for() {
     cid="kernel-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM$RANDOM"
     step_set kernel_release correlation_id "\"$cid\"" || exit 1
     say "dispatch YurtOS/yurtos-kernel release-kernel.yml publish=true tag=$tag sha=$sha ($cid)"
+    # stdout is this function's answer, the tag: gh prints the run's URL there.
     gh workflow run release-kernel.yml --repo YurtOS/yurtos-kernel --ref main \
-      -f publish=true -f "tag=$tag" -f "sha=$sha" -f "correlation_id=$cid" \
+      -f publish=true -f "tag=$tag" -f "sha=$sha" -f "correlation_id=$cid" >&2 \
       || die "the release-kernel.yml dispatch for $tag failed and may not have happened; $(resume_command) looks for its run ($cid) and, when none appears, clears it from $state and dispatches again"
   fi
   wait_for_kernel_release "$tag" "$cid" >&2 || exit 1
