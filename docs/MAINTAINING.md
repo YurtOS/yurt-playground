@@ -145,7 +145,7 @@ Then check what production serves. `integrity.json` names the commit the live
 site was built from:
 
 ```sh
-curl -fsS https://yurt-playground.pages.dev/integrity.json | jq -r .commit
+curl -fsS https://play.yurtos.com/integrity.json | jq -r .commit
 ```
 
 After a revert and a deploy it is main's head; after a Cloudflare rollback, the
@@ -197,7 +197,9 @@ and 4; the others are by hand, and nothing checks them yet:
 3. Publish the copyleft source release, `gpl-sources-<train>`, and point the
    page's footer at it (see the end of this section).
 4. Merge the pin PR and deploy, then run `scripts/release-playground.sh --check`
-   and start a sandbox on the live page.
+   and start a sandbox on the live page, <https://play.yurtos.com>. Check that
+   address, not `yurt-playground.pages.dev`: some internet providers block
+   `pages.dev` sites.
 5. Update the Docker Hub image `yurtos/yurt`. In yurt-sandbox, redo both notices
    files for the train's `yurt-cli-<train>` release
    (`docker/yurt/THIRD_PARTY_NOTICES.md` and
@@ -465,23 +467,23 @@ the seal. It then pushes the parts and a `manifest.json` (the pin's fields) as
 one parentless commit to `refs/snapshots/<name>` in YurtOS/yurt-playground (not
 a branch, so a clone does not fetch it), reads the manifest back from
 raw.githubusercontent.com and prints
-`https://yurt-playground.pages.dev/?snapshot=<commit sha>`. It first checks that
-the live site runs this checkout's build (its `/pins.json`), since the site
-restores only its own. The page takes only a 40-digit commit sha, and restores
-it only when a `refs/snapshots/*` ref of the repository points at it:
-raw.githubusercontent.com also serves fork and pull-request commits under the
-repository's path, so the page asks the GitHub API's list of those refs first
-(60 unauthenticated requests an hour per address; without an answer it boots the
-image). The manifest takes every check the pin does, each part is checked
-against it, and anything else boots the image as without the flag. `--file PATH`
-uploads an existing capture, `--dry-run` stops before the push. `--kind` picks
-the snapshot as above (`?snapshot=capture`, `capture-tablet`, `capture-go`,
-`capture-playwright`); each restores only on a page of its kind, since a page
-refuses a snapshot whose Python is not the one it asks the live index about
-(python alone on a tablet or phone, the go package for Go), and the printed URL
-names its platform (and Go's `env=go`). `--before-deploy` turns the site check
-into a note, for a snapshot of pins that a pending deploy brings. List the
-uploads with `git ls-remote origin 'refs/snapshots/*'`; delete one with
+`https://play.yurtos.com/?snapshot=<commit sha>`. It first checks that the live
+site runs this checkout's build (its `/pins.json`), since the site restores only
+its own. The page takes only a 40-digit commit sha, and restores it only when a
+`refs/snapshots/*` ref of the repository points at it: raw.githubusercontent.com
+also serves fork and pull-request commits under the repository's path, so the
+page asks the GitHub API's list of those refs first (60 unauthenticated requests
+an hour per address; without an answer it boots the image). The manifest takes
+every check the pin does, each part is checked against it, and anything else
+boots the image as without the flag. `--file PATH` uploads an existing capture,
+`--dry-run` stops before the push. `--kind` picks the snapshot as above
+(`?snapshot=capture`, `capture-tablet`, `capture-go`, `capture-playwright`);
+each restores only on a page of its kind, since a page refuses a snapshot whose
+Python is not the one it asks the live index about (python alone on a tablet or
+phone, the go package for Go), and the printed URL names its platform (and Go's
+`env=go`). `--before-deploy` turns the site check into a note, for a snapshot of
+pins that a pending deploy brings. List the uploads with
+`git ls-remote origin 'refs/snapshots/*'`; delete one with
 `git push origin :refs/snapshots/<name>`, after which the page refuses its URL.
 Two things the script does not check. First, a capture from page code that
 changed `SEAL_VERSION`, `BOOT_SETUP` or the header format against the deployed
