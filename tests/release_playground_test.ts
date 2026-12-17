@@ -1310,6 +1310,9 @@ ${
       *) echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
     esac;;
   "workflow run release-kernel.yml --repo YurtOS/yurtos-kernel --ref main -f publish=true -f tag=${kernelTag} -f sha=${shas.kernel.main} -f correlation_id=kernel-"*)
+    # gh 2.108 prints the run's URL on stdout, which the caller must not take
+    # for the tag.
+    echo "https://github.com/YurtOS/yurtos-kernel/actions/runs/1"
     echo "\${15#correlation_id=}" > "${dir}/kernel-cid";;
   "run list --repo YurtOS/yurtos-kernel --workflow release-kernel.yml --event workflow_dispatch --limit 20 --json displayTitle,status,conclusion,url --jq "*)
     # The run named by the train's dispatch: the jq filter must ask for
@@ -1610,6 +1613,14 @@ Deno.test("a new train cuts the kernel-v* release itself, then waits for it befo
       )
     );
     assertEquals(looks.length, 3, f.calls.join("\n"));
+    // The tag alone reaches [1], not the dispatch's own output.
+    const wasmDispatch = f.calls.find((c) =>
+      c.includes("workflow run release-kernel-wasm.yml")
+    );
+    assertStringIncludes(
+      wasmDispatch ?? "",
+      "-f kernel_release=kernel-v0.0.1 ",
+    );
     // Every look comes before [1]'s dispatch.
     const wasm = f.calls.findIndex((c) =>
       c.startsWith("workflow run release-kernel-wasm.yml")
