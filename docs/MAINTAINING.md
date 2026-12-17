@@ -209,6 +209,31 @@ and 4; the others are by hand, and nothing checks them yet:
 6. When there is a new guest SDK or Yurt Rust release, update `yurtos/yurt-sdk`
    too: pin it in `docker/yurt-sdk/PINS`, then run `sdk-image.yml` with
    `push=true`.
+7. When the kernel or the CLI changed, rebuild the PoC image `yurtos/yurt-poc`
+   on the train's releases (YurtOS/poc, `viber/poc/docker/`), with the owner's
+   OK for the push.
+8. Test what users get, after the deploy and the image pushes. Run each check on
+   arm64 (the Mac, with colima) and on x86_64 (a small Linux VM, deleted right
+   after). Write down pass or fail and the measured numbers for each check and
+   machine:
+   - **The live page** (<https://play.yurtos.com>): `--check` passes, a sandbox
+     starts, and the terminal runs the `pip install` check below.
+   - **The CLI**, installed from the train's `yurt-cli-<train>` release: a
+     sandbox starts and runs the `pip install` check.
+   - **`yurtos/yurt`**: `docker pull` the new tag, start a sandbox in it, and
+     run the `pip install` check.
+   - **`yurtos/yurt-sdk`**: build a small C program and a small Rust program and
+     run each in a sandbox.
+   - **`yurtos/yurt-poc`**: follow its README. `POST /start` twice: all three
+     mocks answer both times. Record the time for the first set, the second set,
+     and a mesh of two nodes to be ready.
+   - **`pip install` check:** install several packages that carry native
+     extensions (`.so` files), import each and call into it, then install one
+     package Yurt does not support and check that it fails with a clear message.
+   - **Older Linux:** after a new guest SDK or Rust release, its Linux archives
+     pass `scripts/check-bundle-floor.sh` in yurt-toolchain on both
+     architectures. On the Mac the x86_64 archive is checked statically only, so
+     run it again on the x86_64 VM.
 
 `--browser-only` cuts a train for the page alone, in about 30 minutes instead of
 one to two hours: the kernel wasm, the image and the Python seal, the pin PR and
