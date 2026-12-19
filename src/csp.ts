@@ -39,7 +39,7 @@ import { SNAPSHOT_REFS_API, SNAPSHOT_SOURCE } from "./snapshot_source.ts";
 import { BEACON_REPORT_ORIGIN, BEACON_SCRIPT_ORIGIN } from "./web_analytics.ts";
 import {
   CONFIGURED_NETWORK,
-  CONFIGURED_RELAY,
+  type Network,
   relaySources,
   TURNSTILE_ORIGIN,
 } from "./network_config.ts";
@@ -104,6 +104,9 @@ export type CspOptions = {
   /** Whether that relay asks for a Turnstile answer: the configured one's
    * setting when the relay is, yes for a relay named here. */
   turnstile?: boolean;
+  /** The configured network, for tests: {@link CONFIGURED_NETWORK} when
+   * unset. */
+  configured?: Network | null;
 };
 
 export function contentSecurityPolicy(options: CspOptions = {}): string {
@@ -151,7 +154,13 @@ export function contentSecurityPolicy(options: CspOptions = {}): string {
 /** The relay the policy admits: the configured one, unless null. */
 function relayFor(options: CspOptions): string | undefined {
   if (options.networkRelay === null) return undefined;
-  return options.networkRelay ?? CONFIGURED_RELAY;
+  return options.networkRelay ?? configuredFor(options)?.relay;
+}
+
+function configuredFor(options: CspOptions): Network | undefined {
+  return options.configured === undefined
+    ? CONFIGURED_NETWORK
+    : options.configured ?? undefined;
 }
 
 /** Whether the policy admits Turnstile: only with a relay that asks for
@@ -160,7 +169,7 @@ function turnstileFor(options: CspOptions): boolean {
   if (relayFor(options) === undefined) return false;
   return options.turnstile ??
     (options.networkRelay === undefined
-      ? CONFIGURED_NETWORK?.siteKey !== undefined
+      ? configuredFor(options)?.siteKey !== undefined
       : true);
 }
 

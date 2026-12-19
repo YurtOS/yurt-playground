@@ -925,6 +925,17 @@ Deno.test("relay: no human check and no Turnstile verification is refused unless
   };
   assertThrows(() => createRelay(platform), Error, "Turnstile");
   createRelay({ ...platform, humanCheck: "none" });
+  // Both: undecided, so refused.
+  assertThrows(
+    () =>
+      createRelay({
+        ...platform,
+        humanCheck: "none",
+        verifyHuman: () => Promise.resolve(true),
+      }),
+    Error,
+    "no human check",
+  );
 });
 
 Deno.test("relay: an operator's reach replaces the ports and adds private networks", async () => {
@@ -963,7 +974,22 @@ Deno.test("relay reach: unset keeps the public default; a malformed list is refu
   const net = inNets("192.168.1.0/24, 10.0.0.0/8");
   assert(net("192.168.1.77") && net("10.255.0.1"));
   assert(!net("192.168.2.1") && !net("fc00::1") && !net("nope"));
-  assert(inNets("0.0.0.0/0")("203.0.113.9"));
+  // Whatever is listed, never this network, loopback, link-local
+  // (metadata) or multicast and above.
+  const all = inNets("0.0.0.0/0, 127.0.0.0/8, 169.254.0.0/16");
+  assert(all("203.0.113.9") && all("10.0.0.1"));
+  for (
+    const ip of [
+      "0.0.0.0",
+      "0.1.2.3",
+      "127.0.0.1",
+      "169.254.169.254",
+      "224.0.0.1",
+      "255.255.255.255",
+    ]
+  ) {
+    assert(!all(ip), ip);
+  }
   for (
     const bad of [
       "",

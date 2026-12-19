@@ -79,6 +79,11 @@ export function startDenoRelay(options: DenoRelayOptions) {
   if (options.humanCheck !== "none" && turnstileSecret === "") {
     throw new Error("relay not configured: no Turnstile secret");
   }
+  if (options.humanCheck === "none" && turnstileSecret !== "") {
+    throw new Error(
+      "relay not configured: a Turnstile secret and no human check",
+    );
+  }
   const relay = createRelay({
     humanCheck: options.humanCheck,
     reach: options.reach,
@@ -140,7 +145,9 @@ export function startDenoRelay(options: DenoRelayOptions) {
   );
   const addr = server.addr as Deno.NetAddr;
   return {
-    url: `http://${addr.hostname}:${addr.port}`,
+    url: `http://${
+      addr.hostname.includes(":") ? `[${addr.hostname}]` : addr.hostname
+    }:${addr.port}`,
     usage: relay.usage,
     shutdown: () => server.shutdown(),
   };

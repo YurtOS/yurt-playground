@@ -327,8 +327,18 @@ export function createRelay(platform: RelayPlatform): Relay {
   if (problem !== undefined) {
     throw new Error(`relay not configured: ${problem}`);
   }
-  const verifyHuman = platform.verifyHuman;
-  if (platform.humanCheck !== "none" && typeof verifyHuman !== "function") {
+  // No check only when asked for by name, and then with no verifier
+  // beside it: a platform that passes both has not decided.
+  const verifyHuman = platform.humanCheck === "none"
+    ? undefined
+    : platform.verifyHuman;
+  if (platform.humanCheck === "none") {
+    if (platform.verifyHuman !== undefined) {
+      throw new Error(
+        "relay not configured: Turnstile verification and no human check",
+      );
+    }
+  } else if (typeof verifyHuman !== "function") {
     throw new Error("relay not configured: no Turnstile verification");
   }
   const reach = platform.reach ?? PUBLIC_REACH;
@@ -794,7 +804,7 @@ export function createRelay(platform: RelayPlatform): Relay {
       ) {
         return json(origin, { error: "too many tokens" }, 429);
       }
-      if (verifyHuman !== undefined && platform.humanCheck !== "none") {
+      if (verifyHuman !== undefined) {
         const human = url.searchParams.get("turnstile") ?? "";
         if (human === "" || !await verifyHuman(human, address)) {
           return json(origin, { error: "the Turnstile check failed" }, 403);

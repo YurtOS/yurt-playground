@@ -399,10 +399,17 @@ Deno.test("network config: a relay with no human check has no site key and no Tu
       "ports",
     );
   }
-  const policy = contentSecurityPolicy({
-    networkRelay: "https://relay.corp.example",
-    turnstile: false,
-  });
+  // As the build computes it: from the configured network alone.
+  const policy = contentSecurityPolicy({ configured: network });
+  assertEquals(
+    contentSecurityPolicy({
+      configured: networkOf({
+        relay: "https://relay.corp.example",
+        turnstileSiteKey: "0xKEY",
+      }),
+    }).includes(TURNSTILE_ORIGIN),
+    true,
+  );
   assert(
     cspSources(policy, "connect-src").includes("wss://relay.corp.example"),
   );
@@ -443,11 +450,38 @@ Deno.test("network config: the environment names another relay, or none", () => 
     }))),
     { relay: "http://relay.corp:8788", ports: [443, 5432] },
   );
+  for (const ports of ["https", "0x50", "8e1", "80.0", "080", "80,"]) {
+    assertThrows(
+      () =>
+        networkOf(networkConfig(env({
+          PLAYGROUND_NETWORK_RELAY: "https://r.example",
+          PLAYGROUND_NETWORK_HUMAN_CHECK: "none",
+          PLAYGROUND_NETWORK_PORTS: ports,
+        }))),
+      Error,
+      "ports",
+      ports,
+    );
+  }
+  // A companion without its relay is a mistake, not Yurt's relay.
+  const alone: Record<string, string>[] = [
+    { PLAYGROUND_NETWORK_HUMAN_CHECK: "none" },
+    { PLAYGROUND_NETWORK_PORTS: "22" },
+    { PLAYGROUND_TURNSTILE_SITE_KEY: "0xMINE" },
+    { PLAYGROUND_NETWORK_RELAY: "", PLAYGROUND_NETWORK_PORTS: "22" },
+  ];
+  for (const vars of alone) {
+    assertThrows(
+      () => networkConfig(env(vars)),
+      Error,
+      "without PLAYGROUND_NETWORK_RELAY",
+    );
+  }
+  // A blank key is no key.
   assertThrows(() =>
     networkOf(networkConfig(env({
       PLAYGROUND_NETWORK_RELAY: "https://r.example",
-      PLAYGROUND_NETWORK_HUMAN_CHECK: "none",
-      PLAYGROUND_NETWORK_PORTS: "https",
+      PLAYGROUND_TURNSTILE_SITE_KEY: " ",
     })))
   );
 });

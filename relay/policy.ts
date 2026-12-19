@@ -172,8 +172,19 @@ export function portsOf(text: string): Set<number> {
   return ports;
 }
 
+/** Never reachable, whatever an operator lists: "this network", the relay
+ * host's own loopback, link-local (cloud metadata lives there), and
+ * multicast and above. */
+const NEVER: readonly { value: number; mask: number }[] = [
+  { value: 0x00000000, mask: 0xff000000 }, // 0.0.0.0/8
+  { value: 0x7f000000, mask: 0xff000000 }, // 127.0.0.0/8
+  { value: 0xa9fe0000, mask: 0xffff0000 }, // 169.254.0.0/16
+  { value: 0xe0000000, mask: 0xe0000000 }, // 224.0.0.0/3
+];
+
 /** Whether `ip` is an IPv4 address inside one of `nets`, a comma-separated
- * list of IPv4 networks (`10.20.0.0/16`); throws on a malformed list. */
+ * list of IPv4 networks (`10.20.0.0/16`), and outside {@link NEVER};
+ * throws on a malformed list. */
 export function inNets(text: string): (ip: string) => boolean {
   const nets = text.split(",").map((part) => {
     const [base, bits, ...rest] = part.trim().split("/");
@@ -195,7 +206,9 @@ export function inNets(text: string): (ip: string) => boolean {
     const address = parseV4(ip);
     if (address === undefined) return false;
     const value = toInt(address);
-    return nets.some((net) => (value & net.mask) >>> 0 === net.value);
+    const inside = (net: { value: number; mask: number }) =>
+      (value & net.mask) >>> 0 === net.value;
+    return nets.some(inside) && !NEVER.some(inside);
   };
 }
 

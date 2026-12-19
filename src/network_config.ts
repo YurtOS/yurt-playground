@@ -115,17 +115,35 @@ export function networkConfig(
   env: (name: string) => string | undefined = denoEnv,
 ): NetworkConfig {
   const relay = env("PLAYGROUND_NETWORK_RELAY");
-  if (relay === undefined) {
-    return { relay: NETWORK_RELAY, turnstileSiteKey: TURNSTILE_SITE_KEY };
-  }
-  if (relay === "") return { relay: null, turnstileSiteKey: null };
+  const key = env("PLAYGROUND_TURNSTILE_SITE_KEY")?.trim();
   const ports = env("PLAYGROUND_NETWORK_PORTS");
   const check = env("PLAYGROUND_NETWORK_HUMAN_CHECK");
+  if (relay === undefined || relay === "") {
+    // A companion without its relay would quietly ship Yurt's relay (or
+    // none) where another was meant.
+    if (key || ports || check) {
+      throw new Error(
+        "network relay: PLAYGROUND_TURNSTILE_SITE_KEY, PLAYGROUND_NETWORK_PORTS " +
+          "or PLAYGROUND_NETWORK_HUMAN_CHECK is set without PLAYGROUND_NETWORK_RELAY",
+      );
+    }
+    return relay === undefined
+      ? { relay: NETWORK_RELAY, turnstileSiteKey: TURNSTILE_SITE_KEY }
+      : { relay: null, turnstileSiteKey: null };
+  }
   return {
     relay,
-    turnstileSiteKey: env("PLAYGROUND_TURNSTILE_SITE_KEY") || null,
+    turnstileSiteKey: key || null,
     ...(check ? { humanCheck: check as "none" } : {}),
-    ...(ports ? { ports: ports.split(",").map((p) => Number(p.trim())) } : {}),
+    // The relay's own rule for a port (relay/policy.ts portsOf); what is
+    // not one becomes NaN, which networkOf refuses.
+    ...(ports
+      ? {
+        ports: ports.split(",").map((p) =>
+          /^[1-9]\d{0,4}$/.test(p.trim()) ? Number(p.trim()) : NaN
+        ),
+      }
+      : {}),
   };
 }
 

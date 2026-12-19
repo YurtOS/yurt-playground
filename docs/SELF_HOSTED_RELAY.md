@@ -72,12 +72,23 @@ The other limits stay: tokens are bound to the caller's address and last 20
 minutes, and connections, bytes and name lookups are capped per token and per
 caller (`docs/MAINTAINING.md`, "The network relay").
 
+Whatever `RELAY_PRIVATE_NETS` lists, the relay never connects to `0.0.0.0/8`,
+`127.0.0.0/8` (its own host), `169.254.0.0/16` (where cloud metadata services
+live) or `224.0.0.0/3`.
+
 ## Limits today
+
+- **The page's own text still names Yurt's relay.** The "Network" control's note
+  and the privacy section in `public/index.html` say that traffic leaves through
+  Yurt's relay and that Cloudflare Turnstile checks the browser. With your own
+  relay that text is wrong until you edit it.
 
 - **Private addresses are still refused by the sandbox itself.** The kernel's
   host in the page refuses any connection to an address that is not public,
   before the relay is asked. `RELAY_PRIVATE_NETS` is the relay's half of
   reaching your internal services; the page's half is not built yet.
 - TCP only, IPv4 only, no UDP.
-- Behind a proxy, the relay sees the proxy's address as every caller's. Tokens
-  and limits are then shared by everyone behind it.
+- Behind a proxy, the relay sees the proxy's address as every caller's. A token
+  is then no longer tied to one user's address, and the per-caller limits (10
+  tokens a minute, connections, bytes, name lookups) are shared by everyone
+  behind the proxy.
