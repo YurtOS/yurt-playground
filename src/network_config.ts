@@ -5,6 +5,11 @@
  * The build ships them beside the page as config/network.json, which the
  * page reads, and the policy (src/csp.ts) admits the relay and Turnstile.
  * A null relay means the tab has no network and shows no toggle.
+ *
+ * Someone serving the page themselves names their own relay without
+ * editing this file: the build and the local server read
+ * `PLAYGROUND_NETWORK_RELAY` and its companions ({@link networkConfig},
+ * docs/SELF_HOSTED_RELAY.md).
  */
 
 /** The relay's base URL (`https://…`), or null: no network for the tab. */
@@ -23,44 +28,118 @@ export type NetworkConfig = {
   /** The relay's base URL (`https://…`), or null. */
   relay: string | null;
   turnstileSiteKey: string | null;
+  /** "none": the relay gives this page a token without a Turnstile answer
+   * (relay/deno.ts `RELAY_HUMAN_CHECK=none`), so there is no site key. */
+  humanCheck?: "none";
+  /** The ports the relay lets through, when they are not
+   * {@link DEFAULT_PORTS}: the page refuses the rest itself. */
+  ports?: number[];
 };
 
-/** A configured network: the relay's origin and the widget's site key. */
-export type Network = { relay: string; siteKey: string };
+/** The ports a relay lets through unless its operator chose others
+ * (relay/policy.ts): HTTP, HTTPS and git's own protocol. */
+export const DEFAULT_PORTS: readonly number[] = [80, 443, 9418];
+
+/** A configured network: the relay's origin, the widget's site key unless
+ * the relay asks for no Turnstile answer, and the ports it lets through. */
+export type Network = { relay: string; siteKey?: string; ports: number[] };
 
 export const NETWORK_CONFIG_PATH = "config/network.json";
 
 /** The network `config` names, or `undefined` when it names no relay.
- * Throws on a relay that is not an http(s) URL, or one without a site
- * key. */
+ * Throws on a relay that is not an http(s) URL, one with neither a site
+ * key nor `humanCheck: "none"` (or with both), or ports that are not
+ * ports. */
 export function networkOf(config: unknown): Network | undefined {
-  const { relay, turnstileSiteKey } = (config ?? {}) as Partial<NetworkConfig>;
+  const { relay, turnstileSiteKey, humanCheck, ports } =
+    (config ?? {}) as Partial<NetworkConfig>;
   if (relay === null || relay === undefined) return undefined;
   if (typeof relay !== "string") throw new Error("network relay: not a URL");
   const url = new URL(relay);
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new Error(`network relay ${relay}: not an http(s) URL`);
   }
-  if (typeof turnstileSiteKey !== "string" || turnstileSiteKey === "") {
+  if (humanCheck !== undefined && humanCheck !== "none") {
+    throw new Error(`network relay: humanCheck is ${humanCheck}, not "none"`);
+  }
+  const hasKey = typeof turnstileSiteKey === "string" &&
+    turnstileSiteKey !== "";
+  if (humanCheck === "none" && hasKey) {
+    throw new Error("network relay: a Turnstile site key and no human check");
+  }
+  if (humanCheck !== "none" && !hasKey) {
     throw new Error("network relay: no Turnstile site key");
   }
-  return { relay: url.origin, siteKey: turnstileSiteKey };
+  if (
+    ports !== undefined &&
+    (!Array.isArray(ports) || ports.length === 0 ||
+      ports.some((p) => !Number.isInteger(p) || p < 1 || p > 65535))
+  ) {
+    throw new Error("network relay: ports are not a list of ports");
+  }
+  return {
+    relay: url.origin,
+    ...(hasKey ? { siteKey: turnstileSiteKey } : {}),
+    ports: [...(ports ?? DEFAULT_PORTS)],
+  };
 }
 
+/** The process's environment under Deno (the build, the local server);
+ * nothing in a browser, where the page reads config/network.json, and
+ * nothing for a script run without `--allow-env` (the artifact installers,
+ * which import the site's paths and serve nothing): asking there would
+ * stop it. */
+function denoEnv(name: string): string | undefined {
+  const deno = (globalThis as {
+    Deno?: {
+      env: { get(name: string): string | undefined };
+      permissions: {
+        querySync(d: { name: "env"; variable: string }): { state: string };
+      };
+    };
+  }).Deno;
+  if (deno === undefined) return undefined;
+  return deno.permissions.querySync({ name: "env", variable: name }).state ===
+      "granted"
+    ? deno.env.get(name)
+    : undefined;
+}
+
+/** The network this build or server ships: the relay above, unless
+ * `PLAYGROUND_NETWORK_RELAY` is set. Set, it names another relay (empty:
+ * none), which then needs its own `PLAYGROUND_TURNSTILE_SITE_KEY` or
+ * `PLAYGROUND_NETWORK_HUMAN_CHECK=none` (the built-in key belongs to the
+ * built-in relay), and may let other ports through
+ * (`PLAYGROUND_NETWORK_PORTS`, comma-separated, as its `RELAY_PORTS`). */
+export function networkConfig(
+  env: (name: string) => string | undefined = denoEnv,
+): NetworkConfig {
+  const relay = env("PLAYGROUND_NETWORK_RELAY");
+  if (relay === undefined) {
+    return { relay: NETWORK_RELAY, turnstileSiteKey: TURNSTILE_SITE_KEY };
+  }
+  if (relay === "") return { relay: null, turnstileSiteKey: null };
+  const ports = env("PLAYGROUND_NETWORK_PORTS");
+  const check = env("PLAYGROUND_NETWORK_HUMAN_CHECK");
+  return {
+    relay,
+    turnstileSiteKey: env("PLAYGROUND_TURNSTILE_SITE_KEY") || null,
+    ...(check ? { humanCheck: check as "none" } : {}),
+    ...(ports ? { ports: ports.split(",").map((p) => Number(p.trim())) } : {}),
+  };
+}
+
+/** The network this build ships, if any. */
+export const CONFIGURED_NETWORK: Network | undefined = networkOf(
+  networkConfig(),
+);
+
 /** The relay this build ships, if any. */
-export const CONFIGURED_RELAY: string | undefined = networkOf({
-  relay: NETWORK_RELAY,
-  turnstileSiteKey: TURNSTILE_SITE_KEY,
-})?.relay;
+export const CONFIGURED_RELAY: string | undefined = CONFIGURED_NETWORK?.relay;
 
 /** config/network.json as the build and the local servers ship it. */
 export function networkConfigJson(): string {
-  return JSON.stringify(
-    {
-      relay: NETWORK_RELAY,
-      turnstileSiteKey: TURNSTILE_SITE_KEY,
-    } satisfies NetworkConfig,
-  );
+  return JSON.stringify(networkConfig());
 }
 
 /** What `connect-src` needs for `relay`: its origin for `/token` and

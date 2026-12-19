@@ -1,5 +1,13 @@
 import { assert, assertEquals, assertThrows } from "@std/assert";
-import { clientKey, isHostname, isPublicAddress } from "../relay/policy.ts";
+import {
+  clientKey,
+  inNets,
+  isHostname,
+  isPublicAddress,
+  portsOf,
+  type Reach,
+  reachOf,
+} from "../relay/policy.ts";
 import { issueToken, verifyToken } from "../relay/token.ts";
 import {
   configProblem,
@@ -190,6 +198,8 @@ function testRelay(
     connect?: (ip: string, port: number) => Promise<RelayConnection>;
     now?: () => number;
     verifyHuman?: (response: string) => Promise<boolean>;
+    humanCheck?: "none";
+    reach?: Reach;
   } = {},
 ) {
   const sockets: FakeSocket[] = [];
@@ -200,9 +210,13 @@ function testRelay(
     // Many tokens per test; the token limit has a test of its own.
     limits: { tokensPerMinute: 1000, ...options.limits },
     now: options.now,
+    humanCheck: options.humanCheck,
+    reach: options.reach,
     // The page's Turnstile answer is "human" in these tests.
-    verifyHuman: options.verifyHuman ??
-      ((response) => Promise.resolve(response === "human")),
+    verifyHuman: options.humanCheck === "none"
+      ? undefined
+      : options.verifyHuman ??
+        ((response) => Promise.resolve(response === "human")),
     resolve: options.resolve ?? (() => Promise.resolve([])),
     connect: (ip, port) => {
       connects.push(`${ip}:${port}`);
@@ -888,6 +902,81 @@ Deno.test("relay: /token needs a Turnstile answer that passes", async () => {
   assertEquals((await get("/token")).status, 403);
   assertEquals((await get("/token?turnstile=bot")).status, 403);
   assertEquals((await get("/token?turnstile=human")).status, 200);
+});
+
+Deno.test("relay: without a human check a page on an allowed origin gets a token unasked", async () => {
+  const { get } = testRelay({ humanCheck: "none" });
+  assertEquals((await get("/token")).status, 200);
+  assertEquals(
+    (await get("/token", { Origin: "https://elsewhere.example" })).status,
+    403,
+  );
+});
+
+Deno.test("relay: no human check and no Turnstile verification is refused unless asked for", () => {
+  const platform = {
+    secret: SECRET,
+    allowedOrigins: [ORIGIN],
+    resolve: () => Promise.resolve([]),
+    connect: () => Promise.reject(new Error("no")),
+    upgrade: () => {
+      throw new Error("no");
+    },
+  };
+  assertThrows(() => createRelay(platform), Error, "Turnstile");
+  createRelay({ ...platform, humanCheck: "none" });
+});
+
+Deno.test("relay: an operator's reach replaces the ports and adds private networks", async () => {
+  const { tcp, get, token, connects } = testRelay({
+    reach: reachOf("443, 5432", "10.20.0.0/16"),
+    resolve: () =>
+      Promise.resolve(["151.101.0.223", "10.20.3.4", "10.21.0.1", "127.0.0.1"]),
+  });
+  const inside = await tcp("10.20.3.4", 5432);
+  const outside = await tcp("151.101.0.223", 443);
+  await tick();
+  assertEquals([inside.sent, outside.sent], [["ok"], ["ok"]]);
+  // 80 is no longer allowed; other private networks and loopback never were.
+  assertEquals((await tcp("151.101.0.223", 80)).closed?.code, 4013);
+  for (const host of ["10.21.0.1", "127.0.0.1", "169.254.169.254"]) {
+    assertEquals((await tcp(host, 443)).closed?.code, 4013, host);
+  }
+  assertEquals(connects, ["10.20.3.4:5432", "151.101.0.223:443"]);
+  const t = encodeURIComponent(await token());
+  assertEquals(await (await get(`/dns?name=db.corp&token=${t}`)).json(), {
+    addresses: ["151.101.0.223", "10.20.3.4"],
+  });
+  for (const socket of [inside, outside]) socket.emit("close");
+  await tick();
+});
+
+Deno.test("relay reach: unset keeps the public default; a malformed list is refused", () => {
+  const unset = reachOf(undefined, " ");
+  assertEquals([...unset.ports], [80, 443, 9418]);
+  assert(unset.address("8.8.8.8"));
+  assert(!unset.address("10.0.0.1"));
+  assertEquals([...portsOf("22,8080")], [22, 8080]);
+  for (const bad of ["", "0", "65536", "80;443", "http", "080", "80,"]) {
+    assertThrows(() => portsOf(bad), Error, "not a port", bad);
+  }
+  const net = inNets("192.168.1.0/24, 10.0.0.0/8");
+  assert(net("192.168.1.77") && net("10.255.0.1"));
+  assert(!net("192.168.2.1") && !net("fc00::1") && !net("nope"));
+  assert(inNets("0.0.0.0/0")("203.0.113.9"));
+  for (
+    const bad of [
+      "",
+      "10.0.0.0",
+      "10.0.0.0/33",
+      "10.0.0.1/8",
+      "fc00::/7",
+      "10.0.0.0/8/1",
+      "010.0.0.0/8",
+    ]
+  ) {
+    assertThrows(() => inNets(bad), Error, "not an IPv4 network", bad);
+  }
 });
 
 Deno.test("relay: siteverify takes only a yes for this site and action", async () => {

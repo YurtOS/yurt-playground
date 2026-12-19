@@ -865,6 +865,7 @@ function boot(
       snapshotId: uploadedSnapshotId(),
       capturePackages: extra,
       networkRelay: relay?.relay,
+      networkPorts: relay?.ports,
       networkOn,
     }, chunkPort === undefined ? [] : [chunkPort]);
     if (relay !== undefined) {

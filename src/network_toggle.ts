@@ -132,16 +132,20 @@ async function humanAnswer(
 }
 
 /** A relay token and its lifetime in seconds, for the coordinator: a
- * Turnstile answer, then `/token`. */
+ * Turnstile answer, then `/token`; `/token` alone for a relay that asks
+ * for no answer (no site key). */
 async function fetchRelayToken(
   network: Network,
   container: HTMLElement,
 ): Promise<{ token: string; ttl: number }> {
-  const human = await humanAnswer(network.siteKey, container);
-  const response = await fetch(
-    `${network.relay}/token?turnstile=${encodeURIComponent(human)}`,
-    { credentials: "omit" },
-  );
+  const query = network.siteKey === undefined
+    ? ""
+    : `?turnstile=${
+      encodeURIComponent(await humanAnswer(network.siteKey, container))
+    }`;
+  const response = await fetch(`${network.relay}/token${query}`, {
+    credentials: "omit",
+  });
   if (!response.ok) throw new Error(`relay token: ${response.status}`);
   const { token, ttl } = await response.json();
   return { token, ttl };

@@ -3,8 +3,15 @@
  * one locally.
  *
  *   RELAY_SECRET=... RELAY_ORIGINS=http://127.0.0.1:4173 \
+ *     TURNSTILE_SECRET=... \
  *     deno run --allow-net --allow-env relay/deno.ts [port]
+ *
+ * And a relay someone runs for their own page, on their own network
+ * (docs/SELF_HOSTED_RELAY.md): `RELAY_HUMAN_CHECK=none` in place of
+ * `TURNSTILE_SECRET`, `RELAY_PORTS` and `RELAY_PRIVATE_NETS` for what tabs
+ * may reach, `RELAY_HOSTNAME` for the address it listens on.
  */
+import { type Reach, reachOf } from "./policy.ts";
 import {
   configProblem,
   createRelay,
@@ -45,8 +52,15 @@ export type DenoRelayOptions = {
   allowedOrigins: string[];
   /** Turnstile's secret: Cloudflare's always-pass test secret
    * ({@link TURNSTILE_TEST_SECRET}) for local runs. */
-  turnstileSecret: string;
+  turnstileSecret?: string;
+  /** "none": no Turnstile; every page on `allowedOrigins` gets a token. */
+  humanCheck?: "none";
+  /** What tabs may reach; public addresses on 80, 443 and 9418 when
+   * unset. */
+  reach?: Reach;
   port?: number;
+  /** The address to listen on; loopback when unset. */
+  hostname?: string;
   limits?: Partial<Limits>;
   /** Overrides for tests: resolution and connects, and a wait before
    * each Turnstile check (a challenge that takes its time). */
@@ -61,24 +75,29 @@ export const TURNSTILE_TEST_SITE_KEY = "1x00000000000000000000BB";
 export const TURNSTILE_TEST_SECRET = TURNSTILE_TEST_SECRETS[0];
 
 export function startDenoRelay(options: DenoRelayOptions) {
-  if (!options.turnstileSecret) {
+  const turnstileSecret = options.turnstileSecret ?? "";
+  if (options.humanCheck !== "none" && turnstileSecret === "") {
     throw new Error("relay not configured: no Turnstile secret");
   }
   const relay = createRelay({
+    humanCheck: options.humanCheck,
+    reach: options.reach,
     // A real secret's answers must name a site hostname and the widget's
     // action; Cloudflare's test secrets answer example.com and no action.
-    verifyHuman: async (response, address) => {
-      await options.beforeVerify?.();
-      return await siteverify(
-        options.turnstileSecret,
-        response,
-        address,
-        TURNSTILE_TEST_SECRETS.includes(options.turnstileSecret) ? undefined : {
-          hostnames: hostnamesOf(options.allowedOrigins),
-          action: TURNSTILE_ACTION,
-        },
-      );
-    },
+    verifyHuman: options.humanCheck === "none"
+      ? undefined
+      : async (response, address) => {
+        await options.beforeVerify?.();
+        return await siteverify(
+          turnstileSecret,
+          response,
+          address,
+          TURNSTILE_TEST_SECRETS.includes(turnstileSecret) ? undefined : {
+            hostnames: hostnamesOf(options.allowedOrigins),
+            action: TURNSTILE_ACTION,
+          },
+        );
+      },
     secret: options.secret,
     allowedOrigins: options.allowedOrigins,
     limits: options.limits,
@@ -106,7 +125,11 @@ export function startDenoRelay(options: DenoRelayOptions) {
     },
   });
   const server = Deno.serve(
-    { port: options.port ?? 0, hostname: "127.0.0.1", onListen: () => {} },
+    {
+      port: options.port ?? 0,
+      hostname: options.hostname ?? "127.0.0.1",
+      onListen: () => {},
+    },
     (request, info) =>
       relay.handle(
         request,
@@ -117,7 +140,7 @@ export function startDenoRelay(options: DenoRelayOptions) {
   );
   const addr = server.addr as Deno.NetAddr;
   return {
-    url: `http://127.0.0.1:${addr.port}`,
+    url: `http://${addr.hostname}:${addr.port}`,
     usage: relay.usage,
     shutdown: () => server.shutdown(),
   };
@@ -127,17 +150,43 @@ if (import.meta.main) {
   const secret = Deno.env.get("RELAY_SECRET") ?? "";
   const origins = originsOf(Deno.env.get("RELAY_ORIGINS"));
   const turnstileSecret = Deno.env.get("TURNSTILE_SECRET") ?? "";
+  const check = Deno.env.get("RELAY_HUMAN_CHECK") ?? "";
   const problem = configProblem(secret, origins) ??
-    (turnstileSecret === "" ? "TURNSTILE_SECRET is not set" : undefined);
+    (check !== "" && check !== "none"
+      ? `RELAY_HUMAN_CHECK is ${check}, not "none"`
+      : check === "none" && turnstileSecret !== ""
+      ? "RELAY_HUMAN_CHECK=none and TURNSTILE_SECRET are both set"
+      : check === "" && turnstileSecret === ""
+      ? "TURNSTILE_SECRET is not set"
+      : undefined);
   if (problem !== undefined) {
     console.error(`${problem} (RELAY_ORIGINS is comma-separated)`);
+    Deno.exit(2);
+  }
+  let reach: Reach;
+  try {
+    reach = reachOf(
+      Deno.env.get("RELAY_PORTS"),
+      Deno.env.get("RELAY_PRIVATE_NETS"),
+    );
+  } catch (error) {
+    console.error(`RELAY_PORTS or RELAY_PRIVATE_NETS: ${error}`);
     Deno.exit(2);
   }
   const relay = startDenoRelay({
     secret,
     allowedOrigins: origins,
     turnstileSecret,
+    humanCheck: check === "none" ? "none" : undefined,
+    reach,
     port: Number(Deno.args[0] ?? 8788),
+    hostname: Deno.env.get("RELAY_HOSTNAME"),
   });
-  console.log(`relay on ${relay.url}`);
+  console.log(
+    `relay on ${relay.url}: ports ${[...reach.ports].join(", ")}${
+      Deno.env.get("RELAY_PRIVATE_NETS")
+        ? `, public addresses and ${Deno.env.get("RELAY_PRIVATE_NETS")}`
+        : ", public addresses only"
+    }${check === "none" ? ", no Turnstile check" : ""}`,
+  );
 }

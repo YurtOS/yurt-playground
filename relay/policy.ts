@@ -145,3 +145,80 @@ export function clientKey(address: string): string {
   if (v4 !== undefined) return v4.join(".");
   return `${v6.slice(0, 4).map((x) => x.toString(16)).join(":")}::/64`;
 }
+
+/** What a relay lets a tab reach: these ports, at addresses `address`
+ * passes. */
+export type Reach = {
+  ports: ReadonlySet<number>;
+  address(ip: string): boolean;
+};
+
+/** The default, and the only reach the deployed Worker has. */
+export const PUBLIC_REACH: Reach = {
+  ports: ALLOWED_PORTS,
+  address: isPublicAddress,
+};
+
+/** A comma-separated port list (`RELAY_PORTS`); throws on anything that
+ * is not a port. */
+export function portsOf(text: string): Set<number> {
+  const ports = new Set<number>();
+  for (const part of text.split(",").map((p) => p.trim())) {
+    if (!/^[1-9]\d{0,4}$/.test(part) || Number(part) > 65535) {
+      throw new Error(`not a port: ${part}`);
+    }
+    ports.add(Number(part));
+  }
+  return ports;
+}
+
+/** Whether `ip` is an IPv4 address inside one of `nets`, a comma-separated
+ * list of IPv4 networks (`10.20.0.0/16`); throws on a malformed list. */
+export function inNets(text: string): (ip: string) => boolean {
+  const nets = text.split(",").map((part) => {
+    const [base, bits, ...rest] = part.trim().split("/");
+    const address = parseV4(base ?? "");
+    if (
+      address === undefined || rest.length > 0 ||
+      !/^(0|[1-9]\d?)$/.test(bits ?? "") || Number(bits) > 32
+    ) {
+      throw new Error(`not an IPv4 network: ${part.trim()}`);
+    }
+    const mask = Number(bits) === 0 ? 0 : (~0 << (32 - Number(bits))) >>> 0;
+    const value = toInt(address);
+    if ((value & mask) >>> 0 !== value) {
+      throw new Error(`not an IPv4 network (host bits set): ${part.trim()}`);
+    }
+    return { value, mask };
+  });
+  return (ip) => {
+    const address = parseV4(ip);
+    if (address === undefined) return false;
+    const value = toInt(address);
+    return nets.some((net) => (value & net.mask) >>> 0 === net.value);
+  };
+}
+
+function toInt(a: V4): number {
+  return ((a[0] << 24) | (a[1] << 16) | (a[2] << 8) | a[3]) >>> 0;
+}
+
+/** The reach a relay's operator configured: `ports` in place of the
+ * default three, and `privateNets` reachable besides public addresses.
+ * Either unset keeps the default for it. */
+export function reachOf(
+  ports: string | undefined,
+  privateNets: string | undefined,
+): Reach {
+  const extra = privateNets === undefined || privateNets.trim() === ""
+    ? undefined
+    : inNets(privateNets);
+  return {
+    ports: ports === undefined || ports.trim() === ""
+      ? ALLOWED_PORTS
+      : portsOf(ports),
+    address: extra === undefined
+      ? isPublicAddress
+      : (ip) => isPublicAddress(ip) || extra(ip),
+  };
+}
