@@ -17,8 +17,8 @@
 import { METHOD } from "@yurt/kernel-host-interface-js";
 import type { TcpSocketImpl } from "@yurt/kernel-host-interface-js";
 import { backoff, fdRequest, type RelayKernel } from "./pkg_relay.ts";
+import { DEFAULT_PORTS } from "./network_config.ts";
 
-export const ALLOWED_PORTS: ReadonlySet<number> = new Set([80, 443, 9418]);
 /** Connections open at once, as the relay allows per tab. */
 export const MAX_CONNECTIONS = 16;
 /** Bytes queued on one WebSocket before a send waits. */
@@ -225,6 +225,9 @@ export class RelayTcp implements TcpSocketImpl {
     private readonly changed: (status: NetworkStatus) => void = () => {},
     private readonly makeSocket: (url: string) => WebSocket = (url) =>
       new WebSocket(url),
+    /** The ports the relay lets through; a connect to another is refused
+     * here, without asking it. */
+    private readonly ports: ReadonlySet<number> = new Set(DEFAULT_PORTS),
   ) {}
 
   get enabled(): boolean {
@@ -278,7 +281,7 @@ export class RelayTcp implements TcpSocketImpl {
   // picks its own, which the guest never sees.
   connect(host: string, port: number, _flags: number): number {
     if (!this.#enabled) return -ENETUNREACH;
-    if (!ALLOWED_PORTS.has(port)) return -EACCES;
+    if (!this.ports.has(port)) return -EACCES;
     if (this.status().open >= MAX_CONNECTIONS) return -EAGAIN;
     const handle = this.#next++;
     const connection: Connection = {
@@ -742,9 +745,10 @@ export class TabNetwork {
     relayOrigin: string,
     fetchToken: () => Promise<{ token: string; ttl: number }>,
     changed: (status: NetworkStatus) => void,
+    ports: readonly number[] = DEFAULT_PORTS,
   ) {
     this.relay = new RelayClient(relayOrigin, fetchToken);
-    this.tcp = new RelayTcp(this.relay, changed);
+    this.tcp = new RelayTcp(this.relay, changed, undefined, new Set(ports));
   }
 
   /** Serve DNS in `mk`'s sandbox; `writeResolvConf` writes

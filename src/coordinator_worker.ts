@@ -184,6 +184,8 @@ type ToWorker =
     // sandbox gets a TCP backend and DNS through it, off until `network`
     // turns it on (src/network.ts).
     networkRelay?: string;
+    // The ports that relay lets through, when not the default three.
+    networkPorts?: number[];
     // The tab's user had the network on before a reload: on from the start.
     networkOn?: boolean;
     // `?snapshot=0` on a site that pins the slim image's chunk index: the
@@ -1017,6 +1019,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       msg.networkRelay,
       pageToken,
       (status) => post({ type: "network-status", status }),
+      msg.networkPorts,
     );
     if (msg.networkOn === true) network.setEnabled(true);
   }

@@ -38,7 +38,8 @@ import { PACKAGE_SOURCES } from "./packages.ts";
 import { SNAPSHOT_REFS_API, SNAPSHOT_SOURCE } from "./snapshot_source.ts";
 import { BEACON_REPORT_ORIGIN, BEACON_SCRIPT_ORIGIN } from "./web_analytics.ts";
 import {
-  CONFIGURED_RELAY,
+  CONFIGURED_NETWORK,
+  type Network,
   relaySources,
   TURNSTILE_ORIGIN,
 } from "./network_config.ts";
@@ -100,6 +101,12 @@ export type CspOptions = {
   /** The network relay's origin; the configured one when unset, none when
    * null. */
   networkRelay?: string | null;
+  /** Whether that relay asks for a Turnstile answer: the configured one's
+   * setting when the relay is, yes for a relay named here. */
+  turnstile?: boolean;
+  /** The configured network, for tests: {@link CONFIGURED_NETWORK} when
+   * unset. */
+  configured?: Network | null;
 };
 
 export function contentSecurityPolicy(options: CspOptions = {}): string {
@@ -109,10 +116,11 @@ export function contentSecurityPolicy(options: CspOptions = {}): string {
     ...(options.allowEval ? ["'unsafe-eval'"] : []),
     ...(options.webAnalytics ? [BEACON_SCRIPT_ORIGIN] : []),
     // The relay's Turnstile check (src/network_toggle.ts).
-    ...(relayFor(options) === undefined ? [] : [TURNSTILE_ORIGIN]),
+    ...(turnstileFor(options) ? [TURNSTILE_ORIGIN] : []),
     ...(options.scriptHashes ?? []),
   ].join(" ");
   const relay = relayFor(options);
+  const turnstile = turnstileFor(options);
   return [
     "default-src 'self'",
     `script-src ${script}`,
@@ -131,11 +139,11 @@ export function contentSecurityPolicy(options: CspOptions = {}): string {
       ...(relay === undefined ? [] : relaySources(relay)),
       // Turnstile's script, when a service worker fetches it for the page
       // (JupyterLite's does: its own fetch answers to this directive).
-      ...(relay === undefined ? [] : [TURNSTILE_ORIGIN]),
+      ...(turnstile ? [TURNSTILE_ORIGIN] : []),
     ].join(" "),
     "worker-src 'self'",
     // Turnstile's challenge frame, with a relay; nothing else frames.
-    relay === undefined ? "frame-src 'none'" : `frame-src ${TURNSTILE_ORIGIN}`,
+    turnstile ? `frame-src ${TURNSTILE_ORIGIN}` : "frame-src 'none'",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -146,7 +154,23 @@ export function contentSecurityPolicy(options: CspOptions = {}): string {
 /** The relay the policy admits: the configured one, unless null. */
 function relayFor(options: CspOptions): string | undefined {
   if (options.networkRelay === null) return undefined;
-  return options.networkRelay ?? CONFIGURED_RELAY;
+  return options.networkRelay ?? configuredFor(options)?.relay;
+}
+
+function configuredFor(options: CspOptions): Network | undefined {
+  return options.configured === undefined
+    ? CONFIGURED_NETWORK
+    : options.configured ?? undefined;
+}
+
+/** Whether the policy admits Turnstile: only with a relay that asks for
+ * its answer. */
+function turnstileFor(options: CspOptions): boolean {
+  if (relayFor(options) === undefined) return false;
+  return options.turnstile ??
+    (options.networkRelay === undefined
+      ? configuredFor(options)?.siteKey !== undefined
+      : true);
 }
 
 /** `policy` (one CSP header value) with `relay` and Turnstile admitted, as

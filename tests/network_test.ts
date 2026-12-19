@@ -15,6 +15,7 @@ import {
 } from "../src/network.ts";
 import {
   CONFIGURED_RELAY,
+  networkConfig,
   networkOf,
   relaySources,
   TURNSTILE_ORIGIN,
@@ -167,7 +168,7 @@ class FakeWebSocket {
   }
 }
 
-function fakeRelay() {
+function fakeRelay(ports?: ReadonlySet<number>) {
   FakeWebSocket.made = [];
   const statuses: NetworkStatus[] = [];
   const client = new RelayClient(
@@ -179,6 +180,7 @@ function fakeRelay() {
     client,
     (status) => statuses.push(status),
     (url) => new FakeWebSocket(url) as unknown as WebSocket,
+    ports,
   );
   return { tcp, statuses };
 }
@@ -199,6 +201,13 @@ Deno.test("relay tcp: ports other than 80, 443 and 9418 are refused", () => {
   for (const port of [22, 25, 53, 8080]) {
     assertEquals(tcp.connect("151.101.0.223", port, KH_CONNECT_ASYNC), -13);
   }
+});
+
+Deno.test("relay tcp: a relay's own ports replace the default three", () => {
+  const { tcp } = fakeRelay(new Set([443, 5432]));
+  tcp.setEnabled(true);
+  assertEquals(tcp.connect("151.101.0.223", 80, KH_CONNECT_ASYNC), -13);
+  assert(tcp.connect("10.20.3.4", 5432, KH_CONNECT_ASYNC) > 0);
 });
 
 Deno.test("relay tcp: a connect, its handshake, and data both ways", async () => {
@@ -339,12 +348,141 @@ Deno.test("network config: with no relay, no toggle and no policy", () => {
       relay: "https://relay.example/path",
       turnstileSiteKey: "0xKEY",
     }),
-    { relay: "https://relay.example", siteKey: "0xKEY" },
+    {
+      relay: "https://relay.example",
+      siteKey: "0xKEY",
+      ports: [80, 443, 9418],
+    },
   );
   // A relay without its Turnstile site key is a broken build, not a quiet
   // one.
   assertThrows(() =>
     networkOf({ relay: "https://relay.example", turnstileSiteKey: null })
+  );
+});
+
+Deno.test("network config: a relay with no human check has no site key and no Turnstile in the policy", () => {
+  const network = networkOf({
+    relay: "https://relay.corp.example",
+    turnstileSiteKey: null,
+    humanCheck: "none",
+    ports: [443, 5432],
+  });
+  assertEquals(network, {
+    relay: "https://relay.corp.example",
+    ports: [443, 5432],
+  });
+  // Both a key and "none", or a check that is not "none": a broken build.
+  assertThrows(() =>
+    networkOf({
+      relay: "https://relay.example",
+      turnstileSiteKey: "0xKEY",
+      humanCheck: "none",
+    })
+  );
+  assertThrows(() =>
+    networkOf({
+      relay: "https://relay.example",
+      turnstileSiteKey: null,
+      humanCheck: "off",
+    })
+  );
+  for (const ports of [[], [0], [65536], [1.5], ["80"], "80"]) {
+    assertThrows(
+      () =>
+        networkOf({
+          relay: "https://relay.example",
+          turnstileSiteKey: "0xKEY",
+          ports,
+        }),
+      Error,
+      "ports",
+    );
+  }
+  // As the build computes it: from the configured network alone.
+  const policy = contentSecurityPolicy({ configured: network });
+  assertEquals(
+    contentSecurityPolicy({
+      configured: networkOf({
+        relay: "https://relay.corp.example",
+        turnstileSiteKey: "0xKEY",
+      }),
+    }).includes(TURNSTILE_ORIGIN),
+    true,
+  );
+  assert(
+    cspSources(policy, "connect-src").includes("wss://relay.corp.example"),
+  );
+  assert(!policy.includes(TURNSTILE_ORIGIN));
+  assertEquals(cspSources(policy, "frame-src"), ["'none'"]);
+});
+
+Deno.test("network config: the environment names another relay, or none", () => {
+  const env = (vars: Record<string, string>) => (name: string) => vars[name];
+  // Unset: the built-in relay and its key.
+  assertEquals(
+    networkOf(networkConfig(env({})))?.relay,
+    "https://yurt-relay.ofersa.workers.dev",
+  );
+  // The built-in key is not another relay's: one without its own key or
+  // "none" is refused.
+  assertEquals(networkConfig(env({ PLAYGROUND_NETWORK_RELAY: "" })), {
+    relay: null,
+    turnstileSiteKey: null,
+  });
+  assertThrows(() =>
+    networkOf(
+      networkConfig(env({ PLAYGROUND_NETWORK_RELAY: "https://r.example" })),
+    )
+  );
+  assertEquals(
+    networkOf(networkConfig(env({
+      PLAYGROUND_NETWORK_RELAY: "https://r.example",
+      PLAYGROUND_TURNSTILE_SITE_KEY: "0xMINE",
+    }))),
+    { relay: "https://r.example", siteKey: "0xMINE", ports: [80, 443, 9418] },
+  );
+  assertEquals(
+    networkOf(networkConfig(env({
+      PLAYGROUND_NETWORK_RELAY: "http://relay.corp:8788",
+      PLAYGROUND_NETWORK_HUMAN_CHECK: "none",
+      PLAYGROUND_NETWORK_PORTS: "443, 5432",
+    }))),
+    { relay: "http://relay.corp:8788", ports: [443, 5432] },
+  );
+  for (const ports of ["https", "0x50", "8e1", "80.0", "080", "80,"]) {
+    assertThrows(
+      () =>
+        networkOf(networkConfig(env({
+          PLAYGROUND_NETWORK_RELAY: "https://r.example",
+          PLAYGROUND_NETWORK_HUMAN_CHECK: "none",
+          PLAYGROUND_NETWORK_PORTS: ports,
+        }))),
+      Error,
+      "ports",
+      ports,
+    );
+  }
+  // A companion without its relay is a mistake, not Yurt's relay.
+  const alone: Record<string, string>[] = [
+    { PLAYGROUND_NETWORK_HUMAN_CHECK: "none" },
+    { PLAYGROUND_NETWORK_PORTS: "22" },
+    { PLAYGROUND_TURNSTILE_SITE_KEY: "0xMINE" },
+    { PLAYGROUND_NETWORK_RELAY: "", PLAYGROUND_NETWORK_PORTS: "22" },
+  ];
+  for (const vars of alone) {
+    assertThrows(
+      () => networkConfig(env(vars)),
+      Error,
+      "without PLAYGROUND_NETWORK_RELAY",
+    );
+  }
+  // A blank key is no key.
+  assertThrows(() =>
+    networkOf(networkConfig(env({
+      PLAYGROUND_NETWORK_RELAY: "https://r.example",
+      PLAYGROUND_TURNSTILE_SITE_KEY: " ",
+    })))
   );
 });
 
