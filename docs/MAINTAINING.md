@@ -332,6 +332,11 @@ at it in the same PR (README's License section links the list of all such
 releases and needs no change). Nothing generates that release or checks the
 link's train yet.
 
+Create it with `gh release create … --latest=false`. The train's desktop release
+must stay the one GitHub marks Latest: `yurt pull playground` finds the newest
+train from the `releases/latest` redirect, without the rate-limited API, and
+stops with an error naming any other Latest.
+
 ## The network relay
 
 The in-tab sandbox reaches the internet only through the relay in `relay/`
