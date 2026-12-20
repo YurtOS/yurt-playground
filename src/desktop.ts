@@ -613,6 +613,10 @@ export function startDesktopServer(
     // it from the page; holding the token can. The page gets it once, for
     // the one-time code the launcher put in the URL it opened.
     if (path === "/desktop/session" && req.method === "POST") {
+      // A code is 32 characters; no one gets to send more without a token.
+      if (Number(req.headers.get("content-length") ?? Infinity) > 64) {
+        return Promise.resolve(jsonResponse({ error: "not a code" }, 400));
+      }
       return req.text().then((code) => {
         const expires = codes.get(code);
         codes.delete(code);

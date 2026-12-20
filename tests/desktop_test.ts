@@ -412,7 +412,19 @@ Deno.test("the sandbox answers only a holder of the token, which a one-time code
       assertEquals(res.status, 200, path);
       assertEquals((await res.text()).includes("s3cret"), false, path);
     }
-    // No code was issued: none opens anything.
+    // Another origin can neither trade a code nor use it up; nor can an
+    // oversized body be sent.
+    const foreign = await launcherPageUrl(server.url, "s3cret");
+    const foreignCode = foreign.split("#code=")[1];
+    const stolen = await call("desktop/session", {
+      method: "POST",
+      body: foreignCode,
+      headers: { origin: "http://127.0.0.1:1" },
+    });
+    assertEquals(stolen.status, 403);
+    assertEquals((await exchange(foreignCode)).status, 200);
+    assertEquals((await exchange("x".repeat(100))).status, 400);
+    // An unknown code opens nothing.
     assertEquals((await exchange("")).status, 401);
     assertEquals((await exchange("0".repeat(32))).status, 401);
     // The launcher asks for a code with the token, and opens the page with
@@ -510,7 +522,18 @@ Deno.test("a launch code expires", async () => {
     const code =
       (await launcherPageUrl(server.url, "s3cret")).split("#code=")[1];
     const issued = realNow();
-    Date.now = () => issued + LAUNCH_CODE_MS + 1;
+    // Just in time, a code works; just late, it does not.
+    const early = (await launcherPageUrl(server.url, "s3cret")).split(
+      "#code=",
+    )[1];
+    Date.now = () => issued + LAUNCH_CODE_MS - 1;
+    const inTime = await fetch(`${server.url}desktop/session`, {
+      method: "POST",
+      body: early,
+    });
+    assertEquals(inTime.status, 200);
+    await inTime.body?.cancel();
+    Date.now = () => issued + LAUNCH_CODE_MS + 1000;
     const late = await fetch(`${server.url}desktop/session`, {
       method: "POST",
       body: code,

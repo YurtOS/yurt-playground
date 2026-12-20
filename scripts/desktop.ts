@@ -77,22 +77,36 @@ if (!(await hostPresent(runtimeDir))) {
   );
   Deno.exit(2);
 }
-// From a terminal window: hand the URL to the default browser. The page's
-// own support gate says so if that browser cannot run the sandbox. A caller
-// with stdout piped (tests, scripts) or --no-open gets the URL and nothing
-// opened.
-async function openInBrowser(url: string) {
-  const opener = { darwin: "open", linux: "xdg-open" }[Deno.build.os as string];
-  if (opener === undefined || !args.open || !Deno.stdout.isTerminal()) return;
-  const { success } = await new Deno.Command(opener, { args: [url] }).output()
-    .catch(() => ({ success: false }));
-  if (!success) console.log(`Open ${url} in a browser.`);
-}
 const tokenFile = join(
   Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? ".",
   ".yurt",
   "playground.json",
 );
+// From a terminal window: hand the URL to the default browser. The page's
+// own support gate says so if that browser cannot run the sandbox. A caller
+// with stdout piped (tests, scripts) or --no-open gets the URL and nothing
+// opened. The opener and the browser get the path of a file only this user
+// reads, which forwards to the URL: a command line is visible to other
+// users, and the URL's code opens the sandbox to whoever uses it first.
+async function openInBrowser(url: string) {
+  const opener = { darwin: "open", linux: "xdg-open" }[Deno.build.os as string];
+  if (opener === undefined || !args.open || !Deno.stdout.isTerminal()) return;
+  const forward = join(dirname(tokenFile), "open.html");
+  let success = false;
+  try {
+    await Deno.remove(forward).catch(() => undefined);
+    await Deno.writeTextFile(
+      forward,
+      `<!doctype html><meta http-equiv="refresh" content="0;url=${url}">\n`,
+      { mode: 0o600, createNew: true },
+    );
+    ({ success } = await new Deno.Command(opener, { args: [forward] })
+      .output());
+  } catch {
+    // no file or no opener: the URL is printed below
+  }
+  if (!success) console.log(`Open ${url} in a browser.`);
+}
 // One sandbox per user: a second launch would boot another (~1 GB) and
 // take the state file from the first. The claim is the state file itself,
 // created exclusively before the boot and locked for as long as this
@@ -102,9 +116,16 @@ const tokenFile = join(
 let claim: Deno.FsFile | null = null;
 for (let round = 0;; round++) {
   const running = await runningLauncher(tokenFile);
-  if (running?.url !== undefined && running.apiToken !== undefined) {
+  if (running?.url !== undefined) {
     // A fresh one-time code opens the page in this browser (src/desktop.ts).
-    const page = await launcherPageUrl(running.url, running.apiToken);
+    const page = await launcherPageUrl(running.url, running.apiToken ?? "")
+      .catch(() => undefined);
+    if (page === undefined) {
+      console.log(
+        `yurt-playground is already running (pid ${running.pid}) at ${running.url} but gives no launch code; stop it and start again.`,
+      );
+      Deno.exit(1);
+    }
     console.log(
       `yurt-playground is already running (pid ${running.pid}): ${page}`,
     );
