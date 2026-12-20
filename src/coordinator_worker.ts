@@ -186,6 +186,9 @@ type ToWorker =
     networkRelay?: string;
     // The ports that relay lets through, when not the default three.
     networkPorts?: number[];
+    // The private networks that relay reaches, which the kernel's egress
+    // check admits too (src/network_config.ts).
+    networkPrivateNets?: string[];
     // The tab's user had the network on before a reload: on from the start.
     networkOn?: boolean;
     // `?snapshot=0` on a site that pins the slim image's chunk index: the
@@ -1020,6 +1023,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       pageToken,
       (status) => post({ type: "network-status", status }),
       msg.networkPorts,
+      msg.networkPrivateNets,
     );
     if (msg.networkOn === true) network.setEnabled(true);
   }

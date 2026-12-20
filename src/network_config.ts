@@ -34,6 +34,10 @@ export type NetworkConfig = {
   /** The ports the relay lets through, when they are not
    * {@link DEFAULT_PORTS}: the page refuses the rest itself. */
   ports?: number[];
+  /** The private IPv4 networks the relay reaches besides public addresses
+   * (its `RELAY_PRIVATE_NETS`), each a canonical `a.b.c.d/n`: the kernel's
+   * egress check admits them too (`HostState.egressPrivateNets`). */
+  privateNets?: string[];
 };
 
 /** The ports a relay lets through unless its operator chose others
@@ -41,17 +45,23 @@ export type NetworkConfig = {
 export const DEFAULT_PORTS: readonly number[] = [80, 443, 9418];
 
 /** A configured network: the relay's origin, the widget's site key unless
- * the relay asks for no Turnstile answer, and the ports it lets through. */
-export type Network = { relay: string; siteKey?: string; ports: number[] };
+ * the relay asks for no Turnstile answer, the ports it lets through, and
+ * the private networks it reaches, if any. */
+export type Network = {
+  relay: string;
+  siteKey?: string;
+  ports: number[];
+  privateNets?: string[];
+};
 
 export const NETWORK_CONFIG_PATH = "config/network.json";
 
 /** The network `config` names, or `undefined` when it names no relay.
  * Throws on a relay that is not an http(s) URL, one with neither a site
- * key nor `humanCheck: "none"` (or with both), or ports that are not
- * ports. */
+ * key nor `humanCheck: "none"` (or with both), ports that are not
+ * ports, or private networks that are not canonical IPv4 networks. */
 export function networkOf(config: unknown): Network | undefined {
-  const { relay, turnstileSiteKey, humanCheck, ports } =
+  const { relay, turnstileSiteKey, humanCheck, ports, privateNets } =
     (config ?? {}) as Partial<NetworkConfig>;
   if (relay === null || relay === undefined) return undefined;
   if (typeof relay !== "string") throw new Error("network relay: not a URL");
@@ -77,10 +87,30 @@ export function networkOf(config: unknown): Network | undefined {
   ) {
     throw new Error("network relay: ports are not a list of ports");
   }
+  if (privateNets !== undefined) {
+    if (
+      !Array.isArray(privateNets) || privateNets.length === 0 ||
+      privateNets.some((net) => typeof net !== "string")
+    ) {
+      throw new Error("network relay: private networks are not a list");
+    }
+    // The relay's rule (relay/policy.ts inNets) and the kernel's
+    // (parseEgressPrivateNets): a canonical dotted quad, a prefix 0-32
+    // without leading zeros, no host bits. Checked here rather than
+    // imported: installed copies of the page carry src/, not relay/.
+    for (const net of privateNets) {
+      if (!isIpv4Net(net)) {
+        throw new Error(
+          `network relay: private networks: not an IPv4 network: ${net}`,
+        );
+      }
+    }
+  }
   return {
     relay: url.origin,
     ...(hasKey ? { siteKey: turnstileSiteKey } : {}),
     ports: [...(ports ?? DEFAULT_PORTS)],
+    ...(privateNets !== undefined ? { privateNets: [...privateNets] } : {}),
   };
 }
 
@@ -110,7 +140,9 @@ export function denoEnv(name: string): string | undefined {
  * none), which then needs its own `PLAYGROUND_TURNSTILE_SITE_KEY` or
  * `PLAYGROUND_NETWORK_HUMAN_CHECK=none` (the built-in key belongs to the
  * built-in relay), and may let other ports through
- * (`PLAYGROUND_NETWORK_PORTS`, comma-separated, as its `RELAY_PORTS`). */
+ * (`PLAYGROUND_NETWORK_PORTS`, comma-separated, as its `RELAY_PORTS`) and
+ * private networks (`PLAYGROUND_NETWORK_PRIVATE_NETS`, comma- or
+ * space-separated, as its `RELAY_PRIVATE_NETS`). */
 export function networkConfig(
   env: (name: string) => string | undefined = denoEnv,
 ): NetworkConfig {
@@ -118,13 +150,15 @@ export function networkConfig(
   const key = env("PLAYGROUND_TURNSTILE_SITE_KEY")?.trim();
   const ports = env("PLAYGROUND_NETWORK_PORTS");
   const check = env("PLAYGROUND_NETWORK_HUMAN_CHECK");
+  const nets = env("PLAYGROUND_NETWORK_PRIVATE_NETS")?.trim();
   if (relay === undefined || relay === "") {
     // A companion without its relay would quietly ship Yurt's relay (or
     // none) where another was meant.
-    if (key || ports || check) {
+    if (key || ports || check || nets) {
       throw new Error(
-        "network relay: PLAYGROUND_TURNSTILE_SITE_KEY, PLAYGROUND_NETWORK_PORTS " +
-          "or PLAYGROUND_NETWORK_HUMAN_CHECK is set without PLAYGROUND_NETWORK_RELAY",
+        "network relay: PLAYGROUND_TURNSTILE_SITE_KEY, PLAYGROUND_NETWORK_PORTS, " +
+          "PLAYGROUND_NETWORK_HUMAN_CHECK or PLAYGROUND_NETWORK_PRIVATE_NETS " +
+          "is set without PLAYGROUND_NETWORK_RELAY",
       );
     }
     return relay === undefined
@@ -144,6 +178,9 @@ export function networkConfig(
         ),
       }
       : {}),
+    // Empty entries between separators are dropped; a list with none left
+    // is one networkOf refuses.
+    ...(nets ? { privateNets: nets.split(/[\s,]+/).filter((n) => n) } : {}),
   };
 }
 
@@ -168,4 +205,21 @@ export function relaySources(relay: string): string[] {
     url.origin,
     `${url.protocol === "https:" ? "wss:" : "ws:"}//${url.host}`,
   ];
+}
+
+/** `a.b.c.d/n` written canonically: no leading zeros, octets 0-255, a
+ * prefix 0-32, and no bits set past the prefix. */
+export function isIpv4Net(net: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(net);
+  if (!m) return false;
+  const parts = m.slice(1);
+  if (parts.some((p) => (p.length > 1 && p[0] === "0") || Number(p) > 255)) {
+    return false;
+  }
+  const bits = Number(parts[4]);
+  if (bits > 32) return false;
+  const [a, b, c, d] = parts.slice(0, 4).map(Number);
+  const value = ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
+  const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
+  return ((value & mask) >>> 0) === value;
 }

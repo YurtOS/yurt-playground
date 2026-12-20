@@ -201,6 +201,7 @@ export function startPlaygroundKernel(
         ),
       networkRelay: relay?.relay,
       networkPorts: relay?.ports,
+      networkPrivateNets: relay?.privateNets,
       networkOn: false,
     });
   });
