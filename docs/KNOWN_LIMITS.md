@@ -14,8 +14,15 @@ it applies to and links its issue when one is public. What does work is in the
   from source for Yurt, as BusyBox, CPython, git and the packages in
   [yurt-packages](https://github.com/YurtOS/yurt-packages) are. An x86-64 or
   arm64 Linux binary, or a Docker image, does not run as it is.
-- **Python native extensions are not loaded at run time yet.** NumPy and pyzmq
-  work because the Python set is built with them.
+- **Python native extensions need a wheel built for Yurt, or a build from
+  source.** A package's native `.so` loads at run time: in the desktop app and
+  `yurt`, from a `linux_wasm32` wheel (the image carries `cffi`, `markupsafe`
+  and `regex` in `/usr/local/share/yurt-wheels`) or after a build from source
+  with `clang` and `python-dev` installed (see the
+  [README](../README.md#installing-more)); in the browser tab, from such a wheel
+  uploaded with _Upload_ and installed with
+  `pip install --no-deps --no-index FILE`. A build from source in the tab is
+  untested. NumPy and pyzmq are built into the Python set itself.
 - **`pkg` needs root.** Every `pkg` command writes system directories, so use
   `sudo pkg …`. The sandbox's default user has a passwordless `sudo`.
 
@@ -59,7 +66,9 @@ it applies to and links its issue when one is public. What does work is in the
   terminal. Their connections then go out through Yurt's relay, only to ports
   80, 443 and 9418 at public addresses, never to your local network.
   `sudo pkg install` works either way, because the page fetches signed packages
-  for it.
+  for it. `pip install` does not: with Network off it finds nothing
+  (`No matching distribution found`), as the page has no wheel set of its own
+  ([#477](https://github.com/YurtOS/yurt-playground/issues/477)).
 - **Typing while the shell starts can arrive split**
   ([#298](https://github.com/YurtOS/yurt-playground/issues/298)).
 

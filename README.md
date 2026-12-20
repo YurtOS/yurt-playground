@@ -337,13 +337,23 @@ you resume, from the image in the browser's IndexedDB.
 
 Packages are signed and published in
 [YurtOS/yurt-packages](https://github.com/YurtOS/yurt-packages); its signed
-`index.json` is the list.
+[`index.json`](https://github.com/YurtOS/yurt-packages/blob/main/index.json) is
+the list. To serve packages of your own, see
+[Serving your own packages](docs/SELF_HOSTED_PACKAGES.md).
 
 - **Desktop app and `yurt run`:** the sandbox has a network, so
   `sudo pkg update`, then `sudo pkg install NAME`, in the terminal. Every `pkg`
   command needs root (it writes its cache and state under system directories),
   which is what the passwordless `sudo` is for. `pip install` of pure-Python
-  packages and matching wheels works there too.
+  packages and matching wheels works there too; the image carries wheels for
+  `cffi`, `markupsafe` and `regex` in `/usr/local/share/yurt-wheels`. The native
+  `.so` files of `cffi` and `regex` load; `markupsafe`'s wheel has no native
+  part yet, so it runs as pure Python. A package with a C extension and no wheel
+  is built from source, which needs a compiler and Python's headers:
+  `sudo pkg update` and `sudo pkg install clang python-dev` first (10 s
+  together), then `pip install NAME`. Without them, `pip install msgpack` stops
+  at `No such file or directory: 'clang'`; with them it took 155 s and its `.so`
+  loads.
 - **Browser:** the sandbox has no network until you press _Network_, so the page
   fetches packages for it. `sudo pkg update`, then `sudo pkg install NAME`,
   works in the terminal as on the desktop: the page answers `pkg` on the
