@@ -103,8 +103,8 @@ let claim: Deno.FsFile | null = null;
 for (let round = 0;; round++) {
   const running = await runningLauncher(tokenFile);
   if (running?.url !== undefined && running.apiToken !== undefined) {
-    // The page opens only with the launch's token (src/desktop.ts).
-    const page = launcherPageUrl(running.url, running.apiToken);
+    // A fresh one-time code opens the page in this browser (src/desktop.ts).
+    const page = await launcherPageUrl(running.url, running.apiToken);
     console.log(
       `yurt-playground is already running (pid ${running.pid}): ${page}`,
     );
@@ -204,9 +204,9 @@ try {
   );
   Deno.exit(1);
 }
-// The page's URL carries the token: the server opens the page, its socket
-// and its token only to a browser that came in through it (src/desktop.ts).
-const page = launcherPageUrl(url, apiToken);
+// The page's URL carries a one-time code: the tab that opens it first gets
+// the sandbox (src/desktop.ts). Another launch gives a fresh one.
+const page = await launcherPageUrl(url, apiToken);
 console.log(`Yurt playground: ${page}`);
 // A program on this machine drives the sandbox through /api/* with this
 // token (README, "Driving the desktop app"); it is also left where a

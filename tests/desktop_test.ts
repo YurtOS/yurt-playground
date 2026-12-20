@@ -6,11 +6,13 @@ import {
   allowedOriginsFor,
   createLauncherBoundary,
   handleDistRequest,
+  LAUNCH_CODE_MS,
+  launcherPageUrl,
   launcherVersion,
   parseLauncherArgs,
   startDesktopServer,
 } from "../src/desktop.ts";
-import { desktopInfo, nativeLaunchHooks } from "../src/native.ts";
+import { desktopInfo, desktopToken, nativeLaunchHooks } from "../src/native.ts";
 import { inlineScriptHashes } from "../src/csp.ts";
 
 const isolation = {
@@ -207,11 +209,11 @@ Deno.test("the launcher tells the page the sandbox is native and relays /ws", as
     } finally {
       await old.shutdown();
     }
-    // Deno's WebSocket takes request headers (its lib types do not say so).
-    const ws = new WebSocket(
-      `${server.url.replace("http", "ws")}ws/tty`,
-      { headers: proof } as unknown as string[],
-    );
+    // As the page opens it: the token as a protocol beside `yurt`.
+    const ws = new WebSocket(`${server.url.replace("http", "ws")}ws/tty`, [
+      "yurt",
+      "bearer.s3cret",
+    ]);
     const reply = await new Promise<string>((resolve, reject) => {
       ws.onopen = () => ws.send("hi");
       ws.onmessage = (event) => resolve(String(event.data));
@@ -232,6 +234,7 @@ Deno.test("the launcher tells the page the sandbox is native and relays /ws", as
 });
 
 Deno.test("desktopInfo reads as 'not the app' wherever the launcher is absent", async () => {
+  const token = Promise.resolve("t0k3n");
   // Cloudflare Pages answers an unknown path with the home page and a 200.
   const pagesLike = () =>
     Promise.resolve(
@@ -239,13 +242,15 @@ Deno.test("desktopInfo reads as 'not the app' wherever the launcher is absent", 
         headers: { "content-type": "text/html; charset=utf-8" },
       }),
     );
-  assertEquals(await desktopInfo(pagesLike), undefined);
+  assertEquals(await desktopInfo(token, pagesLike), undefined);
   const notFound = () => Promise.resolve(new Response("nope", { status: 404 }));
-  assertEquals(await desktopInfo(notFound), undefined);
+  assertEquals(await desktopInfo(token, notFound), undefined);
   const offline = () => Promise.reject(new Error("network"));
-  assertEquals(await desktopInfo(offline), undefined);
-  const app = () =>
-    Promise.resolve(
+  assertEquals(await desktopInfo(token, offline), undefined);
+  let sent: HeadersInit | undefined;
+  const app = (_path: string, init: RequestInit) => {
+    sent = init.headers;
+    return Promise.resolve(
       new Response(
         JSON.stringify({
           native: true,
@@ -255,7 +260,66 @@ Deno.test("desktopInfo reads as 'not the app' wherever the launcher is absent", 
         { headers: { "content-type": "application/json; charset=utf-8" } },
       ),
     );
-  assertEquals((await desktopInfo(app))?.kernelPorts, [1, 2, 3, 4, 5]);
+  };
+  const info = await desktopInfo(token, app);
+  assertEquals(info?.kernelPorts, [1, 2, 3, 4, 5]);
+  assertEquals(info?.token, "t0k3n");
+  assertEquals(sent, { authorization: "Bearer t0k3n" });
+  // The desktop app refusing a tab without the token: the page says so.
+  const refused = () => Promise.resolve(new Response("{}", { status: 401 }));
+  const said = await desktopInfo(
+    Promise.resolve(undefined),
+    refused,
+    () => Promise.reject(new Error("open it from the launcher")),
+  ).catch((e: Error) => e.message);
+  assertEquals(said, "open it from the launcher");
+});
+
+Deno.test("a tab trades its launch code once, drops it from the URL, and keeps the token over a reload", async () => {
+  const replaced: string[] = [];
+  const fakeLocation = { hash: "#code=c0de", pathname: "/", search: "?env=go" };
+  const saved = Object.getOwnPropertyDescriptors(globalThis);
+  Object.defineProperty(globalThis, "location", {
+    value: fakeLocation,
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "history", {
+    value: {
+      state: null,
+      replaceState(_state: unknown, _unused: string, url: string) {
+        replaced.push(url);
+        fakeLocation.hash = "";
+      },
+    },
+    configurable: true,
+  });
+  const exchanged: string[] = [];
+  const session = (_path: string, init: RequestInit) => {
+    exchanged.push(String(init.body));
+    return Promise.resolve(Response.json({ token: "t0k3n" }));
+  };
+  try {
+    sessionStorage.clear();
+    assertEquals(await desktopToken(session), "t0k3n");
+    assertEquals(exchanged, ["c0de"]);
+    assertEquals(replaced, ["/?env=go"]);
+    // A reload: no code in the URL, the token is still this tab's.
+    assertEquals(await desktopToken(session), "t0k3n");
+    assertEquals(exchanged, ["c0de"]);
+    // A tab that never had a code (or a used one) has no token.
+    sessionStorage.clear();
+    assertEquals(await desktopToken(session), undefined);
+    fakeLocation.hash = "#code=used";
+    const used = () =>
+      Promise.resolve(Response.json({ error: "used" }, { status: 401 }));
+    assertEquals(await desktopToken(used), undefined);
+  } finally {
+    sessionStorage.clear();
+    for (const name of ["location", "history"]) {
+      if (saved[name]) Object.defineProperty(globalThis, name, saved[name]);
+      else delete (globalThis as Record<string, unknown>)[name];
+    }
+  }
 });
 
 Deno.test("the launcher refuses other origins on the sandbox endpoints", async () => {
@@ -293,7 +357,7 @@ Deno.test("the launcher refuses other origins on the sandbox endpoints", async (
   }
 });
 
-Deno.test("the sandbox answers only the launcher's own page or a token holder", async () => {
+Deno.test("the sandbox answers only a holder of the token, which a one-time code hands the page", async () => {
   const upstream = Deno.serve(
     { port: 0, hostname: "127.0.0.1", onListen() {} },
     (req) => Deno.upgradeWebSocket(req).response,
@@ -311,11 +375,21 @@ Deno.test("the sandbox answers only the launcher's own page or a token holder", 
   const server = startDesktopServer(dist, host, { apiToken: "s3cret" });
   const port = new URL(server.url).port;
   const own = `127.0.0.1:${port}`;
+  const responses: Response[] = [];
+  const call = async (path: string, init?: RequestInit) => {
+    const res = await fetch(`${server.url}${path}`, init);
+    responses.push(res);
+    return res;
+  };
+  const exchange = (code: string) =>
+    call("desktop/session", { method: "POST", body: code });
   try {
     // A local program that sends no Origin and holds no token gets neither
-    // the token nor a shell, nor the page.
-    for (const path of ["desktop.json", "", "jupyter/lab/"]) {
-      const res = await fetch(`${server.url}${path}`);
+    // the token nor a shell. The page's files are the public site's.
+    for (const path of ["desktop.json", "desktop/code"]) {
+      const res = await call(path, {
+        method: path === "desktop.json" ? "GET" : "POST",
+      });
       assertEquals(res.status, 401, path);
       assertEquals((await res.text()).includes("s3cret"), false, path);
     }
@@ -325,60 +399,57 @@ Deno.test("the sandbox answers only the launcher's own page or a token holder", 
         " 401 ",
         `${path} upgrade`,
       );
+      assertStringIncludes(
+        await statusWithHost(server.url, path, own, true, undefined, path, [
+          "Sec-WebSocket-Protocol: yurt, bearer.nope",
+        ]),
+        " 401 ",
+        `${path} upgrade, wrong token`,
+      );
     }
-    // A wrong token in the URL opens nothing.
-    const wrong = await fetch(`${server.url}?token=nope`, {
-      redirect: "manual",
-    });
-    assertEquals(wrong.status, 401);
-    await wrong.body?.cancel();
-    // The URL the launcher opens carries the token once: the server trades it
-    // for a cookie only the browser holds, and sends the page on without it.
-    const opened = await fetch(`${server.url}jupyter/lab/?token=s3cret`, {
-      redirect: "manual",
-    });
-    assertEquals(opened.status, 303);
-    assertEquals(opened.headers.get("location"), "/jupyter/lab/");
-    await opened.body?.cancel();
-    const setCookie = opened.headers.get("set-cookie") ?? "";
-    assertStringIncludes(setCookie, "HttpOnly");
-    assertStringIncludes(setCookie, "SameSite=Strict");
-    const cookie = setCookie.split(";")[0];
-    assertStringIncludes(cookie, "=");
-    // With the cookie: the page, its token, and its sockets.
     for (const path of ["", "jupyter/lab/"]) {
-      const res = await fetch(`${server.url}${path}`, {
-        headers: { cookie },
-      });
+      const res = await call(path);
       assertEquals(res.status, 200, path);
-      await res.body?.cancel();
+      assertEquals((await res.text()).includes("s3cret"), false, path);
     }
-    const info = await fetch(`${server.url}desktop.json`, {
-      headers: { cookie },
+    // No code was issued: none opens anything.
+    assertEquals((await exchange("")).status, 401);
+    assertEquals((await exchange("0".repeat(32))).status, 401);
+    // The launcher asks for a code with the token, and opens the page with
+    // it in the fragment; never the token, never a query.
+    const page = await launcherPageUrl(server.url, "s3cret");
+    const code =
+      page.match(/^http:\/\/127\.0\.0\.1:\d+\/#code=([0-9a-f]{32})$/)![1];
+    assertEquals(page.startsWith(server.url), true);
+    // The page trades it, once, for the token.
+    const first = await exchange(code);
+    assertEquals(first.status, 200);
+    const { token } = await first.json();
+    assertEquals(token, "s3cret");
+    const again = await exchange(code);
+    assertEquals(again.status, 401);
+    // A second launch gets a fresh code, which works once too.
+    const second =
+      (await launcherPageUrl(server.url, "s3cret")).split("#code=")[1];
+    assertEquals(second === code, false);
+    assertEquals((await exchange(second)).status, 200);
+    // With the token: /desktop.json, and the sockets as a browser opens
+    // them (the token as a protocol, `yurt` answered) or a program does.
+    const info = await call("desktop.json", {
+      headers: { authorization: `Bearer ${token}` },
     });
     assertEquals((await info.json()).apiToken, "s3cret");
-    assertStringIncludes(
-      await statusWithHost(
-        server.url,
-        "/ws/tty",
-        own,
-        true,
-        undefined,
-        "/ws/tty",
-        [
-          `Cookie: ${cookie}`,
-        ],
-      ),
-      " 101 ",
-      "cookie upgrade",
-    );
-    // A program with the token (the launcher's own probe) may use it as a
-    // bearer instead.
-    const probe = await fetch(`${server.url}desktop.json`, {
-      headers: { authorization: "Bearer s3cret" },
+    const ws = new WebSocket(`${server.url.replace("http", "ws")}ws/tty`, [
+      "yurt",
+      `bearer.${token}`,
+    ]);
+    await new Promise((resolve, reject) => {
+      ws.onopen = resolve;
+      ws.onerror = () => reject(new Error("the page's socket failed"));
     });
-    assertEquals(probe.status, 200);
-    await probe.body?.cancel();
+    assertEquals(ws.protocol, "yurt");
+    ws.close();
+    await new Promise((resolve) => (ws.onclose = resolve));
     assertStringIncludes(
       await statusWithHost(
         server.url,
@@ -388,43 +459,18 @@ Deno.test("the sandbox answers only the launcher's own page or a token holder", 
         undefined,
         "/ws/tty",
         [
-          "Authorization: Bearer s3cret",
+          `Authorization: Bearer ${token}`,
         ],
       ),
       " 101 ",
       "bearer upgrade",
     );
-    // The redirect never leaves this server, whatever the path looks like.
-    const slashes = await statusWithHost(
-      server.url,
-      "//evil.example/",
-      own,
-      false,
-      undefined,
-      "//evil.example/?token=s3cret",
-    );
-    assertStringIncludes(slashes, " 303 ");
-    const located = await rawWithHost(
-      server.url,
-      "//evil.example/?token=s3cret",
-      own,
-    );
-    assertStringIncludes(located.toLowerCase(), "location: /evil.example/\r\n");
-    // Another port's page may set a cookie of the same name; the real one
-    // still counts.
-    const tossed = await fetch(`${server.url}desktop.json`, {
-      headers: { cookie: `${cookie.split("=")[0]}=nope; ${cookie}` },
-    });
-    assertEquals(tossed.status, 200);
-    await tossed.body?.cancel();
-    // A forged cookie value is no proof.
-    const forged = await fetch(`${server.url}desktop.json`, {
-      headers: { cookie: `${cookie.split("=")[0]}=nope` },
-    });
-    assertEquals(forged.status, 401);
-    await forged.body?.cancel();
+    // Nothing here sets a cookie.
+    for (const res of responses) {
+      assertEquals(res.headers.get("set-cookie"), null, res.url);
+    }
     // A rebinding page: Origin matching its own foreign Host, even with the
-    // cookie, is refused.
+    // token, is refused.
     const evil = `rebind.example:${port}`;
     assertStringIncludes(
       await statusWithHost(
@@ -434,14 +480,46 @@ Deno.test("the sandbox answers only the launcher's own page or a token holder", 
         false,
         `http://${evil}`,
         "/desktop.json",
-        [`Cookie: ${cookie}`],
+        [`Authorization: Bearer ${token}`],
       ),
       " 403 ",
       "rebinding",
     );
   } finally {
+    for (const res of responses) await res.body?.cancel().catch(() => {});
     await server.shutdown();
     await upstream.shutdown();
+    await Deno.remove(dist, { recursive: true });
+  }
+});
+
+Deno.test("a launch code expires", async () => {
+  const host = {
+    url: "http://127.0.0.1:1/",
+    token: "deadbeef",
+    kernelPorts: [1, 2, 3, 4, 5] as [number, number, number, number, number],
+    bootMs: 1,
+    request: () => Promise.reject(new Error("not asked in this test")),
+    sessions: true,
+    stop() {},
+  };
+  const dist = await fakeDist();
+  const server = startDesktopServer(dist, host, { apiToken: "s3cret" });
+  const realNow = Date.now;
+  try {
+    const code =
+      (await launcherPageUrl(server.url, "s3cret")).split("#code=")[1];
+    const issued = realNow();
+    Date.now = () => issued + LAUNCH_CODE_MS + 1;
+    const late = await fetch(`${server.url}desktop/session`, {
+      method: "POST",
+      body: code,
+    });
+    assertEquals(late.status, 401);
+    await late.body?.cancel();
+  } finally {
+    Date.now = realNow;
+    await server.shutdown();
     await Deno.remove(dist, { recursive: true });
   }
 });

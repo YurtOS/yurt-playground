@@ -478,24 +478,55 @@ export function createLauncherBoundary(): {
   };
 }
 
-/** The page URL the launcher prints and opens: the server's `url` carrying
- * this launch's token once, which the server trades for a cookie. */
-export function launcherPageUrl(url: string, apiToken: string): string {
-  return `${url}?token=${apiToken}`;
+/** How long a launch code opens the page: long enough for a browser to
+ * start, short enough that a copy of the URL (the opener's command line,
+ * the browser's history) is dead by the time anyone reads it. */
+export const LAUNCH_CODE_MS = 2 * 60_000;
+
+/** The page URL the launcher prints and opens: the server's `url` with a
+ * fresh one-time code in the fragment, which no browser sends to a server.
+ * The page trades the code for the token once (`/desktop/session`). */
+export async function launcherPageUrl(
+  url: string,
+  apiToken: string,
+): Promise<string> {
+  const response = await fetch(new URL("desktop/code", url), {
+    method: "POST",
+    headers: { authorization: `Bearer ${apiToken}` },
+    signal: AbortSignal.timeout(2000),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`desktop/code: ${response.status}`);
+  }
+  const { code } = await response.json();
+  return `${url}#code=${code}`;
 }
 
-/** Every value of cookie `name` in a `Cookie` header: a page on another
- * port of the same host may set one of that name too (cookies ignore the
- * port), so none of them is the one by position. */
-function cookieValues(header: string | null, name: string): string[] {
-  const values: string[] = [];
-  for (const part of (header ?? "").split(";")) {
-    const at = part.indexOf("=");
-    if (at > 0 && part.slice(0, at).trim() === name) {
-      values.push(part.slice(at + 1).trim());
-    }
+/** The token a request presents: an `Authorization: Bearer` header, or for
+ * a browser's WebSocket (which cannot set headers) a `bearer.<token>` entry
+ * in `Sec-WebSocket-Protocol`. */
+function presentedToken(req: Request): string {
+  const auth = req.headers.get("authorization") ?? "";
+  if (auth.startsWith("Bearer ")) return auth.slice(7).trim();
+  for (
+    const entry of (req.headers.get("sec-websocket-protocol") ?? "").split(",")
+  ) {
+    const value = entry.trim();
+    if (value.startsWith("bearer.")) return value.slice(7);
   }
-  return values;
+  return "";
+}
+
+function jsonResponse(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: {
+      ...ISOLATION_HEADERS,
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    },
+  });
 }
 
 /** The refusal for a request whose Host is not ours. Under `/api` it is the
@@ -531,10 +562,10 @@ function refuseHost(req: Request): Response {
  * runs commands and moves files for a driver (src/desktop_api.ts) --
  * behind `apiToken`, which `/desktop.json` hands the page. Every request must
  * carry a `Host` of `127.0.0.1` or `localhost` on the bound port (DNS rebinding;
- * see `allowedHostsFor`), else 403. With a native host, everything outside
- * `/api` (the page, `/desktop.json`, `/ws/*`) also needs proof of the token:
- * the cookie the page got by opening `launcherPageUrl`, or the token as a
- * bearer, else 401. */
+ * see `allowedHostsFor`), else 403. With a native host, `/desktop.json` and
+ * `/ws/*` also need the token as a bearer, else 401; the page gets it by
+ * trading the one-time code in `launcherPageUrl` at `/desktop/session`. The
+ * page's files are the public site's and need nothing. */
 export function startDesktopServer(
   distDir: string,
   host?: DesktopHost,
@@ -544,9 +575,8 @@ export function startDesktopServer(
   const apiToken = options.apiToken ?? freshApiToken();
   const boundary = createLauncherBoundary();
   let api: ReturnType<typeof createDesktopApi> | undefined;
-  // Set once the port is bound: cookies are per host, not per port, so the
-  // name says which launcher's it is.
-  let cookieName = "";
+  // Launch codes not yet used, and when each stops working.
+  const codes = new Map<string, number>();
   const route = host === undefined ? files : (req: Request) => {
     const url = new URL(req.url);
     const path = url.pathname;
@@ -566,7 +596,8 @@ export function startDesktopServer(
     // sandbox.
     const origin = req.headers.get("origin");
     if (
-      (path === "/desktop.json" || path.startsWith("/ws/")) &&
+      (path === "/desktop.json" || path.startsWith("/ws/") ||
+        path.startsWith("/desktop/")) &&
       origin !== null && !boundary.originAllowed(origin)
     ) {
       return Promise.resolve(
@@ -576,47 +607,39 @@ export function startDesktopServer(
         }),
       );
     }
-    // The page, its token and its sockets are the launcher's page's alone.
-    // A program on the machine sends no Origin, so the check above cannot
-    // tell it from the page; proof of the token can. The browser gets it
-    // from the URL the launcher opened, once, as a cookie no script reads
-    // and no other site's request carries; a program may present the token
-    // itself.
-    const offered = url.searchParams.get("token");
-    if (
-      offered !== null && req.method === "GET" && sameToken(offered, apiToken)
-    ) {
-      url.searchParams.delete("token");
-      return Promise.resolve(
-        new Response(null, {
-          status: 303,
-          headers: {
-            ...ISOLATION_HEADERS,
-            // Never `//host/…`: the redirect stays on this server.
-            location: `/${url.pathname.replace(/^\/+/, "")}${url.search}`,
-            "set-cookie":
-              `${cookieName}=${apiToken}; Path=/; HttpOnly; SameSite=Strict`,
-          },
-        }),
-      );
+    // The page's own files are the public site's: no secret, no auth. The
+    // token, and the sandbox behind it, are the launcher's page's alone. A
+    // program on the machine sends no Origin, so the check above cannot tell
+    // it from the page; holding the token can. The page gets it once, for
+    // the one-time code the launcher put in the URL it opened.
+    if (path === "/desktop/session" && req.method === "POST") {
+      return req.text().then((code) => {
+        const expires = codes.get(code);
+        codes.delete(code);
+        return expires !== undefined && Date.now() < expires
+          ? jsonResponse({ token: apiToken })
+          : jsonResponse({ error: "this launch code is used or expired" }, 401);
+      });
     }
-    const auth = req.headers.get("authorization") ?? "";
-    const presented = auth.startsWith("Bearer ")
-      ? [auth.slice(7).trim()]
-      : cookieValues(req.headers.get("cookie"), cookieName);
-    if (!presented.some((p) => p !== "" && sameToken(p, apiToken))) {
+    const guarded = path === "/desktop.json" || path.startsWith("/ws/") ||
+      path.startsWith("/desktop/");
+    if (guarded && !sameToken(presentedToken(req), apiToken)) {
       return Promise.resolve(
-        new Response(
-          "Open the URL yurt-playground printed: it carries this launch's token.\n",
-          {
-            status: 401,
-            headers: {
-              ...ISOLATION_HEADERS,
-              "content-type": "text/plain; charset=utf-8",
-            },
-          },
+        jsonResponse(
+          { error: "open the playground from yurt-playground" },
+          401,
         ),
       );
+    }
+    // A launch (the launcher itself, or a second one) asks for a code.
+    if (path === "/desktop/code" && req.method === "POST") {
+      const now = Date.now();
+      for (const [old, expires] of codes) {
+        if (expires <= now) codes.delete(old);
+      }
+      const code = freshApiToken();
+      codes.set(code, now + LAUNCH_CODE_MS);
+      return Promise.resolve(jsonResponse({ code }));
     }
     if (path === "/desktop.json") {
       return Promise.resolve(
@@ -660,7 +683,6 @@ export function startDesktopServer(
     throw new Error("desktop server did not bind a TCP port");
   }
   boundary.bind(addr.port);
-  cookieName = `yurt_playground_${addr.port}`;
 
   return {
     url: `http://127.0.0.1:${addr.port}/`,

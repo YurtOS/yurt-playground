@@ -195,12 +195,17 @@ through a file. A process running as you on this machine is you: that is the
 whole of the access model. Errors are `{error, code}`; an `Origin` other than
 the launcher's own is refused, as is any `Host` but `127.0.0.1` or `localhost`
 on the launcher's port (DNS rebinding; a forwarded port or a proxy name gets a
-403), so no web page can reach it. The page itself, its `/desktop.json` and its
-terminal and kernel sockets need the token too: the URL the launcher prints and
-opens carries it once (`?token=`), and the launcher trades it for a cookie
-(`HttpOnly`, `SameSite=Strict`) and drops it from the address bar; anything else
-gets a 401. The page's `window.yurt` and a `curl` share one registry: at most 16
-running or stuck executions per sandbox, results kept ten minutes or until read.
+403), so no web page can reach it. The page's `/desktop.json` and its terminal
+and kernel sockets need the token too, else a 401; the page's files are the
+public site's and need nothing. The URL the launcher prints and opens carries a
+one-time code in its fragment (`#code=`, which a browser never sends to a
+server), not the token: the page drops it from the address bar, trades it once
+for the token, and keeps that in the tab's `sessionStorage` (a reload keeps
+working; a new tab opened by hand does not, and says to open the app from its
+launcher). A code is dead after its first use or two minutes, whichever comes
+first; each launch gives a fresh one. The page's `window.yurt` and a `curl`
+share one registry: at most 16 running or stuck executions per sandbox, results
+kept ten minutes or until read.
 
 ## Playwright in the sandbox
 
@@ -273,11 +278,11 @@ then `sudo apt install ./Yurt-Playground-<arch>-unknown-linux-gnu.deb` and run
 `yurt-playground` (or the _Yurt Playground_ desktop entry). Ctrl-C stops it.
 
 Either way the launcher prints
-`Yurt playground: http://127.0.0.1:<port>/?token=<token>` and opens it in your
-default browser. Open that URL, not the bare port: the token in it is what lets
-the page reach the sandbox (a fresh one each launch). `yurt-playground --port N`
-fixes the port and `--no-open` skips the browser (a headless box, a script);
-`--help` lists them.
+`Yurt playground: http://127.0.0.1:<port>/#code=<code>` and opens it in your
+default browser. The code opens the page once, within two minutes; for another
+tab or browser, run `yurt-playground` again, which opens the running app with a
+fresh code. `yurt-playground --port N` fixes the port and `--no-open` skips the
+browser (a headless box, a script); `--help` lists them.
 
 Inside the app: the launcher (this repository, compiled with Deno), the site as
 deployed, and the native sandbox (the Yurt desktop host and runtime, the kernel

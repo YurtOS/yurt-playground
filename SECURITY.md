@@ -40,10 +40,10 @@ you in the advisory unless you would rather we did not.
   processes beyond what the sandbox grants it — in the tab, in the desktop app,
   or through `yurt run`/`yurt exec`.
 - **The desktop app's local server** (bound to `127.0.0.1`, answering only its
-  own loopback `Host`, and guarded by a per-run token: a bearer on `/api/*`, and
-  on the page, `/desktop.json` and `/ws/*` a cookie the page gets from the URL
-  the launcher opens): anything that lets another program or another web page on
-  the machine drive a sandbox it was not given the token for.
+  own loopback `Host`, and guarded by a per-run token, a bearer on `/api/*`,
+  `/desktop.json` and `/ws/*`, which the page gets for the one-time code in the
+  URL the launcher opens): anything that lets another program or another web
+  page on the machine drive a sandbox it was not given the token for.
 - **The hosted page:** anything that escapes the page's Content-Security-Policy
   or cross-origin isolation, or that lets another site read or drive the sandbox
   in a visitor's tab.
