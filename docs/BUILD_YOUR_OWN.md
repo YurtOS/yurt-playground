@@ -8,7 +8,7 @@ was: the request counter it keeps in memory goes on from the checkpoint.
 Everything here uses public downloads only: the `yurtos/yurt` and
 `yurtos/yurt-sdk` images on Docker Hub, and the playground image that
 `yurt pull` fetches from this repository's releases. Every command of the Docker
-path below, up to _Clean up_, was run as written, in this order, on 2026-12-10
+path below, up to _Clean up_, was run as written, in this order, on 2026-12-20
 (UTC), on an Apple Silicon Mac with Docker in colima, and the output shown is
 what it printed (container IDs and the progress of `docker build` and
 `cargo-yurt` left out). The Linux install lines, the Go step without the
@@ -44,16 +44,16 @@ yurt pull playground
 ```
 
 ```text
-using the playground image from desktop-playground-2026.12.10-e7aee5a (the newest published train)
-pulling https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.10-e7aee5a/playground.yurtimg
+using the playground image from desktop-playground-2026.12.19-8fe11f7 (this CLI's train)
+pulling https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.19-8fe11f7/playground.yurtimg
 /var/lib/yurt/.yurt/images/playground.yurtimg
 compiling node and python3 in the background (log: /var/lib/yurt/.yurt/state/warm.log)
 ```
 
-That is the output of `yurt` `0.1.3+playground.2026.12.10.e7aee5a` (what
+That is the output of `yurt` `0.1.3+playground.2026.12.19.8fe11f7` (what
 `yurt --version` prints; the `docker pull` lines make sure your cached `latest`
-is not an older one). The next release (not out yet) takes the playground image
-of its own train first, and says so with `(this CLI's train)`.
+is not an older one). `yurt pull playground` takes the playground image of the
+CLI's own train.
 
 The names here start with `doc-` so that they cannot clash with containers or
 images of your own. The `yurt` shell function runs the `yurt` command in the
@@ -129,7 +129,7 @@ yurt rm py-build
 
 ```text
 py-build
-py-server: /var/lib/yurt/.yurt/images/py-server.yurtimg (sha256 9bcf28a8738be40ab8bc617198a399d97c73ee065f1315baf535aba4cb99a18e)
+py-server: /var/lib/yurt/.yurt/images/py-server.yurtimg (sha256 d5e124b3dfc0114f0c96c40251235b08096a74a7700e026c4486e0edfd514e23)
 py-build
 ```
 
@@ -145,14 +145,13 @@ curl -s localhost:8080
 
 ```text
 py
-python count=1 started_ms=1796942159145
-python count=2 started_ms=1796942159145
-python count=3 started_ms=1796942159145
+python count=1 started_ms=1797750533700
+python count=2 started_ms=1797750533700
+python count=3 started_ms=1797750533700
 ```
 
-The first Python start in a new container takes 20 to 40 s: the sandbox's
-`python3` is compiled once for this machine (`yurt pull` starts that compile in
-the background). Later starts in the same container take about 2 s.
+`yurt pull` starts compiling `node` and `python3` in the background (its output
+says so), and the first answer came 2.1 s after `yurt run` in a new container.
 
 **Checkpoint it, and start three copies.** `yurt checkpoint` writes the running
 sandbox (its memory, its processes and its disk) to a file and leaves it
@@ -167,30 +166,21 @@ curl -s localhost:8081
 ```
 
 ```text
-init: can't log to /dev/tty5
-init started: BusyBox v1.37.0 (2026-12-10 15:37:29 UTC)
-init: can't log to /dev/tty5
-starting pid 3, tty '': '/bin/sh /etc/init.d/rcS'
-init: can't log to /dev/tty5
-starting pid 14, tty '': '/bin/sh -c 'exec sleep 2147483647''
 checkpoint of py written to /var/lib/yurt/py.ckpt
 py
 py-8081
 py-8082
 py-8083
-python count=4 started_ms=1796942159145
-python count=4 started_ms=1796942159145
-python count=4 started_ms=1796942159145
-python count=5 started_ms=1796942159145
+python count=4 started_ms=1797750533700
+python count=4 started_ms=1797750533700
+python count=4 started_ms=1797750533700
+python count=5 started_ms=1797750533700
 ```
 
-The `init:` and `starting pid` lines are the playground init's console, which
-`yurt checkpoint` prints in `yurt` `0.1.3+playground.2026.12.10.e7aee5a`; the
-next release (not out yet) leaves them out. Every copy answers `count=4` with
-the same `started_ms`: it is the program that answered the first three requests,
-carrying on from its memory at the checkpoint. The copies are separate from then
-on: a second request to one of them is its `count=5`, and the others do not see
-it.
+Every copy answers `count=4` with the same `started_ms`: it is the program that
+answered the first three requests, carrying on from its memory at the
+checkpoint. The copies are separate from then on: a second request to one of
+them is its `count=5`, and the others do not see it.
 
 ```sh
 yurt rm py-8081 py-8082 py-8083
@@ -200,9 +190,8 @@ yurt rm py-8081 py-8082 py-8083
 
 Go programs for Yurt are built by Yurt's own Go, a package you install in a
 sandbox. The program is then copied out and packaged in an image of its own,
-`FROM scratch`: that image holds just the program, so it is small (one program
-instead of a 136 MB copy of the build sandbox's disk), and its copies restore
-faster.
+`FROM scratch`: that image holds just the program, not a copy of the build
+sandbox's disk with the Go toolchain in it.
 
 ```sh
 mkdir go
@@ -254,12 +243,12 @@ yurt rm go-build
 ```text
 go-build
 updated official
-install go 1.28.0-devel-yurt_5
+install go 1.28.0-devel-yurt_6
 go-build
 ```
 
-`go build` prints nothing and takes 2 to 6 minutes: the first build in a sandbox
-compiles Go's standard library too.
+`go build` prints nothing; it took 98 s in the run of _Measured times_, as the
+first build in a sandbox compiles Go's standard library too.
 
 **Package it.** The image is the program at `/usr/local/bin/server` and the two
 files that name its user. `yurt cp` does not keep the program's execute
@@ -282,7 +271,7 @@ docker save doc-go-server | yurt image import -t go-server -
 `docker build` shows its progress; the import prints:
 
 ```text
-imported sha256:fa135e05188659702e571f99e8882b261d84f985ab0276de680356aaf6534ba9 as go-server
+imported sha256:714e83de04b9a31ca0277c0e970d25defbd1f993eb27bc85d19333bf2c308466 as go-server
 /var/lib/yurt/.yurt/images/go-server.yurtimg
 ```
 
@@ -304,20 +293,32 @@ yurt rm go-8081 go-8082 go-8083
 
 ```text
 go
-go count=1 started_ms=1796942322855
-go count=2 started_ms=1796942322855
-go count=3 started_ms=1796942322855
+go count=1 started_ms=1797750649897
+go count=2 started_ms=1797750649897
+go count=3 started_ms=1797750649897
 checkpoint of go written to /var/lib/yurt/go.ckpt
 go
 go-8081
 go-8082
 go-8083
-go count=4 started_ms=1796942322855
-go count=4 started_ms=1796942322855
-go count=4 started_ms=1796942322855
+go count=4 started_ms=1797750649897
+go count=4 started_ms=1797750649897
+go count=4 started_ms=1797750649897
 go-8081
 go-8082
 go-8083
+```
+
+**Note (2026-12-20): a restore may be refused after `go build`.** Building Go in
+the container can make the daemon overestimate the memory each sandbox needs; a
+later restore, such as the third copy here, is then refused with an error that
+says `host is full (memory)`. Not every run hits it. This is a known defect,
+being fixed. Restarting the container resets the estimate, and its images and
+checkpoints stay:
+
+```sh
+docker restart doc-yurt
+until yurt daemon status >/dev/null 2>&1; do sleep 1; done
 ```
 
 ## 4. A Rust service
@@ -384,7 +385,7 @@ docker save doc-rust-server | yurt image import -t rust-server -
 After `cargo-yurt`'s and `docker build`'s progress, the import prints:
 
 ```text
-imported sha256:bd3eca8b81bb855d21af84eacaea7487589bd8a893da6a4557a82abba7dde940 as rust-server
+imported sha256:7ba3ee6437596314bb6c3b76cb2ca377cb62b5235c964d346bc36d898592afaa as rust-server
 /var/lib/yurt/.yurt/images/rust-server.yurtimg
 ```
 
@@ -404,17 +405,17 @@ yurt rm rust-8081 rust-8082 rust-8083
 
 ```text
 rust
-rust count=1 started_ms=1796942330101
-rust count=2 started_ms=1796942330101
-rust count=3 started_ms=1796942330101
+rust count=1 started_ms=1797750654949
+rust count=2 started_ms=1797750654949
+rust count=3 started_ms=1797750654949
 checkpoint of rust written to /var/lib/yurt/rust.ckpt
 rust
 rust-8081
 rust-8082
 rust-8083
-rust count=4 started_ms=1796942330101
-rust count=4 started_ms=1796942330101
-rust count=4 started_ms=1796942330101
+rust count=4 started_ms=1797750654949
+rust count=4 started_ms=1797750654949
+rust count=4 started_ms=1797750654949
 rust-8081
 rust-8082
 rust-8083
@@ -422,30 +423,21 @@ rust-8083
 
 ## Measured times
 
-Measured on 2026-12-10 (UTC) in a run that used only public pages and images: on
-an Apple Silicon Mac (arm64), in Docker (colima, 6 CPUs, 12 GiB), with the
-released images `yurtos/yurt:latest` (yurt 0.1.3+playground.2026.12.09.4e5c630,
-then `latest`; the guide's own run below used
-0.1.3+playground.2026.12.10.e7aee5a) and `yurtos/yurt-sdk:latest` (SDK 0.0.51,
-Rust 1.98.1), and programs like the ones above. "First answer" runs from
-`yurt run` to the first HTTP answer, and "restore" from `yurt restore` to the
-restored copy's first answer, for each of three copies: each time was taken by
-running the command, then `curl` in a loop until the service answered. That
-answering `curl` is a request like any other, so it counts toward the service's
-request counter.
+Measured on 2026-12-20 (UTC), in a run of this guide's commands: on an Apple
+Silicon Mac (arm64), in Docker (colima, 6 CPUs, 12 GiB), with the released
+images `yurtos/yurt:latest` (yurt 0.1.3+playground.2026.12.19.8fe11f7) and
+`yurtos/yurt-sdk:latest` (SDK 0.0.55, Rust 1.100.1). "First answer" runs from
+`yurt run` to the first HTTP answer, in a new container, and "restore" from
+`yurt restore` to the restored copy's first answer, for each of three copies:
+each time was taken by running the command, then `curl` in a loop until the
+service answered. That answering `curl` is a request like any other, so it
+counts toward the service's request counter.
 
-| Service                          | Build                                                                      | First answer                                | Checkpoint      | Restore (3 copies) |
-| -------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------- | --------------- | ------------------ |
-| Python (`yurt commit`, `run -d`) | 30.5 s (sandbox, copy, commit)                                             | 20.3 s in a new container, 1.7 s after that | 0.91 s, 52.6 MB | 1.5-2.0 s          |
-| Go (`FROM scratch`, `--init`)    | 6 min 20 s: `pkg update` 14.2 s, `pkg install go` 27.6 s, `go build` 338 s | 1.3 s                                       | 0.56 s, 22.5 MB | 0.25-0.31 s        |
-| Rust (`FROM scratch`, `--init`)  | 14.8 s `cargo-yurt build`, 2.5 s `docker build` + `docker save`            | 1.4 s                                       | 0.03 s, 0.8 MB  | 0.11-0.14 s        |
-
-The run of this guide's commands later that evening, on the same kind of machine
-with other work running on it, gave: the first Python answer 38 s, `go build`
-123 s, restores 1.5-1.7 s (Python), 0.3 s (Go) and 0.1 s (Rust). The Go row is
-for the program packaged `FROM scratch`; committing the build sandbox instead
-gave a 136 MB image (the Go toolchain is in it) whose checkpoint is 18.4 MB and
-whose copies restore in 0.8 s.
+| Service                          | Build                                                                                | First answer | Checkpoint      | Restore (3 copies) |
+| -------------------------------- | ------------------------------------------------------------------------------------ | ------------ | --------------- | ------------------ |
+| Python (`yurt commit`, `run -d`) | 5.9 s (sandbox, copy, commit)                                                        | 2.1 s        | 0.30 s, 49.6 MB | 0.54-0.64 s        |
+| Go (`FROM scratch`, `--init`)    | 1 min 53 s: `pkg update` 3.0 s, `pkg install go` 12.4 s, `go build` 98 s             | 1.6 s        | 0.33 s, 22.5 MB | 0.21-0.23 s        |
+| Rust (`FROM scratch`, `--init`)  | 3.9 s `cargo-yurt build` (with the container's start), 0.3 s `docker build` + import | 0.22 s       | 0.05 s, 0.8 MB  | 0.09-0.10 s        |
 
 ## Things to know
 
@@ -464,52 +456,22 @@ whose copies restore in 0.8 s.
   ```text
   yurt: --init boots one program as pid 1: there is no shell to run a command in, and no terminal
   rust-env
-  rust count=1 started_ms=1796942330742
+  rust count=1 started_ms=1797750655507
   rust-env
   ```
 
   A program started without `--init` (`yurt run -d IMAGE COMMAND ARGS...`, as
   the Python service is) takes its arguments as usual.
-- **`yurt rm -f` is refused; plain `yurt rm` is enough.** A sandbox has no
-  stopped state, and `yurt rm` removes a running one at once:
-
-  ```sh
-  yurt run -d --name rm-demo playground sleep 1d
-  yurt rm -f rm-demo
-  yurt rm rm-demo
-  ```
-
-  ```text
-  rm-demo
-  error: unexpected argument '-f' found
-
-    tip: to pass '-f' as a value, use '-- -f'
-
-  Usage: yurt rm [NAMES]...
-
-  For more information, try '--help'.
-  rm-demo
-  ```
-
-- **The first start of a large program compiles it once.** The first time a new
-  container runs a program, the daemon compiles it for this machine: 20 to 40 s
-  for the playground's Python, a few seconds for a small Go or Rust program. The
-  compiled code is kept in the container, so later starts and restores do not
-  pay it again; a new container does.
+- **`yurt rm` removes a running sandbox at once.** A sandbox has no stopped
+  state; `yurt rm -f` does the same.
+- **A program's first start in a new container is slower.** The Go service's
+  first answer took 1.6 s in a new container and 0.18 s in one that had run it
+  before.
 - **The playground image's sandboxes can be checkpointed.** The Python service
   above runs in a sandbox of the playground image, with its init and shell, and
-  its checkpoint and restores work. In `yurt`
-  `0.1.3+playground.2026.12.10.e7aee5a`, `yurt checkpoint` prints that init's
-  console lines (`init: can't log to /dev/tty5`, ...); they are harmless.
-- **`yurt pull playground` may ask GitHub's API which release is the newest.**
-  In `yurt` `0.1.3+playground.2026.12.10.e7aee5a` it always does; the next
-  release (not out yet) first takes the image of the CLI's own train and asks
-  the API only when that fails. GitHub allows 60 such requests an hour from one
-  address without a login. When they are used up, the pull fails with an error
-  that ends in
-  `listing YurtOS/yurt-playground releases failed (exit status: 22) — the server answered an error`
-  (on macOS the exit status differs and the hint after it is missing). Pull the
-  newest release's image by its URL instead, which is not counted:
+  its checkpoint and restores work.
+- **An image by URL.** `yurt pull` also takes a `.yurtimg` URL, for example the
+  playground image of the newest release:
 
   ```sh
   yurt pull https://github.com/YurtOS/yurt-playground/releases/latest/download/playground.yurtimg
