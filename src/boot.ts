@@ -525,7 +525,7 @@ export async function loadPlaygroundKernel(
       platform,
       fullKernelMemory,
     ),
-    ...(network !== undefined && { tcp: network.tcp }),
+    ...network?.hostState(),
     // Fields of the JS host's that the page reaches only when the pinned
     // kernel has them (src/image_chunks.ts chunkedLowerApi).
     ...lower,
@@ -556,8 +556,9 @@ export async function restorePlaygroundKernel(
         fullKernelMemory,
       ),
       // A restored sandbox's connections come back closed: the kernel
-      // holds none of this backend's handles.
-      ...(network !== undefined && { tcp: network.tcp }),
+      // holds none of this backend's handles. The private networks come
+      // back from the page's config, not from the image.
+      ...network?.hostState(),
     },
     image.kernelMemory.byteLength,
   );

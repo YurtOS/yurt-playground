@@ -866,6 +866,7 @@ function boot(
       capturePackages: extra,
       networkRelay: relay?.relay,
       networkPorts: relay?.ports,
+      networkPrivateNets: relay?.privateNets,
       networkOn,
     }, chunkPort === undefined ? [] : [chunkPort]);
     if (relay !== undefined) {

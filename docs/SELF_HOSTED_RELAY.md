@@ -35,26 +35,27 @@ the relay behind your TLS proxy.
 
 ## Relay settings
 
-| Variable             | Meaning                                                                                                       | Default                                |
-| -------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| `RELAY_SECRET`       | Signs the relay's tokens. At least 32 characters. Required.                                                   |                                        |
-| `RELAY_ORIGINS`      | The exact origins of your page, comma-separated. Only pages there get tokens. Required.                       |                                        |
-| `TURNSTILE_SECRET`   | The secret key of a Cloudflare Turnstile widget: a visitor must pass it to get a token.                       | Required unless the next one is `none` |
-| `RELAY_HUMAN_CHECK`  | `none`: no Turnstile. Every page on `RELAY_ORIGINS` gets a token.                                             | Turnstile                              |
-| `RELAY_PORTS`        | The TCP ports tabs may reach, comma-separated. Replaces the default list.                                     | `80,443,9418`                          |
-| `RELAY_PRIVATE_NETS` | IPv4 networks tabs may reach besides public addresses, comma-separated (`10.20.0.0/16`). See the limit below. | none                                   |
-| `RELAY_HOSTNAME`     | The address the relay listens on.                                                                             | `127.0.0.1`                            |
+| Variable             | Meaning                                                                                                                   | Default                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `RELAY_SECRET`       | Signs the relay's tokens. At least 32 characters. Required.                                                               |                                        |
+| `RELAY_ORIGINS`      | The exact origins of your page, comma-separated. Only pages there get tokens. Required.                                   |                                        |
+| `TURNSTILE_SECRET`   | The secret key of a Cloudflare Turnstile widget: a visitor must pass it to get a token.                                   | Required unless the next one is `none` |
+| `RELAY_HUMAN_CHECK`  | `none`: no Turnstile. Every page on `RELAY_ORIGINS` gets a token.                                                         | Turnstile                              |
+| `RELAY_PORTS`        | The TCP ports tabs may reach, comma-separated. Replaces the default list.                                                 | `80,443,9418`                          |
+| `RELAY_PRIVATE_NETS` | IPv4 networks tabs may reach besides public addresses, comma-separated (`10.20.0.0/16`). See "Reaching private networks". | none                                   |
+| `RELAY_HOSTNAME`     | The address the relay listens on.                                                                                         | `127.0.0.1`                            |
 
 The port is the program's argument (`8788` above).
 
 ## Page settings
 
-| Variable                         | Meaning                                                                    |
-| -------------------------------- | -------------------------------------------------------------------------- |
-| `PLAYGROUND_NETWORK_RELAY`       | Your relay's URL. Empty: no network and no "Network" control.              |
-| `PLAYGROUND_TURNSTILE_SITE_KEY`  | Your Turnstile widget's site key, when the relay has a `TURNSTILE_SECRET`. |
-| `PLAYGROUND_NETWORK_HUMAN_CHECK` | `none`, when the relay runs with `RELAY_HUMAN_CHECK=none`.                 |
-| `PLAYGROUND_NETWORK_PORTS`       | The same list as the relay's `RELAY_PORTS`, when you set it.               |
+| Variable                          | Meaning                                                                    |
+| --------------------------------- | -------------------------------------------------------------------------- |
+| `PLAYGROUND_NETWORK_RELAY`        | Your relay's URL. Empty: no network and no "Network" control.              |
+| `PLAYGROUND_TURNSTILE_SITE_KEY`   | Your Turnstile widget's site key, when the relay has a `TURNSTILE_SECRET`. |
+| `PLAYGROUND_NETWORK_HUMAN_CHECK`  | `none`, when the relay runs with `RELAY_HUMAN_CHECK=none`.                 |
+| `PLAYGROUND_NETWORK_PORTS`        | The same list as the relay's `RELAY_PORTS`, when you set it.               |
+| `PLAYGROUND_NETWORK_PRIVATE_NETS` | The same list as the relay's `RELAY_PRIVATE_NETS`, when you set it.        |
 
 With `PLAYGROUND_NETWORK_RELAY` unset the page uses Yurt's relay, as before. A
 relay you name needs either its own site key or `none`: Yurt's key works only
@@ -72,9 +73,36 @@ The other limits stay: tokens are bound to the caller's address and last 20
 minutes, and connections, bytes and name lookups are capped per token and per
 caller (`docs/MAINTAINING.md`, "The network relay").
 
-Whatever `RELAY_PRIVATE_NETS` lists, the relay never connects to `0.0.0.0/8`,
-`127.0.0.0/8` (its own host), `169.254.0.0/16` (where cloud metadata services
-live) or `224.0.0.0/3`.
+## Reaching private networks
+
+Two checks stand between a tab and an address that is not public, and each needs
+the same list:
+
+- the relay's, set with `RELAY_PRIVATE_NETS`, and
+- the sandbox's own, in the page, set with `PLAYGROUND_NETWORK_PRIVATE_NETS`
+  when you build or serve the page. The page writes it into
+  `config/network.json`, and the kernel's host admits those networks when a
+  guest connects.
+
+```sh
+RELAY_PRIVATE_NETS=10.20.0.0/16,192.168.1.0/24 ...  deno run ... relay/deno.ts 8788
+PLAYGROUND_NETWORK_RELAY=https://relay.example.com \
+PLAYGROUND_NETWORK_PRIVATE_NETS=10.20.0.0/16,192.168.1.0/24 \
+  deno task build-static
+```
+
+Each entry is an IPv4 network written exactly: `10.20.0.0/16`, not
+`10.20.0.1/16` (host bits set), `010.20.0.0/16` or `10.20.0.0/016` (leading
+zeros). The page accepts commas or spaces between entries. The build refuses a
+malformed entry, and refuses the list without `PLAYGROUND_NETWORK_RELAY`. Unset,
+only public addresses are reachable.
+
+Whatever either list names, neither check lets a tab reach `0.0.0.0/8`,
+`127.0.0.0/8` (loopback), `169.254.0.0/16` (where cloud metadata services live)
+or `224.0.0.0/3`.
+
+The page's half needs a kernel from yurtos-kernel#6957 or later; an older kernel
+ignores the list and refuses every private address.
 
 ## Limits today
 
@@ -83,10 +111,6 @@ live) or `224.0.0.0/3`.
   Yurt's relay and that Cloudflare Turnstile checks the browser. With your own
   relay that text is wrong until you edit it.
 
-- **Private addresses are still refused by the sandbox itself.** The kernel's
-  host in the page refuses any connection to an address that is not public,
-  before the relay is asked. `RELAY_PRIVATE_NETS` is the relay's half of
-  reaching your internal services; the page's half is not built yet.
 - TCP only, IPv4 only, no UDP.
 - Behind a proxy, the relay sees the proxy's address as every caller's. A token
   is then no longer tied to one user's address, and the per-caller limits (10
