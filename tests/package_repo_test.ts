@@ -74,6 +74,9 @@ Deno.test("package repo: the variable names a directory over https, or http on l
       "https://pkgs.corp.example/a;b/",
       "https://pkgs.corp.example/a,b/",
       "https://pkgs.corp.example/a'b/",
+      // `*` is a CSP wildcard: these would admit every host, or a whole domain.
+      "https://*/",
+      "https://*.corp.example/yurt/",
       // A CSP host source cannot hold an IPv6 address.
       "http://[::1]:8000/",
     ]

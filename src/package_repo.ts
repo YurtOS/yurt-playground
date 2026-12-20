@@ -47,6 +47,8 @@ export function packageRepoUrl(
   }
   // `;` and `,` end a CSP directive and a policy; quotes mark its keywords.
   if (/[;,'"]/.test(url.href)) throw refuse("cannot be a CSP source");
+  // `*` in a CSP host source is a wildcard: `https://*/` would admit every host.
+  if (url.href.includes("*")) throw refuse("has a wildcard");
   return url.href.endsWith("/") ? url.href : `${url.href}/`;
 }
 
