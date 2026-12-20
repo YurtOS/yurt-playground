@@ -646,23 +646,16 @@ export function startDesktopServer(
       return Promise.resolve(jsonResponse({ code }));
     }
     if (path === "/desktop.json") {
+      // jsonResponse: no-store, so no cache keeps the token after the run.
       return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            native: true,
-            kernelPorts: host.kernelPorts,
-            bootMs: host.bootMs,
-            // The page's window.yurt goes through /api/*; a host without
-            // the routes leaves the page with no token and the notice.
-            ...(host.sessions ? { apiToken } : {}),
-          }),
-          {
-            headers: {
-              ...ISOLATION_HEADERS,
-              "content-type": "application/json; charset=utf-8",
-            },
-          },
-        ),
+        jsonResponse({
+          native: true,
+          kernelPorts: host.kernelPorts,
+          bootMs: host.bootMs,
+          // The page's window.yurt goes through /api/*; a host without
+          // the routes leaves the page with no token and the notice.
+          ...(host.sessions ? { apiToken } : {}),
+        }),
       );
     }
     if (path.startsWith("/ws/")) {

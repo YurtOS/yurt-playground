@@ -450,6 +450,8 @@ Deno.test("the sandbox answers only a holder of the token, which a one-time code
     const info = await call("desktop.json", {
       headers: { authorization: `Bearer ${token}` },
     });
+    // It carries the API token: no cache keeps it.
+    assertEquals(info.headers.get("cache-control"), "no-store");
     assertEquals((await info.json()).apiToken, "s3cret");
     const ws = new WebSocket(`${server.url.replace("http", "ws")}ws/tty`, [
       "yurt",

@@ -80,6 +80,8 @@ export async function desktopToken(
  * opened from the launcher (or from another tab of the app). Nothing
  * boots behind it. */
 function showOpenFromLauncher(): Promise<never> {
+  // A worker has no page to say it on; it waits all the same.
+  if (typeof document === "undefined") return new Promise(() => {});
   document.body.replaceChildren(
     Object.assign(document.createElement("p"), {
       textContent:

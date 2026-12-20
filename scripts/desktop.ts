@@ -105,7 +105,13 @@ async function openInBrowser(url: string) {
   } catch {
     // no file or no opener: the URL is printed below
   }
-  if (!success) console.log(`Open ${url} in a browser.`);
+  // A sandboxed browser (a snap or a Flatpak) may not read the file even
+  // though the opener succeeded: say where the page is either way.
+  console.log(
+    success
+      ? "If no browser tab opened, open the Yurt playground URL above (it works once, within 2 minutes)."
+      : `Open ${url} in a browser.`,
+  );
 }
 // One sandbox per user: a second launch would boot another (~1 GB) and
 // take the state file from the first. The claim is the state file itself,
