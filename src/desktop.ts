@@ -484,15 +484,18 @@ export function launcherPageUrl(url: string, apiToken: string): string {
   return `${url}?token=${apiToken}`;
 }
 
-/** The value of cookie `name` in a `Cookie` header, or "". */
-function cookieValue(header: string | null, name: string): string {
+/** Every value of cookie `name` in a `Cookie` header: a page on another
+ * port of the same host may set one of that name too (cookies ignore the
+ * port), so none of them is the one by position. */
+function cookieValues(header: string | null, name: string): string[] {
+  const values: string[] = [];
   for (const part of (header ?? "").split(";")) {
     const at = part.indexOf("=");
     if (at > 0 && part.slice(0, at).trim() === name) {
-      return part.slice(at + 1).trim();
+      values.push(part.slice(at + 1).trim());
     }
   }
-  return "";
+  return values;
 }
 
 /** The refusal for a request whose Host is not ours. Under `/api` it is the
@@ -589,7 +592,8 @@ export function startDesktopServer(
           status: 303,
           headers: {
             ...ISOLATION_HEADERS,
-            location: `${url.pathname}${url.search}`,
+            // Never `//host/…`: the redirect stays on this server.
+            location: `/${url.pathname.replace(/^\/+/, "")}${url.search}`,
             "set-cookie":
               `${cookieName}=${apiToken}; Path=/; HttpOnly; SameSite=Strict`,
           },
@@ -598,9 +602,9 @@ export function startDesktopServer(
     }
     const auth = req.headers.get("authorization") ?? "";
     const presented = auth.startsWith("Bearer ")
-      ? auth.slice(7).trim()
-      : cookieValue(req.headers.get("cookie"), cookieName);
-    if (presented === "" || !sameToken(presented, apiToken)) {
+      ? [auth.slice(7).trim()]
+      : cookieValues(req.headers.get("cookie"), cookieName);
+    if (!presented.some((p) => p !== "" && sameToken(p, apiToken))) {
       return Promise.resolve(
         new Response(
           "Open the URL yurt-playground printed: it carries this launch's token.\n",

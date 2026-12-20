@@ -102,9 +102,9 @@ const tokenFile = join(
 let claim: Deno.FsFile | null = null;
 for (let round = 0;; round++) {
   const running = await runningLauncher(tokenFile);
-  if (running?.url !== undefined) {
+  if (running?.url !== undefined && running.apiToken !== undefined) {
     // The page opens only with the launch's token (src/desktop.ts).
-    const page = launcherPageUrl(running.url, running.apiToken ?? "");
+    const page = launcherPageUrl(running.url, running.apiToken);
     console.log(
       `yurt-playground is already running (pid ${running.pid}): ${page}`,
     );

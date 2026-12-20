@@ -394,6 +394,29 @@ Deno.test("the sandbox answers only the launcher's own page or a token holder", 
       " 101 ",
       "bearer upgrade",
     );
+    // The redirect never leaves this server, whatever the path looks like.
+    const slashes = await statusWithHost(
+      server.url,
+      "//evil.example/",
+      own,
+      false,
+      undefined,
+      "//evil.example/?token=s3cret",
+    );
+    assertStringIncludes(slashes, " 303 ");
+    const located = await rawWithHost(
+      server.url,
+      "//evil.example/?token=s3cret",
+      own,
+    );
+    assertStringIncludes(located.toLowerCase(), "location: /evil.example/\r\n");
+    // Another port's page may set a cookie of the same name; the real one
+    // still counts.
+    const tossed = await fetch(`${server.url}desktop.json`, {
+      headers: { cookie: `${cookie.split("=")[0]}=nope; ${cookie}` },
+    });
+    assertEquals(tossed.status, 200);
+    await tossed.body?.cancel();
     // A forged cookie value is no proof.
     const forged = await fetch(`${server.url}desktop.json`, {
       headers: { cookie: `${cookie.split("=")[0]}=nope` },
