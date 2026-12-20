@@ -10,6 +10,7 @@ import {
   freshApiToken,
   LAUNCHER_USAGE,
   type LauncherArgs,
+  launcherPageUrl,
   launcherVersion,
   parseLauncherArgs,
   removeLauncherState,
@@ -102,10 +103,12 @@ let claim: Deno.FsFile | null = null;
 for (let round = 0;; round++) {
   const running = await runningLauncher(tokenFile);
   if (running?.url !== undefined) {
+    // The page opens only with the launch's token (src/desktop.ts).
+    const page = launcherPageUrl(running.url, running.apiToken ?? "");
     console.log(
-      `yurt-playground is already running (pid ${running.pid}): ${running.url}`,
+      `yurt-playground is already running (pid ${running.pid}): ${page}`,
     );
-    await openInBrowser(running.url);
+    await openInBrowser(page);
     Deno.exit(0);
   }
   if (running !== null) {
@@ -201,7 +204,10 @@ try {
   );
   Deno.exit(1);
 }
-console.log(`Yurt playground: ${url}`);
+// The page's URL carries the token: the server opens the page, its socket
+// and its token only to a browser that came in through it (src/desktop.ts).
+const page = launcherPageUrl(url, apiToken);
+console.log(`Yurt playground: ${page}`);
 // A program on this machine drives the sandbox through /api/* with this
 // token (README, "Driving the desktop app"); it is also left where a
 // script finds it without the terminal, readable by this user alone.
@@ -216,4 +222,4 @@ try {
   );
 }
 console.log("Close this window to stop it.");
-await openInBrowser(url);
+await openInBrowser(page);

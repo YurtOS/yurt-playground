@@ -11,7 +11,7 @@
 import { join } from "node:path";
 import pins from "../artifacts/pins.json" with { type: "json" };
 import { documentPolicy, inlineScriptHashes } from "./csp.ts";
-import { createDesktopApi, hostClient } from "./desktop_api.ts";
+import { createDesktopApi, hostClient, sameToken } from "./desktop_api.ts";
 import { type DesktopHost, proxyWebSocket } from "./desktop_host.ts";
 import { contentType, directoryRule, ISOLATION_HEADERS } from "./serve.ts";
 
@@ -384,6 +384,7 @@ async function runningLauncherUnlocked(
   if (held) return state;
   try {
     const response = await fetch(new URL("desktop.json", state.url), {
+      headers: { authorization: `Bearer ${state.apiToken ?? ""}` },
       signal: AbortSignal.timeout(2000),
     });
     if (response.ok && (await response.json()).native === true) return state;
@@ -477,6 +478,23 @@ export function createLauncherBoundary(): {
   };
 }
 
+/** The page URL the launcher prints and opens: the server's `url` carrying
+ * this launch's token once, which the server trades for a cookie. */
+export function launcherPageUrl(url: string, apiToken: string): string {
+  return `${url}?token=${apiToken}`;
+}
+
+/** The value of cookie `name` in a `Cookie` header, or "". */
+function cookieValue(header: string | null, name: string): string {
+  for (const part of (header ?? "").split(";")) {
+    const at = part.indexOf("=");
+    if (at > 0 && part.slice(0, at).trim() === name) {
+      return part.slice(at + 1).trim();
+    }
+  }
+  return "";
+}
+
 /** The refusal for a request whose Host is not ours. Under `/api` it is the
  * API's `{error, code}` JSON, like every other API refusal. */
 function refuseHost(req: Request): Response {
@@ -510,7 +528,10 @@ function refuseHost(req: Request): Response {
  * runs commands and moves files for a driver (src/desktop_api.ts) --
  * behind `apiToken`, which `/desktop.json` hands the page. Every request must
  * carry a `Host` of `127.0.0.1` or `localhost` on the bound port (DNS rebinding;
- * see `allowedHostsFor`), else 403. */
+ * see `allowedHostsFor`), else 403. With a native host, everything outside
+ * `/api` (the page, `/desktop.json`, `/ws/*`) also needs proof of the token:
+ * the cookie the page got by opening `launcherPageUrl`, or the token as a
+ * bearer, else 401. */
 export function startDesktopServer(
   distDir: string,
   host?: DesktopHost,
@@ -520,6 +541,9 @@ export function startDesktopServer(
   const apiToken = options.apiToken ?? freshApiToken();
   const boundary = createLauncherBoundary();
   let api: ReturnType<typeof createDesktopApi> | undefined;
+  // Set once the port is bound: cookies are per host, not per port, so the
+  // name says which launcher's it is.
+  let cookieName = "";
   const route = host === undefined ? files : (req: Request) => {
     const url = new URL(req.url);
     const path = url.pathname;
@@ -547,6 +571,47 @@ export function startDesktopServer(
           status: 403,
           headers: ISOLATION_HEADERS,
         }),
+      );
+    }
+    // The page, its token and its sockets are the launcher's page's alone.
+    // A program on the machine sends no Origin, so the check above cannot
+    // tell it from the page; proof of the token can. The browser gets it
+    // from the URL the launcher opened, once, as a cookie no script reads
+    // and no other site's request carries; a program may present the token
+    // itself.
+    const offered = url.searchParams.get("token");
+    if (
+      offered !== null && req.method === "GET" && sameToken(offered, apiToken)
+    ) {
+      url.searchParams.delete("token");
+      return Promise.resolve(
+        new Response(null, {
+          status: 303,
+          headers: {
+            ...ISOLATION_HEADERS,
+            location: `${url.pathname}${url.search}`,
+            "set-cookie":
+              `${cookieName}=${apiToken}; Path=/; HttpOnly; SameSite=Strict`,
+          },
+        }),
+      );
+    }
+    const auth = req.headers.get("authorization") ?? "";
+    const presented = auth.startsWith("Bearer ")
+      ? auth.slice(7).trim()
+      : cookieValue(req.headers.get("cookie"), cookieName);
+    if (presented === "" || !sameToken(presented, apiToken)) {
+      return Promise.resolve(
+        new Response(
+          "Open the URL yurt-playground printed: it carries this launch's token.\n",
+          {
+            status: 401,
+            headers: {
+              ...ISOLATION_HEADERS,
+              "content-type": "text/plain; charset=utf-8",
+            },
+          },
+        ),
       );
     }
     if (path === "/desktop.json") {
@@ -591,6 +656,7 @@ export function startDesktopServer(
     throw new Error("desktop server did not bind a TCP port");
   }
   boundary.bind(addr.port);
+  cookieName = `yurt_playground_${addr.port}`;
 
   return {
     url: `http://127.0.0.1:${addr.port}/`,

@@ -32,7 +32,10 @@ async function startApp(): Promise<
   const decoder = new TextDecoder();
   let text = "";
   while (true) {
-    const url = text.match(/^Yurt playground: (http:\/\/127\.0\.0\.1:\d+\/)$/m);
+    // The URL carries the launch's token (`?token=`), which opens the page.
+    const url = text.match(
+      /^Yurt playground: (http:\/\/127\.0\.0\.1:\d+\/)\?token=[0-9a-f]+$/m,
+    );
     const token = text.match(/^API token: ([0-9a-f]+)$/m);
     if (url && token) {
       return {
@@ -185,7 +188,15 @@ if (import.meta.main) {
     const csp = watchCspViolations(page);
     // The app runs the sandbox natively: the launcher says so, and the boot
     // it reports is seconds, not the tab's minutes.
-    const desktop = await (await fetch(`${app.url}desktop.json`)).json();
+    // Without the token the launcher serves nothing but a refusal.
+    const refused = await fetch(`${app.url}desktop.json`);
+    await refused.body?.cancel();
+    if (refused.status !== 401) {
+      throw new Error(`desktop.json without the token: ${refused.status}`);
+    }
+    const desktop = await (await fetch(`${app.url}desktop.json`, {
+      headers: { authorization: `Bearer ${app.apiToken}` },
+    })).json();
     if (desktop.native !== true) {
       throw new Error(`desktop.json is not native: ${JSON.stringify(desktop)}`);
     }
@@ -193,7 +204,8 @@ if (import.meta.main) {
       throw new Error(`native boot took ${desktop.bootMs} ms`);
     }
     console.log(`desktop e2e: native sandbox booted in ${desktop.bootMs} ms`);
-    await page.goto(`${app.url}?start=1`, {
+    // The URL the launcher opens: its token becomes the page's cookie.
+    await page.goto(`${app.url}?token=${app.apiToken}&start=1`, {
       waitUntil: "domcontentloaded",
     });
     await page.getByTestId("notebook-status").waitFor({

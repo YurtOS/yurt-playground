@@ -166,8 +166,11 @@ Deno.test("the launcher tells the page the sandbox is native and relays /ws", as
   };
   const dist = await fakeDist();
   const server = startDesktopServer(dist, host, { apiToken: "s3cret" });
+  const proof = { authorization: "Bearer s3cret" };
   try {
-    const info = await (await fetch(`${server.url}desktop.json`)).json();
+    const info = await (await fetch(`${server.url}desktop.json`, {
+      headers: proof,
+    })).json();
     assertEquals(info, {
       native: true,
       kernelPorts: [1, 2, 3, 4, 5],
@@ -192,7 +195,9 @@ Deno.test("the launcher tells the page the sandbox is native and relays /ws", as
       apiToken: "s3cret",
     });
     try {
-      const info = await (await fetch(`${old.url}desktop.json`)).json();
+      const info = await (await fetch(`${old.url}desktop.json`, {
+        headers: proof,
+      })).json();
       assertEquals(info.apiToken, undefined);
       response = await fetch(`${old.url}api/status`, {
         headers: { authorization: "Bearer s3cret" },
@@ -202,7 +207,11 @@ Deno.test("the launcher tells the page the sandbox is native and relays /ws", as
     } finally {
       await old.shutdown();
     }
-    const ws = new WebSocket(`${server.url.replace("http", "ws")}ws/tty`);
+    // Deno's WebSocket takes request headers (its lib types do not say so).
+    const ws = new WebSocket(
+      `${server.url.replace("http", "ws")}ws/tty`,
+      { headers: proof } as unknown as string[],
+    );
     const reply = await new Promise<string>((resolve, reject) => {
       ws.onopen = () => ws.send("hi");
       ws.onmessage = (event) => resolve(String(event.data));
@@ -260,7 +269,7 @@ Deno.test("the launcher refuses other origins on the sandbox endpoints", async (
     stop() {},
   };
   const dist = await fakeDist();
-  const server = startDesktopServer(dist, host);
+  const server = startDesktopServer(dist, host, { apiToken: "s3cret" });
   try {
     for (const path of ["desktop.json", "ws/tty", "ws/port/1"]) {
       const res = await fetch(`${server.url}${path}`, {
@@ -269,14 +278,147 @@ Deno.test("the launcher refuses other origins on the sandbox endpoints", async (
       assertEquals(res.status, 403, path);
       await res.body?.cancel();
     }
-    // Its own origin, and no origin (the acceptance's plain fetch), are fine.
+    // Its own origin, with the token, is fine.
     const own = await fetch(`${server.url}desktop.json`, {
-      headers: { origin: server.url.replace(/\/$/, "") },
+      headers: {
+        origin: server.url.replace(/\/$/, ""),
+        authorization: "Bearer s3cret",
+      },
     });
     assertEquals(own.status, 200);
     await own.body?.cancel();
   } finally {
     await server.shutdown();
+    await Deno.remove(dist, { recursive: true });
+  }
+});
+
+Deno.test("the sandbox answers only the launcher's own page or a token holder", async () => {
+  const upstream = Deno.serve(
+    { port: 0, hostname: "127.0.0.1", onListen() {} },
+    (req) => Deno.upgradeWebSocket(req).response,
+  );
+  const host = {
+    url: `http://127.0.0.1:${(upstream.addr as Deno.NetAddr).port}/`,
+    token: "deadbeef",
+    kernelPorts: [1, 2, 3, 4, 5] as [number, number, number, number, number],
+    bootMs: 1,
+    request: () => Promise.reject(new Error("not asked in this test")),
+    sessions: true,
+    stop() {},
+  };
+  const dist = await fakeDist();
+  const server = startDesktopServer(dist, host, { apiToken: "s3cret" });
+  const port = new URL(server.url).port;
+  const own = `127.0.0.1:${port}`;
+  try {
+    // A local program that sends no Origin and holds no token gets neither
+    // the token nor a shell, nor the page.
+    for (const path of ["desktop.json", "", "jupyter/lab/"]) {
+      const res = await fetch(`${server.url}${path}`);
+      assertEquals(res.status, 401, path);
+      assertEquals((await res.text()).includes("s3cret"), false, path);
+    }
+    for (const path of ["/ws/tty", "/ws/port/1"]) {
+      assertStringIncludes(
+        await statusWithHost(server.url, path, own, true),
+        " 401 ",
+        `${path} upgrade`,
+      );
+    }
+    // A wrong token in the URL opens nothing.
+    const wrong = await fetch(`${server.url}?token=nope`, {
+      redirect: "manual",
+    });
+    assertEquals(wrong.status, 401);
+    await wrong.body?.cancel();
+    // The URL the launcher opens carries the token once: the server trades it
+    // for a cookie only the browser holds, and sends the page on without it.
+    const opened = await fetch(`${server.url}jupyter/lab/?token=s3cret`, {
+      redirect: "manual",
+    });
+    assertEquals(opened.status, 303);
+    assertEquals(opened.headers.get("location"), "/jupyter/lab/");
+    await opened.body?.cancel();
+    const setCookie = opened.headers.get("set-cookie") ?? "";
+    assertStringIncludes(setCookie, "HttpOnly");
+    assertStringIncludes(setCookie, "SameSite=Strict");
+    const cookie = setCookie.split(";")[0];
+    assertStringIncludes(cookie, "=");
+    // With the cookie: the page, its token, and its sockets.
+    for (const path of ["", "jupyter/lab/"]) {
+      const res = await fetch(`${server.url}${path}`, {
+        headers: { cookie },
+      });
+      assertEquals(res.status, 200, path);
+      await res.body?.cancel();
+    }
+    const info = await fetch(`${server.url}desktop.json`, {
+      headers: { cookie },
+    });
+    assertEquals((await info.json()).apiToken, "s3cret");
+    assertStringIncludes(
+      await statusWithHost(
+        server.url,
+        "/ws/tty",
+        own,
+        true,
+        undefined,
+        "/ws/tty",
+        [
+          `Cookie: ${cookie}`,
+        ],
+      ),
+      " 101 ",
+      "cookie upgrade",
+    );
+    // A program with the token (the launcher's own probe) may use it as a
+    // bearer instead.
+    const probe = await fetch(`${server.url}desktop.json`, {
+      headers: { authorization: "Bearer s3cret" },
+    });
+    assertEquals(probe.status, 200);
+    await probe.body?.cancel();
+    assertStringIncludes(
+      await statusWithHost(
+        server.url,
+        "/ws/tty",
+        own,
+        true,
+        undefined,
+        "/ws/tty",
+        [
+          "Authorization: Bearer s3cret",
+        ],
+      ),
+      " 101 ",
+      "bearer upgrade",
+    );
+    // A forged cookie value is no proof.
+    const forged = await fetch(`${server.url}desktop.json`, {
+      headers: { cookie: `${cookie.split("=")[0]}=nope` },
+    });
+    assertEquals(forged.status, 401);
+    await forged.body?.cancel();
+    // A rebinding page: Origin matching its own foreign Host, even with the
+    // cookie, is refused.
+    const evil = `rebind.example:${port}`;
+    assertStringIncludes(
+      await statusWithHost(
+        server.url,
+        "/desktop.json",
+        evil,
+        false,
+        `http://${evil}`,
+        "/desktop.json",
+        [`Cookie: ${cookie}`],
+      ),
+      " 403 ",
+      "rebinding",
+    );
+  } finally {
+    await server.shutdown();
+    await upstream.shutdown();
     await Deno.remove(dist, { recursive: true });
   }
 });
@@ -292,6 +434,7 @@ async function statusWithHost(
   upgrade = false,
   origin?: string,
   target = path,
+  extra: string[] = [],
 ): Promise<string> {
   const conn = await Deno.connect({
     hostname: "127.0.0.1",
@@ -309,7 +452,7 @@ async function statusWithHost(
       );
     }
     if (origin !== undefined) lines.push(`Origin: ${origin}`);
-    lines.push("Connection: close", "", "");
+    lines.push(...extra, "Connection: close", "", "");
     await conn.write(new TextEncoder().encode(lines.join("\r\n")));
     const buf = new Uint8Array(256);
     let timer = 0;
@@ -343,8 +486,9 @@ Deno.test("the launcher answers only to its own loopback Host (DNS rebinding)", 
     stop() {},
   };
   const dist = await fakeDist();
-  const server = startDesktopServer(dist, host);
+  const server = startDesktopServer(dist, host, { apiToken: "s3cret" });
   const port = new URL(server.url).port;
+  const proof = ["Authorization: Bearer s3cret"];
   try {
     // A rebinding page is same-origin with itself, so the Origin check
     // passes; only the Host (the attacker's name) gives it away.
@@ -423,12 +567,28 @@ Deno.test("the launcher answers only to its own loopback Host (DNS rebinding)", 
       ]
     ) {
       assertStringIncludes(
-        await statusWithHost(server.url, "/desktop.json", good),
+        await statusWithHost(
+          server.url,
+          "/desktop.json",
+          good,
+          false,
+          undefined,
+          "/desktop.json",
+          proof,
+        ),
         " 200 ",
         good,
       );
       assertStringIncludes(
-        await statusWithHost(server.url, "/ws/tty", good, true),
+        await statusWithHost(
+          server.url,
+          "/ws/tty",
+          good,
+          true,
+          undefined,
+          "/ws/tty",
+          proof,
+        ),
         " 101 ",
         `${good} upgrade`,
       );
@@ -570,7 +730,7 @@ Deno.test("an Origin is judged against the launcher's own names, and a Host refu
       const origin of [`http://127.0.0.1:${port}`, `http://localhost:${port}`]
     ) {
       const res = await fetch(`${server.url}desktop.json`, {
-        headers: { origin },
+        headers: { ...bearer, origin },
       });
       assertEquals(res.status, 200, origin);
       await res.body?.cancel();
