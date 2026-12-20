@@ -21,6 +21,8 @@ limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 suite() { # suite NAME GUEST-SCRIPT RUNNER CSV ARGS...
 	name=$1 script=$2 runner=$3 csv=$4
 	shift 4
+	# A sandbox left by an aborted run would block this name.
+	limit 60 "$Y" rm -f "q-$name" >/dev/null 2>&1 || true
 	limit 300 "$Y" run -d --name "q-$name" -m 4000m playground sleep 100000 >/dev/null
 	limit 60 "$Y" cp "$here/$script" "q-$name:/tmp/$script"
 	limit 10800 "$Y" exec "q-$name" $runner "/tmp/$script" "/tmp/$csv" "$@" >"$out/$csv.out" 2>&1 || true
@@ -33,6 +35,7 @@ suite pypi pypitest.py python3 pypi.csv $(cat "$here/pypi-top150.txt")
 suite npm npmtest.py python3 npm.csv $(cat "$here/npm-top61.txt")
 suite shell shelltest.sh sh shell.csv
 
+limit 60 "$Y" rm -f q-timing >/dev/null 2>&1 || true
 limit 300 "$Y" run -d --name q-timing playground sleep 100000 >/dev/null
 limit 60 "$Y" cp "$here/timing.py" q-timing:/tmp/timing.py
 limit 1200 "$Y" exec q-timing python3 /tmp/timing.py >"$out/timing.out" 2>&1 || true

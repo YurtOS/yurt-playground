@@ -212,7 +212,7 @@ and 4; the others are by hand, and nothing checks them yet:
 7. When the kernel or the CLI changed, rebuild the PoC image `yurtos/yurt-poc`
    on the train's releases, with the owner's OK for the push. YurtOS/poc's
    `viber/poc/docker/BUILD.md` has the steps: `viber-aot.yml` with the train's
-   `cli_release`, `install/make-bundle.sh` for each architecture, a
+   `cli_release`, `viber/poc/install/make-bundle.sh` for each architecture, a
    `viber-bundle-<version>` release, a PR that pins it in `docker/BUNDLE` and
    `docker/BASE` (merged with a merge commit), then yurt-sandbox's
    `docker-images.yml` with `poc_ref`, `bundle_tag`, `base_digest` and
@@ -262,9 +262,9 @@ and 4; the others are by hand, and nothing checks them yet:
    cases run and passed) and the agents (`pkg install gemini-cli`, then
    `gemini --version`). Compare with the previous train's rates and file each
    new failure as an issue on that Project. The 2026-12-20 baseline (train
-   `playground-2026.12.19-8fe11f7`) is PyPI 118 of 150 (pure Python 115 of 115),
-   npm 55 of 61, shell 59 of 63 (no `flock` or `mkfifo` applet, and `timeout`
-   does not exit with 124).
+   `playground-2026.12.19-8fe11f7`) is PyPI 118 of 150 (pure Python 115 of 116:
+   soupsieve's import check needs bs4), npm 55 of 61, shell 59 of 63 (no `flock`
+   or `mkfifo` applet, and `timeout` does not exit with 124).
 10. When a number or a fact on <https://yurtos.com> changed, update it in
     YurtOS/yurtos-site (`public/index.html`, and `onepager/CLAIMS.md` for the
     onepagers) and deploy by hand, with the owner's OK:
