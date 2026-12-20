@@ -51,9 +51,9 @@ page's origin).
 ## 2. Trust it in your image
 
 `pkg` reads its trusted repositories from `/etc/yurt-pkg/trusted-repos.toml` in
-the image (yurt-pkg `docs/pkg.md`, "Trust Inputs"). Add an entry whose `url` is
-the URL the page is built with (a final `/` may be left out), and whose
-`signing_subject` and `signing_issuer` are your repository's:
+the image. Add an entry whose `url` is the URL the page is built with (a final
+`/` may be left out), and whose `signing_subject` and `signing_issuer` are your
+repository's:
 
 ```toml
 [[repo]]
@@ -67,16 +67,15 @@ signing_issuer  = "https://token.actions.githubusercontent.com"
 Yurt's own entry (`id = "official"`) may stay or go. The Sigstore trust root,
 `/etc/yurt-pkg/sigstore-trust-root/trusted_root.json`, stays as it is.
 
-Two ways to get the file into the image:
+To get the file into your image, edit it in a sandbox of the playground image
+and commit that sandbox as your image (`yurt commit`, as in
+[Build your own service](BUILD_YOUR_OWN.md)). Write the file
+(`sudo tee /etc/yurt-pkg/trusted-repos.toml`): `pkg add-repo` refuses, with
+`add-repo requires repo:write capability integration`.
 
-- Build the image with it: YurtOS/yurt-ports
-  `ports/playground-image/files/trusted-repos.toml` is the file the playground
-  image ships.
-- Or edit it in a sandbox of the playground image and commit that sandbox as
-  your image (`yurt commit`, `docs/BUILD_YOUR_OWN.md`). `pkg add-repo` is not
-  implemented yet: write the file (`sudo tee /etc/yurt-pkg/trusted-repos.toml`).
-
-Then serve the page with your image (`docs/BUILD_YOUR_OWN.md`).
+The page serves the playground image it was built with
+(`artifacts/playground.yurtimg`); serving it with an image of your own is not
+documented yet.
 
 ## 3. Point the page at it
 
@@ -120,3 +119,12 @@ for your repository's files, or to Yurt's repository.
   more, but only the one the page is built with is reachable from the tab.
 - **The page's own text still names YurtOS/yurt-packages** where it describes
   packages. Edit `public/index.html` if that matters to your users.
+
+## Building your own packages
+
+Not supported from public sources yet. A package is built from a port, and the
+ports, the package manifest (`yurt-pack.toml`) and the tool that turns a build
+into a `.yurtpkg` are not public. What you can do today is the rest of this
+page: mirror the packages of YurtOS/yurt-packages, sign them and their index
+with your own identity, trust that identity in your image's
+`trusted-repos.toml`, and point the page at your repository.
