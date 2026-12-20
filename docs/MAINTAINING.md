@@ -209,6 +209,67 @@ and 4; the others are by hand, and nothing checks them yet:
 6. When there is a new guest SDK or Yurt Rust release, update `yurtos/yurt-sdk`
    too: pin it in `docker/yurt-sdk/PINS`, then run `sdk-image.yml` with
    `push=true`.
+7. When the kernel or the CLI changed, rebuild the PoC image `yurtos/yurt-poc`
+   on the train's releases, with the owner's OK for the push. YurtOS/poc's
+   `viber/poc/docker/BUILD.md` has the steps: `viber-aot.yml` with the train's
+   `cli_release`, `viber/poc/install/make-bundle.sh` for each architecture, a
+   `viber-bundle-<version>` release, a PR that pins it in `docker/BUNDLE` and
+   `docker/BASE` (merged with a merge commit), then yurt-sandbox's
+   `docker-images.yml` with `poc_ref`, `bundle_tag`, `base_digest` and
+   `push=true`.
+
+   A push sets the Docker Hub pages from the README files. After a change to a
+   README alone (yurt-sandbox `docker/yurt/README.md` or
+   `docker/yurt-sdk/README.md`, poc `viber/poc/docker/README.md`), run
+   `dockerhub-describe.yml` in yurt-sandbox: `repositories=yurt-sdk`, or
+   `repositories=yurt and yurt-poc` with `poc_ref` set to poc's main SHA.
+8. Test what users get, after the deploy and the image pushes. Run each check on
+   arm64 (the Mac, with colima) and on x86_64 (a small Linux VM, deleted right
+   after). Write down pass or fail and the measured numbers for each check and
+   machine:
+   - **The live page** (<https://play.yurtos.com>): `--check` passes, a sandbox
+     starts, and the terminal runs the `pip install` check below.
+   - **The CLI**, installed from the train's `yurt-cli-<train>` release: a
+     sandbox starts and runs the `pip install` check.
+   - **`yurtos/yurt`**: `docker pull` the new tag, start a sandbox in it, and
+     run the `pip install` check.
+   - **`yurtos/yurt-sdk`**: build a small C program and a small Rust program and
+     run each in a sandbox.
+   - **`yurtos/yurt-poc`**: follow its README. `POST /start` twice: all three
+     mocks answer both times. Record the time for the first set, the second set,
+     and a mesh of two nodes to be ready.
+   - **`pip install` check:** install several packages that carry native
+     extensions (`.so` files), import each and call into it, then install one
+     package Yurt does not support and check that it fails with a clear message.
+   - **Older Linux:** after a new guest SDK or Rust release, its Linux archives
+     pass `scripts/check-bundle-floor.sh` in yurt-toolchain on both
+     architectures. On the Mac the x86_64 archive is checked statically only, so
+     run it again on the x86_64 VM.
+   - **The public docs:** follow [Build your own service](BUILD_YOUR_OWN.md) as
+     written on the new images (Python, Go and Rust, checkpoint and three
+     restores), and the `yurtos/yurt-sdk` and `yurtos/yurt-poc` Docker Hub
+     pages. Update their printed outputs, versions and timings to what the run
+     shows, and [Known limits](KNOWN_LIMITS.md) and the README's "Installing
+     more" when a limit changed. `yurtos/yurt-sdk`'s image test runs its
+     README's `sh` blocks as written, so a README change there must keep them
+     runnable. Public docs link only public repositories (yurt-playground,
+     yurt-packages).
+9. Measure the release quality scorecard and record it on the GitHub Project
+   "Release quality scorecard": `scripts/quality/run.sh OUTDIR`, with `YURT` set
+   to the train's CLI and a private `YURT_HOME` (the script says how). It
+   reports the pass rate of the PyPI top 150, the npm top 61 and the
+   shell/userland suite, plus timings. Add the latest LTP nightly result (its
+   cases run and passed) and the agents (`pkg install gemini-cli`, then
+   `gemini --version`). Compare with the previous train's rates and file each
+   new failure as an issue on that Project. The 2026-12-20 baseline (train
+   `playground-2026.12.19-8fe11f7`) is PyPI 118 of 150 (pure Python 115 of 116:
+   soupsieve's import check needs bs4), npm 55 of 61, shell 59 of 63 (no `flock`
+   or `mkfifo` applet, and `timeout` does not exit with 124).
+10. When a number or a fact on <https://yurtos.com> changed, update it in
+    YurtOS/yurtos-site (`public/index.html`, and `onepager/CLAIMS.md` for the
+    onepagers) and deploy by hand, with the owner's OK:
+    `scripts/check-csp-hash && npx wrangler@4 deploy`. Merging does not deploy
+    it.
 
 `--browser-only` cuts a train for the page alone, in about 30 minutes instead of
 one to two hours: the kernel wasm, the image and the Python seal, the pin PR and
