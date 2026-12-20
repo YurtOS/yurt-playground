@@ -1,6 +1,11 @@
 #!/usr/bin/env -S deno run --allow-read --allow-net --allow-run --allow-env --allow-write
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { denoEnv } from "../src/network_config.ts";
+import {
+  DEFAULT_PACKAGE_REPO_URL,
+  packageRepoUrl,
+} from "../src/package_repo.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -61,9 +66,46 @@ async function writeAtomic(path: string, text: string): Promise<void> {
   await Deno.rename(tmp, path);
 }
 
+/**
+ * The import-map entries that compile `PLAYGROUND_PACKAGE_REPO_URL` into the
+ * bundles: src/package_repo_url.ts replaced by a module holding the
+ * configured URL, since the browser has no environment to read it from
+ * (src/package_repo.ts). None when it is unset: the bundles are as before.
+ * The module is named by its content and kept, next to the import map
+ * (gitignored), so overlapping {@link ensureBundle} calls write and read
+ * the same bytes.
+ */
+export async function packageRepoImports(
+  env: (name: string) => string | undefined = denoEnv,
+): Promise<Record<string, string>> {
+  const url = packageRepoUrl(env);
+  if (url === DEFAULT_PACKAGE_REPO_URL) return {};
+  const text = `export const PACKAGE_REPO_URL: string = ${
+    JSON.stringify(url)
+  };\n`;
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+  );
+  const hex = [...digest.slice(0, 8)]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  const module = join(repoRoot, `public/package_repo_url.${hex}.ts`);
+  await writeAtomic(module, text);
+  return {
+    [pathToFileURL(join(repoRoot, "src/package_repo_url.ts")).href]:
+      pathToFileURL(module).href,
+  };
+}
+
 export async function ensureBundle(kernel = kernelRoot()): Promise<void> {
+  await bundleAll(kernel, await packageRepoImports());
+}
+
+async function bundleAll(
+  kernel: string,
+  repoImports: Record<string, string>,
+): Promise<void> {
   const { kernelPath, imports } = kernelImportMap(kernel);
-  const importMap = { imports };
+  const importMap = { imports: { ...imports, ...repoImports } };
   const importMapPath = join(repoRoot, "public/import-map.json");
   await writeAtomic(importMapPath, JSON.stringify(importMap, null, 2));
   await bundle(kernelPath, {

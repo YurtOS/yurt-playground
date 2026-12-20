@@ -89,7 +89,7 @@ export function networkOf(config: unknown): Network | undefined {
  * nothing for a script run without `--allow-env` (the artifact installers,
  * which import the site's paths and serve nothing): asking there would
  * stop it. */
-function denoEnv(name: string): string | undefined {
+export function denoEnv(name: string): string | undefined {
   const deno = (globalThis as {
     Deno?: {
       env: { get(name: string): string | undefined };

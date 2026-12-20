@@ -6,8 +6,8 @@ The sandbox in a browser tab has no network of its own. When its user turns
 you can run your own relay and point your page at it, with no change to the
 source.
 
-This page covers the relay only. Serving your own packages is not possible yet
-(the page fetches packages from YurtOS/yurt-packages only).
+This page covers the relay only. To serve your own packages, see
+`docs/SELF_HOSTED_PACKAGES.md`.
 
 ## What you run
 

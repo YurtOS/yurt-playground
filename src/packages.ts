@@ -25,17 +25,17 @@ import {
 } from "./installed_list.ts";
 import { COMMAND_DIRS } from "./image_tools.ts";
 import { TOOL_PACKAGES } from "./snapshot_pin.ts";
+import { DEFAULT_PACKAGE_REPO_URL, packageSources } from "./package_repo.ts";
+import { PACKAGE_REPO_URL } from "./package_repo_url.ts";
 
-/** Where the page fetches the repository from: GitHub's raw file host,
- * which answers with `Access-Control-Allow-Origin: *`. */
-export const PACKAGE_REPO_URL =
-  "https://raw.githubusercontent.com/YurtOS/yurt-packages/main/";
+/** Where the page fetches the repository from: YurtOS/yurt-packages on
+ * GitHub's raw file host, or the build's `PLAYGROUND_PACKAGE_REPO_URL`
+ * (src/package_repo.ts). */
+export { PACKAGE_REPO_URL };
 
 /** What `connect-src` must allow for {@link PACKAGE_REPO_URL}: that
  * repository's files, not every file the host serves. */
-export const PACKAGE_SOURCES = [
-  "https://raw.githubusercontent.com/YurtOS/yurt-packages/",
-];
+export const PACKAGE_SOURCES: string[] = packageSources(PACKAGE_REPO_URL);
 
 /** Where the guest's own `pkg` reaches {@link PACKAGE_REPO_URL} in the
  * tab: the page's package relay on the sandbox's loopback
@@ -223,7 +223,18 @@ export function latestRelease(file: PackageFile): Release | undefined {
   return { ...best, name: file.name };
 }
 
-type TomlRepo = { lines: string[]; values: Record<string, string> };
+type TomlRepo = {
+  lines: string[];
+  values: Record<string, string>;
+  /** For an entry the page pointed at its relay: the repository it relays,
+   * from the comment {@link relayTrustedRepos} writes above its `url`. */
+  relayedFrom?: string;
+};
+
+/** The comment {@link relayTrustedRepos} writes above an entry's relay
+ * `url`, naming the repository the relay fetches for it. */
+const RELAYED_FROM =
+  /^# \((\S+)\), through its relay on the sandbox's loopback\.$/;
 
 /** The `[[repo]]` tables of a `trusted-repos.toml`, kept as their lines.
  * Only what the file format needs: a `[[repo]]` header, then `key = value`
@@ -233,6 +244,10 @@ function repoTables(toml: string): TomlRepo[] {
   const repos: TomlRepo[] = [];
   for (const raw of toml.split("\n")) {
     const line = raw.trim();
+    const relayed = RELAYED_FROM.exec(line);
+    if (relayed !== null && repos.length > 0) {
+      repos[repos.length - 1].relayedFrom = relayed[1];
+    }
     if (line === "" || line.startsWith("#")) continue;
     if (line === "[[repo]]") {
       repos.push({ lines: [], values: {} });
@@ -256,20 +271,24 @@ function repoTables(toml: string): TomlRepo[] {
 }
 
 /**
- * The trust configuration for one install: the image's entry for
- * YurtOS/yurt-packages -- its id, priority, signing subject and issuer,
- * verbatim -- with only the URL pointed at the staged copy. The signing
- * identity is what `pkg` verifies against; the URL only says where the
- * bytes are.
+ * The trust configuration for one install: the image's entry for the
+ * page's repository ({@link PACKAGE_REPO_URL}) -- its id, priority, signing
+ * subject and issuer, verbatim -- with only the URL pointed at the staged
+ * copy. The signing identity is what `pkg` verifies against; the URL only
+ * says where the bytes are. An image with no entry for the repository
+ * installs nothing from it.
  */
 export function browserTrustedRepos(
   toml: string,
   mirrorUrl: string,
+  repoUrl: string = PACKAGE_REPO_URL,
 ): { toml: string; id: string } {
-  const repo = repoTables(toml).find(isPackageRepo);
+  const repo = repoTables(toml).find((table) => isPackageRepo(table, repoUrl));
   if (repo === undefined) {
     throw new Error(
-      `${TRUSTED_REPOS_PATH} does not trust ${TRUSTED_REPO.join("/")}`,
+      `${TRUSTED_REPOS_PATH} does not trust ${
+        repoUrl === DEFAULT_PACKAGE_REPO_URL ? TRUSTED_REPO.join("/") : repoUrl
+      }`,
     );
   }
   for (const key of ["id", "signing_subject", "signing_issuer"]) {
@@ -287,26 +306,49 @@ export function browserTrustedRepos(
   return { toml: ["[[repo]]", ...lines, ""].join("\n"), id: repo.values.id };
 }
 
-/** The table for YurtOS/yurt-packages: by its URL's path segments, or at
- * the relay, where the page's boot points it ({@link relayTrustedRepos}). */
-function isPackageRepo(table: TomlRepo): boolean {
+/** The table for the page's repository `repoUrl`. At the relay, where the
+ * page's boot points it ({@link relayTrustedRepos}), the one it relays for
+ * `repoUrl`: a sandbox restored on a page built for another repository
+ * keeps that repository's entry there, which is not this one. Otherwise,
+ * for YurtOS/yurt-packages by its URL's path segments; for another
+ * repository by its URL, the same directory with or without the final
+ * `/`. */
+function isPackageRepo(table: TomlRepo, repoUrl: string): boolean {
   const url = table.values.url ?? "";
-  if (url === PKG_RELAY_URL) return true;
+  if (url === PKG_RELAY_URL) return table.relayedFrom === repoUrl;
+  if (repoUrl !== DEFAULT_PACKAGE_REPO_URL) {
+    return sameDirectory(url, repoUrl);
+  }
   const segments = url.split("/");
   return segments.some((segment, i) =>
     segment === TRUSTED_REPO[0] && segments[i + 1] === TRUSTED_REPO[1]
   );
 }
 
+/** Whether `url` names directory `repoUrl` (a {@link packageRepoUrl}
+ * result): the same URL once parsed, with or without its final `/`. */
+function sameDirectory(url: string, repoUrl: string): boolean {
+  let href: string;
+  try {
+    href = new URL(url).href;
+  } catch {
+    return false;
+  }
+  return (href.endsWith("/") ? href : `${href}/`) === repoUrl;
+}
+
 /**
- * The image's `trusted-repos.toml` with the YurtOS/yurt-packages entry's
+ * The image's `trusted-repos.toml` with the page's repository's entry's
  * `url` pointed at the relay, and nothing else changed: the other tables,
  * comments, and the entry's id and signing identity stay as they are.
  * `undefined` when it already points there (a restored sandbox), when no
  * entry names the repository, or when the file is not one the page can
  * read: then it is left as it is.
  */
-export function relayTrustedRepos(toml: string): string | undefined {
+export function relayTrustedRepos(
+  toml: string,
+  repoUrl: string = PACKAGE_REPO_URL,
+): string | undefined {
   let tables: TomlRepo[];
   try {
     tables = repoTables(toml);
@@ -318,28 +360,54 @@ export function relayTrustedRepos(toml: string): string | undefined {
     );
     return undefined;
   }
-  const target = tables.findIndex(isPackageRepo);
-  if (target < 0 || tables[target].values.url === PKG_RELAY_URL) {
+  const target = tables.findIndex((table) => isPackageRepo(table, repoUrl));
+  // Another repository's entry left at the relay by the page that sealed
+  // the sandbox goes back to its own URL: the relay now fetches this one's
+  // files, which that entry's identity must never be asked to verify.
+  const restore = (i: number) =>
+    i !== target && tables[i].values.url === PKG_RELAY_URL &&
+    tables[i].relayedFrom !== undefined;
+  const others = tables.some((_, i) => restore(i));
+  if (
+    target < 0 ||
+    (tables[target].values.url === PKG_RELAY_URL && !others)
+  ) {
     return undefined;
   }
+  const relayTarget = tables[target].values.url !== PKG_RELAY_URL;
   let table = -1;
   return toml.split("\n").flatMap((raw) => {
     const line = raw.trim();
     if (line === "[[repo]]") table++;
-    if (table !== target || !/^url\s*=/.test(line)) return [raw];
+    if (table < 0) return [raw];
+    if (restore(table)) {
+      if (line === RELAY_NOTE || RELAYED_FROM.test(line)) return [];
+      if (!/^url\s*=/.test(line)) return [raw];
+      return [`url = ${JSON.stringify(tables[table].relayedFrom)}`];
+    }
+    if (!relayTarget || table !== target || !/^url\s*=/.test(line)) {
+      return [raw];
+    }
     return [
-      "# In the browser playground the page fetches this repository for pkg",
-      `# (${PACKAGE_REPO_URL}), through its relay on the sandbox's loopback.`,
+      RELAY_NOTE,
+      `# (${repoUrl}), through its relay on the sandbox's loopback.`,
       `url = ${JSON.stringify(PKG_RELAY_URL)}`,
     ];
   }).join("\n");
 }
 
-/** Whether `toml` points the YurtOS/yurt-packages entry at the relay. */
-export function trustsRelay(toml: string): boolean {
+/** The first line of the comment {@link relayTrustedRepos} writes. */
+const RELAY_NOTE =
+  "# In the browser playground the page fetches this repository for pkg";
+
+/** Whether `toml` points the page's repository's entry at the relay. */
+export function trustsRelay(
+  toml: string,
+  repoUrl: string = PACKAGE_REPO_URL,
+): boolean {
   try {
     return repoTables(toml).some((table) =>
-      isPackageRepo(table) && table.values.url === PKG_RELAY_URL
+      table.values.url === PKG_RELAY_URL && isPackageRepo(table, repoUrl)
     );
   } catch {
     return false;
@@ -1107,6 +1175,17 @@ export type ArchiveCache = {
   keepOnly?(keys: readonly string[]): Promise<void>;
 };
 
+/** The cache `name` for repository `repoUrl`: `name` itself for
+ * YurtOS/yurt-packages, as before. Another repository signs its own
+ * archives, so one archive (one sha256) has another signature there, and a
+ * page rebuilt for it on the same origin must not reuse the old one. */
+export function archiveCacheName(
+  name: string,
+  repoUrl: string = PACKAGE_REPO_URL,
+): string {
+  return repoUrl === DEFAULT_PACKAGE_REPO_URL ? name : `${name} ${repoUrl}`;
+}
+
 /** The Cache API wants request URLs; the keys are not fetched. */
 const CACHE_KEY_ORIGIN = "https://yurt-packages-cache.invalid/";
 
@@ -1118,7 +1197,7 @@ export async function browserArchiveCache(
   if (typeof caches === "undefined") return undefined;
   let cache: Cache;
   try {
-    cache = await caches.open(name);
+    cache = await caches.open(archiveCacheName(name));
   } catch {
     return undefined;
   }
