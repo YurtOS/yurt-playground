@@ -33,11 +33,11 @@
  * supply resolution, TCP, the WebSocket upgrade and the caller's address.
  */
 import {
-  ALLOWED_PORTS,
   clientKey,
   isHostname,
   isIpv4,
-  isPublicAddress,
+  PUBLIC_REACH,
+  type Reach,
 } from "./policy.ts";
 import { issueToken, verifyToken } from "./token.ts";
 
@@ -132,8 +132,15 @@ export type RelayPlatform = {
    * on top of the relay's. */
   allowToken?(client: string): Promise<boolean>;
   /** Whether a Turnstile response from `address` is a human's
-   * ({@link siteverify}). Required: no token without it. */
-  verifyHuman(response: string, address: string): Promise<boolean>;
+   * ({@link siteverify}). Required, unless `humanCheck` is "none": no
+   * token without it. */
+  verifyHuman?(response: string, address: string): Promise<boolean>;
+  /** "none": every page on `allowedOrigins` gets a token, unasked. Only
+   * for a relay whose operator decides who can reach it at all (one
+   * inside their own network); the deployed Worker never sets it. */
+  humanCheck?: "none";
+  /** What tabs may reach; {@link PUBLIC_REACH} when unset. */
+  reach?: Reach;
   limits?: Partial<Limits>;
   now?: () => number;
 };
@@ -320,9 +327,21 @@ export function createRelay(platform: RelayPlatform): Relay {
   if (problem !== undefined) {
     throw new Error(`relay not configured: ${problem}`);
   }
-  if (typeof platform.verifyHuman !== "function") {
+  // No check only when asked for by name, and then with no verifier
+  // beside it: a platform that passes both has not decided.
+  const verifyHuman = platform.humanCheck === "none"
+    ? undefined
+    : platform.verifyHuman;
+  if (platform.humanCheck === "none") {
+    if (platform.verifyHuman !== undefined) {
+      throw new Error(
+        "relay not configured: Turnstile verification and no human check",
+      );
+    }
+  } else if (typeof verifyHuman !== "function") {
     throw new Error("relay not configured: no Turnstile verification");
   }
+  const reach = platform.reach ?? PUBLIC_REACH;
   const limits = { ...DEFAULT_LIMITS, ...platform.limits };
   const now = platform.now ?? Date.now;
   const tokens = new Map<string, Usage>();
@@ -476,11 +495,11 @@ export function createRelay(platform: RelayPlatform): Relay {
       socket.close(CLOSE_ERRNO_BASE + errno, why);
       return response;
     };
-    if (!ALLOWED_PORTS.has(port)) {
-      return refuse(EACCES, `port ${port} is not 80, 443 or 9418`);
+    if (!reach.ports.has(port)) {
+      return refuse(EACCES, `port ${port} is not allowed`);
     }
-    if (!isIpv4(host) || !isPublicAddress(host)) {
-      return refuse(EACCES, `${host} is not a public IPv4 address`);
+    if (!isIpv4(host) || !reach.address(host)) {
+      return refuse(EACCES, `${host} is not an allowed IPv4 address`);
     }
     prune();
     const byToken = tokenUsage(token.id, token.expires);
@@ -785,9 +804,11 @@ export function createRelay(platform: RelayPlatform): Relay {
       ) {
         return json(origin, { error: "too many tokens" }, 429);
       }
-      const human = url.searchParams.get("turnstile") ?? "";
-      if (human === "" || !await platform.verifyHuman(human, address)) {
-        return json(origin, { error: "the Turnstile check failed" }, 403);
+      if (verifyHuman !== undefined) {
+        const human = url.searchParams.get("turnstile") ?? "";
+        if (human === "" || !await verifyHuman(human, address)) {
+          return json(origin, { error: "the Turnstile check failed" }, 403);
+        }
       }
       // Bound to the exact address; counted by the caller's key.
       // `ttl`, not only `expires`: the page judges freshness by its own
@@ -822,7 +843,7 @@ export function createRelay(platform: RelayPlatform): Relay {
       }
       // Only what a connect would be let through to.
       return json(origin, {
-        addresses: addresses.filter((ip) => isIpv4(ip) && isPublicAddress(ip)),
+        addresses: addresses.filter((ip) => isIpv4(ip) && reach.address(ip)),
       });
     }
     if (url.pathname === "/tcp") {

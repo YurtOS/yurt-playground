@@ -303,7 +303,9 @@ The in-tab sandbox reaches the internet only through the relay in `relay/`
 only when `NETWORK_RELAY` in `src/network_config.ts` names a relay. It names the
 deployed Worker, `https://yurt-relay.ofersa.workers.dev` (from `relay/`, origins
 `https://yurt-playground.pages.dev` and `https://play.yurtos.com`); null turns
-the network off for the whole site.
+the network off for the whole site. Someone running their own page and relay
+sets both from the environment instead:
+[SELF_HOSTED_RELAY.md](./SELF_HOSTED_RELAY.md).
 
 To set one up from scratch:
 

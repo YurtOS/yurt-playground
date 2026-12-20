@@ -1,4 +1,8 @@
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
+import { KernelHostInterface } from "@yurt/kernel-host-interface-js";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { loadPlaygroundKernel, restorePlaygroundKernel } from "../src/boot.ts";
 import {
   answerDns,
   DNS_CACHE_NAMES,
@@ -15,6 +19,7 @@ import {
 } from "../src/network.ts";
 import {
   CONFIGURED_RELAY,
+  networkConfig,
   networkOf,
   relaySources,
   TURNSTILE_ORIGIN,
@@ -167,7 +172,7 @@ class FakeWebSocket {
   }
 }
 
-function fakeRelay() {
+function fakeRelay(ports?: ReadonlySet<number>) {
   FakeWebSocket.made = [];
   const statuses: NetworkStatus[] = [];
   const client = new RelayClient(
@@ -179,6 +184,7 @@ function fakeRelay() {
     client,
     (status) => statuses.push(status),
     (url) => new FakeWebSocket(url) as unknown as WebSocket,
+    ports,
   );
   return { tcp, statuses };
 }
@@ -199,6 +205,13 @@ Deno.test("relay tcp: ports other than 80, 443 and 9418 are refused", () => {
   for (const port of [22, 25, 53, 8080]) {
     assertEquals(tcp.connect("151.101.0.223", port, KH_CONNECT_ASYNC), -13);
   }
+});
+
+Deno.test("relay tcp: a relay's own ports replace the default three", () => {
+  const { tcp } = fakeRelay(new Set([443, 5432]));
+  tcp.setEnabled(true);
+  assertEquals(tcp.connect("151.101.0.223", 80, KH_CONNECT_ASYNC), -13);
+  assert(tcp.connect("10.20.3.4", 5432, KH_CONNECT_ASYNC) > 0);
 });
 
 Deno.test("relay tcp: a connect, its handshake, and data both ways", async () => {
@@ -339,13 +352,384 @@ Deno.test("network config: with no relay, no toggle and no policy", () => {
       relay: "https://relay.example/path",
       turnstileSiteKey: "0xKEY",
     }),
-    { relay: "https://relay.example", siteKey: "0xKEY" },
+    {
+      relay: "https://relay.example",
+      siteKey: "0xKEY",
+      ports: [80, 443, 9418],
+    },
   );
   // A relay without its Turnstile site key is a broken build, not a quiet
   // one.
   assertThrows(() =>
     networkOf({ relay: "https://relay.example", turnstileSiteKey: null })
   );
+});
+
+Deno.test("network config: a relay with no human check has no site key and no Turnstile in the policy", () => {
+  const network = networkOf({
+    relay: "https://relay.corp.example",
+    turnstileSiteKey: null,
+    humanCheck: "none",
+    ports: [443, 5432],
+  });
+  assertEquals(network, {
+    relay: "https://relay.corp.example",
+    ports: [443, 5432],
+  });
+  // Both a key and "none", or a check that is not "none": a broken build.
+  assertThrows(() =>
+    networkOf({
+      relay: "https://relay.example",
+      turnstileSiteKey: "0xKEY",
+      humanCheck: "none",
+    })
+  );
+  assertThrows(() =>
+    networkOf({
+      relay: "https://relay.example",
+      turnstileSiteKey: null,
+      humanCheck: "off",
+    })
+  );
+  for (const ports of [[], [0], [65536], [1.5], ["80"], "80"]) {
+    assertThrows(
+      () =>
+        networkOf({
+          relay: "https://relay.example",
+          turnstileSiteKey: "0xKEY",
+          ports,
+        }),
+      Error,
+      "ports",
+    );
+  }
+  // As the build computes it: from the configured network alone.
+  const policy = contentSecurityPolicy({ configured: network });
+  assertEquals(
+    contentSecurityPolicy({
+      configured: networkOf({
+        relay: "https://relay.corp.example",
+        turnstileSiteKey: "0xKEY",
+      }),
+    }).includes(TURNSTILE_ORIGIN),
+    true,
+  );
+  assert(
+    cspSources(policy, "connect-src").includes("wss://relay.corp.example"),
+  );
+  assert(!policy.includes(TURNSTILE_ORIGIN));
+  assertEquals(cspSources(policy, "frame-src"), ["'none'"]);
+});
+
+Deno.test("network config: the environment names another relay, or none", () => {
+  const env = (vars: Record<string, string>) => (name: string) => vars[name];
+  // Unset: the built-in relay and its key.
+  assertEquals(
+    networkOf(networkConfig(env({})))?.relay,
+    "https://yurt-relay.ofersa.workers.dev",
+  );
+  // The built-in key is not another relay's: one without its own key or
+  // "none" is refused.
+  assertEquals(networkConfig(env({ PLAYGROUND_NETWORK_RELAY: "" })), {
+    relay: null,
+    turnstileSiteKey: null,
+  });
+  assertThrows(() =>
+    networkOf(
+      networkConfig(env({ PLAYGROUND_NETWORK_RELAY: "https://r.example" })),
+    )
+  );
+  assertEquals(
+    networkOf(networkConfig(env({
+      PLAYGROUND_NETWORK_RELAY: "https://r.example",
+      PLAYGROUND_TURNSTILE_SITE_KEY: "0xMINE",
+    }))),
+    { relay: "https://r.example", siteKey: "0xMINE", ports: [80, 443, 9418] },
+  );
+  assertEquals(
+    networkOf(networkConfig(env({
+      PLAYGROUND_NETWORK_RELAY: "http://relay.corp:8788",
+      PLAYGROUND_NETWORK_HUMAN_CHECK: "none",
+      PLAYGROUND_NETWORK_PORTS: "443, 5432",
+    }))),
+    { relay: "http://relay.corp:8788", ports: [443, 5432] },
+  );
+  for (const ports of ["https", "0x50", "8e1", "80.0", "080", "80,"]) {
+    assertThrows(
+      () =>
+        networkOf(networkConfig(env({
+          PLAYGROUND_NETWORK_RELAY: "https://r.example",
+          PLAYGROUND_NETWORK_HUMAN_CHECK: "none",
+          PLAYGROUND_NETWORK_PORTS: ports,
+        }))),
+      Error,
+      "ports",
+      ports,
+    );
+  }
+  // A companion without its relay is a mistake, not Yurt's relay.
+  const alone: Record<string, string>[] = [
+    { PLAYGROUND_NETWORK_HUMAN_CHECK: "none" },
+    { PLAYGROUND_NETWORK_PORTS: "22" },
+    { PLAYGROUND_TURNSTILE_SITE_KEY: "0xMINE" },
+    { PLAYGROUND_NETWORK_RELAY: "", PLAYGROUND_NETWORK_PORTS: "22" },
+  ];
+  for (const vars of alone) {
+    assertThrows(
+      () => networkConfig(env(vars)),
+      Error,
+      "without PLAYGROUND_NETWORK_RELAY",
+    );
+  }
+  // A blank key is no key.
+  assertThrows(() =>
+    networkOf(networkConfig(env({
+      PLAYGROUND_NETWORK_RELAY: "https://r.example",
+      PLAYGROUND_TURNSTILE_SITE_KEY: " ",
+    })))
+  );
+});
+
+Deno.test("network config: private networks the kernel's egress check admits (#6949)", () => {
+  const env = (vars: Record<string, string>) => (name: string) => vars[name];
+  const relay = {
+    PLAYGROUND_NETWORK_RELAY: "http://relay.corp:8788",
+    PLAYGROUND_NETWORK_HUMAN_CHECK: "none",
+  };
+  // Unset or empty: no field at all, so config/network.json is main's.
+  for (
+    const vars of [relay, { ...relay, PLAYGROUND_NETWORK_PRIVATE_NETS: "" }]
+  ) {
+    assertEquals(networkConfig(env(vars)), {
+      relay: "http://relay.corp:8788",
+      turnstileSiteKey: null,
+      humanCheck: "none",
+    });
+    assertEquals(networkOf(networkConfig(env(vars)))?.privateNets, undefined);
+  }
+  // Comma- or space-separated, as the relay's RELAY_PRIVATE_NETS.
+  const config = networkConfig(env({
+    ...relay,
+    PLAYGROUND_NETWORK_PRIVATE_NETS:
+      " 10.20.0.0/16, 192.168.1.0/24 172.16.0.0/12,,0.0.0.0/0 ",
+  }));
+  const nets = ["10.20.0.0/16", "192.168.1.0/24", "172.16.0.0/12", "0.0.0.0/0"];
+  assertEquals(config.privateNets, nets);
+  assertEquals(JSON.parse(JSON.stringify(config)).privateNets, nets);
+  assertEquals(networkOf(config), {
+    relay: "http://relay.corp:8788",
+    ports: [80, 443, 9418],
+    privateNets: nets,
+  });
+  // What the kernel's parseEgressPrivateNets refuses, the build refuses.
+  for (
+    const bad of [
+      "10.20.0.1/16", // host bits
+      "10.020.0.0/16", // leading zero
+      "10.20.0.0/016",
+      "10.20.0.0",
+      "10.20.0.0/33",
+      "10.20.0.0/-1",
+      "10.20.0/16",
+      "10.20.0.256/32",
+      "0x0a.0.0.0/8",
+      "fd00::/8",
+      "10.20.0.0/16/1",
+      ",",
+    ]
+  ) {
+    assertThrows(
+      () =>
+        networkOf(networkConfig(env({
+          ...relay,
+          PLAYGROUND_NETWORK_PRIVATE_NETS: bad,
+        }))),
+      Error,
+      "private",
+      bad,
+    );
+  }
+  for (
+    const privateNets of [
+      [],
+      "10.0.0.0/8",
+      [10],
+      ["10.0.0.1/8"],
+      // What the kernel refuses as written, though the relay's own parser
+      // would trim or split it.
+      [" 10.0.0.0/8"],
+      ["10.0.0.0/8 "],
+      ["10.0.0.0/8,192.168.0.0/16"],
+      [""],
+    ]
+  ) {
+    assertThrows(
+      () =>
+        networkOf({
+          relay: "https://r.example",
+          humanCheck: "none",
+          privateNets,
+        }),
+      Error,
+      "private",
+    );
+  }
+  // Without its relay it would quietly mean nothing.
+  const alone: Record<string, string>[] = [
+    { PLAYGROUND_NETWORK_PRIVATE_NETS: "10.20.0.0/16" },
+    {
+      PLAYGROUND_NETWORK_RELAY: "",
+      PLAYGROUND_NETWORK_PRIVATE_NETS: "10.20.0.0/16",
+    },
+  ];
+  for (const vars of alone) {
+    assertThrows(
+      () => networkConfig(env(vars)),
+      Error,
+      "without PLAYGROUND_NETWORK_RELAY",
+    );
+  }
+});
+
+Deno.test("network: the kernel's host state carries the private networks beside tcp (#6949)", () => {
+  const token = () => Promise.resolve({ token: "t", ttl: 600 });
+  const plain = new TabNetwork("https://relay.example", token, () => {});
+  assertEquals(plain.hostState(), { tcp: plain.tcp });
+  assert(!("egressPrivateNets" in plain.hostState()));
+  const nets = ["10.20.0.0/16", "192.168.1.0/24"];
+  const listed = new TabNetwork(
+    "https://relay.example",
+    token,
+    () => {},
+    undefined,
+    nets,
+  );
+  assertEquals(listed.hostState(), {
+    tcp: listed.tcp,
+    egressPrivateNets: nets,
+  });
+});
+
+Deno.test("network: every kernel load and restore gets the private networks beside tcp (#6949)", async () => {
+  const nets = ["10.20.0.0/16"];
+  const network = new TabNetwork(
+    "https://relay.example",
+    () => Promise.resolve({ token: "t", ttl: 600 }),
+    () => {},
+    undefined,
+    nets,
+  );
+  const seen: Record<string, unknown>[] = [];
+  const host = KernelHostInterface as unknown as Record<string, unknown>;
+  const { load, restore } = host;
+  host.load = (_kernel: unknown, state: Record<string, unknown>) => {
+    seen.push(state);
+    return Promise.resolve({});
+  };
+  host.restore = (
+    _kernel: unknown,
+    _image: unknown,
+    state: Record<string, unknown>,
+  ) => {
+    seen.push(state);
+    return Promise.resolve({});
+  };
+  try {
+    const kernel = new Uint8Array(0);
+    await loadPlaygroundKernel(kernel, undefined, false, network);
+    await restorePlaygroundKernel(
+      kernel,
+      { kernelMemory: new Uint8Array(0) } as unknown as Parameters<
+        typeof restorePlaygroundKernel
+      >[1],
+      undefined,
+      undefined,
+      false,
+      network,
+    );
+    // A tab without a network: neither field.
+    await loadPlaygroundKernel(kernel);
+  } finally {
+    host.load = load;
+    host.restore = restore;
+  }
+  assertEquals(seen.length, 3);
+  for (const state of seen.slice(0, 2)) {
+    assertEquals(state.tcp, network.tcp);
+    assertEquals(state.egressPrivateNets, nets);
+  }
+  assert(!("tcp" in seen[2]) && !("egressPrivateNets" in seen[2]));
+});
+
+Deno.test("network: both pages send the private networks to the tab's network (#6949)", () => {
+  const read = (name: string) =>
+    Deno.readTextFileSync(new URL(`../src/${name}`, import.meta.url));
+  // The terminal page and the Notebook's ipykernel both start the
+  // coordinator, which makes the TabNetwork every load and restore uses.
+  for (const page of ["page.ts", "lite_bridge.ts"]) {
+    assert(
+      /networkPorts: relay\?\.ports,\s*networkPrivateNets: relay\?\.privateNets,/
+        .test(read(page)),
+      page,
+    );
+  }
+  assert(
+    /new TabNetwork\([\s\S]*?msg\.networkPorts,\s*msg\.networkPrivateNets,?\s*\)/
+      .test(read("coordinator_worker.ts")),
+  );
+});
+
+// A kernel built from main (yurtos-kernel#6957) checks the same list; the
+// pinned kernel predates it. Run with YURT_KERNEL_MAIN_ROOT=<a main checkout>.
+const kernelMainRoot = Deno.env.get("YURT_KERNEL_MAIN_ROOT");
+Deno.test({
+  name:
+    "network config: a kernel from main accepts what the build accepts, and refuses what it refuses (#6949)",
+  ignore: kernelMainRoot === undefined,
+  fn: async () => {
+    const { parseEgressPrivateNets } = await import(
+      pathToFileURL(
+        resolve(kernelMainRoot!, "packages/kernel-host-interface-js/mod.ts"),
+      ).href
+    ) as { parseEgressPrivateNets(nets: readonly string[]): unknown[] };
+    const build = (text: string) =>
+      networkOf(networkConfig((name) =>
+        ({
+          PLAYGROUND_NETWORK_RELAY: "https://r.example",
+          PLAYGROUND_NETWORK_HUMAN_CHECK: "none",
+          PLAYGROUND_NETWORK_PRIVATE_NETS: text,
+        })[name]
+      ))?.privateNets;
+    const good = build("10.20.0.0/16 192.168.1.0/24 0.0.0.0/0 127.0.0.0/8")!;
+    assertEquals(parseEgressPrivateNets(good).length, 4);
+    for (
+      const bad of ["10.20.0.1/16", "010.0.0.0/8", "10.0.0.0/08", "10.0.0.0"]
+    ) {
+      assertThrows(() => build(bad), Error, "private");
+      assertThrows(
+        () => parseEgressPrivateNets([bad]),
+        Error,
+        "egressPrivateNets",
+      );
+    }
+    // A config/network.json the build did not write: entries the relay's
+    // parser would trim or split are refused by both.
+    for (
+      const bad of [" 10.0.0.0/8", "10.0.0.0/8 ", "10.0.0.0/8,192.168.0.0/16"]
+    ) {
+      assertThrows(
+        () =>
+          networkOf({
+            relay: "https://r.example",
+            humanCheck: "none",
+            privateNets: [bad],
+          }),
+        Error,
+        "private",
+      );
+      assertThrows(() => parseEgressPrivateNets([bad]), Error);
+    }
+  },
 });
 
 Deno.test("network config: a relay is admitted in connect-src, JupyterLite's too", () => {
@@ -642,5 +1026,39 @@ Deno.test("site data blocked: sessionStorage that throws on read is no storage",
   } finally {
     if (own) Object.defineProperty(globalThis, "sessionStorage", own);
     else delete (globalThis as { sessionStorage?: Storage }).sessionStorage;
+  }
+});
+
+Deno.test("network: the page's private-network check agrees with the relay's", async () => {
+  const { isIpv4Net } = await import("../src/network_config.ts");
+  const { inNets } = await import("../relay/policy.ts");
+  const relayAccepts = (net: string) => {
+    try {
+      inNets(net);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (
+    const net of [
+      "10.20.0.0/16",
+      "192.168.7.0/24",
+      "0.0.0.0/0",
+      "128.0.0.0/1",
+      "10.20.0.5/32",
+      "10.20.0.1/16",
+      "010.0.0.0/8",
+      "10.0.0.0/08",
+      "10.0.0.0/33",
+      "256.0.0.0/8",
+      "10.0.0/8",
+      "10.0.0.0",
+      "",
+    ]
+  ) {
+    if (isIpv4Net(net) !== relayAccepts(net)) {
+      throw new Error(`page and relay disagree on ${JSON.stringify(net)}`);
+    }
   }
 });

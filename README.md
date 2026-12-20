@@ -331,13 +331,23 @@ you resume, from the image in the browser's IndexedDB.
 
 Packages are signed and published in
 [YurtOS/yurt-packages](https://github.com/YurtOS/yurt-packages); its signed
-`index.json` is the list.
+[`index.json`](https://github.com/YurtOS/yurt-packages/blob/main/index.json) is
+the list. To serve packages of your own, see
+[Serving your own packages](docs/SELF_HOSTED_PACKAGES.md).
 
 - **Desktop app and `yurt run`:** the sandbox has a network, so
   `sudo pkg update`, then `sudo pkg install NAME`, in the terminal. Every `pkg`
   command needs root (it writes its cache and state under system directories),
   which is what the passwordless `sudo` is for. `pip install` of pure-Python
-  packages and matching wheels works there too.
+  packages and matching wheels works there too; the image carries wheels for
+  `cffi`, `markupsafe` and `regex` in `/usr/local/share/yurt-wheels`. The native
+  `.so` files of `cffi` and `regex` load; `markupsafe`'s wheel has no native
+  part yet, so it runs as pure Python. A package with a C extension and no wheel
+  is built from source, which needs a compiler and Python's headers:
+  `sudo pkg update` and `sudo pkg install clang python-dev` first (10 s
+  together), then `pip install NAME`. Without them, `pip install msgpack` stops
+  at `No such file or directory: 'clang'`; with them it took 155 s and its `.so`
+  loads.
 - **Browser:** the sandbox has no network until you press _Network_, so the page
   fetches packages for it. `sudo pkg update`, then `sudo pkg install NAME`,
   works in the terminal as on the desktop: the page answers `pkg` on the
@@ -362,16 +372,16 @@ Packages are signed and published in
 <!-- snapshot-table:start (scripts/snapshot-table.ts) -->
 <!-- deno-fmt-ignore-start -->
 
-Train `playground-2026.12.17-937f82a`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
+Train `playground-2026.12.19-8fe11f7`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
 
 The desktop's holds the Python set and starts the Notebook, the tablet's, which a phone's home page restores too (a tablet's Notebook and JupyterLab restore the desktop's), the interpreter alone; Go's, which a desktop browser restores when Go is chosen, holds the go package and its standard library already compiled, and no Python. A snapshot is sealed with no process in it, so nothing runs or is imported until a restore starts the shell (and, on a desktop, Jupyter). `deno run -A scripts/verify-snapshots.ts [--files] [--live]` checks each against its kind.
 
 | Kind | Restored by | Release | Download | Kernel memory | RAM to restore (peak) | This Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g` | `snapshot-playground-2026.12.17-937f82a` | 142.0 MB in 7 parts | 584.2 MiB | ? | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 9 more packages (pkg list); also curl |
-| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.17-937f82a` | 83.9 MB in 5 parts | 254.0 MiB | ? | BusyBox shell, Python 3.14.7, 9 more packages (pkg list); also curl; no Jupyter |
-| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.17-937f82a` | 234.1 MB in 12 parts | 791.9 MiB | ? | BusyBox shell, Go 1.28.0-devel, 8 more packages (pkg list); also curl; no Python, no Jupyter |
-| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.17-937f82a` | 67.5 MB in 4 parts | 184.8 MiB | ? | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g` | `snapshot-playground-2026.12.19-8fe11f7` | 66.5 MB in 4 parts | 357.1 MiB | ? | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 9 more packages (pkg list); also curl |
+| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.19-8fe11f7` | 50.2 MB in 3 parts | 165.1 MiB | ? | BusyBox shell, Python 3.14.7, 9 more packages (pkg list); also curl; no Jupyter |
+| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.19-8fe11f7` | 103.7 MB in 5 parts | 476.6 MiB | ? | BusyBox shell, Go 1.28.0-devel, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.19-8fe11f7` | 50.3 MB in 3 parts | 182.1 MiB | ? | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
 
 <!-- deno-fmt-ignore-end -->
 <!-- snapshot-table:end -->

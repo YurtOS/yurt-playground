@@ -200,6 +200,8 @@ export function startPlaygroundKernel(
           p === undefined ? undefined : pythonInstallRequest(p)
         ),
       networkRelay: relay?.relay,
+      networkPorts: relay?.ports,
+      networkPrivateNets: relay?.privateNets,
       networkOn: false,
     });
   });

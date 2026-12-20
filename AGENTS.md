@@ -89,8 +89,17 @@ Kernel primitives stay in `yurtos-kernel`. Image composition stays in
   and address again; a DNS on the guest's `127.0.0.1:53` answers from the
   relay's resolution (`src/network.ts`). No UDP leaves. With a relay configured
   the page also loads Cloudflare Turnstile (its script and challenge frame),
-  which the relay requires before it gives the tab a token. Guests get no other
-  route out of the sandbox: no other host, no DNS.
+  which the relay requires before it gives the tab a token. Someone serving the
+  page themselves can name their own relay when they build or serve it
+  (`PLAYGROUND_NETWORK_RELAY`, `docs/SELF_HOSTED_RELAY.md`); their relay, run
+  from `relay/deno.ts`, may let other ports through and may give tokens without
+  Turnstile. The deployed Worker does neither. Guests get no other route out of
+  the sandbox: no other host, no DNS.
+- Packages come from YurtOS/yurt-packages unless the page is built or served
+  with `PLAYGROUND_PACKAGE_REPO_URL` (`src/package_repo.ts`,
+  `docs/SELF_HOSTED_PACKAGES.md`): it moves where the page fetches from and what
+  the CSP admits, never what is trusted. `pkg` verifies against the signing
+  identity of the image's own trusted-repos.toml entry for that URL.
 - The Notebook/Lab interface is JupyterLite's frontend and server shim with one
   kernel, `yurt`, relaying to the guest `ipykernel`. JupyterLite's own kernels
   (Pyodide, xeus) never ship: the kernel is not replaced, only fronted.
