@@ -339,7 +339,7 @@ function failure(error: unknown): Response {
 
 /** Constant-time equality for the token: a byte-by-byte compare would let
  * a local guesser time the match, however little that is worth here. */
-function sameToken(presented: string, expected: string): boolean {
+export function sameToken(presented: string, expected: string): boolean {
   const a = new TextEncoder().encode(presented);
   const b = new TextEncoder().encode(expected);
   let diff = a.byteLength ^ b.byteLength;

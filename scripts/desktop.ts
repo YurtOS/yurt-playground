@@ -10,6 +10,7 @@ import {
   freshApiToken,
   LAUNCHER_USAGE,
   type LauncherArgs,
+  launcherPageUrl,
   launcherVersion,
   parseLauncherArgs,
   removeLauncherState,
@@ -76,22 +77,42 @@ if (!(await hostPresent(runtimeDir))) {
   );
   Deno.exit(2);
 }
-// From a terminal window: hand the URL to the default browser. The page's
-// own support gate says so if that browser cannot run the sandbox. A caller
-// with stdout piped (tests, scripts) or --no-open gets the URL and nothing
-// opened.
-async function openInBrowser(url: string) {
-  const opener = { darwin: "open", linux: "xdg-open" }[Deno.build.os as string];
-  if (opener === undefined || !args.open || !Deno.stdout.isTerminal()) return;
-  const { success } = await new Deno.Command(opener, { args: [url] }).output()
-    .catch(() => ({ success: false }));
-  if (!success) console.log(`Open ${url} in a browser.`);
-}
 const tokenFile = join(
   Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? ".",
   ".yurt",
   "playground.json",
 );
+// From a terminal window: hand the URL to the default browser. The page's
+// own support gate says so if that browser cannot run the sandbox. A caller
+// with stdout piped (tests, scripts) or --no-open gets the URL and nothing
+// opened. The opener and the browser get the path of a file only this user
+// reads, which forwards to the URL: a command line is visible to other
+// users, and the URL's code opens the sandbox to whoever uses it first.
+async function openInBrowser(url: string) {
+  const opener = { darwin: "open", linux: "xdg-open" }[Deno.build.os as string];
+  if (opener === undefined || !args.open || !Deno.stdout.isTerminal()) return;
+  const forward = join(dirname(tokenFile), "open.html");
+  let success = false;
+  try {
+    await Deno.remove(forward).catch(() => undefined);
+    await Deno.writeTextFile(
+      forward,
+      `<!doctype html><meta http-equiv="refresh" content="0;url=${url}">\n`,
+      { mode: 0o600, createNew: true },
+    );
+    ({ success } = await new Deno.Command(opener, { args: [forward] })
+      .output());
+  } catch {
+    // no file or no opener: the URL is printed below
+  }
+  // A sandboxed browser (a snap or a Flatpak) may not read the file even
+  // though the opener succeeded: say where the page is either way.
+  console.log(
+    success
+      ? "If no browser tab opened, open the Yurt playground URL above (it works once, within 2 minutes)."
+      : `Open ${url} in a browser.`,
+  );
+}
 // One sandbox per user: a second launch would boot another (~1 GB) and
 // take the state file from the first. The claim is the state file itself,
 // created exclusively before the boot and locked for as long as this
@@ -102,10 +123,19 @@ let claim: Deno.FsFile | null = null;
 for (let round = 0;; round++) {
   const running = await runningLauncher(tokenFile);
   if (running?.url !== undefined) {
+    // A fresh one-time code opens the page in this browser (src/desktop.ts).
+    const page = await launcherPageUrl(running.url, running.apiToken ?? "")
+      .catch(() => undefined);
+    if (page === undefined) {
+      console.log(
+        `yurt-playground is already running (pid ${running.pid}) at ${running.url} but gives no launch code; stop it and start again.`,
+      );
+      Deno.exit(1);
+    }
     console.log(
-      `yurt-playground is already running (pid ${running.pid}): ${running.url}`,
+      `yurt-playground is already running (pid ${running.pid}): ${page}`,
     );
-    await openInBrowser(running.url);
+    await openInBrowser(page);
     Deno.exit(0);
   }
   if (running !== null) {
@@ -201,7 +231,10 @@ try {
   );
   Deno.exit(1);
 }
-console.log(`Yurt playground: ${url}`);
+// The page's URL carries a one-time code: the tab that opens it first gets
+// the sandbox (src/desktop.ts). Another launch gives a fresh one.
+const page = await launcherPageUrl(url, apiToken);
+console.log(`Yurt playground: ${page}`);
 // A program on this machine drives the sandbox through /api/* with this
 // token (README, "Driving the desktop app"); it is also left where a
 // script finds it without the terminal, readable by this user alone.
@@ -216,4 +249,4 @@ try {
   );
 }
 console.log("Close this window to stop it.");
-await openInBrowser(url);
+await openInBrowser(page);

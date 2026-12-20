@@ -124,13 +124,20 @@ export async function connectDesktopHost(
   };
 }
 
-/** Relay a WebSocket upgrade to the host's same path. */
+/** Relay a WebSocket upgrade to the host's same path. The page's socket
+ * offers protocol `yurt` beside its `bearer.<token>` (src/native.ts), and
+ * a browser drops a socket whose server picks none of those offered. */
 export function proxyWebSocket(req: Request, host: DesktopHost): Response {
   const path = new URL(req.url).pathname;
   const upstreamUrl = `${host.url.replace(/^http/, "ws")}${
     path.replace(/^\//, "")
   }?token=${host.token}`;
-  const { socket, response } = Deno.upgradeWebSocket(req);
+  const offered = (req.headers.get("sec-websocket-protocol") ?? "").split(",")
+    .map((p) => p.trim());
+  const { socket, response } = Deno.upgradeWebSocket(
+    req,
+    offered.includes("yurt") ? { protocol: "yurt" } : {},
+  );
   const upstream = new WebSocket(upstreamUrl);
   socket.binaryType = "arraybuffer";
   upstream.binaryType = "arraybuffer";

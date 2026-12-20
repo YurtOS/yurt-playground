@@ -243,10 +243,18 @@ Deno.test("a second launch points at the running one instead of replacing it", a
     const firstOut = await first.waitFor(/Close this window/);
     const url = firstOut.match(/Yurt playground: (\S+)/)![1];
     const before = await Deno.readTextFile(f.stateFile);
+    // The URL a person opens carries a one-time code, never the token, and
+    // each launch a fresh one.
+    const recorded = JSON.parse(before);
+    const code = /^(.*)#code=([0-9a-f]{32})$/;
+    assertEquals(url.match(code)?.[1], recorded.url);
+    assertEquals(url.includes(recorded.apiToken), false);
     second = launch(f);
     const status = await within(second.exited, "the second launch to exit");
     assertEquals(status.code, 0);
-    assertStringIncludes(await second.waitFor(/./), url);
+    const again = (await second.waitFor(/./)).match(/(http\S+)/)![1];
+    assertEquals(again.match(code)?.[1], recorded.url);
+    assert(again !== url, "the second launch reused the first one's code");
     assertEquals(await Deno.readTextFile(f.stateFile), before);
     const hosts = [];
     for await (const entry of Deno.readDir(f.root)) {

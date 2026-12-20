@@ -133,6 +133,8 @@ type ToWorker =
     rows: number;
     isolated: boolean;
     kernelPorts?: KernelPorts;
+    // The launcher's token, which opens its /ws/* (src/native.ts).
+    desktopToken?: string;
     apiToken?: string;
     // A tablet gets the shell only: ipykernel's memory is what a tablet
     // browser refuses first (iPadOS stopped spawning after ~13 processes
@@ -1212,6 +1214,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       boot: () =>
         kernelPorts === undefined ? bootPlayground(env) : bootNativePlayground(
           env,
+          msg.desktopToken ?? "",
           msg.apiToken === undefined ? undefined : { token: msg.apiToken },
         ),
       booted: (session) => {

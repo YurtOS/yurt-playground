@@ -187,6 +187,7 @@ export function startPlaygroundKernel(
       rows: 24,
       isolated: globalThis.crossOriginIsolated === true,
       kernelPorts: desktop?.kernelPorts,
+      desktopToken: desktop?.token,
       // A desktop or tablet browser (or a phone on `?memory=1g`) starts
       // from the desktop's snapshot, which holds the Python set and the
       // kernel, with the kernel's full 1 GiB, and says so if it cannot:

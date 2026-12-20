@@ -27,7 +27,69 @@ export type DesktopInfo = {
    * `window.yurt`; served to this origin only, never in a URL. Absent
    * from a launcher older than the API. */
   apiToken?: string;
+  /** The bearer this tab got from the launch code (`desktopToken`): it
+   * opens `/desktop.json` and the `/ws/*` sockets. Set by the page, not
+   * served. */
+  token: string;
 };
+
+/** Where a tab keeps the launcher's token: sessionStorage is this origin's
+ * (port included) and this tab's, and outlives a reload. */
+const TOKEN_KEY = "yurt-desktop-token";
+
+/** The launcher's token for this tab. The URL the launcher opens carries a
+ * one-time code in its fragment (`#code=`, never sent to a server); it is
+ * dropped from the address bar at once and traded, once, for the token at
+ * `/desktop/session`. A reload finds the token kept; a tab that never had
+ * a code has none. */
+export async function desktopToken(
+  fetchSession: (path: string, init: RequestInit) => Promise<Response> = (
+    path,
+    init,
+  ) => fetch(path, init),
+): Promise<string | undefined> {
+  let store: Storage | undefined;
+  try {
+    store = globalThis.sessionStorage;
+  } catch {
+    // sessionStorage refused: no token, as in a fresh tab
+  }
+  const hash = globalThis.location?.hash ?? "";
+  const code = new URLSearchParams(hash.slice(1)).get("code");
+  if (code !== null) {
+    history.replaceState(
+      history.state,
+      "",
+      location.pathname + location.search,
+    );
+    try {
+      const response = await fetchSession(siteUrl("./desktop/session"), {
+        method: "POST",
+        body: code,
+      });
+      if (response.ok) store?.setItem(TOKEN_KEY, (await response.json()).token);
+      else await response.body?.cancel();
+    } catch {
+      // not the desktop app, or it is gone: as if there were no code
+    }
+  }
+  return store?.getItem(TOKEN_KEY) ?? undefined;
+}
+
+/** What a tab of the desktop app shows without the token: it was not
+ * opened from the launcher (or from another tab of the app). Nothing
+ * boots behind it. */
+function showOpenFromLauncher(): Promise<never> {
+  // A worker has no page to say it on; it waits all the same.
+  if (typeof document === "undefined") return new Promise(() => {});
+  document.body.replaceChildren(
+    Object.assign(document.createElement("p"), {
+      textContent:
+        "Open the playground from the Yurt Playground app (or run yurt-playground again): this tab has no access to the sandbox.",
+    }),
+  );
+  return new Promise(() => {});
+}
 
 /** `window.yurt`'s transport on the desktop page: the launcher's
  * `/api/*`, where the registry lives (a `curl` on the machine sees the
@@ -126,19 +188,42 @@ export function nativeYurtTransport(
 
 /** The launcher's answer, or `undefined` on the hosted site. At the site's
  * root (src/site_url.ts), so the JupyterLite pages under jupyter/ ask the
- * same place; JSON only, so a host that answers every unknown path with the home page and a 200
- * (Cloudflare Pages does) reads as "not the app"; never throws. */
+ * same place; JSON only, so a host that answers every unknown path with the
+ * home page and a 200 (Cloudflare Pages does) reads as "not the app"; never
+ * throws. A 401 is the desktop app refusing a tab without its token:
+ * `refused` says so and never settles. */
 export async function desktopInfo(
-  fetchJson: (path: string) => Promise<Response> = (path) => fetch(path),
+  token: Promise<string | undefined> = desktopToken(),
+  fetchJson: (path: string, init: RequestInit) => Promise<Response> = (
+    path,
+    init,
+  ) => fetch(path, init),
+  refused: () => Promise<never> = showOpenFromLauncher,
 ): Promise<DesktopInfo | undefined> {
+  let response: Response;
+  const bearer = await token;
   try {
-    const response = await fetchJson(siteUrl("./desktop.json"));
+    response = await fetchJson(siteUrl("./desktop.json"), {
+      headers: bearer === undefined
+        ? {}
+        : { authorization: `Bearer ${bearer}` },
+    });
+  } catch {
+    return undefined;
+  }
+  if (response.status === 401) {
+    await response.body?.cancel();
+    return refused();
+  }
+  try {
     if (!response.ok) return undefined;
     if (!(response.headers.get("content-type") ?? "").includes("json")) {
       return undefined;
     }
     const info = await response.json();
-    return info?.native === true ? (info as DesktopInfo) : undefined;
+    return info?.native === true && bearer !== undefined
+      ? { ...(info as DesktopInfo), token: bearer }
+      : undefined;
   } catch {
     return undefined;
   }
@@ -150,9 +235,16 @@ function wsUrl(path: string): string {
   return url.href;
 }
 
-function openSocket(path: string): Promise<WebSocket> {
+/** A socket to the launcher's `/ws/*`: a browser's WebSocket sends no
+ * headers of ours, so the token rides as protocol `bearer.<token>`, beside
+ * `yurt`, the one the launcher answers (src/desktop_host.ts). */
+function launcherSocket(path: string, token: string): WebSocket {
+  return new WebSocket(wsUrl(path), ["yurt", `bearer.${token}`]);
+}
+
+function openSocket(path: string, token: string): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(wsUrl(path));
+    const ws = launcherSocket(path, token);
     ws.binaryType = "arraybuffer";
     ws.onopen = () => resolve(ws);
     ws.onerror = () => reject(new Error(`WebSocket ${path} failed to open`));
@@ -163,8 +255,8 @@ function openSocket(path: string): Promise<WebSocket> {
  * in-tab one: the socket opens in the background and the first write or read
  * waits for it. Reads are served from the frames received so far, a short
  * read is success, and the host's close ends the stream with an empty read. */
-function dialNativePort(port: number): SandboxPortConn {
-  const ws = new WebSocket(wsUrl(`/ws/port/${port}`));
+function dialNativePort(port: number, token: string): SandboxPortConn {
+  const ws = launcherSocket(`/ws/port/${port}`, token);
   ws.binaryType = "arraybuffer";
   const chunks: Uint8Array[] = [];
   let closed = false;
@@ -332,13 +424,15 @@ export function nativeLaunchHooks(
 
 export async function bootNativePlayground(
   env: PlaygroundEnv,
+  /** The launcher's token, which opens its `/ws/*` (`desktopToken`). */
+  token: string,
   /** The launcher's `/api/*` token, when it has the session routes: the
    * kernel then starts as a process of its own. Without it the launch is
    * typed at the prompt, as on a launcher older than the API. */
   api?: { token: string },
 ): Promise<PlaygroundSession> {
   env.show("connecting to the sandbox");
-  const ws = await openSocket("/ws/tty");
+  const ws = await openSocket("/ws/tty", token);
   const encoder = new TextEncoder();
   const output = outputFanout(env.term);
   ws.onmessage = (event: MessageEvent) => {
@@ -381,7 +475,7 @@ export async function bootNativePlayground(
     ...(hooks === undefined
       ? {}
       : { spawn: hooks.spawn, readFile: hooks.readFile }),
-    dialSandboxPort: dialNativePort,
+    dialSandboxPort: (port) => dialNativePort(port, token),
     onOutput: output.onOutput,
     hushOutput: output.hushOutput,
   };

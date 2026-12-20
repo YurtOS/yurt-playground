@@ -24,7 +24,7 @@ const binary = join(
 /** Start the binary with stdout piped (so it does not open a browser) and
  * read the URL and the API token it announces. */
 async function startApp(): Promise<
-  { url: string; apiToken: string; stop: () => void }
+  { url: string; page: string; apiToken: string; stop: () => void }
 > {
   const child = new Deno.Command(binary, { stdout: "piped", stderr: "inherit" })
     .spawn();
@@ -32,11 +32,15 @@ async function startApp(): Promise<
   const decoder = new TextDecoder();
   let text = "";
   while (true) {
-    const url = text.match(/^Yurt playground: (http:\/\/127\.0\.0\.1:\d+\/)$/m);
+    // The URL carries a one-time code (`#code=`), which opens the page.
+    const url = text.match(
+      /^Yurt playground: ((http:\/\/127\.0\.0\.1:\d+\/)#code=[0-9a-f]+)$/m,
+    );
     const token = text.match(/^API token: ([0-9a-f]+)$/m);
     if (url && token) {
       return {
-        url: url[1],
+        url: url[2],
+        page: url[1],
         apiToken: token[1],
         stop: () => {
           child.kill("SIGTERM");
@@ -185,7 +189,15 @@ if (import.meta.main) {
     const csp = watchCspViolations(page);
     // The app runs the sandbox natively: the launcher says so, and the boot
     // it reports is seconds, not the tab's minutes.
-    const desktop = await (await fetch(`${app.url}desktop.json`)).json();
+    // Without the token the launcher serves nothing but a refusal.
+    const refused = await fetch(`${app.url}desktop.json`);
+    await refused.body?.cancel();
+    if (refused.status !== 401) {
+      throw new Error(`desktop.json without the token: ${refused.status}`);
+    }
+    const desktop = await (await fetch(`${app.url}desktop.json`, {
+      headers: { authorization: `Bearer ${app.apiToken}` },
+    })).json();
     if (desktop.native !== true) {
       throw new Error(`desktop.json is not native: ${JSON.stringify(desktop)}`);
     }
@@ -193,7 +205,8 @@ if (import.meta.main) {
       throw new Error(`native boot took ${desktop.bootMs} ms`);
     }
     console.log(`desktop e2e: native sandbox booted in ${desktop.bootMs} ms`);
-    await page.goto(`${app.url}?start=1`, {
+    // The URL the launcher opens: the page trades its code for the token.
+    await page.goto(app.page.replace("#", "?start=1#"), {
       waitUntil: "domcontentloaded",
     });
     await page.getByTestId("notebook-status").waitFor({
@@ -351,7 +364,7 @@ if (import.meta.main) {
     }
     // The Notebook page too: its kernel plugin lives under /jupyter/ and must
     // find the launcher's /desktop.json from there (the bundle has no in-tab
-    // kernel to fall back to).
+    // kernel to fall back to), with the token the tab kept, and no code.
     await page.goto(
       `${app.url}jupyter/notebooks/index.html?path=welcome.ipynb`,
       {

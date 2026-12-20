@@ -818,6 +818,7 @@ function boot(
       rows: term.rows,
       isolated: globalThis.crossOriginIsolated === true,
       kernelPorts,
+      desktopToken: desktop?.token,
       apiToken: desktop?.apiToken,
       noJupyter: noPython || agentOnly,
       // A capture installs its kind's Python: the set (desktop), python

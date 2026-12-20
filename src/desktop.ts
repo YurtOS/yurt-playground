@@ -11,7 +11,7 @@
 import { join } from "node:path";
 import pins from "../artifacts/pins.json" with { type: "json" };
 import { documentPolicy, inlineScriptHashes } from "./csp.ts";
-import { createDesktopApi, hostClient } from "./desktop_api.ts";
+import { createDesktopApi, hostClient, sameToken } from "./desktop_api.ts";
 import { type DesktopHost, proxyWebSocket } from "./desktop_host.ts";
 import { contentType, directoryRule, ISOLATION_HEADERS } from "./serve.ts";
 
@@ -384,6 +384,7 @@ async function runningLauncherUnlocked(
   if (held) return state;
   try {
     const response = await fetch(new URL("desktop.json", state.url), {
+      headers: { authorization: `Bearer ${state.apiToken ?? ""}` },
       signal: AbortSignal.timeout(2000),
     });
     if (response.ok && (await response.json()).native === true) return state;
@@ -477,6 +478,57 @@ export function createLauncherBoundary(): {
   };
 }
 
+/** How long a launch code opens the page: long enough for a browser to
+ * start, short enough that a copy of the URL (the opener's command line,
+ * the browser's history) is dead by the time anyone reads it. */
+export const LAUNCH_CODE_MS = 2 * 60_000;
+
+/** The page URL the launcher prints and opens: the server's `url` with a
+ * fresh one-time code in the fragment, which no browser sends to a server.
+ * The page trades the code for the token once (`/desktop/session`). */
+export async function launcherPageUrl(
+  url: string,
+  apiToken: string,
+): Promise<string> {
+  const response = await fetch(new URL("desktop/code", url), {
+    method: "POST",
+    headers: { authorization: `Bearer ${apiToken}` },
+    signal: AbortSignal.timeout(2000),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`desktop/code: ${response.status}`);
+  }
+  const { code } = await response.json();
+  return `${url}#code=${code}`;
+}
+
+/** The token a request presents: an `Authorization: Bearer` header, or for
+ * a browser's WebSocket (which cannot set headers) a `bearer.<token>` entry
+ * in `Sec-WebSocket-Protocol`. */
+function presentedToken(req: Request): string {
+  const auth = req.headers.get("authorization") ?? "";
+  if (auth.startsWith("Bearer ")) return auth.slice(7).trim();
+  for (
+    const entry of (req.headers.get("sec-websocket-protocol") ?? "").split(",")
+  ) {
+    const value = entry.trim();
+    if (value.startsWith("bearer.")) return value.slice(7);
+  }
+  return "";
+}
+
+function jsonResponse(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: {
+      ...ISOLATION_HEADERS,
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    },
+  });
+}
+
 /** The refusal for a request whose Host is not ours. Under `/api` it is the
  * API's `{error, code}` JSON, like every other API refusal. */
 function refuseHost(req: Request): Response {
@@ -510,7 +562,10 @@ function refuseHost(req: Request): Response {
  * runs commands and moves files for a driver (src/desktop_api.ts) --
  * behind `apiToken`, which `/desktop.json` hands the page. Every request must
  * carry a `Host` of `127.0.0.1` or `localhost` on the bound port (DNS rebinding;
- * see `allowedHostsFor`), else 403. */
+ * see `allowedHostsFor`), else 403. With a native host, `/desktop.json` and
+ * `/ws/*` also need the token as a bearer, else 401; the page gets it by
+ * trading the one-time code in `launcherPageUrl` at `/desktop/session`. The
+ * page's files are the public site's and need nothing. */
 export function startDesktopServer(
   distDir: string,
   host?: DesktopHost,
@@ -520,6 +575,8 @@ export function startDesktopServer(
   const apiToken = options.apiToken ?? freshApiToken();
   const boundary = createLauncherBoundary();
   let api: ReturnType<typeof createDesktopApi> | undefined;
+  // Launch codes not yet used, and when each stops working.
+  const codes = new Map<string, number>();
   const route = host === undefined ? files : (req: Request) => {
     const url = new URL(req.url);
     const path = url.pathname;
@@ -539,7 +596,8 @@ export function startDesktopServer(
     // sandbox.
     const origin = req.headers.get("origin");
     if (
-      (path === "/desktop.json" || path.startsWith("/ws/")) &&
+      (path === "/desktop.json" || path.startsWith("/ws/") ||
+        path.startsWith("/desktop/")) &&
       origin !== null && !boundary.originAllowed(origin)
     ) {
       return Promise.resolve(
@@ -549,24 +607,55 @@ export function startDesktopServer(
         }),
       );
     }
-    if (path === "/desktop.json") {
+    // The page's own files are the public site's: no secret, no auth. The
+    // token, and the sandbox behind it, are the launcher's page's alone. A
+    // program on the machine sends no Origin, so the check above cannot tell
+    // it from the page; holding the token can. The page gets it once, for
+    // the one-time code the launcher put in the URL it opened.
+    if (path === "/desktop/session" && req.method === "POST") {
+      // A code is 32 characters; no one gets to send more without a token.
+      if (Number(req.headers.get("content-length") ?? Infinity) > 64) {
+        return Promise.resolve(jsonResponse({ error: "not a code" }, 400));
+      }
+      return req.text().then((code) => {
+        const expires = codes.get(code);
+        codes.delete(code);
+        return expires !== undefined && Date.now() < expires
+          ? jsonResponse({ token: apiToken })
+          : jsonResponse({ error: "this launch code is used or expired" }, 401);
+      });
+    }
+    const guarded = path === "/desktop.json" || path.startsWith("/ws/") ||
+      path.startsWith("/desktop/");
+    if (guarded && !sameToken(presentedToken(req), apiToken)) {
       return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            native: true,
-            kernelPorts: host.kernelPorts,
-            bootMs: host.bootMs,
-            // The page's window.yurt goes through /api/*; a host without
-            // the routes leaves the page with no token and the notice.
-            ...(host.sessions ? { apiToken } : {}),
-          }),
-          {
-            headers: {
-              ...ISOLATION_HEADERS,
-              "content-type": "application/json; charset=utf-8",
-            },
-          },
+        jsonResponse(
+          { error: "open the playground from yurt-playground" },
+          401,
         ),
+      );
+    }
+    // A launch (the launcher itself, or a second one) asks for a code.
+    if (path === "/desktop/code" && req.method === "POST") {
+      const now = Date.now();
+      for (const [old, expires] of codes) {
+        if (expires <= now) codes.delete(old);
+      }
+      const code = freshApiToken();
+      codes.set(code, now + LAUNCH_CODE_MS);
+      return Promise.resolve(jsonResponse({ code }));
+    }
+    if (path === "/desktop.json") {
+      // jsonResponse: no-store, so no cache keeps the token after the run.
+      return Promise.resolve(
+        jsonResponse({
+          native: true,
+          kernelPorts: host.kernelPorts,
+          bootMs: host.bootMs,
+          // The page's window.yurt goes through /api/*; a host without
+          // the routes leaves the page with no token and the notice.
+          ...(host.sessions ? { apiToken } : {}),
+        }),
       );
     }
     if (path.startsWith("/ws/")) {
