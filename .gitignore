@@ -16,6 +16,7 @@ public/playground-bridge.js
 public/snapshot-bridge.js
 public/notebook_kernel.bundle.js
 public/import-map.json
+public/package_repo_url.*.ts
 # Pinned (artifacts/pins.json pythonSeal), installed by scripts/install-pinned-artifacts.sh
 public/demo/python3-seal.wasm
 # The sealed sandbox ?snapshot=capture makes (src/sandbox_snapshot.ts).
