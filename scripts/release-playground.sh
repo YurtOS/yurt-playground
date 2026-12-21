@@ -284,6 +284,15 @@ done
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*" >&2; }
 die() { echo "release-playground: $*" >&2; exit 1; }
+# sidecar_sha REPO TAG ASSET: the sha256 in the release's ASSET.sha256 ([3]
+# and [4]). A failed download prints nothing rather than failing.
+sidecar_sha() {
+  local repo=$1 tag=$2 asset=$3 dir
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/yurt-sidecar.XXXXXX")
+  gh release download "$tag" --repo "$repo" --pattern "$asset.sha256" --dir "$dir" --clobber >/dev/null
+  cut -d' ' -f1 "$dir/$asset.sha256"
+  rm -rf "$dir"
+}
 # The SDK check runs when a new train starts: a --resume took its answer
 # then, and --pins-only builds nothing.
 if [ -n "$accept_sdk_drift" ] && { [ "$resume" = 1 ] || [ "$pins_only" = 1 ]; }; then
@@ -1376,6 +1385,14 @@ fi
 # [3] the desktop host and the CLI, one run; a browser-only train carries
 # the pinned ones through instead ([4]).
 if [ "$browser_only" = 0 ] && [ "$(step_get native conclusion)" != success ]; then
+  # release-native.yml embeds both sha256s in the CLI and checks its
+  # downloads against them.
+  native_kernel_wasm_sha256=$(sidecar_sha "$kernel_wasm_repo" "$kernel_wasm_release" kernel-wasm.wasm)
+  [[ "$native_kernel_wasm_sha256" =~ ^[0-9a-f]{64}$ ]] \
+    || die "$kernel_wasm_repo@$kernel_wasm_release has no valid kernel-wasm.wasm.sha256 (read '$native_kernel_wasm_sha256'); [3] needs it"
+  native_image_sha256=$(sidecar_sha "$native_image_repo" "$native_image_release" playground-image.yurtimg)
+  [[ "$native_image_sha256" =~ ^[0-9a-f]{64}$ ]] \
+    || die "$native_image_repo@$native_image_release has no valid playground-image.yurtimg.sha256 (read '$native_image_sha256'); [3] needs it"
   if [ "$native_ref" != main ] && ! gh api "repos/$sandbox_repo/git/refs/heads/$native_ref" >/dev/null 2>&1; then
     # The branch carries main's workflow at main's head; the commits it
     # builds are the sandbox_sha and kernel_sha inputs, not the branch.
@@ -1386,7 +1403,9 @@ if [ "$browser_only" = 0 ] && [ "$(step_get native conclusion)" != success ]; th
   dispatch_and_watch native "$sandbox_repo" release-native.yml --ref "$native_ref" \
     -f "sandbox_sha=$sandbox_sha" -f "kernel_sha=$kernel_sha" \
     -f "kernel_wasm_release=$kernel_wasm_release" -f "kernel_wasm_repo=$kernel_wasm_repo" \
+    -f "kernel_wasm_sha256=$native_kernel_wasm_sha256" \
     -f "image_release=$native_image_release" -f "image_repo=$native_image_repo" \
+    -f "image_sha256=$native_image_sha256" \
     -f "train=$train" -f "publish=$native_publish"
 fi
 
@@ -1417,16 +1436,19 @@ fi
 fi # pins_only
 
 # [4] pins.json from the releases' own sidecars
-sidecar_sha() {
-  local repo=$1 tag=$2 asset=$3 dir
-  dir=$(mktemp -d "${TMPDIR:-/tmp}/yurt-sidecar.XXXXXX")
-  gh release download "$tag" --repo "$repo" --pattern "$asset.sha256" --dir "$dir" --clobber >/dev/null
-  cut -d' ' -f1 "$dir/$asset.sha256"
-  rm -rf "$dir"
-}
 say "generate artifacts/pins.json"
 kernel_sha256=$(sidecar_sha "$kernel_wasm_repo" "$kernel_wasm_release" kernel-wasm.wasm)
 image_sha256=$(sidecar_sha "$image_repo" "$image_release" playground-image.yurtimg)
+[[ $kernel_sha256 =~ ^[0-9a-f]{64}$ ]] \
+  || die "no valid kernel-wasm.wasm.sha256 in $kernel_wasm_repo@$kernel_wasm_release"
+[[ $image_sha256 =~ ^[0-9a-f]{64}$ ]] \
+  || die "no valid playground-image.yurtimg.sha256 in $image_repo@$image_release"
+# [3], when it ran here, embedded the sums it read in the CLI.
+[ -z "${native_kernel_wasm_sha256:-}" ] || [ "$native_kernel_wasm_sha256" = "$kernel_sha256" ] \
+  || die "kernel-wasm.wasm.sha256 of $kernel_wasm_repo@$kernel_wasm_release changed since [3] read it"
+[ -z "${native_image_sha256:-}" ] || [ "$native_image_repo@$native_image_release" != "$image_repo@$image_release" ] \
+  || [ "$native_image_sha256" = "$image_sha256" ] \
+  || die "playground-image.yurtimg.sha256 of $image_repo@$image_release changed since [3] read it"
 image_rev_note=""
 if [ "$build_image" = 0 ] && [ "$image_release" != "$(jq -r .image.release "$root/artifacts/pins.json")" ]; then
   image_rev_note=" (image release changed by hand; check the ports rev)"
