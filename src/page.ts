@@ -1373,8 +1373,9 @@ async function runPage(): Promise<void> {
     : undefined;
   const phone = device === "phone";
   // A phone, like a tablet, restores the tablet's snapshot (python alone)
-  // and starts no Jupyter: the page installs no Python set there. The
-  // phone note and the cell say so.
+  // and starts no Jupyter: the page installs no Python set there. Its cell
+  // is hidden, as a tablet's is; the phone note says python3 runs in the
+  // terminal.
   const noPython = shellOnly || (desktop === undefined && phone);
   // Go's sandbox holds no Python: no Notebook or JupyterLab there.
   const applyEnv = () => {
@@ -1390,7 +1391,7 @@ async function runPage(): Promise<void> {
       agent.hidden = false;
       delete agent.dataset.hiddenForPlaywright;
     }
-    if (!shellOnly) {
+    if (!noPython) {
       byId("notebook").hidden = env === "go" || playwrightSandbox();
     }
     for (const testid of ["choose-notebook", "choose-lab"]) {
@@ -1401,7 +1402,7 @@ async function runPage(): Promise<void> {
     }
   };
   applyEnv();
-  if (shellOnly) byId("notebook").hidden = true;
+  if (noPython) byId("notebook").hidden = true;
   // The local agent (#140) drives the same sandbox through window.yurt; its
   // Run starts the sandbox the way the Start button does, and only then.
   // With the boot refused there is no sandbox to start, so the pane says
@@ -1544,14 +1545,7 @@ async function runPage(): Promise<void> {
       yurtState.failed(`a previous boot was cut off at ${cutOff}`);
       return;
     }
-    if (phone) {
-      byId("phone-note").hidden = false;
-      notebook.unavailable(
-        fullKernelMemory(platform, memoryAsked)
-          ? "Jupyter runs on the Notebook and JupyterLab pages"
-          : "no Jupyter on phones",
-      );
-    }
+    if (phone) byId("phone-note").hidden = false;
   }
   // The boot memory has been read (and cleared) by now; a test that plants
   // one for the next load must wait for this, or this load consumes it.

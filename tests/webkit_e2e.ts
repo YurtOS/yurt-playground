@@ -81,6 +81,33 @@ async function terminalBarFits(page: Page): Promise<void> {
   await check("network on");
 }
 
+/** A phone's home page starts no Jupyter, so it shows no Python cell, with
+ * or without `?memory=1g`: a disabled Run there looked broken. The phone
+ * note says python3 runs in the terminal; the Notebook and JupyterLab
+ * links stay. */
+export async function phoneHasNoPythonCell(page: Page): Promise<void> {
+  const got = await page.evaluate(() => {
+    const shown = (sel: string) => {
+      const el = document.querySelector<HTMLElement>(sel);
+      return el !== null && el.offsetParent !== null;
+    };
+    return {
+      cell: shown("#notebook"),
+      note: shown("[data-testid=phone-note]"),
+      python3: document.querySelector("[data-testid=phone-note] code")
+        ?.textContent === "python3",
+      notebookLink: shown("[data-testid=choose-notebook]"),
+      labLink: shown("[data-testid=choose-lab]"),
+    };
+  });
+  if (
+    got.cell || !got.note || !got.python3 || !got.notebookLink ||
+    !got.labLink
+  ) {
+    throw new Error(`Python cell on a phone: ${JSON.stringify(got)}`);
+  }
+}
+
 /** The touch keys on a phone: one row that scrolls sideways (the keys are
  * wider than the screen), and every key, scrolled to, lies inside the
  * viewport. What they send is touchKeysWork's (playground_e2e.ts runs it on
@@ -242,6 +269,15 @@ if (import.meta.main) {
     );
     await terminalBarFits(phone);
     await touchKeysReachable(phone);
+    await phoneHasNoPythonCell(phone);
+    // `?memory=1g` gives the kernel more memory, not a Jupyter.
+    await phone.goto(`${server.url}/?memory=1g`, {
+      waitUntil: "domcontentloaded",
+    });
+    await phone.waitForFunction(() =>
+      document.documentElement.dataset.settled !== undefined
+    );
+    await phoneHasNoPythonCell(phone);
     await iphone.close();
     console.log("webkit e2e: ok");
   } finally {
