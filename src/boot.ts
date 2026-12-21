@@ -592,7 +592,16 @@ export async function bootPlayground(
   }
 
   env.show("loading kernel");
-  const kernel = await env.fetchBytes("./yurt_kernel.wasm");
+  // The kernel downloads beside a snapshot's download, on a page that
+  // restores one. Each path awaits it where it first needs it; the handler
+  // only keeps a failure that comes before that from being reported as
+  // unhandled.
+  const loaded = env.fetchBytes("./yurt_kernel.wasm").then(async (kernel) => {
+    const kernelSha256 = await sha256Hex(kernel);
+    env.kernelSha256?.(kernelSha256);
+    return { kernel, kernelSha256 };
+  });
+  loaded.catch(() => {});
   /** The rest of the boot on a loaded or restored kernel; a boot that
    * fails there leaves nothing running: its kernel goes (a page may boot
    * again, as a fresh sandbox after a stalled install). */
@@ -615,12 +624,12 @@ export async function bootPlayground(
       throw error;
     }
   };
-  const kernelSha256 = await sha256Hex(kernel);
-  env.kernelSha256?.(kernelSha256);
-  const fromSeal = await restoreSealImage(env, kernel);
+  const fromSeal = await restoreSealImage(env, loaded);
   if (fromSeal !== undefined) return await start(fromSeal, true);
   const saved = await env.savedSession?.().catch(() => undefined);
   if (saved !== undefined) {
+    // A kernel that does not load fails the boot, not the saved session.
+    const { kernel, kernelSha256 } = await loaded;
     try {
       if (saved.kernelSha256 !== kernelSha256) {
         throw new Error("sealed under another kernel");
@@ -651,6 +660,7 @@ export async function bootPlayground(
   }
   /** The image as a chunked lower of `/` (src/image_chunks.ts). */
   const bootOverChunks = async (
+    kernel: Uint8Array,
     imageLower: () => Promise<ChunkedLowerBoot>,
   ) => {
     env.show("loading image index");
@@ -678,9 +688,10 @@ export async function bootPlayground(
     return session;
   };
   const bootImage = async () => {
+    const { kernel } = await loaded;
     if (env.imageLower !== undefined) {
       try {
-        return await bootOverChunks(env.imageLower);
+        return await bootOverChunks(kernel, env.imageLower);
       } catch (error) {
         // The chunks only save a download: the staged image still boots.
         console.warn(
@@ -699,16 +710,28 @@ export async function bootPlayground(
       false,
     );
   };
+  /** The snapshot at `path`, downloaded beside the kernel. A kernel that
+   * did not load is the boot's failure, whatever else stopped the
+   * restore. */
+  const restoreFromSnapshot = (path: string) =>
+    restoreSnapshot(
+      env,
+      loaded.then(({ kernel }) => kernel),
+      path,
+    ).catch(async (error) => {
+      await loaded;
+      throw error;
+    });
   const snapshotPath = env.snapshotPath;
   if (snapshotPath === undefined) return await bootImage();
   if (env.snapshotRequired === true) {
-    const restored = await restoreSnapshot(env, kernel, snapshotPath);
+    const restored = await restoreFromSnapshot(snapshotPath);
     return await start(restored.host, true);
   }
   // A restored kernel that then fails to start its shell falls back too.
   return (await snapshotOrBoot(
     async () => {
-      const restored = await restoreSnapshot(env, kernel, snapshotPath);
+      const restored = await restoreFromSnapshot(snapshotPath);
       try {
         return await start(restored.host, true);
       } catch (error) {
@@ -777,10 +800,11 @@ export async function snapshotOrBoot<K>(
  * Jupyter start. */
 async function restoreSealImage(
   env: PlaygroundEnv,
-  kernel: Uint8Array,
+  loaded: Promise<{ kernel: Uint8Array }>,
 ): Promise<KernelHostInterface | undefined> {
   const image = env.sealImage?.();
   if (image === undefined) return undefined;
+  const { kernel } = await loaded;
   env.show("restoring the sandbox");
   const started = performance.now();
   // The same host state as every other restore: the tab's platform and
@@ -810,7 +834,9 @@ async function restoreSealImage(
  * a fresh one before the memory. Nothing is staged. */
 export async function restoreSnapshot(
   env: PlaygroundEnv,
-  kernel: Uint8Array,
+  /** The kernel, or its download: the snapshot downloads beside it, and
+   * only the restore waits for it. */
+  kernel: Uint8Array | Promise<Uint8Array>,
   path: string,
   rootStore: ProposedRootStoreApi | undefined = rootStoreOf(
     KernelHostInterface,
@@ -822,6 +848,9 @@ export async function restoreSnapshot(
   discard: () => Promise<void>;
 }> {
   const started = performance.now();
+  // A kernel that fails to download stops the snapshot's download too.
+  const stop = new AbortController();
+  Promise.resolve(kernel).catch((error) => stop.abort(error));
   env.show("loading snapshot");
   // A pin of another build is refused before anything is downloaded, a
   // file whose own header says so before the kernel's memory is allocated
@@ -846,7 +875,6 @@ export async function restoreSnapshot(
   // now, as for a stored layer (src/python_layer.ts). Asked beside the
   // download, not before it (liveLayerKey's own bound, 20 s): a refusal
   // stops the download, and the restore waits for the answer.
-  const stop = new AbortController();
   const checked = Promise.resolve(env.livePythonSet?.()).then((live) =>
     checkPythonSet(pin.builtFrom, live)
   );
@@ -925,11 +953,12 @@ export async function restoreSnapshot(
       throw error;
     });
     await checked;
+    const kernelBytes = await kernel;
     fetched = performance.now();
     memoryBytes = image.kernelMemory.byteLength;
     env.show("restoring snapshot");
     restored = await restorePlaygroundKernel(
-      kernel,
+      kernelBytes,
       image,
       store === undefined ? undefined : {
         api: rootStore!,

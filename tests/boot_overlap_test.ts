@@ -1,0 +1,261 @@
+// A page that restores a snapshot downloads it beside the kernel, not
+// after it: the snapshot's download is most of a phone's boot, and it does
+// not need the kernel until the restore. A kernel that fails is still the
+// boot's failure, and stops the snapshot's download; a snapshot that fails
+// still boots the image.
+import { assert, assertEquals, assertRejects } from "@std/assert";
+import type { SandboxSealImage } from "@yurt/kernel-host-interface-js";
+import { bootPlayground, type PlaygroundEnv } from "../src/boot.ts";
+import { partDigests } from "../src/image_parts.ts";
+import { sha256Hex } from "../src/integrity.ts";
+import { parsePins } from "../src/pins.ts";
+import {
+  encodeSandboxSnapshot,
+  FORMAT,
+  SNAPSHOT_PARTS_IN_FLIGHT,
+  snapshotIdentity,
+} from "../src/sandbox_snapshot.ts";
+
+/** A sealed sandbox with `memoryBytes` of kernel memory and no process. */
+function image(memoryBytes: number): SandboxSealImage {
+  const kernelMemory = new Uint8Array(memoryBytes);
+  for (let i = 0; i < memoryBytes; i += 4093) kernelMemory[i] = i % 251;
+  return {
+    version: 4,
+    kernelToken: 1n,
+    kernelMemory,
+    processes: [],
+    hostWaits: [],
+    monotonicNs: 1n,
+    realtimeOffsetNs: 0n,
+    kernelBuildDigest: new Uint8Array(32).fill(0xab),
+    captureWallNs: 1n,
+    realtimePinNs: 1n,
+    executor: { contexts: [], freeScratch: [] },
+  };
+}
+
+const NAME = "snapshot/sandbox.seal.zip";
+const PART_BYTES = 3;
+// A snapshot of this site's own pins (not the committed entry: a train may
+// drop that one), served in 3-byte parts.
+const raw = JSON.parse(
+  await Deno.readTextFile(new URL("../artifacts/pins.json", import.meta.url)),
+);
+const built = {
+  ...snapshotIdentity(parsePins({ ...raw, snapshot: undefined })),
+  pythonSet: "cd/python@3.14.7-yurt_0:0123456789abcdef",
+};
+const MEMORY_BYTES = 1 << 10;
+const file = new Uint8Array(
+  await (await encodeSandboxSnapshot(image(MEMORY_BYTES), built))
+    .arrayBuffer(),
+);
+const PARTS = Math.ceil(file.byteLength / PART_BYTES);
+const PINS = JSON.stringify({
+  ...raw,
+  snapshot: {
+    releaseRepo: "YurtOS/yurt-playground",
+    format: FORMAT,
+    release: "snapshot-test",
+    sha256: await sha256Hex(file),
+    size: file.byteLength,
+    parts: await partDigests(file, PART_BYTES),
+    builtFrom: built,
+    memoryBytes: MEMORY_BYTES,
+  },
+});
+
+/** The page's fetch: pins.json and the snapshot's parts, each part after
+ * `partDelayMs`, noting each request in `events`; `partsJson` answers the
+ * parts list. */
+function serve(
+  events: string[],
+  partDelayMs = 0,
+  partsJson = () =>
+    new Response(JSON.stringify({
+      size: file.byteLength,
+      partBytes: PART_BYTES,
+      parts: Array.from({ length: PARTS }, (_, i) => `sandbox.seal.zip.${i}`),
+    })),
+): typeof fetch {
+  return (async (input: RequestInfo | URL) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.endsWith("pins.json") && !url.includes(NAME)) {
+      return new Response(PINS);
+    }
+    if (url.endsWith(`${NAME}.parts.json`)) {
+      events.push("parts.json");
+      return partsJson();
+    }
+    const at = Number(url.split(".").pop());
+    events.push("part");
+    await new Promise((done) => setTimeout(done, partDelayMs));
+    return new Response(
+      file.slice(at * PART_BYTES, (at + 1) * PART_BYTES),
+    );
+  }) as typeof fetch;
+}
+
+/** A page that restores the snapshot, with `fetchBytes` for the kernel;
+ * `imageBooted` counts the image boots. */
+function page(
+  fetchBytes: PlaygroundEnv["fetchBytes"],
+  snapshotRequired: boolean,
+  counts = { imageBooted: 0 },
+): PlaygroundEnv {
+  return {
+    isolated: true,
+    fetchBytes: (path) =>
+      path.endsWith("yurt_kernel.wasm")
+        ? fetchBytes(path)
+        : Promise.reject(new Error(`no ${path} in this test`)),
+    show: () => {},
+    term: {} as never,
+    snapshotPath: `http://pg/${NAME}`,
+    snapshotRequired,
+    // The image boot's first step: noted, then refused, so it goes on to
+    // stage the image on the kernel.
+    imageLower: () => {
+      counts.imageBooted++;
+      return Promise.reject(new Error("no image chunks in this test"));
+    },
+  };
+}
+
+/** Runs `body` with `fetch` as the page's, and console.warn muted. */
+async function withSite<T>(
+  fetchImpl: typeof fetch,
+  body: () => Promise<T>,
+): Promise<T> {
+  const realFetch = globalThis.fetch;
+  const warn = console.warn;
+  globalThis.fetch = fetchImpl;
+  console.warn = () => {};
+  try {
+    return await body();
+  } finally {
+    globalThis.fetch = realFetch;
+    console.warn = warn;
+  }
+}
+
+/** A kernel download that settles with `settle` once `when` is noted in
+ * `events`, or after 2 s (a boot that waits for the kernel before the
+ * snapshot would otherwise never start the snapshot). */
+function kernelAfter(
+  events: string[],
+  when: string,
+  settle: (
+    resolve: (bytes: Uint8Array) => void,
+    reject: (e: Error) => void,
+  ) => void,
+) {
+  let timer = 0;
+  let poll = 0;
+  const done = () => {
+    clearTimeout(timer);
+    clearInterval(poll);
+  };
+  const kernel = new Promise<Uint8Array>((resolve, reject) => {
+    const go = () => {
+      done();
+      events.push("kernel");
+      settle(resolve, reject);
+    };
+    timer = setTimeout(go, 2000);
+    poll = setInterval(() => {
+      if (events.includes(when)) go();
+    }, 1);
+  });
+  return { fetchBytes: () => kernel, done };
+}
+
+Deno.test("the snapshot's download starts before the kernel's bytes are in", async () => {
+  const events: string[] = [];
+  // Not a kernel: the restore fails on it, after the download.
+  const kernel = kernelAfter(
+    events,
+    "parts.json",
+    (resolve) => resolve(new Uint8Array()),
+  );
+  try {
+    await withSite(serve(events), async () => {
+      await assertRejects(() => bootPlayground(page(kernel.fetchBytes, true)));
+    });
+  } finally {
+    kernel.done();
+  }
+  assert(events.includes("parts.json"), "the snapshot was not fetched");
+  assert(
+    events.indexOf("parts.json") < events.indexOf("kernel"),
+    `the snapshot waited for the kernel: ${events.slice(0, 3)}`,
+  );
+});
+
+for (const snapshotRequired of [true, false]) {
+  Deno.test(`a kernel that fails is the boot's failure and stops the snapshot's download (snapshotRequired ${snapshotRequired})`, async () => {
+    const events: string[] = [];
+    const counts = { imageBooted: 0 };
+    const kernel = kernelAfter(
+      events,
+      "part",
+      (_, reject) => reject(new Error("fetch ./yurt_kernel.wasm failed: 503")),
+    );
+    try {
+      await withSite(serve(events, 5), async () => {
+        await assertRejects(
+          () =>
+            bootPlayground(page(kernel.fetchBytes, snapshotRequired, counts)),
+          Error,
+          "fetch ./yurt_kernel.wasm failed: 503",
+        );
+        const parts = events.filter((event) => event === "part").length;
+        await new Promise((done) => setTimeout(done, 100));
+        assertEquals(
+          events.filter((event) => event === "part").length,
+          parts,
+          "a part was asked for after the boot failed",
+        );
+        assert(parts > 0, "the snapshot was downloading beside the kernel");
+        // Asked for after the kernel failed: at most the next window.
+        const after = events.slice(events.indexOf("kernel"))
+          .filter((event) => event === "part").length;
+        assert(
+          after <= SNAPSHOT_PARTS_IN_FLIGHT + 1,
+          `${after} parts were asked for after the kernel failed`,
+        );
+      });
+    } finally {
+      kernel.done();
+    }
+    assertEquals(counts.imageBooted, 0, "no image boot without a kernel");
+  });
+}
+
+Deno.test("a snapshot that fails boots the image once the kernel is in", async () => {
+  const events: string[] = [];
+  const counts = { imageBooted: 0 };
+  // The snapshot fails before the kernel is in.
+  const kernel = kernelAfter(
+    events,
+    "parts.json",
+    (resolve) => setTimeout(() => resolve(new Uint8Array()), 50),
+  );
+  try {
+    await withSite(
+      serve(events, 0, () => new Response(null, { status: 404 })),
+      async () => {
+        // Not a kernel: the image boot fails on it, after it started.
+        await assertRejects(() =>
+          bootPlayground(page(kernel.fetchBytes, false, counts))
+        );
+      },
+    );
+  } finally {
+    kernel.done();
+  }
+  assertEquals(counts.imageBooted, 1, "the image booted instead");
+  assert(events.includes("parts.json"));
+  assert(!events.includes("part"));
+});
