@@ -850,7 +850,11 @@ export async function restoreSnapshot(
   const started = performance.now();
   // A kernel that fails to download stops the snapshot's download too.
   const stop = new AbortController();
-  Promise.resolve(kernel).catch((error) => stop.abort(error));
+  let kernelFailed = false;
+  Promise.resolve(kernel).catch((error) => {
+    kernelFailed = true;
+    stop.abort(error);
+  });
   env.show("loading snapshot");
   // A pin of another build is refused before anything is downloaded, a
   // file whose own header says so before the kernel's memory is allocated
@@ -900,6 +904,7 @@ export async function restoreSnapshot(
   // until the restore copied it: a fallback boot must not run beside it.
   let downloaded = started;
   let fetched = started;
+  let restoring = started;
   let memoryBytes = 0;
   let image: SandboxSealImage | undefined;
   let restored: Awaited<ReturnType<typeof restorePlaygroundKernel>>;
@@ -948,13 +953,15 @@ export async function restoreSnapshot(
         store ?? false,
       );
     })().catch(async (error) => {
-      // A refused set says so, rather than the aborted download's reason.
-      await checked;
+      // A refused set says so, rather than the aborted download's reason;
+      // a kernel that failed does not wait for the set's answer.
+      if (!kernelFailed) await checked;
       throw error;
     });
     await checked;
-    const kernelBytes = await kernel;
     fetched = performance.now();
+    const kernelBytes = await kernel;
+    restoring = performance.now();
     memoryBytes = image.kernelMemory.byteLength;
     env.show("restoring snapshot");
     restored = await restorePlaygroundKernel(
@@ -984,7 +991,8 @@ export async function restoreSnapshot(
     `[snapshot] ${memoryBytes} bytes of kernel memory: ` +
       `fetched+inflated in ${Math.round(fetched - started)} ms ` +
       `(parts had at ${Math.round(downloaded - started)} ms), ` +
-      `restored in ${Math.round(performance.now() - fetched)} ms`,
+      `kernel in ${Math.round(restoring - fetched)} ms later, ` +
+      `restored in ${Math.round(performance.now() - restoring)} ms`,
   );
   return {
     host: restored.host,

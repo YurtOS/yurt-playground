@@ -193,45 +193,80 @@ Deno.test("the snapshot's download starts before the kernel's bytes are in", asy
   );
 });
 
-for (const snapshotRequired of [true, false]) {
-  Deno.test(`a kernel that fails is the boot's failure and stops the snapshot's download (snapshotRequired ${snapshotRequired})`, async () => {
-    const events: string[] = [];
-    const counts = { imageBooted: 0 };
-    const kernel = kernelAfter(
-      events,
-      "part",
-      (_, reject) => reject(new Error("fetch ./yurt_kernel.wasm failed: 503")),
-    );
-    try {
-      await withSite(serve(events, 5), async () => {
-        await assertRejects(
-          () =>
-            bootPlayground(page(kernel.fetchBytes, snapshotRequired, counts)),
-          Error,
-          "fetch ./yurt_kernel.wasm failed: 503",
-        );
-        const parts = events.filter((event) => event === "part").length;
-        await new Promise((done) => setTimeout(done, 100));
-        assertEquals(
-          events.filter((event) => event === "part").length,
-          parts,
-          "a part was asked for after the boot failed",
-        );
-        assert(parts > 0, "the snapshot was downloading beside the kernel");
-        // Asked for after the kernel failed: at most the next window.
-        const after = events.slice(events.indexOf("kernel"))
-          .filter((event) => event === "part").length;
-        assert(
-          after <= SNAPSHOT_PARTS_IN_FLIGHT + 1,
-          `${after} parts were asked for after the kernel failed`,
-        );
-      });
-    } finally {
-      kernel.done();
-    }
-    assertEquals(counts.imageBooted, 0, "no image boot without a kernel");
-  });
+// The kernel fails once the parts list is asked for (before the download
+// is piped into the decoder) or once a part is (while it is). The live
+// index never answers: a kernel that failed does not wait for it.
+for (const when of ["parts.json", "part"]) {
+  for (const snapshotRequired of [true, false]) {
+    Deno.test(`a kernel that fails is the boot's failure and stops the snapshot's download (at ${when}, snapshotRequired ${snapshotRequired})`, async () => {
+      const events: string[] = [];
+      const counts = { imageBooted: 0 };
+      const kernel = kernelAfter(
+        events,
+        when,
+        (_, reject) =>
+          reject(new Error("fetch ./yurt_kernel.wasm failed: 503")),
+      );
+      try {
+        await withSite(serve(events, 5), async () => {
+          await assertRejects(
+            () =>
+              bootPlayground({
+                ...page(kernel.fetchBytes, snapshotRequired, counts),
+                livePythonSet: () => new Promise(() => {}),
+              }),
+            Error,
+            "fetch ./yurt_kernel.wasm failed: 503",
+          );
+          const parts = events.filter((event) => event === "part").length;
+          await new Promise((done) => setTimeout(done, 100));
+          assertEquals(
+            events.filter((event) => event === "part").length,
+            parts,
+            "a part was asked for after the boot failed",
+          );
+          assert(
+            events.includes(when),
+            "the snapshot was downloading beside the kernel",
+          );
+          // Asked for after the kernel failed: at most the next window.
+          const after = events.slice(events.indexOf("kernel"))
+            .filter((event) => event === "part").length;
+          assert(
+            after <= SNAPSHOT_PARTS_IN_FLIGHT + 1,
+            `${after} parts were asked for after the kernel failed`,
+          );
+        });
+      } finally {
+        kernel.done();
+      }
+      assertEquals(counts.imageBooted, 0, "no image boot without a kernel");
+    });
+  }
 }
+
+Deno.test("a kernel that fails keeps the saved session it would have resumed", async () => {
+  let dropped = 0;
+  await assertRejects(
+    () =>
+      bootPlayground({
+        ...page(
+          () => Promise.reject(new Error("fetch ./yurt_kernel.wasm failed")),
+          false,
+        ),
+        snapshotPath: undefined,
+        savedSession: () =>
+          Promise.resolve({ kernelSha256: "ab".repeat(32) } as never),
+        dropSavedSession: () => {
+          dropped++;
+          return Promise.resolve();
+        },
+      }),
+    Error,
+    "fetch ./yurt_kernel.wasm failed",
+  );
+  assertEquals(dropped, 0, "the saved session was dropped");
+});
 
 Deno.test("a snapshot that fails boots the image once the kernel is in", async () => {
   const events: string[] = [];
