@@ -1439,6 +1439,10 @@ fi # pins_only
 say "generate artifacts/pins.json"
 kernel_sha256=$(sidecar_sha "$kernel_wasm_repo" "$kernel_wasm_release" kernel-wasm.wasm)
 image_sha256=$(sidecar_sha "$image_repo" "$image_release" playground-image.yurtimg)
+[[ $kernel_sha256 =~ ^[0-9a-f]{64}$ ]] \
+  || die "no valid kernel-wasm.wasm.sha256 in $kernel_wasm_repo@$kernel_wasm_release"
+[[ $image_sha256 =~ ^[0-9a-f]{64}$ ]] \
+  || die "no valid playground-image.yurtimg.sha256 in $image_repo@$image_release"
 # [3], when it ran here, embedded the sums it read in the CLI.
 [ -z "${native_kernel_wasm_sha256:-}" ] || [ "$native_kernel_wasm_sha256" = "$kernel_sha256" ] \
   || die "kernel-wasm.wasm.sha256 of $kernel_wasm_repo@$kernel_wasm_release changed since [3] read it"
