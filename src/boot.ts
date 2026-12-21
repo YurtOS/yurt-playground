@@ -855,6 +855,13 @@ export async function restoreSnapshot(
     kernelFailed = true;
     stop.abort(error);
   });
+  // Settles only when the boot stops: a wait on the live index ends there.
+  const stopped = new Promise<never>((_, reject) =>
+    stop.signal.addEventListener("abort", () => reject(stop.signal.reason), {
+      once: true,
+    })
+  );
+  stopped.catch(() => {});
   env.show("loading snapshot");
   // A pin of another build is refused before anything is downloaded, a
   // file whose own header says so before the kernel's memory is allocated
@@ -941,7 +948,9 @@ export async function restoreSnapshot(
         // refused snapshot never holds it, so a fallback boot never runs
         // beside it.
         async (memoryBytes) => {
-          await checked;
+          // A kernel that fails while the decoder waits here is the
+          // boot's failure at once, not after the set's answer.
+          await Promise.race([checked, stopped]);
           // The pin's own record of what a restore allocates: the
           // manifest's number must be it, not only its part's bytes.
           if (memoryBytes !== pin.memoryBytes) {

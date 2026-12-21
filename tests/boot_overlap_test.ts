@@ -16,8 +16,9 @@ import {
   snapshotIdentity,
 } from "../src/sandbox_snapshot.ts";
 
-/** A sealed sandbox with `memoryBytes` of kernel memory and no process. */
-function image(memoryBytes: number): SandboxSealImage {
+/** A sealed sandbox of the kernel build `digest` (hex), with `memoryBytes`
+ * of kernel memory and no process. */
+function image(memoryBytes: number, digest: string): SandboxSealImage {
   const kernelMemory = new Uint8Array(memoryBytes);
   for (let i = 0; i < memoryBytes; i += 4093) kernelMemory[i] = i % 251;
   return {
@@ -28,7 +29,10 @@ function image(memoryBytes: number): SandboxSealImage {
     hostWaits: [],
     monotonicNs: 1n,
     realtimeOffsetNs: 0n,
-    kernelBuildDigest: new Uint8Array(32).fill(0xab),
+    kernelBuildDigest: Uint8Array.from(
+      digest.match(/../g)!,
+      (byte) => parseInt(byte, 16),
+    ),
     captureWallNs: 1n,
     realtimePinNs: 1n,
     executor: { contexts: [], freeScratch: [] },
@@ -38,7 +42,8 @@ function image(memoryBytes: number): SandboxSealImage {
 const NAME = "snapshot/sandbox.seal.zip";
 const PART_BYTES = 3;
 // A snapshot of this site's own pins (not the committed entry: a train may
-// drop that one), served in 3-byte parts.
+// drop that one), served in 3-byte parts. Its seal names the pinned kernel,
+// so the decoder reaches the live index's wait.
 const raw = JSON.parse(
   await Deno.readTextFile(new URL("../artifacts/pins.json", import.meta.url)),
 );
@@ -48,7 +53,10 @@ const built = {
 };
 const MEMORY_BYTES = 1 << 10;
 const file = new Uint8Array(
-  await (await encodeSandboxSnapshot(image(MEMORY_BYTES), built))
+  await (await encodeSandboxSnapshot(
+    image(MEMORY_BYTES, built.kernelSha256),
+    built,
+  ))
     .arrayBuffer(),
 );
 const PARTS = Math.ceil(file.byteLength / PART_BYTES);
@@ -244,6 +252,35 @@ for (const when of ["parts.json", "part"]) {
     });
   }
 }
+
+Deno.test("a kernel that fails while the decoder waits for the live index is the boot's failure at once", async () => {
+  const events: string[] = [];
+  // Every part is in long before the kernel fails, so the decoder has
+  // read the manifest and waits for the set's answer, which never comes.
+  let timer = 0;
+  const kernel = new Promise<Uint8Array>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("fetch ./yurt_kernel.wasm failed: 503")),
+      300,
+    );
+  });
+  try {
+    await withSite(serve(events), async () => {
+      await assertRejects(
+        () =>
+          bootPlayground({
+            ...page(() => kernel, true),
+            livePythonSet: () => new Promise(() => {}),
+          }),
+        Error,
+        "fetch ./yurt_kernel.wasm failed: 503",
+      );
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+  assert(events.includes("part"), "the snapshot was not downloading");
+});
 
 Deno.test("a kernel that fails keeps the saved session it would have resumed", async () => {
   let dropped = 0;
