@@ -1,4 +1,8 @@
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assertEquals,
+  assertNotEquals,
+  assertStringIncludes,
+} from "@std/assert";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { reassemblePublished, split } from "../scripts/release-snapshot.ts";
@@ -1058,6 +1062,10 @@ function releaseJson(tag: string, drafts: string[], missing: string[]): string {
   });
 }
 
+// The sha256 sidecars imageStepFixture's releases carry.
+const kernelWasmSha256 = "c".repeat(64);
+const imageSha256 = "d".repeat(64);
+
 async function imageStepFixture(
   opts: {
     validate: 0 | 1;
@@ -1124,6 +1132,10 @@ async function imageStepFixture(
     sdk?: SdkSpec;
     /** Stop right after the SDK drift check and print what it found. */
     stopAfterSdkDrift?: boolean;
+    /** What the .sha256 sidecars of the kernel wasm and the image hold
+     * (defaults: kernelWasmSha256 and imageSha256 below), or missing: the
+     * download fails. */
+    sidecars?: { kernel?: string; image?: string };
   },
 ) {
   const sandbox = opts.sandbox ?? "main";
@@ -1323,6 +1335,15 @@ ${
       norun|slow) ;;
       *) echo "in_progress - ${kernelRun}";;
     esac;;
+  "release download "*" --pattern kernel-wasm.wasm.sha256 --dir "*|"release download "*" --pattern playground-image.yurtimg.sha256 --dir "*)
+    case \$7 in
+      kernel-wasm.wasm.sha256) sum='${
+      opts.sidecars?.kernel ?? kernelWasmSha256
+    }';;
+      *) sum='${opts.sidecars?.image ?? imageSha256}';;
+    esac
+    [ "\$sum" != missing ] || { echo "release asset not found" >&2; exit 1; }
+    printf '%s  %s\\n' "\$sum" "\${7%.sha256}" > "\$9/\$7";;
   "workflow run"*) ;;
   "run list"*) echo 456;;
   "run watch"*) ${opts.failKernelRun ? "exit 1" : "exit 0"};;
@@ -1420,6 +1441,66 @@ Deno.test("a rehearsal of a ports commit off main builds the image from a valida
     await f.cleanup();
   }
 });
+
+for (const ports of ["main", "pr"] as const) {
+  Deno.test(`the host and CLI dispatch carries the sha256 sidecars of the kernel wasm and the image it tests against (ports ${ports})`, async () => {
+    const f = await imageStepFixture({ validate: 1, ports, kernel: "main" });
+    try {
+      assertEquals(f.code, 0, f.output);
+      const native = f.dispatches.find((d) => d.includes("release-native.yml"));
+      assertStringIncludes(
+        native ?? "",
+        `-f kernel_wasm_sha256=${kernelWasmSha256}`,
+      );
+      assertStringIncludes(native ?? "", `-f image_sha256=${imageSha256}`);
+      // An image built off main publishes nothing: the sidecar read is the
+      // pinned image's, the one the host and CLI are tested against.
+      const image = ports === "main"
+        ? `playground-image-${f.train}`
+        : "playground-image-pinned";
+      assertStringIncludes(native ?? "", `-f image_release=${image}`);
+      const calls = f.calls.join("\n");
+      assertStringIncludes(
+        calls,
+        `release download ${image} --repo YurtOS/yurt-ports --pattern playground-image.yurtimg.sha256`,
+      );
+      assertStringIncludes(
+        calls,
+        `release download kernel-wasm-${f.train} --repo YurtOS/yurt-sandbox --pattern kernel-wasm.wasm.sha256`,
+      );
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
+
+for (const asset of ["kernel", "image"] as const) {
+  for (const sum of ["missing", "C".repeat(64), "c".repeat(63)]) {
+    Deno.test(`a ${sum === "missing" ? "missing" : "malformed"} ${asset} sha256 sidecar (${sum.slice(0, 8)}) stops the train before the host and CLI dispatch`, async () => {
+      const f = await imageStepFixture({
+        validate: 1,
+        ports: "main",
+        kernel: "main",
+        sidecars: { [asset]: sum },
+      });
+      try {
+        assertNotEquals(f.code, 0, f.output);
+        assertStringIncludes(
+          f.output,
+          asset === "kernel"
+            ? "kernel-wasm.wasm.sha256"
+            : "playground-image.yurtimg.sha256",
+        );
+        assertEquals(
+          f.dispatches.filter((d) => d.includes("release-native.yml")),
+          [],
+        );
+      } finally {
+        await f.cleanup();
+      }
+    });
+  }
+}
 
 Deno.test("a rehearsal of a kernel commit off main builds the image from a validate branch too", async () => {
   const f = await imageStepFixture({
