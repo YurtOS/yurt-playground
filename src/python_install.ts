@@ -15,7 +15,7 @@ import {
 } from "./packages.ts";
 import type { InstalledRelease } from "./installed_list.ts";
 import { parsePins, type Pins } from "./pins.ts";
-import { IndexUnreadable, layerKey } from "./python_layer.ts";
+import { IndexUnreadable, keyReleases, layerKey } from "./python_layer.ts";
 import { siteUrl } from "./site_url.ts";
 import { TOOL_PACKAGES } from "./snapshot_pin.ts";
 
@@ -182,6 +182,10 @@ export async function liveLayerKey(
   load: (signal: AbortSignal) => Promise<Catalog> = defaultCatalogLoad,
   /** What pins the set to a build: the python the image ships. */
   installed?: readonly InstalledRelease[],
+  /** A snapshot's sealed key: answered as it is while the index still
+   * offers every release it names -- unyanked, the same archive -- as one
+   * complete set; else the newest set, as without it. */
+  sealed?: string,
 ): Promise<string | undefined> {
   const giveUp = new AbortController();
   const timer = setTimeout(() => giveUp.abort(), timeoutMs);
@@ -200,6 +204,22 @@ export async function liveLayerKey(
     );
   } finally {
     clearTimeout(timer);
+  }
+  if (sealed !== undefined) {
+    // The sealed releases pin the set as pkg's installed list would: a
+    // newer build published since leaves them installable, and the guest's
+    // pkg, which never replaces an installed package, would keep them too.
+    // Where both name a package (the image's python), the sealed release
+    // pins it; the key compared below names the image too.
+    try {
+      const pinned = resolveSet(catalog, set, [
+        ...installed ?? [],
+        ...keyReleases(catalog, set, sealed),
+      ]);
+      if (layerKey(image, pinned) === sealed) return sealed;
+    } catch (error) {
+      if (!(error instanceof SetNotOffered)) throw error;
+    }
   }
   let releases: ReturnType<typeof resolveSet>;
   try {
@@ -224,6 +244,10 @@ export async function livePythonSet(
   request: PythonSetQuestion | undefined,
   timeoutMs = LIVE_INDEX_TIMEOUT_MS,
   load?: (signal: AbortSignal) => Promise<Catalog>,
+  /** The snapshot's own `pythonSet`: answered as it is while the index
+   * still offers its releases ({@link liveLayerKey}). Without it, the
+   * newest set (a train's capture). */
+  sealed?: string | null,
 ): Promise<string | null | undefined> {
   if (request?.image === undefined) return null;
   try {
@@ -233,6 +257,7 @@ export async function livePythonSet(
       timeoutMs,
       load,
       request.installed,
+      sealed ?? undefined,
     ) ?? NO_COMPLETE_SET;
   } catch (error) {
     if (error instanceof IndexUnreadable) {
@@ -255,7 +280,7 @@ export function liveAnswers(
   request: PythonSetQuestion | undefined,
   load: (signal: AbortSignal) => Promise<Catalog> = defaultCatalogLoad,
 ): {
-  pythonSet: () => Promise<string | null | undefined>;
+  pythonSet: (sealed?: string | null) => Promise<string | null | undefined>;
   layerKey: () => Promise<string | undefined>;
   /** The boot is over: drop its read; a later question reads again. */
   finish: () => void;
@@ -269,7 +294,7 @@ export function liveAnswers(
     read = undefined;
   };
   return {
-    pythonSet: () => livePythonSet(request, undefined, once),
+    pythonSet: (sealed) => livePythonSet(request, undefined, once, sealed),
     layerKey: async () => {
       if (request?.image === undefined) return undefined;
       try {

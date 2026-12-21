@@ -264,8 +264,10 @@ export function acceptedSnapshot(
 }
 
 /** Refuses a snapshot whose Python set is not the one the live index
- * offers now (`live`, a layer key as liveLayerKey makes it): installing
- * would give another set, so restoring this one would not be the same.
+ * answers (`live`, a layer key as liveLayerKey makes it): the page asks
+ * with the snapshot's own set, which the answer is while the index still
+ * offers its releases; a train asks for the newest set, and captures again
+ * when it is another.
  * `live` undefined -- the index could not be asked -- takes the snapshot,
  * as a stored layer is used offline. */
 export function checkPythonSet(

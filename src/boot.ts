@@ -158,9 +158,13 @@ export type PlaygroundEnv = {
   linuxRemark?: (remark: string) => void;
   /** The Python set the live index offers now, as a layer key
    * (src/python_layer.ts): null when the site installs none, undefined
-   * when the index cannot be asked. A snapshot of another set is not
-   * restored. */
-  livePythonSet?: () => Promise<string | null | undefined>;
+   * when the index cannot be asked. Asked with the snapshot's own set
+   * (`sealed`), it answers that set as long as the index still offers its
+   * exact releases, so a newer build published since does not refuse the
+   * snapshot. A snapshot of another set is not restored. */
+  livePythonSet?: (
+    sealed: string | null,
+  ) => Promise<string | null | undefined>;
   show: (text: string) => void;
   term: PlaygroundTerm;
   /** The browser refused a new process its memory; only a reload helps. */
@@ -882,13 +886,14 @@ export async function restoreSnapshot(
       rootStore !== undefined,
     );
   const pin = source.pin;
-  // The Python the capture installed must be what an install would get
-  // now, as for a stored layer (src/python_layer.ts). Asked beside the
-  // download, not before it (liveLayerKey's own bound, 20 s): a refusal
-  // stops the download, and the restore waits for the answer.
-  const checked = Promise.resolve(env.livePythonSet?.()).then((live) =>
-    checkPythonSet(pin.builtFrom, live)
-  );
+  // The Python the capture installed must still be offered by the live
+  // index: its exact releases, unyanked (a newer build published since
+  // does not refuse it; the guest's pkg keeps installed packages too).
+  // Asked beside the download, not before it (liveLayerKey's own bound,
+  // 20 s): a refusal stops the download, and the restore waits for the
+  // answer.
+  const checked = Promise.resolve(env.livePythonSet?.(pin.builtFrom.pythonSet))
+    .then((live) => checkPythonSet(pin.builtFrom, live));
   checked.catch((error) => stop.abort(error));
   // The store goes into a fresh copy, and a refused restore removes it.
   // Its lower comes from the image, fetched beside the snapshot.

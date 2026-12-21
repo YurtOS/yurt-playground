@@ -8,7 +8,9 @@ import type { SandboxSealImage } from "@yurt/kernel-host-interface-js";
 import { bootPlayground, type PlaygroundEnv } from "../src/boot.ts";
 import { partDigests } from "../src/image_parts.ts";
 import { sha256Hex } from "../src/integrity.ts";
+import type { Catalog } from "../src/packages.ts";
 import { parsePins } from "../src/pins.ts";
+import { liveAnswers } from "../src/python_install.ts";
 import {
   encodeSandboxSnapshot,
   FORMAT,
@@ -330,4 +332,57 @@ Deno.test("a snapshot that fails boots the image once the kernel is in", async (
   assertEquals(counts.imageBooted, 1, "the image booted instead");
   assert(events.includes("parts.json"));
   assert(!events.includes("part"));
+});
+
+Deno.test("a snapshot whose sealed releases the live index still offers is restored after a newer build is published (#474)", async () => {
+  // The index lists the snapshot's python build (yurt_0, its archive) and a
+  // newer one published since.
+  const python = (build: string, sha256: string) => ({
+    version: "3.14.7",
+    build,
+    url: `artifacts/python/3.14.7/python-3.14.7-${build}.yurtpkg`,
+    sha256,
+    size: 1,
+  });
+  const index = {
+    metadata: new Map([["python", {
+      file: {
+        name: "python",
+        versions: [
+          python("yurt_0", "0123456789abcdef".repeat(4)),
+          python("yurt_1", "fe".repeat(32)),
+        ],
+      },
+    }]]),
+  } as unknown as Catalog;
+  const asked: (string | null)[] = [];
+  const events: string[] = [];
+  // Not a kernel: a restore that gets past the set's check fails on it.
+  const kernel = kernelAfter(
+    events,
+    "parts.json",
+    (resolve) => resolve(new Uint8Array()),
+  );
+  let error: unknown;
+  try {
+    await withSite(serve(events), async () => {
+      error = await assertRejects(() =>
+        bootPlayground({
+          ...page(kernel.fetchBytes, true),
+          livePythonSet: (sealed) => {
+            asked.push(sealed);
+            return liveAnswers(
+              { set: ["python"], image: "cd" },
+              () => Promise.resolve(index),
+            ).pythonSet(sealed);
+          },
+        })
+      );
+    });
+  } finally {
+    kernel.done();
+  }
+  assertEquals(asked, [built.pythonSet]);
+  const message = error instanceof Error ? error.message : String(error);
+  assert(!message.includes("the live index offers"), message);
 });

@@ -1064,7 +1064,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
     snapshotId: isUploadedSnapshotId(msg.snapshotId)
       ? msg.snapshotId
       : undefined,
-    livePythonSet: () => live.pythonSet(),
+    livePythonSet: (sealed: string | null) => live.pythonSet(sealed),
     fetchBytes: (path: string) =>
       fetchPlaygroundBytes(path, (progress) => {
         const percent = progress.total === undefined
