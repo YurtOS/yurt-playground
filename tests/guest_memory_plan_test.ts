@@ -3,6 +3,7 @@ import { fullKernelMemory, notebookPlanPlatform } from "../src/device.ts";
 import {
   plannedPlaygroundHostState,
   playgroundHostState,
+  probedOnce,
   restoreHostState,
 } from "../src/boot.ts";
 import {
@@ -245,6 +246,57 @@ Deno.test("the probe counts 32 MiB memories up to its limit and always terminate
     }),
     undefined,
   );
+});
+
+Deno.test("a stopped probe terminates its Worker at once, with no settle", async () => {
+  const log: string[] = [];
+  const stop = new AbortController();
+  // A Worker that never answers: only the stop ends the probe.
+  const probe = probeAvailableBytes(fakeWorker(undefined, log), {
+    settleMs: 60_000,
+    timeoutMs: 60_000,
+    signal: stop.signal,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assertEquals(log.at(-1)?.startsWith("post "), true, "the probe started");
+  const started = performance.now();
+  stop.abort();
+  assertEquals(await probe, undefined);
+  assert(performance.now() - started < 1000, "the stopped probe settled");
+  assertEquals(log.at(-1), "terminate");
+  // Stopped before it starts: no Worker at all.
+  const none: string[] = [];
+  assertEquals(
+    await probeAvailableBytes(fakeWorker(undefined, none), {
+      signal: stop.signal,
+    }),
+    undefined,
+  );
+  assertEquals(none, []);
+});
+
+Deno.test("a boot's early plan is taken once, and stop ends it", async () => {
+  const signals: (AbortSignal | undefined)[] = [];
+  let plans = 0;
+  const planned = probedOnce((signal) => {
+    signals.push(signal);
+    return Promise.resolve(++plans);
+  });
+  // Started at once, beside the downloads.
+  assertEquals(plans, 1);
+  assertEquals(await planned.take(), 1);
+  // A later kernel probes again, and nothing stops its probe.
+  assertEquals(await planned.take(), 2);
+  assertEquals(signals[1], undefined);
+  assertEquals(signals[0]?.aborted, false);
+  planned.stop();
+  assertEquals(signals[0]?.aborted, true);
+  // A plan that fails before it is taken is the taker's failure.
+  const failing = probedOnce(() => Promise.reject(new Error("no plan")));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  let seen = "";
+  await failing.take().catch((error) => seen = String(error));
+  assertEquals(seen, "Error: no plan");
 });
 
 Deno.test("every probe that started a Worker waits before the kernel reserves", async () => {

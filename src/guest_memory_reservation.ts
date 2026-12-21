@@ -192,17 +192,30 @@ export function spawnProbeWorker(
  */
 export async function probeAvailableBytes(
   spawn: () => ProbeWorker = () => spawnProbeWorker(),
-  options: { timeoutMs?: number; settleMs?: number } = {},
+  options: {
+    timeoutMs?: number;
+    settleMs?: number;
+    /** Ends the probe: its Worker goes, with no settle, and it counts as
+     * one that did not answer. */
+    signal?: AbortSignal;
+  } = {},
 ): Promise<number | undefined> {
-  const { timeoutMs = 10_000, settleMs = 1_500 } = options;
+  const { timeoutMs = 10_000, settleMs = 1_500, signal } = options;
+  if (signal?.aborted) return undefined;
   let worker: ProbeWorker;
   try {
     worker = spawn();
   } catch {
     return undefined;
   }
+  let onAbort = () => {};
   const answer = await new Promise<ProbeAnswer | undefined>((resolve) => {
     const timer = setTimeout(() => resolve(undefined), timeoutMs);
+    onAbort = () => {
+      clearTimeout(timer);
+      resolve(undefined);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     worker.onmessage = (event) => {
       clearTimeout(timer);
       const data = event.data as Partial<ProbeAnswer> | null;
@@ -226,7 +239,9 @@ export async function probeAvailableBytes(
       resolve(undefined);
     }
   });
+  signal?.removeEventListener("abort", onAbort);
   worker.terminate();
+  if (signal?.aborted) return undefined;
   if (settleMs > 0) {
     await new Promise((resolve) => setTimeout(resolve, settleMs));
   }

@@ -471,22 +471,30 @@ export function playgroundHostState(
  */
 export async function plannedPlaygroundHostState(
   userAgent: string | undefined = globalThis.navigator?.userAgent,
-  plan: (phone: boolean, desktop: boolean) => Promise<GuestMemoryPlan> = (
-    phone,
-    desktop,
-  ) =>
+  plan: (
+    phone: boolean,
+    desktop: boolean,
+    signal?: AbortSignal,
+  ) => Promise<GuestMemoryPlan> = (phone, desktop, signal) =>
     planGuestMemory(
-      () => probeAvailableBytes(undefined, desktopProbeOptions(desktop)),
+      () =>
+        probeAvailableBytes(undefined, {
+          ...desktopProbeOptions(desktop),
+          signal,
+        }),
       phone,
     ),
   platform?: Platform,
   fullKernelMemory = false,
+  /** Stops the probe: it then plans as one that did not answer. */
+  signal?: AbortSignal,
 ): Promise<ReturnType<typeof playgroundHostState>> {
   if (!isJavaScriptCore(userAgent)) return playgroundHostState(userAgent);
   // A phone on `?memory=1g` plans as any other device does.
   const planned = await plan(
     platform === "phone" && !fullKernelMemory,
     platform === "desktop",
+    signal,
   );
   console.info(
     `[memory] ${planned.reservationBytes / (1024 * 1024)} MiB per process, ` +
@@ -505,6 +513,36 @@ export async function plannedPlaygroundHostState(
   );
 }
 
+/** What {@link plannedPlaygroundHostState} picks for a kernel. */
+type PlannedHostState = ReturnType<typeof playgroundHostState>;
+
+/**
+ * `plan`, started now, for the first kernel a boot builds: the memory
+ * probe (on a phone or tablet, 1.5 s of it is the settle) runs beside the
+ * kernel's and the snapshot's downloads instead of after them. Each `take`
+ * takes a plan: the first takes that one, and a later one (a kernel built
+ * after a restore that failed) probes again, as each kernel did before.
+ * Until it is taken, a plan that fails is not reported as unhandled; the
+ * call that takes it sees the failure. `stop` ends the early probe (its
+ * Worker goes) for a boot that is over: one that built a kernel already
+ * had its answer.
+ */
+export function probedOnce<T>(
+  plan: (signal?: AbortSignal) => Promise<T>,
+): { take: () => Promise<T>; stop: () => void } {
+  const stopped = new AbortController();
+  let early: Promise<T> | undefined = plan(stopped.signal);
+  early.catch(() => {});
+  return {
+    take: () => {
+      const taken = early ?? plan();
+      early = undefined;
+      return taken;
+    },
+    stop: () => stopped.abort(),
+  };
+}
+
 /** Load a kernel for an in-browser sandbox. Every page and worker goes
  *  through this or {@link restorePlaygroundKernel}, so on JavaScriptCore
  *  each one reserves what {@link plannedPlaygroundHostState} picks per
@@ -517,14 +555,17 @@ export async function loadPlaygroundKernel(
   network?: TabNetwork,
   /** The image's lower (src/image_chunks.ts): `/` is an overlay of it. */
   lower?: ChunkedLowerBoot["hostState"],
+  /** This kernel's memory plan, when the boot probed it already
+   * ({@link probedOnce}); else it is probed now. */
+  planned?: Promise<PlannedHostState>,
 ): Promise<KernelHostInterface> {
   return KernelHostInterface.load(kernel, {
-    ...await plannedPlaygroundHostState(
+    ...await (planned ?? plannedPlaygroundHostState(
       undefined,
       undefined,
       platform,
       fullKernelMemory,
-    ),
+    )),
     ...network?.hostState(),
     // Fields of the JS host's that the page reaches only when the pinned
     // kernel has them (src/image_chunks.ts chunkedLowerApi).
@@ -546,15 +587,17 @@ export async function restorePlaygroundKernel(
   platform?: Platform,
   fullKernelMemory = false,
   network?: TabNetwork,
+  /** See {@link loadPlaygroundKernel}. */
+  planned?: Promise<PlannedHostState>,
 ): Promise<Awaited<ReturnType<typeof KernelHostInterface.restore>>> {
   const state = restoreHostState(
     {
-      ...await plannedPlaygroundHostState(
+      ...await (planned ?? plannedPlaygroundHostState(
         undefined,
         undefined,
         platform,
         fullKernelMemory,
-      ),
+      )),
       // A restored sandbox's connections come back closed: the kernel
       // holds none of this backend's handles. The private networks come
       // back from the page's config, not from the image.
@@ -585,6 +628,29 @@ export function restoreHostState<
 
 export async function bootPlayground(
   env: PlaygroundEnv,
+): Promise<PlaygroundSession> {
+  const planned = probedOnce((signal) =>
+    plannedPlaygroundHostState(
+      undefined,
+      undefined,
+      env.platform,
+      env.fullKernelMemory,
+      signal,
+    )
+  );
+  try {
+    return await bootOnPlan(env, planned);
+  } finally {
+    // A boot that failed before it built a kernel leaves no probe running.
+    planned.stop();
+  }
+}
+
+/** {@link bootPlayground}, whose kernels take their memory plans from
+ * `planned`. */
+async function bootOnPlan(
+  env: PlaygroundEnv,
+  planned: ReturnType<typeof probedOnce<PlannedHostState>>,
 ): Promise<PlaygroundSession> {
   if (env.isolated !== true) {
     env.show("need COOP/COEP");
@@ -624,7 +690,7 @@ export async function bootPlayground(
       throw error;
     }
   };
-  const fromSeal = await restoreSealImage(env, loaded);
+  const fromSeal = await restoreSealImage(env, loaded, planned.take);
   if (fromSeal !== undefined) return await start(fromSeal, true);
   const saved = await env.savedSession?.().catch(() => undefined);
   if (saved !== undefined) {
@@ -643,6 +709,7 @@ export async function bootPlayground(
         env.platform,
         env.fullKernelMemory,
         env.network,
+        planned.take(),
       );
       if (restored.processes.length !== 0) {
         restored.host.dispose();
@@ -672,6 +739,7 @@ export async function bootPlayground(
       env.fullKernelMemory,
       env.network,
       lower.hostState,
+      planned.take(),
     );
     overChunks.add(mk);
     // `start` disposes the kernel when the shell does not come up.
@@ -706,6 +774,8 @@ export async function bootPlayground(
         env.platform,
         env.fullKernelMemory,
         env.network,
+        undefined,
+        planned.take(),
       ),
       false,
     );
@@ -718,6 +788,8 @@ export async function bootPlayground(
       env,
       loaded.then(({ kernel }) => kernel),
       path,
+      undefined,
+      planned.take,
     ).catch(async (error) => {
       await loaded;
       throw error;
@@ -801,6 +873,7 @@ export async function snapshotOrBoot<K>(
 async function restoreSealImage(
   env: PlaygroundEnv,
   loaded: Promise<{ kernel: Uint8Array }>,
+  planned: () => Promise<PlannedHostState>,
 ): Promise<KernelHostInterface | undefined> {
   const image = env.sealImage?.();
   if (image === undefined) return undefined;
@@ -817,6 +890,7 @@ async function restoreSealImage(
     env.platform,
     env.fullKernelMemory,
     env.network,
+    planned(),
   );
   if (restored.processes.length !== 0) {
     restored.host.dispose();
@@ -841,6 +915,9 @@ export async function restoreSnapshot(
   rootStore: ProposedRootStoreApi | undefined = rootStoreOf(
     KernelHostInterface,
   ),
+  /** Takes the restore's memory plan ({@link probedOnce}), once the
+   * manifest is in; without it the restore probes. */
+  planned?: () => Promise<PlannedHostState>,
 ): Promise<{
   host: KernelHostInterface;
   /** Remove the store it restored into (none without a root store), for
@@ -913,6 +990,9 @@ export async function restoreSnapshot(
   let fetched = started;
   let restoring = started;
   let memoryBytes = 0;
+  // Taken once the manifest is in: a restore that fails before that
+  // leaves the early probe's plan to the image boot.
+  let plan: Promise<PlannedHostState> | undefined;
   let image: SandboxSealImage | undefined;
   let restored: Awaited<ReturnType<typeof restorePlaygroundKernel>>;
   // The download into the decoder: a failed restore waits for it to stop,
@@ -949,8 +1029,11 @@ export async function restoreSnapshot(
         // beside it.
         async (memoryBytes) => {
           // A kernel that fails while the decoder waits here is the
-          // boot's failure at once, not after the set's answer.
-          await Promise.race([checked, stopped]);
+          // boot's failure at once, not after the set's answer. The
+          // memory probe is done before the decoded memory is allocated:
+          // it would count that memory as the tab's to reserve.
+          plan = planned?.();
+          await Promise.race([Promise.all([checked, plan]), stopped]);
           // The pin's own record of what a restore allocates: the
           // manifest's number must be it, not only its part's bytes.
           if (memoryBytes !== pin.memoryBytes) {
@@ -984,6 +1067,7 @@ export async function restoreSnapshot(
       env.platform,
       env.fullKernelMemory,
       env.network,
+      plan,
     );
     if (restored.processes.length !== 0) {
       restored.host.dispose();
@@ -991,6 +1075,9 @@ export async function restoreSnapshot(
     }
   } catch (error) {
     await download?.catch(() => {});
+    // A boot that goes on to the image probes again: not beside this
+    // probe. A kernel that failed ends the boot, and the boot stops it.
+    if (!kernelFailed) await plan?.catch(() => {});
     await target?.discard();
     throw error;
   } finally {

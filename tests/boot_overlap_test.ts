@@ -5,7 +5,11 @@
 // still boots the image.
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import type { SandboxSealImage } from "@yurt/kernel-host-interface-js";
-import { bootPlayground, type PlaygroundEnv } from "../src/boot.ts";
+import {
+  bootPlayground,
+  type PlaygroundEnv,
+  restoreSnapshot,
+} from "../src/boot.ts";
 import { partDigests } from "../src/image_parts.ts";
 import { sha256Hex } from "../src/integrity.ts";
 import { parsePins } from "../src/pins.ts";
@@ -280,6 +284,72 @@ Deno.test("a kernel that fails while the decoder waits for the live index is the
     clearTimeout(timer);
   }
   assert(events.includes("part"), "the snapshot was not downloading");
+});
+
+Deno.test("a restore allocates the snapshot's memory only once the memory plan is in", async () => {
+  const events: string[] = [];
+  let answer = (_: unknown) => {};
+  const plan = new Promise((resolve) => answer = resolve);
+  let taken = 0;
+  await withSite(serve(events), async () => {
+    // Not a kernel: the restore fails on it, after the download.
+    const restore = restoreSnapshot(
+      page(() => Promise.resolve(new Uint8Array()), true),
+      Promise.resolve(new Uint8Array()),
+      `http://pg/${NAME}`,
+      undefined,
+      () => {
+        taken++;
+        return plan as never;
+      },
+    );
+    restore.catch(() => {});
+    // The manifest is in and the plan taken; the memory is not decoded
+    // (allocated) while the probe runs, so the download stalls.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assertEquals(taken, 1, "the restore took the plan once");
+    const parts = events.filter((event) => event === "part").length;
+    assert(
+      parts < PARTS,
+      `the memory was decoded before the plan: ${parts} of ${PARTS} parts`,
+    );
+    answer({});
+    await assertRejects(() => restore);
+    assert(
+      events.filter((event) => event === "part").length > parts,
+      "the rest was downloaded once the plan was in",
+    );
+  });
+});
+
+Deno.test("a restore that fails waits for the memory plan it took", async () => {
+  const events: string[] = [];
+  let refuse = (_: Error) => {};
+  let planIn = 0;
+  await withSite(serve(events), async () => {
+    const failed = await restoreSnapshot(
+      {
+        ...page(() => Promise.resolve(new Uint8Array()), true),
+        livePythonSet: () => new Promise((_, reject) => refuse = reject),
+      },
+      Promise.resolve(new Uint8Array()),
+      `http://pg/${NAME}`,
+      undefined,
+      () => {
+        // Refused while the probe runs.
+        setTimeout(() => refuse(new Error("no live index")), 10);
+        return new Promise((resolve) =>
+          setTimeout(() => {
+            planIn = performance.now();
+            resolve({} as never);
+          }, 300)
+        );
+      },
+    ).then(() => 0, () => performance.now());
+    // The image boot after it would probe beside a probe still running.
+    assert(planIn > 0, "the restore failed before its probe was done");
+    assert(failed >= planIn, "the restore failed before its probe was done");
+  });
 });
 
 Deno.test("a kernel that fails keeps the saved session it would have resumed", async () => {
