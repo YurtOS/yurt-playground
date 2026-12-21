@@ -1,0 +1,12 @@
+{
+  "commit": "59211ba04f73c6a530e09db23be45db72b67a78a",
+  "files": {
+    "boot.bundle.js": "119f3b6dcd8ca95ef7a39fd3b8ed46c0051a31bfa5db1896481ee884dc93892f",
+    "coordinator.bundle.js": "b1ff6f81ece62051db2d98d9c819e5c86b3ca5a5e564a1f68d6b2f7c23fea1a1",
+    "worker_bootstrap.js": "76393df989840267d7b1b4ee79dd15bd1ac8d024689677d041870c33af2575c5",
+    "playground-bridge.js": "c238356d9ce18d768ca2591454d7a661d97fe93bcaf2eb60bbee59427a52ff96",
+    "yurt_kernel.wasm": "4650f79af54af1a156ce84e8da5806452b64e5be8ab84e9239161a6748f839f4",
+    "playground.yurtimg": "29413f3c34ce88cea0d76902e55d3dee06bbb4474a5340fb6c8be6ca68d35838",
+    "playground-slim.yurtimg": "7b0538e56b1d180cc371c0e5ccc482331cece52053dde27571b06db3715027f9"
+  }
+}

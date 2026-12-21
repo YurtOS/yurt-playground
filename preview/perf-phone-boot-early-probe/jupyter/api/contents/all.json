@@ -1,0 +1,43 @@
+{
+  "content": [
+    {
+      "content": null,
+      "created": "2026-12-21T19:26:53.670810Z",
+      "format": null,
+      "hash": null,
+      "hash_algorithm": null,
+      "last_modified": "2026-12-21T19:25:59.961833Z",
+      "mimetype": null,
+      "name": "welcome.ipynb",
+      "path": "welcome.ipynb",
+      "size": 835,
+      "type": "notebook",
+      "writable": true
+    },
+    {
+      "content": null,
+      "created": "2026-12-21T19:26:53.670536Z",
+      "format": null,
+      "hash": null,
+      "hash_algorithm": null,
+      "last_modified": "2026-12-21T19:25:59.961792Z",
+      "mimetype": null,
+      "name": "suspend-resume.ipynb",
+      "path": "suspend-resume.ipynb",
+      "size": 1779,
+      "type": "notebook",
+      "writable": true
+    }
+  ],
+  "created": "2026-12-21T19:26:53.670536Z",
+  "format": "json",
+  "hash": null,
+  "hash_algorithm": null,
+  "last_modified": "2026-12-21T19:26:53.670536Z",
+  "mimetype": null,
+  "name": "",
+  "path": "",
+  "size": null,
+  "type": "directory",
+  "writable": true
+}
