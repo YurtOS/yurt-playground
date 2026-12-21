@@ -297,13 +297,44 @@ export function layerKey(
   imageSha256: string,
   releases: { name: string; version: string; build: string; sha256: string }[],
 ): string {
-  // The archive's sha256 too: a release republished under the same version
-  // and build is another install.
-  const specs = releases.map((r) =>
-    `${r.name}@${r.version}-${r.build}:${r.sha256.toLowerCase().slice(0, 16)}`
-  ).sort();
+  const specs = releases.map(releaseSpec).sort();
   return `${imageSha256.toLowerCase()}/${specs.join("+")}`;
 }
+
+/** One release as a layer key names it. The archive's sha256 too: a
+ * release republished under the same version and build is another
+ * install. */
+function releaseSpec(
+  r: { name: string; version: string; build: string; sha256: string },
+): string {
+  return `${r.name}@${r.version}-${r.build}:${
+    r.sha256.toLowerCase().slice(0, 16)
+  }`;
+}
+
+/** The releases of `names` that layer key `key` names, as `catalog`'s
+ * metadata lists them (any, yanked included: the set's resolution then
+ * judges them); a name whose release in the key the catalog does not list
+ * is left out. */
+export function keyReleases(
+  catalog: {
+    metadata: Map<string, { file: { versions: PackageVersionLike[] } }>;
+  },
+  names: readonly string[],
+  key: string,
+): { name: string; version: string; build: string }[] {
+  const specs = new Set(key.slice(key.indexOf("/") + 1).split("+"));
+  return names.flatMap((name) => {
+    const release = catalog.metadata.get(name)?.file.versions.find((v) =>
+      specs.has(releaseSpec({ ...v, name }))
+    );
+    return release === undefined
+      ? []
+      : [{ name, version: release.version, build: release.build }];
+  });
+}
+
+type PackageVersionLike = { version: string; build: string; sha256: string };
 
 /** Where layers are kept: one at a time (a new one replaces the last),
  * gzipped, with its sha256 and key beside it. */

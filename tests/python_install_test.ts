@@ -221,7 +221,12 @@ Deno.test("each boot makes its own live answers (coordinator_worker's begin)", a
       .test(worker),
     true,
   );
-  assertEquals(worker.includes("livePythonSet: () => live.pythonSet(),"), true);
+  assertEquals(
+    worker.includes(
+      "livePythonSet: (sealed: string | null) => live.pythonSet(sealed),",
+    ),
+    true,
+  );
   assertEquals(worker.includes("liveKey: () => live.layerKey(),"), true);
 });
 
