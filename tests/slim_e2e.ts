@@ -37,9 +37,9 @@ import { producePinnedImageChunks } from "../scripts/produce-image-chunks.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** A phone with `?start-anyway` gets the shell, the phone note and a cell
- * that says "no Jupyter on phones", and no Python install: no status about
- * it, and no package downloaded. It reads the repository's index, as a
+/** A phone with `?start-anyway` gets the shell and the phone note, no
+ * Python cell, and no Python install: no status about it, and no package
+ * downloaded. It reads the repository's index, as a
  * tablet does: the python its snapshot holds is checked against it
  * (src/snapshot_pin.ts checkPythonSet). */
 async function phoneInstallsNoPython(
@@ -101,8 +101,7 @@ async function phoneInstallsNoPython(
       echo: (typeof out === "string" ? out : new TextDecoder().decode(out))
         .trim(),
       phoneNote: shown("[data-testid=phone-note]"),
-      cell: document.querySelector("[data-testid=notebook-status]")
-        ?.textContent,
+      cell: shown("#notebook"),
     };
   });
   const problems = [
@@ -111,7 +110,7 @@ async function phoneInstallsNoPython(
     fetched.length > 0 && `downloaded from the repository: ${fetched}`,
     state.echo !== "phone-shell" && `shell answered ${state.echo}`,
     !state.phoneNote && "phone note hidden",
-    state.cell !== "no Jupyter on phones" && `the cell says ${state.cell}`,
+    state.cell && "Python cell shown",
   ].filter(Boolean);
   if (problems.length > 0) {
     throw new Error(`phone ?start-anyway: ${problems.join("; ")}`);
