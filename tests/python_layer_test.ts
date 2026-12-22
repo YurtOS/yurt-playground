@@ -1,4 +1,4 @@
-import { assertEquals, assertThrows } from "@std/assert";
+import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import {
   browserLayerStore,
   captureLayer,
@@ -226,18 +226,24 @@ function fakeDeps(
     applyThrows?: boolean;
     pristine?: boolean;
     drainThrows?: boolean;
+    /** A path someone else changes, and what the page then waits for. */
+    changed?: [at: string, path: string];
   },
 ) {
   const log: string[] = [];
+  /** The kernel's changed-paths log: a drain empties it. */
+  const changed: string[] = [];
+  const during = (at: string) => {
+    if (options.changed?.[0] === at) changed.push(options.changed[1]);
+  };
   let stored = options.stored;
   const deps: LayerInstallDeps<string> = {
     image: "img",
     pristine: options.pristine ?? true,
     layer: {
       drainChanged: () => {
-        log.push("drain");
         if (options.drainThrows) throw new Error("drain failed");
-        return ["/usr/local/bin/python3"];
+        return changed.splice(0);
       },
       capture: (touched) => {
         log.push(`capture ${touched}`);
@@ -253,8 +259,12 @@ function fakeDeps(
         Promise.resolve(
           stored?.key.startsWith(`${image}/`) ? stored.key : undefined,
         ),
-      get: (key) =>
-        Promise.resolve(stored?.key === key ? stored.entries : undefined),
+      get: (key) => {
+        during("store");
+        return Promise.resolve(
+          stored?.key === key ? stored.entries : undefined,
+        );
+      },
       put: (key, entries) => {
         log.push(`put ${key} ${entries}`);
         stored = { key, entries };
@@ -266,16 +276,20 @@ function fakeDeps(
         return Promise.resolve();
       },
     },
-    liveKey: () =>
-      options.live instanceof Error
+    liveKey: () => {
+      during("index");
+      return options.live instanceof Error
         ? Promise.reject(options.live)
         : Promise.resolve(
           options.live === null ? undefined : (options.live ?? "img/set1"),
-        ),
+        );
+    },
     install: async (between) => {
+      during("downloads");
       log.push("before");
       between.before();
       log.push("pkg install");
+      changed.push("/usr/local/bin/python3");
       await Promise.resolve();
       between.after();
       log.push("after");
@@ -290,37 +304,105 @@ function fakeDeps(
   return { deps, log };
 }
 
+const key = `img/jq@1.8.2-1:${"0a".repeat(8)}`;
+const list: LayerEntry = {
+  type: "file",
+  path: "/var/lib/yurt-pkg/installed.list",
+  bytes: new TextEncoder().encode("jq\t1.8.2\t1\nncurses\t6.5.0\t1\n"),
+  ...meta,
+};
+
 Deno.test("an earlier generation's layer is deleted, never used; a damaged one is dropped", async () => {
-  // v1 could hold one set's files under another set's key (#490).
+  // v1 could hold one set's files under another set's key (#490); v2 a
+  // package's record without its files (#494).
   const url = "https://yurt-python-layer.invalid/layer.tar.gz";
   const old = await caches.open("yurt-python-layer-v1");
   await old.put(
     url,
     new Response("x", { headers: { "x-yurt-layer-key": "img/set1" } }),
   );
-  await caches.delete("yurt-python-layer-v2");
+  await caches.open("yurt-python-layer-v2");
+  await caches.delete("yurt-python-layer-v3");
   try {
     const store = (await browserLayerStore())!;
     assertEquals(await caches.has("yurt-python-layer-v1"), false);
+    assertEquals(await caches.has("yurt-python-layer-v2"), false);
     assertEquals(await store.storedKey("img"), undefined);
-    const now = await caches.open("yurt-python-layer-v2");
-    await store.put("img/set2", [{ type: "dir", path: "/usr/other", ...meta }]);
+    const now = await caches.open("yurt-python-layer-v3");
+    await store.put(key, [{ type: "dir", path: "/usr/other", ...meta }, list]);
+    // One release of the key short in pkg's list, or no list: not stored.
+    const both = `${key}+make@4.4.1-1:${"0b".repeat(8)}`;
+    await assertRejects(() => store.put(both, [list]), Error, "does not list");
+    await assertRejects(() => store.put(key, []), Error, "does not list");
     const other = await (await now.match(url))!.arrayBuffer();
-    await store.put("img/set2", []);
-    assertEquals(await store.storedKey("img"), "img/set2");
+    await store.put(key, [list]);
+    assertEquals(await store.storedKey("img"), key);
     assertEquals(await store.storedKey("other"), undefined);
     assertEquals(await store.get("img/set1"), undefined);
-    assertEquals(await store.get("img/set2"), []);
+    assertEquals(await store.get(key), [list]);
     // The same key and sha256 over another whole layer: not intact.
     const kept = (await now.match(url))!;
     await kept.body?.cancel();
     await now.put(url, new Response(other, { headers: kept.headers }));
-    assertEquals(await store.get("img/set2"), undefined);
+    assertEquals(await store.get(key), undefined);
     assertEquals(await store.storedKey("img"), undefined);
   } finally {
     await caches.delete("yurt-python-layer-v1");
-    await caches.delete("yurt-python-layer-v2");
+    await caches.delete("yurt-python-layer-v3");
   }
+});
+
+/** Whether a visit applied the layer it has stored, and kept a new one. */
+async function appliedAndKept(options: Parameters<typeof fakeDeps>[0]) {
+  const { deps, log } = fakeDeps(options);
+  await installWithLayer(deps);
+  return ["apply", "put"].map((what) => log.some((l) => l.startsWith(what)));
+}
+
+Deno.test("a layer is used and kept only while nobody else ran pkg (#494)", async () => {
+  const records = "/var/lib/yurt-pkg";
+  const stored = { key: "img/set1", entries: ["e1"] };
+  // A pkg run marks the database, and staging while it downloads; a rename
+  // marks only the directory; "/" is a path the kernel could not name.
+  for (const path of [`${records}/installed.sqlite`, records, "/"]) {
+    for (const at of ["index", "store", "downloads"]) {
+      const changed: [string, string] = [at, path];
+      const none = [false, false];
+      assertEquals(await appliedAndKept({ changed }), none, `${changed}`);
+      if (at === "downloads") continue;
+      assertEquals(await appliedAndKept({ stored, changed }), none);
+    }
+  }
+  const staging = `${records}/staging/tx-1`;
+  const use = (path: string) =>
+    appliedAndKept({ stored, changed: ["index", path] });
+  assertEquals(await use(staging), [false, false]);
+  assertEquals(await use(`${records}s/x`), [true, false]);
+  // The page's own planning run stages too.
+  assertEquals(await appliedAndKept({ changed: ["downloads", staging] }), [
+    false,
+    true,
+  ]);
+  assertEquals(await appliedAndKept({ stored, drainThrows: true }), [
+    false,
+    false,
+  ]);
+});
+
+Deno.test("offline, a layer that may not be used is not said to be", async () => {
+  const info = console.info;
+  let said = "";
+  console.info = (text: string) => said += text;
+  try {
+    await appliedAndKept({
+      stored: { key: "img/set1", entries: ["e1"] },
+      live: new IndexUnreadable("offline"),
+      changed: ["store", "/var/lib/yurt-pkg/installed.sqlite"],
+    });
+  } finally {
+    console.info = info;
+  }
+  assertEquals(/could not be had: using/.test(said), false, said);
 });
 
 Deno.test("a first visit installs with pkg and keeps what it wrote, keyed by the set it installed", async () => {
@@ -328,9 +410,7 @@ Deno.test("a first visit installs with pkg and keeps what it wrote, keyed by the
   assertEquals(await installWithLayer(deps), "pkg");
   assertEquals(log, [
     "before",
-    "drain",
     "pkg install",
-    "drain",
     "capture /usr/local/bin/python3",
     "after",
     "say Python: keeping the install for the next visit",
