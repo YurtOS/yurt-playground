@@ -1133,7 +1133,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       const store = tablet || capturing ? undefined : await browserLayerStore();
       try {
         // Instant on a later visit: this browser's earlier install, kept
-        // as a layer (src/python_layer.ts), while still offered. All
+        // as a layer (src/python_layer.ts), while it is still offered. All
         // in one turn of the install queue: a Packages install must not
         // land while a layer is written or read out. Not on a tablet: a
         // layer is over 100 MiB in this worker while it is made or used.

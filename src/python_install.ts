@@ -182,9 +182,9 @@ export async function liveLayerKey(
   load: (signal: AbortSignal) => Promise<Catalog> = defaultCatalogLoad,
   /** What pins the set to a build: the python the image ships. */
   installed?: readonly InstalledRelease[],
-  /** A snapshot's sealed key, or a stored layer's: answered as it is while
-   * the index still offers every release it names -- unyanked, the same
-   * archive -- as one complete set; else the newest set, as without it. */
+  /** A snapshot's or a layer's key: answered as it is while the index still
+   * offers every release it names -- unyanked, the same archive -- as one
+   * complete set; else the newest set, as without it. */
   sealed?: string,
 ): Promise<string | undefined> {
   const giveUp = new AbortController();

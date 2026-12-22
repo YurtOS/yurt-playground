@@ -349,8 +349,7 @@ export type LayerStore = {
 };
 
 const LAYER_CACHE = "yurt-python-layer-v2";
-/** No page reads v1: it could hold one set's files under another set's key
- * (#490). A visit deletes it, so the browser gets its storage back. */
+/** Deleted unread: it could hold one set's files under another's key. */
 const OLD_LAYER_CACHE = "yurt-python-layer-v1";
 const LAYER_URL = "https://yurt-python-layer.invalid/layer.tar.gz";
 const KEY_HEADER = "x-yurt-layer-key";
@@ -455,9 +454,8 @@ export type LayerInstallDeps<E> = {
    * `pkg` wrote would not be the whole set, while its records, which the
    * layer copies, would list more). */
   pristine: boolean;
-  /** The live index's answer for the set: `stored`, the key of the layer
-   * this browser keeps, while the index still offers its exact releases;
-   * else the newest set's key. `undefined` when the
+  /** `stored`, the kept layer's key, while the live index still offers its
+   * releases; else the newest set's key. `undefined` when the
    * repository answered but names no usable set (yanked, removed): then no
    * layer is used either, and `pkg` says why. Throws IndexUnreadable when
    * the index cannot be had (the stored layer is then used); any other
@@ -466,8 +464,7 @@ export type LayerInstallDeps<E> = {
   /** The guest's own install; `between` runs right before `pkg` and right
    * after it succeeded. The caller runs all of this in one turn of the
    * install queue, so nothing else installs meanwhile. Answers the layer
-   * key of what it installed: its own index read may resolve to a newer
-   * set than `liveKey` did. */
+   * key of what it installed, which may be newer than `liveKey`'s. */
   install(
     between: { before(): void; after(): void },
   ): Promise<string | undefined>;
