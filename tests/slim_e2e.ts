@@ -141,6 +141,14 @@ if (import.meta.main) {
     Deno.env.get("YURT_KERNEL_ROOT") ?? join(repoRoot, "../yurtos-kernel"),
   );
   const repo = Deno.env.get("PLAYGROUND_SLIM_REPO");
+  for (
+    const name of ["PLAYGROUND_SLIM_REPO_PARTIAL", "PLAYGROUND_SLIM_REPO_NEXT"]
+  ) {
+    if (repo === undefined && Deno.env.get(name) !== undefined) {
+      console.error(`slim e2e: ${name} needs PLAYGROUND_SLIM_REPO`);
+      Deno.exit(1);
+    }
+  }
   /** The directory the route answers from: switched between visits. */
   let current = repo;
   const server = startPlaygroundServer(0);

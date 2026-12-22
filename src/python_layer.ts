@@ -372,6 +372,9 @@ export async function browserLayerStore(): Promise<LayerStore | undefined> {
       return undefined;
     }
   };
+  /** A response not read out: its body is let go. */
+  const discard = (response?: Response) =>
+    response?.body?.cancel().catch(() => {});
   const drop = async () => {
     try {
       await cache.delete(LAYER_URL);
@@ -381,12 +384,15 @@ export async function browserLayerStore(): Promise<LayerStore | undefined> {
   };
   return {
     async storedKey(imageSha256) {
-      const key = (await stored())?.headers.get(KEY_HEADER) ?? undefined;
+      const response = await stored();
+      await discard(response);
+      const key = response?.headers.get(KEY_HEADER) ?? undefined;
       return key?.startsWith(`${imageSha256.toLowerCase()}/`) ? key : undefined;
     },
     async get(key) {
       const response = await stored();
       if (response === undefined || response.headers.get(KEY_HEADER) !== key) {
+        await discard(response);
         return undefined;
       }
       try {
