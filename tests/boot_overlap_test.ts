@@ -321,9 +321,18 @@ Deno.test("a snapshot that fails boots the image once the kernel is in", async (
       serve(events, 0, () => new Response(null, { status: 404 })),
       async () => {
         // Not a kernel: the image boot fails on it, after it started.
-        await assertRejects(() =>
-          bootPlayground(page(kernel.fetchBytes, false, counts))
-        );
+        const digest = crypto.subtle.digest.bind(crypto.subtle);
+        crypto.subtle.digest = async (...args) => {
+          await new Promise((done) => setTimeout(done, 20));
+          return await digest(...args);
+        };
+        try {
+          await assertRejects(() =>
+            bootPlayground(page(kernel.fetchBytes, false, counts))
+          );
+        } finally {
+          crypto.subtle.digest = digest;
+        }
       },
     );
   } finally {
