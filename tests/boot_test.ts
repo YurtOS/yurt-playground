@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+import { join } from "node:path";
 import { assertEquals, assertRejects } from "@std/assert";
 import { KernelHostInterface, METHOD } from "@yurt/kernel-host-interface-js";
 import {
@@ -7,9 +9,13 @@ import {
   prepareSeal,
 } from "../src/boot.ts";
 import { sealedFrom } from "../src/agent_session.ts";
+import { chunkedLowerApi, IMAGE_LOWER_MOUNT_ID } from "../src/image_chunks.ts";
+import { IMAGE_CHUNKS_DIR } from "../src/image_chunk_paths.ts";
+import { loadPins } from "../src/pins.ts";
 import {
   assertNoTouchFailure,
   bootAshSession,
+  fetchViaHandler,
   memoryTerm,
   repoRoot,
   resolvePlaygroundArtifacts,
@@ -203,6 +209,81 @@ Deno.test({
       assertNoTouchFailure(retouch, "second touch sss");
     } finally {
       session.stop();
+    }
+  },
+});
+
+Deno.test({
+  name: "over the image's chunks the page writes as root, the user's " +
+    "processes run as the user (#498)",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    if (!await resolvePlaygroundArtifacts()) return;
+    const artifacts = join(repoRoot, "artifacts");
+    const pin = (await loadPins(join(artifacts, "pins.json"))).browserImage
+      ?.chunkIndex;
+    const api = chunkedLowerApi();
+    if (pin === undefined || api === undefined) {
+      throw new Error("no pinned chunk index, or no chunked lower to read it");
+    }
+    const dir = join(artifacts, IMAGE_CHUNKS_DIR, pin);
+    const digest = Uint8Array.from(Buffer.from(pin, "hex"));
+    const lower = api.ChunkedImageLower.open({
+      index: await Deno.readFile(join(dir, "index")),
+      pin: digest,
+      fetch: (name) => Deno.readFileSync(join(dir, "chunks", name)),
+    });
+    const term = memoryTerm();
+    const session = await bootPlayground({
+      isolated: true,
+      fetchBytes: fetchViaHandler,
+      show: () => {},
+      term,
+      imageLower: () =>
+        Promise.resolve({
+          hostState: {
+            fsMounts: [api.imageLowerMount(IMAGE_LOWER_MOUNT_ID, lower)],
+            imageLower: {
+              mountId: IMAGE_LOWER_MOUNT_ID,
+              digest,
+              kind: api.IMAGE_LOWER_KIND_CHUNK_INDEX,
+            },
+          },
+          lower,
+        }),
+    });
+    try {
+      // The staged image, which a failed chunk boot falls back to, has a seal.
+      assertEquals(session.seal, undefined, "not booted over the chunks");
+      // The shell picks its prompt from its own uid as it starts: "# " is
+      // root's.
+      await waitFor(
+        () => /[$#] $/.test(term.output()),
+        "the first prompt",
+        60_000,
+      );
+      assertEquals(term.output().slice(-2), "$ ");
+      const id = await typeCommand(term, "id -u");
+      assertEquals(/^1000$/m.test(id.replace(/\r/g, "")), true, id);
+
+      // The image has no /var/cache: the package directory's parents are
+      // made here, which only root may.
+      const path = "/var/cache/yurt-pkg/browser/staging/x";
+      session.writeFiles!([{ path, bytes: new TextEncoder().encode("x") }]);
+      const registry = new ExecutionRegistry(session.process!, session.signal!);
+      const result = await registry.wait(
+        await registry.spawn(`id -u; ls -ln ${path}`),
+      );
+      const [uid, listed] = result.stdout.split("\n");
+      assertEquals(uid, "1000", result.stderr);
+      assertEquals(
+        /^-\S+\s+1\s+0\s+0\s+1\s/.test(listed),
+        true,
+        `${listed}${result.stderr}`,
+      );
+    } finally {
+      session.dispose!();
     }
   },
 });
