@@ -8,6 +8,7 @@ import {
   IndexUnreadable,
   inLayer,
   installWithLayer,
+  keyReleases,
   LayerFailed,
   type LayerInstallDeps,
   layerKey,
@@ -308,7 +309,7 @@ const key = `img/jq@1.8.2-1:${"0a".repeat(8)}`;
 const list: LayerEntry = {
   type: "file",
   path: "/var/lib/yurt-pkg/installed.list",
-  bytes: new TextEncoder().encode("jq\t1.8.2\t1\nncurses\t6.5.0\t1\n"),
+  bytes: enc.encode("jq\t1.8.2\t1\nncurses\t6.5.0\t1\n"),
   ...meta,
 };
 
@@ -330,10 +331,23 @@ Deno.test("an earlier generation's layer is deleted, never used; a damaged one i
     assertEquals(await store.storedKey("img"), undefined);
     const now = await caches.open("yurt-python-layer-v3");
     await store.put(key, [{ type: "dir", path: "/usr/other", ...meta }, list]);
+    // A version with a "+" of its own is one release, there and in the index.
+    const jq = { version: "1.8+a.b", build: "1", sha256: "0a".repeat(32) };
+    const file = { versions: [jq] };
+    const plus = layerKey("img", [{ name: "jq", ...jq }]) +
+      `+${key.slice(4)}`;
+    const index = { metadata: new Map([["jq", { file }]]) };
+    assertEquals(keyReleases(index, ["jq"], plus).length, 1);
+    const lines = enc.encode("jq\t1.8+a.b\t1\njq\t1.8.2\t1\n");
+    await store.put(plus, [{ ...list, bytes: lines }]);
     // One release of the key short in pkg's list, or no list: not stored.
     const both = `${key}+make@4.4.1-1:${"0b".repeat(8)}`;
-    await assertRejects(() => store.put(both, [list]), Error, "does not list");
-    await assertRejects(() => store.put(key, []), Error, "does not list");
+    await assertRejects(
+      () => store.put(both, [list]),
+      Error,
+      "lacks a release",
+    );
+    await assertRejects(() => store.put(key, []), Error, "lacks a release");
     const other = await (await now.match(url))!.arrayBuffer();
     await store.put(key, [list]);
     assertEquals(await store.storedKey("img"), key);
@@ -378,6 +392,7 @@ Deno.test("a layer is used and kept only while nobody else ran pkg (#494)", asyn
     appliedAndKept({ stored, changed: ["index", path] });
   assertEquals(await use(staging), [false, false]);
   assertEquals(await use(`${records}s/x`), [true, false]);
+  assertEquals(await use("/var/cache/yurt-pkg/x"), [true, false]);
   // The page's own planning run stages too.
   assertEquals(await appliedAndKept({ changed: ["downloads", staging] }), [
     false,

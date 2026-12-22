@@ -4,6 +4,7 @@ import {
   assertRejects,
   assertStringIncludes,
   assertThrows,
+  fail,
 } from "@std/assert";
 import {
   type ArchiveCache,
@@ -336,11 +337,7 @@ Deno.test("pkg plans the install; the page stages exactly what it names", async 
     tablet: false,
     fetcher,
     progress: (m) => messages.push(m),
-    ...{
-      ...{
-        installing: () => messages.push(`installing: run ${runs.length + 1}`),
-      },
-    },
+    installing: () => messages.push(`installing: run ${runs.length + 1}`),
   });
   assertEquals(output, "install greet 0.1.0-yurt_0");
   assertEquals(runs.length, 2);
@@ -1462,7 +1459,11 @@ Deno.test("a pinned list that must verify all: others allowed, no plan may skip 
     stderr: "",
   });
   await assertRejects(
-    () => installPackage(request, options(done)),
+    () =>
+      installPackage(request, {
+        ...options(done),
+        installing: () => fail("nothing is installed"),
+      }),
     Error,
     "Greet: pkg verified nothing: greet@0.1.0-yurt_0 is already installed",
   );

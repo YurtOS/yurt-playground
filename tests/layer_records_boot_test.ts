@@ -8,6 +8,7 @@ import { assertEquals, assertStringIncludes } from "@std/assert";
 import { bootAshSession, typeCommand } from "./ash_harness.ts";
 import { SLIM_IMAGE_PATH } from "../src/boot.ts";
 import { browserLayerStore, installWithLayer } from "../src/python_layer.ts";
+import { INSTALLED_LIST_PATH } from "../src/installed_list.ts";
 import type { LayerEntry } from "../src/stage.ts";
 
 const entry = { mode: 0o644, uid: 0, gid: 0, mtime: 0 };
@@ -38,10 +39,14 @@ for (
         const release = list.match(/ca-certificates (\S+)/)![1];
         const key = `img/ca-certificates@${release}:${"0a".repeat(8)}`;
         if (removed.startsWith("before")) await remove();
+        let captured: LayerEntry[] = [];
         const real = (await browserLayerStore())!;
         await real.drop();
         await installWithLayer<LayerEntry>({
-          layer: session.layer,
+          layer: {
+            ...session.layer,
+            capture: (touched) => captured = session.layer.capture(touched),
+          },
           store: late ? real : {
             ...real,
             storedKey: () => Promise.resolve(key),
@@ -65,6 +70,8 @@ for (
         });
         assertEquals((await sh("ls /")).split(/\s+/).includes("l"), applied);
         assertEquals(await real.storedKey("img"), undefined);
+        const listed = captured.some((e) => e.path === INSTALLED_LIST_PATH);
+        assertEquals(listed, late);
       } finally {
         session.dispose();
       }
