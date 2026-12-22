@@ -310,19 +310,26 @@ Deno.test("a kernel that fails keeps the saved session it would have resumed", a
 Deno.test("a snapshot that fails boots the image once the kernel is in", async () => {
   const events: string[] = [];
   const counts = { imageBooted: 0 };
+  let bootedBeforeKernel = -1;
+  // An empty wasm module, not an empty file: a kernel that does not compile
+  // fails the boot while the host still hashes it (yurtos-kernel#7241).
+  const wasm = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
   // The snapshot fails before the kernel is in.
   const kernel = kernelAfter(
     events,
     "parts.json",
-    (resolve) => setTimeout(() => resolve(new Uint8Array()), 50),
+    (resolve) => setTimeout(() => resolve(wasm), 50),
   );
   try {
     await withSite(
       serve(events, 0, () => new Response(null, { status: 404 })),
       async () => {
-        // Not a kernel: the image boot fails on it, after it started.
+        // No exports: the image boot fails on it, after it started.
         await assertRejects(() =>
-          bootPlayground(page(kernel.fetchBytes, false, counts))
+          bootPlayground({
+            ...page(kernel.fetchBytes, false, counts),
+            kernelSha256: () => bootedBeforeKernel = counts.imageBooted,
+          })
         );
       },
     );
@@ -330,6 +337,7 @@ Deno.test("a snapshot that fails boots the image once the kernel is in", async (
     kernel.done();
   }
   assertEquals(counts.imageBooted, 1, "the image booted instead");
+  assertEquals(bootedBeforeKernel, 0, "the image waits for the kernel");
   assert(events.includes("parts.json"));
   assert(!events.includes("part"));
 });
