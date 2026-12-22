@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs every workload in the four configurations, one after another, ROUNDS
 # times, starting each round one configuration later, so a slow spell of the
-# machine does not always hit the same one. Appends JSON lines to $OUT.
+# machine does not always hit the same one. Writes JSON lines to $OUT, a new
+# file; the first is the plan, which summarize.py holds the rest to.
 # Env: BENCH (pyperformance's benchmarks directory), NATIVE (a python3 with
 # numpy), YURT_IMAGE (image name), PAGE (playground URL), PYODIDE (its
 # directory), OUT, ROUNDS, WORKLOADS, CONFIGS. `yurt` on PATH.
@@ -10,6 +11,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 read -ra work <<< "${WORKLOADS:-nbody richards fannkuch spectral_norm float json_loads regex_compile matmul_float64 matmul_int64}"
 read -ra configs <<< "${CONFIGS:-native yurt yurt-page pyodide}"
 box=python-vs-native-$$
+rounds=${ROUNDS:-4}
+n=${#configs[@]}
+((rounds > 0 && n > 0 && ${#work[@]} > 0)) || { echo "nothing to run" >&2; exit 1; }
+[[ ! -e $OUT ]] || { echo "$OUT exists; one log holds one run" >&2; exit 1; }
+list() { printf '"%s"\n' "$@" | paste -sd,; }
+printf '{"plan":{"rounds":%d,"configs":[%s],"workloads":[%s]}}\n' \
+  "$rounds" "$(list "${configs[@]}")" "$(list "${work[@]}")" > "$OUT"
 trap 'yurt rm "$box" > /dev/null 2>&1 || true' EXIT
 
 run_native() { OPENBLAS_NUM_THREADS=1 "$NATIVE" "$here/bench.py" "$BENCH" "${work[@]}"; }
@@ -23,8 +31,7 @@ run_yurt() {
 run_yurt-page() { node "$here/yurt-page-bench.mjs" "$PAGE" "$BENCH" "${work[@]}"; }
 run_pyodide() { node "$here/pyodide-bench.mjs" "$PYODIDE" "$BENCH" "${work[@]}"; }
 
-n=${#configs[@]}
-for ((round = 1; round <= ${ROUNDS:-4}; round++)); do
+for ((round = 1; round <= rounds; round++)); do
   for ((i = 0; i < n; i++)); do
     c=${configs[(round - 1 + i) % n]}
     printf '{"config":"%s","round":%d,"at":"%s","load":"%s"}\n' \

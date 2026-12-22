@@ -1,3 +1,4 @@
+{"plan":{"rounds":4,"configs":["native","yurt","yurt-page","pyodide"],"workloads":["nbody","richards","fannkuch","spectral_norm","float","json_loads","regex_compile","matmul_float64","matmul_int64"]}}
 {"config":"native","round":1,"at":"2026-12-22T20:16:20Z","load":"0.85"}
 {"info": {"python": "3.14.6 (main, Jul 18 2026, 17:01:31)", "platform": "Linux-6.18.44-fc-v4990-x86_64-with-glibc2.39", "built_with": ["--with-tail-call-interp", "--enable-optimizations", "--enable-bolt", "--enable-experimental-jit=yes-off", "--with-lto"], "numpy": "2.5.0"}}
 {"workload": "nbody", "loops": 7, "answer": "-0.169089262755", "warmup": [0.09010330199998862, 0.08696876414290143, 0.08738426871423144], "values": [0.07297021928570757, 0.05849160100004675, 0.061084966428552434, 0.06099417114286813, 0.08822214871426175, 0.09665623557137744, 0.0988021280000534, 0.07323801999999498], "elapsed": 6.70010646899982}

@@ -1,19 +1,24 @@
 """Prints the tables from a run.sh log. Usage: python3 summarize.py LOG
 
-Fails if a workload is missing from a configuration in any round, or if its
-answer differs between configurations.
+Fails unless the log holds exactly the runs its plan names, and every answer
+is the same in all of them.
 """
 import json
 import sys
 from math import inf, prod
 from statistics import median
 
+plan, seen = None, []
 values, best, answers, about, boots = {}, {}, {}, {}, {}
 for line in open(sys.argv[1]):
     d = json.loads(line)
-    if "config" in d:
+    if "plan" in d:
+        assert plan is None, "two runs in one log"
+        plan = d["plan"]
+    elif "config" in d:
         config, round_ = d["config"], d["round"]
     elif "workload" in d:
+        seen.append((d["workload"], config, round_))
         key = values.setdefault(d["workload"], {}).setdefault(config, {})
         key[round_] = median(d["values"])
         fastest = best.setdefault(d["workload"], {})
@@ -24,14 +29,15 @@ for line in open(sys.argv[1]):
         if "boot_ms" in d:
             boots.setdefault(config, []).append(round(d["boot_ms"]))
 
-configs = list(about)
-rounds = {r for w in values.values() for c in w.values() for r in c}
+assert plan, "no plan line"
+configs, rounds = plan["configs"], range(1, plan["rounds"] + 1)
+wanted = [(w, c, r) for w in plan["workloads"] for c in configs for r in rounds]
 bad = [f"{w}: answers differ: {a}" for w, a in answers.items() if len(a) != 1]
-for w, by in values.items():
-    bad += [f"{w}: {c} has rounds {sorted(by.get(c, {}))}, not {sorted(rounds)}"
-            for c in configs if set(by.get(c, {})) != rounds]
-if bad or not values:
-    sys.exit("\n".join(bad) or "no results")
+bad += [f"missing: {x}" for x in wanted if x not in seen]
+if sorted(seen) != sorted(wanted):
+    bad.append(f"{len(seen)} results, {len(wanted)} planned")
+if bad or not wanted:
+    sys.exit("\n".join(bad) or "nothing planned")
 
 for c, d in about.items():
     print(c, json.dumps(d))
@@ -51,6 +57,8 @@ def table(title, cell, ratio):
         print(f"| {w} | {cell(w, 'native')} | "
               + " | ".join(f"{ratio(w, c)[0]:.2f}x ({cell(w, c)}{ratio(w, c)[1]})"
                            for c in others) + " |")
+    if not pure:
+        return
     print(f"| geometric mean, {len(pure)} pure Python | 1x | "
           + " | ".join(f"{geomean([ratio(w, c)[0] for w in pure]):.2f}x"
                        for c in others) + " |")

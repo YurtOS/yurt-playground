@@ -19,9 +19,7 @@ const payload = execFileSync("tar", [
   "-C",
   here,
   "bench.py",
-  "-C",
-  path.resolve(benchDir),
-  ...dirs,
+  ...(dirs.length ? ["-C", path.resolve(benchDir), ...dirs] : []),
 ], { maxBuffer: 1 << 26 }).toString("base64");
 
 const browser = await chromium.launch({ headless: true });
