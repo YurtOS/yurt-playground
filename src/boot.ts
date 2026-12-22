@@ -1395,7 +1395,6 @@ async function startShell(
   }).finally(stop);
 
   env.show("");
-  // The image's own staging is no change of the user's (src/python_layer.ts).
   const drainChanged = changedFromNow(mk);
   return {
     stop,
