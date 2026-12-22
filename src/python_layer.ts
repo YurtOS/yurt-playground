@@ -348,7 +348,10 @@ export type LayerStore = {
   drop(): Promise<void>;
 };
 
-const LAYER_CACHE = "yurt-python-layer-v1";
+const LAYER_CACHE = "yurt-python-layer-v2";
+/** No page reads v1: it could hold one set's files under another set's key
+ * (#490). A visit deletes it, so the browser gets its storage back. */
+const OLD_LAYER_CACHE = "yurt-python-layer-v1";
 const LAYER_URL = "https://yurt-python-layer.invalid/layer.tar.gz";
 const KEY_HEADER = "x-yurt-layer-key";
 const SHA_HEADER = "x-yurt-layer-sha256";
@@ -362,6 +365,7 @@ export async function browserLayerStore(): Promise<LayerStore | undefined> {
   } catch {
     return undefined;
   }
+  await caches.delete(OLD_LAYER_CACHE).catch(() => false);
   const stored = async () => {
     try {
       return await cache.match(LAYER_URL) ?? undefined;
