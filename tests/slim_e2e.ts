@@ -15,7 +15,8 @@
  *   PLAYGROUND_SLIM_REPO_PARTIAL=<dir>  the same, plus part of a newer set:
  *     a reload must install the same set as before, downloading nothing
  *   PLAYGROUND_SLIM_REPO_NEXT=<dir>     the same, plus a complete newer set:
- *     a reload must install that one, with no change to the page
+ *     a reload must still use the stored install, whose releases are still
+ *     offered, downloading nothing (yurt-playground#490)
  *
  *   deno run -A tests/slim_e2e.ts
  */
@@ -355,16 +356,21 @@ if (import.meta.main) {
       }
       console.log("slim e2e: a partly published set was not chosen");
     }
-    // A complete newer set: the page installs it, with no change to it.
+    // A complete newer set, the stored one still offered: still the layer.
     const next = Deno.env.get("PLAYGROUND_SLIM_REPO_NEXT");
     if (next !== undefined) {
       current = next;
       before = fetched.length;
-      const newer = installed(await bootToReady("newer set"));
-      if (newer === first || archivesSince(before).length === 0) {
-        throw new Error(`the newer set was not installed: ${newer}`);
+      await bootToReady("newer set", "layer");
+      if (archivesSince(before).length > 0) {
+        throw new Error(
+          `with a newer set the page downloaded ${archivesSince(before)}`,
+        );
       }
-      console.log(`slim e2e: installed the newer set: ${newer}`);
+      if (fetched.length === before) {
+        throw new Error("the newer set's visit did not read the index");
+      }
+      console.log("slim e2e: a newer set left the stored install in use");
       await numpyCell();
     }
     csp();

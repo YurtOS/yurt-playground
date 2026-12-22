@@ -314,7 +314,7 @@ Deno.test("a later visit with the same live set writes the stored layer and runs
   ]);
 });
 
-Deno.test("a newer live set installs with pkg and replaces the stored layer", async () => {
+Deno.test("a stored set that is no longer offered installs with pkg and is replaced", async () => {
   const { deps, log } = fakeDeps({
     stored: { key: "img/set1", entries: ["e1"] },
     live: "img/set2",

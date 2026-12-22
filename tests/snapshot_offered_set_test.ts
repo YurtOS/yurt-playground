@@ -1,10 +1,11 @@
 // A pinned snapshot stays restorable while the live index still offers the
 // exact releases it was sealed with (yurt-playground#474): a newer build
-// published since does not refuse it; a yanked or changed release does.
+// published since does not refuse it; a yanked or changed release does. The
+// same holds for the Python install a browser stored (yurt-playground#490).
 import { assertEquals, assertNotEquals, assertThrows } from "@std/assert";
-import type { Catalog } from "../src/packages.ts";
+import { type Catalog, resolveSet } from "../src/packages.ts";
 import { liveAnswers, livePythonSet } from "../src/python_install.ts";
-import { layerKey } from "../src/python_layer.ts";
+import { installWithLayer, layerKey } from "../src/python_layer.ts";
 import {
   BOOT_SETUP,
   type BuiltFrom,
@@ -173,4 +174,111 @@ Deno.test("an unreadable index still takes the snapshot, as before", async () =>
   );
   assertEquals(answer, undefined);
   checkPythonSet(built, answer);
+});
+
+/** A visit whose sandbox needs Python: the live index is `index` when the
+ * page asks about the stored install, and `later` when pkg's install reads
+ * it. `intact` false is a store that finds its layer damaged. */
+async function visit(
+  index: Catalog,
+  options: { stored?: string; intact?: boolean; later?: Catalog } = {},
+) {
+  let stored = options.stored;
+  const applied: string[] = [];
+  let reads = 0;
+  const live = liveAnswers(request, () => {
+    reads++;
+    return Promise.resolve(index);
+  });
+  const from = await installWithLayer<string>({
+    image: IMAGE,
+    pristine: true,
+    layer: {
+      drainChanged: () => ["/usr/local/bin/python3"],
+      capture: () => ["new install"],
+      apply: (entries) => void applied.push(...entries),
+    },
+    store: {
+      storedKey: () => Promise.resolve(stored),
+      get: (key) =>
+        Promise.resolve(
+          options.intact !== false && key === stored
+            ? ["old install"]
+            : undefined,
+        ),
+      put: (key) => {
+        stored = key;
+        return Promise.resolve();
+      },
+      drop: () => Promise.resolve(),
+    },
+    liveKey: (kept) => live.layerKey(kept),
+    install: (between) => {
+      between.before();
+      between.after();
+      return Promise.resolve(
+        layerKey(IMAGE, resolveSet(options.later ?? index, request.set)),
+      );
+    },
+    probe: () => Promise.resolve(true),
+    progress: () => {},
+  });
+  return { from, applied, stored, reads };
+}
+
+const newestKey = layerKey(IMAGE, [
+  { name: "python", ...NEWER.python[1] },
+  { name: "numpy", ...NEWER.numpy[1] },
+  { name: "jq", ...NEWER.jq[1] },
+]);
+
+Deno.test("a newer build published since keeps the stored Python install", async () => {
+  assertEquals(await visit(catalog(NEWER), { stored: sealedKey }), {
+    from: "layer",
+    applied: ["old install"],
+    stored: sealedKey,
+    reads: 1,
+  });
+});
+
+Deno.test("an install is kept under the releases it installed, not the ones the page asked about", async () => {
+  // The newer set is published between the page's question and pkg's own
+  // read of the index.
+  const before = catalog({
+    python: [SEALED.python],
+    numpy: [SEALED.numpy],
+    jq: [SEALED.jq],
+  });
+  assertEquals(await visit(before, { later: catalog(NEWER) }), {
+    from: "pkg",
+    applied: [],
+    stored: newestKey,
+    reads: 1,
+  });
+});
+
+Deno.test("a stored install with a yanked, changed or removed release is replaced", async () => {
+  for (const name of ["python", "numpy", "jq"] as const) {
+    for (
+      const old of [
+        [{ ...SEALED[name], yanked: true }],
+        [{ ...SEALED[name], sha256: "99".repeat(32) }],
+        [],
+      ]
+    ) {
+      const index = { ...NEWER, [name]: [...old, ...NEWER[name].slice(1)] };
+      assertEquals(
+        await visit(catalog(index), { stored: sealedKey }),
+        { from: "pkg", applied: [], stored: newestKey, reads: 1 },
+        name,
+      );
+    }
+  }
+});
+
+Deno.test("a damaged stored install is replaced under the new install's key, not its own", async () => {
+  assertEquals(
+    await visit(catalog(NEWER), { stored: sealedKey, intact: false }),
+    { from: "pkg", applied: [], stored: newestKey, reads: 1 },
+  );
 });
