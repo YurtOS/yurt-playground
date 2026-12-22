@@ -34,6 +34,8 @@ configs, rounds = plan["configs"], range(1, plan["rounds"] + 1)
 wanted = [(w, c, r) for w in plan["workloads"] for c in configs for r in rounds]
 bad = [f"{w}: answers differ: {a}" for w, a in answers.items() if len(a) != 1]
 bad += [f"missing: {x}" for x in wanted if x not in seen]
+if len(set(wanted)) != len(wanted):
+    bad.append("the plan names a workload or configuration twice")
 if sorted(seen) != sorted(wanted):
     bad.append(f"{len(seen)} results, {len(wanted)} planned")
 if bad or not wanted:
