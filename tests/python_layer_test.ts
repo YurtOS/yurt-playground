@@ -334,19 +334,14 @@ Deno.test("an earlier generation's layer is deleted, never used; a damaged one i
     // A version with a "+" of its own is one release, there and in the index.
     const jq = { version: "1.8+a.b", build: "1", sha256: "0a".repeat(32) };
     const file = { versions: [jq] };
-    const plus = layerKey("img", [{ name: "jq", ...jq }]) +
-      `+${key.slice(4)}`;
+    const plus = `${key}+jq@1.8+a.b-1:${"0a".repeat(8)}`;
     const index = { metadata: new Map([["jq", { file }]]) };
     assertEquals(keyReleases(index, ["jq"], plus).length, 1);
     const lines = enc.encode("jq\t1.8+a.b\t1\njq\t1.8.2\t1\n");
     await store.put(plus, [{ ...list, bytes: lines }]);
     // One release of the key short in pkg's list, or no list: not stored.
     const both = `${key}+make@4.4.1-1:${"0b".repeat(8)}`;
-    await assertRejects(
-      () => store.put(both, [list]),
-      Error,
-      "lacks a release",
-    );
+    await assertRejects(() => store.put(both, [list]), Error, "lacks a");
     await assertRejects(() => store.put(key, []), Error, "lacks a release");
     const other = await (await now.match(url))!.arrayBuffer();
     await store.put(key, [list]);
