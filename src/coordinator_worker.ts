@@ -1133,7 +1133,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       const store = tablet || capturing ? undefined : await browserLayerStore();
       try {
         // Instant on a later visit: this browser's earlier install, kept
-        // as a layer (src/python_layer.ts), when it is still the set. All
+        // as a layer (src/python_layer.ts), while still offered. All
         // in one turn of the install queue: a Packages install must not
         // land while a layer is written or read out. Not on a tablet: a
         // layer is over 100 MiB in this worker while it is made or used.
@@ -1155,12 +1155,13 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
             store,
             image: python.image,
             pristine,
-            liveKey: () => live.layerKey(),
+            liveKey: (stored) => live.layerKey(stored),
             install: async (between) => {
               // What pkg already has here pins the set (python, in a slim
               // image that ships it): the sandbox's own list, read now,
               // over what the pins say the image ships.
               const have = await installedReleases(session.files);
+              let key: string | undefined;
               between.before();
               await installPackage({
                 ...python,
@@ -1170,13 +1171,14 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
                 tablet,
                 progress,
                 cache,
-                resolved: capturing && python.image !== undefined
-                  ? (releases) => {
-                    capturedSet = layerKey(python.image!, [...releases]);
-                  }
-                  : undefined,
+                resolved: (releases) => {
+                  if (python.image === undefined) return;
+                  key = layerKey(python.image, [...releases]);
+                  if (capturing) capturedSet = key;
+                },
               });
               between.after();
+              return key;
             },
             probe: () => probePython(session.process),
             progress,

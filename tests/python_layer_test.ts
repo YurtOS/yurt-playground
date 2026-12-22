@@ -278,6 +278,7 @@ function fakeDeps(
       await Promise.resolve();
       between.after();
       log.push("after");
+      return typeof options.live === "string" ? options.live : "img/set1";
     },
     probe: () =>
       Promise.resolve(
