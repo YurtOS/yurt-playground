@@ -29,7 +29,11 @@ import { fileURLToPath } from "node:url";
 import { ensureBundle } from "../scripts/serve.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
 import { loadCatalog, PACKAGE_REPO_URL } from "../src/packages.ts";
-import { livePythonSet, pythonInstallRequest } from "../src/python_install.ts";
+import {
+  livePythonSet,
+  NO_COMPLETE_SET,
+  pythonInstallRequest,
+} from "../src/python_install.ts";
 import { parsePins } from "../src/pins.ts";
 import { watchCspViolations } from "./csp_watch.ts";
 import {
@@ -212,6 +216,14 @@ if (import.meta.main) {
         (globalThis as { __statuses?: string[] }).__statuses ?? []
       );
     const csp = watchCspViolations(page);
+    /** This visit's page could not have the live index, as it logs: it then
+     * takes the stored layer whatever is published. */
+    let offline = false;
+    page.on("console", (m) => {
+      if (m.text().startsWith("the live index could not be had")) {
+        offline = true;
+      }
+    });
     if (Deno.env.get("SLIM_E2E_CONSOLE") === "1") {
       page.on("console", (m) => console.log(`[console] ${m.text()}`));
     }
@@ -221,6 +233,7 @@ if (import.meta.main) {
       label: string,
       from: "pkg" | "layer" = "pkg",
     ): Promise<string[]> => {
+      offline = false;
       const statuses: string[] = [];
       const started = Date.now();
       // Never the desktop's snapshot, which holds Python already.
@@ -337,13 +350,16 @@ if (import.meta.main) {
     if (archivesSince(before).length > 0) {
       throw new Error(`the reload downloaded again: ${archivesSince(before)}`);
     }
-    if (fetched.length === before) {
+    if (fetched.length === before || offline) {
       throw new Error("the reload did not read the repository's index");
     }
     await numpyCell();
     // The repository unreachable (offline): the stored install still.
     await context.route(`${PACKAGE_REPO_URL}**`, (route) => route.abort());
     await bootToReady("repository unreachable", "layer");
+    if (!offline) {
+      throw new Error("the page did not log that the index was unreachable");
+    }
     await numpyCell();
     await context.unroute(`${PACKAGE_REPO_URL}**`);
     /** The set the page's own rule finds newest in the repository `dir`. */
@@ -356,14 +372,13 @@ if (import.meta.main) {
             Deno.readFile(join(dir, url.slice(PACKAGE_REPO_URL.length)))
           ),
       );
-      if (!key?.includes("/python@")) {
+      if (!key || key === NO_COMPLETE_SET) {
         throw new Error(`${dir} offers no Python set: ${key}`);
       }
       return key;
     };
     /** A visit with `dir` as the repository: the stored install, with the
-     * index read in full (one that is not would pass as offline) and no
-     * archive downloaded. */
+     * index read in full and no archive downloaded. */
     const staysOnLayer = async (label: string, dir: string) => {
       current = dir;
       const before = fetched.length;
@@ -375,8 +390,8 @@ if (import.meta.main) {
       if (archivesSince(before).length > 0) {
         throw new Error(`${label}: downloaded ${archivesSince(before)}`);
       }
-      if (fetched.length === before) {
-        throw new Error(`${label}: the index was not read`);
+      if (fetched.length === before || offline) {
+        throw new Error(`${label}: the index was not read in full`);
       }
     };
     // Part of a newer set is published: still the complete one.
