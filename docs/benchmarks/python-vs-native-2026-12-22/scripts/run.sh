@@ -1,0 +1,34 @@
+#!/bin/bash
+# Runs every workload in the four configurations, one after another, ROUNDS
+# times, starting each round one configuration later, so a slow spell of the
+# machine does not always hit the same one. Appends JSON lines to $OUT.
+# Env: BENCH (pyperformance's benchmarks directory), NATIVE (a python3 with
+# numpy), YURT_IMAGE (image name), PAGE (playground URL), PYODIDE (its
+# directory), OUT, ROUNDS, WORKLOADS, CONFIGS. `yurt` on PATH.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+read -ra work <<< "${WORKLOADS:-nbody richards fannkuch spectral_norm float json_loads regex_compile matmul_float64 matmul_int64}"
+read -ra configs <<< "${CONFIGS:-native yurt yurt-page pyodide}"
+box=python-vs-native-$$
+trap 'yurt rm "$box" > /dev/null 2>&1 || true' EXIT
+
+run_native() { OPENBLAS_NUM_THREADS=1 "$NATIVE" "$here/bench.py" "$BENCH" "${work[@]}"; }
+run_yurt() {
+  yurt run -d --name "$box" "$YURT_IMAGE" > /dev/null
+  yurt cp -r "$BENCH" "$box:/tmp/b" > /dev/null
+  yurt cp "$here/bench.py" "$box:/tmp/bench.py" > /dev/null
+  yurt exec -e OPENBLAS_NUM_THREADS=1 "$box" python3 /tmp/bench.py /tmp/b "${work[@]}"
+  yurt rm "$box" > /dev/null
+}
+run_yurt-page() { node "$here/yurt-page-bench.mjs" "$PAGE" "$BENCH" "${work[@]}"; }
+run_pyodide() { node "$here/pyodide-bench.mjs" "$PYODIDE" "$BENCH" "${work[@]}"; }
+
+n=${#configs[@]}
+for ((round = 1; round <= ${ROUNDS:-4}; round++)); do
+  for ((i = 0; i < n; i++)); do
+    c=${configs[(round - 1 + i) % n]}
+    printf '{"config":"%s","round":%d,"at":"%s","load":"%s"}\n' \
+      "$c" "$round" "$(date -u +%FT%TZ)" "$(cut -d' ' -f1 /proc/loadavg)" >> "$OUT"
+    "run_$c" 2>> "$OUT.err" | grep '^{' >> "$OUT"
+  done
+done
