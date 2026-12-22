@@ -334,8 +334,8 @@ export async function capture(
   );
   const url = `http://127.0.0.1:${server.addr.port}/?${query}`;
   // Playwright's pinned Chromium, not real Chrome (scripts/browser.ts): a
-  // browser that updates itself could change the snapshot bytes between
-  // releases. verify-snapshots.ts uses the same build.
+  // browser that updates itself could change what a snapshot contains
+  // between releases. verify-snapshots.ts uses the same build.
   const browser = await chromium.launch();
   let watch: number | undefined;
   try {
