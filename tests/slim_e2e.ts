@@ -133,6 +133,14 @@ if (import.meta.main) {
     console.log("slim e2e: SKIPPED, artifacts/pins.json pins no slim image");
     Deno.exit(0);
   }
+  // Every visit below but one boots over the image's chunks.
+  const chunkIndex = pins.browserImage.chunkIndex;
+  if (typeof chunkIndex !== "string") {
+    console.error(
+      "slim e2e: artifacts/pins.json pins a slim image but no browserImage.chunkIndex",
+    );
+    Deno.exit(1);
+  }
   await ensureBundle(
     Deno.env.get("YURT_KERNEL_ROOT") ?? join(repoRoot, "../yurtos-kernel"),
   );
@@ -143,21 +151,11 @@ if (import.meta.main) {
   const browser = await launchBrowser();
   try {
     await phoneInstallsNoPython(browser, server.url);
-    // `?snapshot=0` over the slim image's chunks, when the pins name them
-    // (yurtos-kernel#5615): before anything here installs into the tab.
-    if (typeof pins.browserImage.chunkIndex === "string") {
-      await producePinnedImageChunks(join(repoRoot, "artifacts"));
-      await chunkedSlimBootsLazily(
-        browser,
-        server.url,
-        pins.browserImage.chunkIndex,
-      );
-      await aMissingIndexStagesTheImage(
-        browser,
-        server.url,
-        pins.browserImage.chunkIndex,
-      );
-    }
+    // `?snapshot=0` over the slim image's chunks (yurtos-kernel#5615):
+    // before anything here installs into the tab.
+    await producePinnedImageChunks(join(repoRoot, "artifacts"));
+    await chunkedSlimBootsLazily(browser, server.url, chunkIndex);
+    await aMissingIndexStagesTheImage(browser, server.url, chunkIndex);
     const context = await browser.newContext();
     // The coordinator Worker fetches the repository; a context route sees
     // a dedicated worker's requests, a page route does not.
@@ -368,9 +366,7 @@ if (import.meta.main) {
     await numpyCell();
     // The repository unreachable (offline): the stored install still. The
     // chunk index too, so that this visit writes it into the staged image.
-    const index = `${server.url}/${
-      imageChunkPaths(pins.browserImage.chunkIndex).index
-    }`;
+    const index = `${server.url}/${imageChunkPaths(chunkIndex).index}`;
     await context.route(index, (route) => route.fulfill({ status: 404 }));
     await context.route(`${PACKAGE_REPO_URL}**`, (route) => route.abort());
     await bootToReady("repository unreachable", "layer", "staged");
