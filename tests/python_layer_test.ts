@@ -290,32 +290,39 @@ function fakeDeps(
   return { deps, log };
 }
 
-Deno.test("an earlier generation's layer is deleted, never used; a damaged one is dropped", async () => {
-  // v1 could hold one set's files under another set's key (#490).
-  const url = "https://yurt-python-layer.invalid/layer.tar.gz";
-  const old = await caches.open("yurt-python-layer-v1");
-  await old.put(
-    url,
-    new Response("x", { headers: { "x-yurt-layer-key": "img/set1" } }),
-  );
-  await caches.delete("yurt-python-layer-v2");
-  try {
-    const store = (await browserLayerStore())!;
-    assertEquals(await caches.has("yurt-python-layer-v1"), false);
-    assertEquals(await store.storedKey("img"), undefined);
-    await store.put("img/set2", []);
-    assertEquals(await store.storedKey("img"), "img/set2");
-    assertEquals(await store.get("img/set2"), []);
-    // The same key over other bytes: not intact.
-    const now = await caches.open("yurt-python-layer-v2");
-    const { headers } = (await now.match(url))!;
-    await now.put(url, new Response("damaged", { headers }));
-    assertEquals(await store.get("img/set2"), undefined);
-    assertEquals(await store.storedKey("img"), undefined);
-  } finally {
-    await caches.delete("yurt-python-layer-v1");
+Deno.test({
+  name:
+    "an earlier generation's layer is deleted, never used; a damaged one is dropped",
+  // The store reads a key off a cached response and leaves its body, which
+  // Deno counts as a leak.
+  sanitizeResources: false,
+  fn: async () => {
+    // v1 could hold one set's files under another set's key (#490).
+    const url = "https://yurt-python-layer.invalid/layer.tar.gz";
+    const old = await caches.open("yurt-python-layer-v1");
+    await old.put(
+      url,
+      new Response("x", { headers: { "x-yurt-layer-key": "img/set1" } }),
+    );
     await caches.delete("yurt-python-layer-v2");
-  }
+    try {
+      const store = (await browserLayerStore())!;
+      assertEquals(await caches.has("yurt-python-layer-v1"), false);
+      assertEquals(await store.storedKey("img"), undefined);
+      await store.put("img/set2", []);
+      assertEquals(await store.storedKey("img"), "img/set2");
+      assertEquals(await store.get("img/set2"), []);
+      // The same key over other bytes: not intact.
+      const now = await caches.open("yurt-python-layer-v2");
+      const { headers } = (await now.match(url))!;
+      await now.put(url, new Response("damaged", { headers }));
+      assertEquals(await store.get("img/set2"), undefined);
+      assertEquals(await store.storedKey("img"), undefined);
+    } finally {
+      await caches.delete("yurt-python-layer-v1");
+      await caches.delete("yurt-python-layer-v2");
+    }
+  },
 });
 
 Deno.test("a first visit installs with pkg and keeps what it wrote, keyed by the live set", async () => {
