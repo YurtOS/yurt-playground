@@ -601,12 +601,12 @@ The `int64` product uses NumPy's own loops everywhere.
 
 ### Versions and method
 
-| Configuration   | Python | NumPy | Runs on                                                                                               |
-| --------------- | ------ | ----- | ----------------------------------------------------------------------------------------------------- |
-| Native CPython  | 3.14.6 | 2.5.0 | `uv`'s build: PGO, LTO, BOLT, tail-calling interpreter; its JIT is built in but off                   |
-| `yurt run`      | 3.14.7 | 2.5.0 | train `playground-2026.12.19-8fe11f7`, `playground` image; no PGO or LTO                              |
-| Yurt page       | 3.14.7 | 2.5.0 | the same train and its snapshot, served locally, Chromium 158.0.8127.88 (headless, Playwright 1.63.0) |
-| Pyodide 314.0.8 | 3.14.2 | 2.4.6 | a worker in a cross-origin isolated page, same Chromium; configured with `--enable-optimizations`     |
+| Configuration   | Python | NumPy | Runs on                                                                                                                                  |
+| --------------- | ------ | ----- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Native CPython  | 3.14.6 | 2.5.0 | `uv`'s build: PGO, LTO, BOLT, tail-calling interpreter; its JIT is built in but off                                                      |
+| `yurt run`      | 3.14.7 | 2.5.0 | train `playground-2026.12.19-8fe11f7`, `playground` image; no PGO or LTO                                                                 |
+| Yurt page       | 3.14.7 | 2.5.0 | the same train and its snapshot, served locally, Chromium 158.0.8127.88 (headless; the machine's own build, driven by Playwright 1.63.0) |
+| Pyodide 314.0.8 | 3.14.2 | 2.4.6 | a worker in a cross-origin isolated page, same Chromium; configured with `--enable-optimizations`                                        |
 
 - **Machine:** a cloud VM, 4 vCPUs of an Intel Xeon at 2.30 GHz, 16 GB, Ubuntu
   24.04, Linux 6.18; not dedicated.
@@ -628,14 +628,17 @@ The `int64` product uses NumPy's own loops everywhere.
 ### Reproduce
 
 The scripts and the raw log are in
-[`benchmarks/python-vs-native-2026-12-22/`](benchmarks/python-vs-native-2026-12-22/).
-This needs access that is not public: `install-pinned-artifacts.sh` uses `gh`
-(and `jq` and Deno) with a login that can read the YurtOS release repositories,
-and `serve.ts` bundles the page from a `yurtos-kernel` checkout at the revision
+[`benchmarks/python-vs-native-2026-12-22/`](benchmarks/python-vs-native-2026-12-22/);
+the log's first line, the plan, was added after the run. Playwright installs its
+own Chromium, which may be another version than the one measured. This needs
+access that is not public: `install-pinned-artifacts.sh` uses `gh` (and `jq` and
+Deno) with a login that can read the YurtOS release repositories, and `serve.ts`
+bundles the page from a `yurtos-kernel` checkout at the revision
 `artifacts/pins.json` names (`YURT_KERNEL_ROOT`, by default `../yurtos-kernel`).
-Without it, `yurt pull playground` fetches a public image, and
-`PAGE='https://yurt-playground.pages.dev/?start'` measures the live page, each
-at its own train. About 25 minutes, with the train's `yurt` first in `PATH`:
+Without it, `yurt pull playground` fetches the image from this repository's
+public desktop releases, and `PAGE='https://yurt-playground.pages.dev/?start'`
+measures the live page, each at its own train. About 25 minutes, with the
+train's `yurt` first in `PATH`:
 
 ```sh
 B=$PWD/docs/benchmarks/python-vs-native-2026-12-22
