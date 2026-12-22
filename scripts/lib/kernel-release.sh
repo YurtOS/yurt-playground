@@ -74,10 +74,10 @@ remote_kernel_tag_commit() {
 # one this train cuts. The tag and the dispatch's correlation id are recorded
 # in the state (step kernel_release) before the dispatch, so a --resume
 # follows the run it started and never cuts a second release; a run that
-# ended without success, or never appeared, is forgotten, and the next
-# --resume dispatches again. A tag from the state, or numbered afresh, is used
-# only while it is free or names SHA: one taken by another commit meanwhile is
-# dropped and the release numbered again.
+# ended without success, or that a --resume does not find, is forgotten, and
+# the next --resume dispatches again. A tag from the state, or numbered
+# afresh, is used only while it is free or names SHA: one taken by another
+# commit meanwhile is dropped and the release numbered again.
 kernel_release_for() {
   local dir=$1 sha=$2 tag cid tagged release err dispatched=0
   [[ "${YURT_KERNEL_RELEASE_TIMEOUT_SECS:-1800}" =~ ^[0-9]+$ ]] \
@@ -185,7 +185,7 @@ wait_for_kernel_release() {
       step_set kernel_release correlation_id null || exit 1
       die "the release-kernel.yml dispatch $cid for $tag: no matching run was found in ${appear}s, so its id is cleared from $state (.steps.kernel_release.correlation_id), and $(resume_command) dispatches again"
     fi
-    look="release: $release; release-kernel.yml: ${run:-no run yet}"
+    look="release: $release; release-kernel.yml: ${run:-no run listed}"
     [ $((SECONDS - start)) -lt "$timeout" ] \
       || die "yurtos-kernel's release of $tag is not published after ${timeout}s ($look); once it is, $(resume_command)"
     [ "$look" = "$shown" ] || say "waiting for yurtos-kernel's release of $tag ($look)"

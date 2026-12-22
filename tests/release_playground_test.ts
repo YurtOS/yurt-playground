@@ -1,5 +1,6 @@
 import {
   assertEquals,
+  assertMatch,
   assertNotEquals,
   assertStringIncludes,
 } from "@std/assert";
@@ -466,6 +467,7 @@ for (const resumed of [false, true]) {
       assertStringIncludes(f.output, "no matching run was found");
       assertStringIncludes(f.output, "RESUME dispatches again");
     } else {
+      assertMatch(f.state.correlation_id, /^kernel-/);
       assertStringIncludes(f.dispatches[0], f.state.correlation_id);
       assertStringIncludes(f.output, "RESUME looks for it again");
     }
@@ -483,7 +485,7 @@ Deno.test("kernel release: a run that appeared once is not cleared by an empty l
   });
   assertEquals(f.code, 0, f.output);
   assertStringIncludes(f.output, "in_progress - https://example.invalid/run");
-  assertStringIncludes(f.output, "release-kernel.yml: no run yet");
+  assertStringIncludes(f.output, "release-kernel.yml: no run listed");
   assertStringIncludes(f.output, "TAG=kernel-v0.0.6");
   assertEquals(f.calls.filter((c) => c.startsWith("run list ")).length, 2);
   assertEquals(f.dispatches, []);
@@ -1790,7 +1792,7 @@ Deno.test("a new train gives its kernel-v* release's run time to appear", async 
   });
   try {
     assertEquals(f.code, 0, f.output);
-    assertStringIncludes(f.output, "release-kernel.yml: no run yet");
+    assertStringIncludes(f.output, "release-kernel.yml: no run listed");
     assertEquals(kernelReleaseDispatches(f).length, 1, f.calls.join("\n"));
     assertStringIncludes(f.dispatches[1], "release-kernel-wasm.yml");
   } finally {
@@ -1847,7 +1849,7 @@ for (
       "--resume --train",
     ]],
     ["norun", "has no run at the timeout", "0", [
-      "release-kernel.yml: no run yet",
+      "release-kernel.yml: no run listed",
       "--resume --train",
     ]],
     ["failed", "has a failed run", "0", [
