@@ -134,7 +134,7 @@ if (import.meta.main) {
     console.log("slim e2e: SKIPPED, artifacts/pins.json pins no slim image");
     Deno.exit(0);
   }
-  // Every visit below but one boots over the image's chunks.
+  // The visits below need it.
   const chunkIndex = pins.browserImage.chunkIndex;
   if (typeof chunkIndex !== "string") {
     console.error(
