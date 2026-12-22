@@ -535,6 +535,16 @@ export function drainDirtyPaths(mk: KernelHostInterface): string[] {
   }
 }
 
+/** {@link drainDirtyPaths} for what changes from here on. */
+export function changedFromNow(mk: KernelHostInterface): () => string[] {
+  try {
+    drainDirtyPaths(mk);
+  } catch (error) {
+    console.warn("no stored Python layer here:", error);
+  }
+  return () => drainDirtyPaths(mk);
+}
+
 /** An entry's type and metadata, not following a final symlink;
  * `undefined` when there is none. `mtime` in seconds. */
 export function vfsStat(

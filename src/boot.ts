@@ -27,7 +27,7 @@ import {
   probeAvailableBytes,
 } from "./guest_memory_reservation.ts";
 import {
-  drainDirtyPaths,
+  changedFromNow,
   type LayerEntry,
   setPidCredentials,
   stageLayer,
@@ -1396,11 +1396,7 @@ async function startShell(
 
   env.show("");
   // The image's own staging is no change of the user's (src/python_layer.ts).
-  try {
-    drainDirtyPaths(mk);
-  } catch (error) {
-    console.warn("no stored Python layer here:", error);
-  }
+  const drainChanged = changedFromNow(mk);
   return {
     stop,
     get pkgRelay() {
@@ -1564,7 +1560,7 @@ async function startShell(
       for (const { path, bytes } of files) writeRamfsTree(mk, path, bytes);
     },
     layer: {
-      drainChanged: () => drainDirtyPaths(mk),
+      drainChanged,
       capture: (touched) =>
         captureLayer({
           stat: (path) => vfsStat(mk, path),
