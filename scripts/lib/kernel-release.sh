@@ -79,7 +79,7 @@ remote_kernel_tag_commit() {
 # only while it is free or names SHA: one taken by another commit meanwhile is
 # dropped and the release numbered again.
 kernel_release_for() {
-  local dir=$1 sha=$2 tag cid tagged release err
+  local dir=$1 sha=$2 tag cid tagged release err dispatched=0
   [[ "${YURT_KERNEL_RELEASE_TIMEOUT_SECS:-1800}" =~ ^[0-9]+$ ]] \
     || die "YURT_KERNEL_RELEASE_TIMEOUT_SECS must be a whole number of seconds; set it so, then $(resume_command)"
   tag=$(step_get kernel_release tag) || exit 1
@@ -120,9 +120,10 @@ kernel_release_for() {
     # stdout is this function's answer, the tag: gh prints the run's URL there.
     gh workflow run release-kernel.yml --repo YurtOS/yurtos-kernel --ref main \
       -f publish=true -f "tag=$tag" -f "sha=$sha" -f "correlation_id=$cid" >&2 \
-      || die "the release-kernel.yml dispatch for $tag failed and may not have happened; $(resume_command) looks for its run ($cid) and, when none appears, clears it from $state and dispatches again"
+      || die "the release-kernel.yml dispatch for $tag failed and may not have happened; $(resume_command) looks for its run ($cid) and, when none appears, clears it from $state; the next --resume dispatches again"
+    dispatched=1
   fi
-  wait_for_kernel_release "$tag" "$cid" >&2 || exit 1
+  wait_for_kernel_release "$tag" "$cid" "$dispatched" >&2 || exit 1
   printf '%s\n' "$tag"
 }
 
@@ -132,14 +133,15 @@ kernel_release_for() {
 # release already existed). Stops when that run ends without success, and
 # after YURT_KERNEL_RELEASE_TIMEOUT_SECS (30 minutes) otherwise. A dispatch
 # whose run has not appeared after YURT_KERNEL_RUN_APPEAR_SECS (2 minutes)
-# never started one: its id is cleared from the state, and the next --resume
-# dispatches again. A failed look (a 5xx, no answer) is only a look: each
-# new state, errors included, is printed as it changes, and the stop names
-# the last one.
+# may only be late: DISPATCHED=1, the call that sent it, keeps its id. A
+# --resume waits as long again; with no run in that time it clears the id, and
+# the next --resume dispatches again. A failed look (a 5xx, no answer) is only
+# a look: each new state, errors included, is printed as it changes, and the
+# stop names the last one.
 wait_for_kernel_release() {
-  local tag=$1 cid=$2 timeout=${YURT_KERNEL_RELEASE_TIMEOUT_SECS:-1800}
+  local tag=$1 cid=$2 dispatched=$3 timeout=${YURT_KERNEL_RELEASE_TIMEOUT_SECS:-1800}
   local appear=${YURT_KERNEL_RUN_APPEAR_SECS:-120}
-  local start=$SECONDS release run look shown="" err succeeded=0
+  local start=$SECONDS release run look shown="" err succeeded=0 seen=0
   [[ "$appear" =~ ^[0-9]+$ ]] \
     || die "YURT_KERNEL_RUN_APPEAR_SECS must be a whole number of seconds; set it so, then $(resume_command)"
   # gh's stderr, apart from its output: a 404 prints the error's JSON body
@@ -162,6 +164,7 @@ wait_for_kernel_release() {
         --jq "first(.[] | select(.displayTitle | contains(\"$cid\")) | \"\(.status) \(.conclusion // \"\" | if . == \"\" then \"-\" else . end) \(.url)\") // empty" 2>"$err") \
         || run="lookup failed: $(cat "$err")"
     fi
+    case $run in "" | "lookup failed: "*) ;; *) seen=1 ;; esac
     case $run in
       "completed success "*)
         # The run publishes the release before it ends: a release still
@@ -176,9 +179,11 @@ wait_for_kernel_release() {
         step_set kernel_release correlation_id null || exit 1
         die "yurtos-kernel release-kernel.yml for $tag ended ${run%% *} (${run#* }), so it has no release; fix it, then $(resume_command) (it dispatches again)" ;;
     esac
-    if [ -n "$cid" ] && [ -z "$run" ] && [ $((SECONDS - start)) -ge "$appear" ]; then
+    if [ -n "$cid" ] && [ -z "$run" ] && [ "$seen" = 0 ] && [ $((SECONDS - start)) -ge "$appear" ]; then
+      [ "$dispatched" = 0 ] ||
+        die "the release-kernel.yml dispatch $cid for $tag shows no run after ${appear}s; it may still start: $(resume_command) looks for it again and, when none appears, clears it from $state; the next --resume dispatches again"
       step_set kernel_release correlation_id null || exit 1
-      die "the release-kernel.yml dispatch $cid for $tag started no run in ${appear}s, so it never happened: its id is cleared from $state (.steps.kernel_release.correlation_id), and $(resume_command) dispatches again"
+      die "the release-kernel.yml dispatch $cid for $tag: no matching run was found in ${appear}s, so its id is cleared from $state (.steps.kernel_release.correlation_id), and $(resume_command) dispatches again"
     fi
     look="release: $release; release-kernel.yml: ${run:-no run yet}"
     [ $((SECONDS - start)) -lt "$timeout" ] \
