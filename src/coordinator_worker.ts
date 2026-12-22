@@ -1162,7 +1162,6 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
               // over what the pins say the image ships.
               const have = await installedReleases(session.files);
               let key: string | undefined;
-              between.before();
               await installPackage({
                 ...python,
                 installed: have ?? python.installed,
@@ -1176,6 +1175,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
                   key = layerKey(python.image, [...releases]);
                   if (capturing) capturedSet = key;
                 },
+                installing: between.before,
               });
               between.after();
               return key;

@@ -1395,6 +1395,12 @@ async function startShell(
   }).finally(stop);
 
   env.show("");
+  // The image's own staging is no change of the user's (src/python_layer.ts).
+  try {
+    drainDirtyPaths(mk);
+  } catch (error) {
+    console.warn("no stored Python layer here:", error);
+  }
   return {
     stop,
     get pkgRelay() {

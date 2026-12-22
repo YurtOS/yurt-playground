@@ -1407,6 +1407,8 @@ type InstallOptions = {
   /** Told the exact releases a set or pinned list resolved to, from the
    * install's own index read: what this install puts in the sandbox. */
   resolved?: (releases: readonly PinnedRelease[]) => void;
+  /** Called after the downloads, right before the run that installs. */
+  installing?: () => void;
   /** {@link PROGRESS_EVERY_MS}; shorter in tests. */
   progressEveryMs?: number;
   /** `false` for a sandbox that is thrown away after the install (the
@@ -1664,6 +1666,7 @@ async function installWatched(
     archives.set(release.url, bytes);
     done += release.size;
   }
+  options.installing?.();
   const result = await run(
     archives,
     `${name}: verifying and installing (${command})`,
