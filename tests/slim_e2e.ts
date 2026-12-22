@@ -3,7 +3,8 @@
  * `browserImage`, the coordinator installs the newest complete Python set
  * from the repository with the guest's own `pkg`, and only then does
  * ipykernel start; a cell runs NumPy on it. A reload installs again from
- * the Cache API.
+ * the Cache API. The visits boot over the image's chunks, as the site does
+ * without a snapshot, but for one that has to stage the image.
  *
  * Needs a site whose artifacts/pins.json names a slim image (it skips
  * otherwise) and the slim image in artifacts/. The repository: by default
@@ -34,6 +35,8 @@ import {
   chunkedSlimBootsLazily,
 } from "./chunked_slim.ts";
 import { producePinnedImageChunks } from "../scripts/produce-image-chunks.ts";
+import { imageChunkPaths } from "../src/image_chunk_paths.ts";
+import { SLIM_IMAGE_NAME } from "../src/integrity.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -206,6 +209,16 @@ if (import.meta.main) {
         (globalThis as { __statuses?: string[] }).__statuses ?? []
       );
     const csp = watchCspViolations(page);
+    /** What this visit's boot logged about the image, and the slim images it
+     * downloaded: a chunk boot that fails stages the image instead. */
+    const image: string[] = [];
+    let imagesFetched = 0;
+    page.on("console", (m) => {
+      if (m.text().startsWith("[image]")) image.push(m.text());
+    });
+    context.on("requestfinished", (request) => {
+      if (request.url().includes(SLIM_IMAGE_NAME)) imagesFetched++;
+    });
     if (Deno.env.get("SLIM_E2E_CONSOLE") === "1") {
       page.on("console", (m) => console.log(`[console] ${m.text()}`));
     }
@@ -214,10 +227,13 @@ if (import.meta.main) {
     const bootToReady = async (
       label: string,
       from: "pkg" | "layer" = "pkg",
+      root: "chunks" | "staged" = "chunks",
     ): Promise<string[]> => {
+      image.length = 0;
+      imagesFetched = 0;
       const statuses: string[] = [];
       const started = Date.now();
-      await page.goto(`${server.url}/?start`, {
+      await page.goto(`${server.url}/?start&snapshot=0`, {
         waitUntil: "domcontentloaded",
       });
       const settled = [
@@ -272,8 +288,24 @@ if (import.meta.main) {
           }`,
         );
       }
+      const overChunks = image.some((line) =>
+        line.startsWith("[image] / is the pinned chunk index: ")
+      );
+      const fellBack = image.some((line) =>
+        line.startsWith("[image] not booted over the image's chunks")
+      );
+      if (
+        root === "chunks"
+          ? !overChunks || fellBack || imagesFetched > 0
+          : overChunks || !fellBack || imagesFetched === 0
+      ) {
+        throw new Error(
+          `${label}: / was to be ${root}: ${JSON.stringify(image)}, ` +
+            `${imagesFetched} slim images downloaded`,
+        );
+      }
       console.log(
-        `slim e2e (${label}): Jupyter ready ${
+        `slim e2e (${label}): / was ${root}, Jupyter ready ${
           Math.round((Date.now() - started) / 1000)
         } s after load, Python installed first (${from})`,
       );
@@ -334,10 +366,16 @@ if (import.meta.main) {
       throw new Error("the reload did not read the repository's index");
     }
     await numpyCell();
-    // The repository unreachable (offline): the stored install still.
+    // The repository unreachable (offline): the stored install still. The
+    // chunk index too, so that this visit writes it into the staged image.
+    const index = `${server.url}/${
+      imageChunkPaths(pins.browserImage.chunkIndex).index
+    }`;
+    await context.route(index, (route) => route.fulfill({ status: 404 }));
     await context.route(`${PACKAGE_REPO_URL}**`, (route) => route.abort());
-    await bootToReady("repository unreachable", "layer");
+    await bootToReady("repository unreachable", "layer", "staged");
     await numpyCell();
+    await context.unroute(index);
     await context.unroute(`${PACKAGE_REPO_URL}**`);
     // Part of a newer set is published: still the complete one.
     const partial = Deno.env.get("PLAYGROUND_SLIM_REPO_PARTIAL");
