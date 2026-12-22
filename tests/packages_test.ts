@@ -797,6 +797,7 @@ Deno.test("an install with nothing to install downloads nothing", async () => {
       tablet: false,
       fetcher,
       progress: () => {},
+      installing: () => fail("nothing is installed"),
     }),
     "nothing to install",
   );
@@ -1459,11 +1460,7 @@ Deno.test("a pinned list that must verify all: others allowed, no plan may skip 
     stderr: "",
   });
   await assertRejects(
-    () =>
-      installPackage(request, {
-        ...options(done),
-        installing: () => fail("nothing is installed"),
-      }),
+    () => installPackage(request, options(done)),
     Error,
     "Greet: pkg verified nothing: greet@0.1.0-yurt_0 is already installed",
   );

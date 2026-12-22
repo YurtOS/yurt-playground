@@ -467,7 +467,7 @@ export type LayerInstallDeps<E> = {
   };
   /** The slim image's sha256 (the site's pins); absent: no layers. */
   image?: string;
-  /** No package install has run in this sandbox yet -- not Python's, not
+  /** The page has run no package install here yet -- not Python's, not
    * the Packages panel's. Only then may a layer be used (its records would
    * replace pkg's, leaving what was installed unmanaged) or kept (what
    * `pkg` wrote would not be the whole set, while its records, which the
@@ -482,7 +482,7 @@ export type LayerInstallDeps<E> = {
   liveKey(stored?: string): Promise<string | undefined>;
   /** The guest's own install; `between` runs right before it writes and right
    * after it succeeded. The caller runs all of this in one turn of the
-   * install queue, so nothing else installs meanwhile. Answers the layer
+   * install queue, so the page installs nothing else. Answers the layer
    * key of what it installed, which may be newer than `liveKey`'s. */
   install(
     between: { before(): void; after(): void },
@@ -604,7 +604,6 @@ export async function installWithLayer<E>(
     try {
       await store!.put(installed, captured);
     } catch (error) {
-      // Storage full or blocked, or the store refused: pkg next time too.
       console.warn("this Python install is not kept:", error);
     }
   }

@@ -1395,7 +1395,6 @@ async function startShell(
   }).finally(stop);
 
   env.show("");
-  const drainChanged = changedFromNow(mk);
   return {
     stop,
     get pkgRelay() {
@@ -1559,7 +1558,7 @@ async function startShell(
       for (const { path, bytes } of files) writeRamfsTree(mk, path, bytes);
     },
     layer: {
-      drainChanged,
+      drainChanged: changedFromNow(mk),
       capture: (touched) =>
         captureLayer({
           stat: (path) => vfsStat(mk, path),
