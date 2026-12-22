@@ -226,6 +226,9 @@ async function kernelReleaseFor(opts: {
   remoteTags?: (shas: { sha: string; other: string }) => string;
   /** The dispatched run never appears (gh run list lists nothing). */
   noRun?: boolean;
+  /** The dispatched run is listed as in progress once, then not at all; its
+   * release is published once an empty listing was answered. */
+  runVanishes?: boolean;
   /** The dispatched run is listed as succeeded (its release still 404s). */
   runSucceeded?: boolean;
   /** The origin has kernel-v0.0.6 on another commit (and the fake remote too). */
@@ -282,6 +285,7 @@ async function kernelReleaseFor(opts: {
     `#!/bin/bash
 printf '%s\\n' "$*" >> "${dir}/gh.log"
 tagged() { awk -v t="$1" '$1 == t { print $2 }' "${dir}/remote-tags"; }
+listings() { grep -c '^run list ' "${dir}/gh.log"; }
 case "$*" in
   "api repos/YurtOS/yurtos-kernel/git/ref/tags/"*)
     ${opts.tagLookupError ? 'echo "gh: HTTP 502" >&2; exit 1' : ":"}
@@ -290,11 +294,15 @@ case "$*" in
     echo '{}';;
   "api repos/YurtOS/yurtos-kernel/commits/refs/tags/"*)
     t=\${2#repos/YurtOS/yurtos-kernel/commits/refs/tags/}; tagged "$t";;
-  "api repos/YurtOS/yurtos-kernel/releases/tags/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+  "api repos/YurtOS/yurtos-kernel/releases/tags/"*)
+    ${opts.runVanishes ? '[ "$(listings)" -lt 2 ] || exit 0' : ":"}
+    echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
   "workflow run release-kernel.yml "*) ;;
   "run list "*) ${
       opts.noRun
         ? ":"
+        : opts.runVanishes
+        ? '[ "$(listings)" -gt 1 ] || echo "in_progress - https://example.invalid/run"'
         : opts.runSucceeded
         ? 'echo "completed success https://example.invalid/run"'
         : 'echo "in_progress - https://example.invalid/run"'
@@ -438,21 +446,48 @@ Deno.test("kernel release: a recorded tag that names the train's commit is kept"
   assertStringIncludes(f.dispatches[0], "-f tag=kernel-v0.0.6 ");
 });
 
-Deno.test("kernel release: a dispatch whose run never appears is cleared, and says how", async () => {
+for (const resumed of [false, true]) {
+  Deno.test(`kernel release: a run that does not appear is ${resumed ? "cleared by a resume" : "still looked for by --resume"}`, async () => {
+    const f = await kernelReleaseFor({
+      noRun: true,
+      recorded: resumed
+        ? { tag: "kernel-v0.0.6", correlation_id: "kernel-old" }
+        : undefined,
+      env: {
+        YURT_KERNEL_RELEASE_TIMEOUT_SECS: "60",
+        YURT_KERNEL_RUN_APPEAR_SECS: "0",
+      },
+    });
+    assertEquals(f.code, 1, f.output);
+    assertEquals(f.dispatches.length, resumed ? 0 : 1, f.output);
+    assertEquals(f.state.tag, "kernel-v0.0.6");
+    if (resumed) {
+      assertEquals(f.state.correlation_id, null);
+      assertStringIncludes(f.output, "no matching run was found");
+      assertStringIncludes(f.output, "RESUME dispatches again");
+    } else {
+      assertStringIncludes(f.dispatches[0], f.state.correlation_id);
+      assertStringIncludes(f.output, "RESUME looks for it again");
+    }
+  });
+}
+
+Deno.test("kernel release: a run that appeared once is not cleared by an empty listing", async () => {
   const f = await kernelReleaseFor({
-    noRun: true,
+    runVanishes: true,
+    recorded: { tag: "kernel-v0.0.6", correlation_id: "kernel-old" },
     env: {
       YURT_KERNEL_RELEASE_TIMEOUT_SECS: "60",
       YURT_KERNEL_RUN_APPEAR_SECS: "0",
     },
   });
-  assertEquals(f.code, 1, f.output);
-  assertStringIncludes(f.output, "started no run in 0s");
-  assertStringIncludes(f.output, ".steps.kernel_release.correlation_id");
-  assertStringIncludes(f.output, "RESUME dispatches again");
-  assertEquals(f.dispatches.length, 1, f.output);
-  assertEquals(f.state.correlation_id, null);
-  assertEquals(f.state.tag, "kernel-v0.0.6");
+  assertEquals(f.code, 0, f.output);
+  assertStringIncludes(f.output, "in_progress - https://example.invalid/run");
+  assertStringIncludes(f.output, "release-kernel.yml: no run yet");
+  assertStringIncludes(f.output, "TAG=kernel-v0.0.6");
+  assertEquals(f.calls.filter((c) => c.startsWith("run list ")).length, 2);
+  assertEquals(f.dispatches, []);
+  assertEquals(f.state.correlation_id, "kernel-old");
 });
 
 Deno.test("resume watches a recorded kernel run without resolving its tag", async () => {
