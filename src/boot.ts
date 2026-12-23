@@ -1256,8 +1256,11 @@ function pointPkgAtRelay(mk: KernelHostInterface): boolean {
   const image = readGuestText(mk, IMAGE_TRUSTED_REPOS_PATH);
   if (image !== "") {
     writeGuestText(mk, TRUSTED_REPOS_PATH, image);
-    // Emptied: from here on the file `pkg` reads is the image's own again.
-    writeGuestText(mk, IMAGE_TRUSTED_REPOS_PATH, "");
+    // Emptied once restored: from here on the file `pkg` reads is the
+    // image's own again.
+    if (readGuestText(mk, TRUSTED_REPOS_PATH) === image) {
+      writeGuestText(mk, IMAGE_TRUSTED_REPOS_PATH, "");
+    }
   }
   const toml = readGuestText(mk, TRUSTED_REPOS_PATH);
   const relayed = relayTrustedRepos(toml);
