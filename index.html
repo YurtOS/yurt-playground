@@ -213,7 +213,7 @@
       <article class="pane" id="playground-2026.12.22-d0a5a6b.2">
         <h1>playground-2026.12.22-d0a5a6b.2</h1>
         <p class="date">2026-12-23 · browser and desktop · kernel 0.0.31, build d0a5a6b</p>
-        <p class="summary">Python wheels for popular packages with native code are in the image, x86-64 programs start by name, and <code>yurt</code> can share a host directory with a sandbox. Checkpoints and saved sandboxes from earlier releases do not load here.</p>
+        <p class="summary">Python wheels for popular packages with native code are in the image, x86-64 programs start by name, and <code>yurt</code> can share a host directory with a sandbox. Images, checkpoints and saved sandboxes from earlier releases do not work here: see below before you upgrade <code>yurt</code>.</p>
         <h2>Highlights</h2>
         <ul>
           <li>
@@ -240,6 +240,7 @@
         </ul>
         <h2>Desktop app and <code>yurt</code> command line</h2>
         <ul>
+          <li><strong>Images from earlier releases do not start.</strong> After you upgrade <code>yurt</code>, run <code>yurt pull playground</code> again. An image you made from an earlier one, with <code>yurt commit</code>, <code>yurt build</code> or a Dockerfile, has to be made again from the new image, because its BusyBox and Python use the removed <code>setjmp</code> call. The error is <code>unknown import: yurt::host_setjmp has not been defined</code>. Copy out the data you need before you upgrade.</li>
           <li><strong>Checkpoints from earlier releases do not restore.</strong> The checkpoint format changed, and <code>yurt restore</code> refuses an older file and says so. Take the checkpoint again with this release.</li>
           <li><strong>Share a host directory:</strong> <code>yurt run -v /host/dir:/dir</code> mounts it in the sandbox, for reading and writing. <code>:idmap=user</code> shows its files as owned by that sandbox user.</li>
           <li><strong>Long output.</strong> <code>yurt exec</code> passes a command's output on as it is written, with no 16 MiB limit. Through the SDK's buffered calls, a command that prints more than 16 MiB keeps running, and its result is marked as truncated; before, it was killed.</li>
