@@ -1,9 +1,10 @@
 /**
  * What the relay lets a tab reach: three ports, and public unicast
  * addresses only. The address rules mirror the Yurt runtime's egress
- * guard (the desktop app's), plus three special-purpose /24s it does not
- * list (AS112 and AMT): "public" is defined positively, so anything not
- * provably routable global unicast is refused.
+ * guard (the desktop app's), plus addresses it does not list (three
+ * special-purpose /24s, AS112 and AMT, and Azure's platform address):
+ * "public" is defined positively, so anything not provably routable global
+ * unicast is refused.
  *
  * Dependency-free: the Cloudflare Worker and the Deno server both use it.
  */
@@ -60,12 +61,13 @@ function parseV6(s: string): V6 | undefined {
 }
 
 function publicV4(a: V4): boolean {
-  const [x, y, z] = a;
+  const [x, y, z, w] = a;
   return !(
     x === 0 || // this network
     x === 10 || // private
     x === 127 || // loopback
     (x === 100 && y >= 64 && y <= 127) || // CGNAT
+    (x === 168 && y === 63 && z === 129 && w === 16) || // Azure platform
     (x === 169 && y === 254) || // link-local, cloud metadata
     (x === 172 && y >= 16 && y <= 31) || // private
     (x === 192 && y === 0 && z === 0) || // IETF protocol assignments
@@ -173,11 +175,12 @@ export function portsOf(text: string): Set<number> {
 }
 
 /** Never reachable, whatever an operator lists: "this network", the relay
- * host's own loopback, link-local (cloud metadata lives there), and
- * multicast and above. */
+ * host's own loopback, Azure's platform address (it serves the host's own
+ * VM), link-local (cloud metadata lives there), and multicast and above. */
 const NEVER: readonly { value: number; mask: number }[] = [
   { value: 0x00000000, mask: 0xff000000 }, // 0.0.0.0/8
   { value: 0x7f000000, mask: 0xff000000 }, // 127.0.0.0/8
+  { value: 0xa83f8110, mask: 0xffffffff }, // 168.63.129.16
   { value: 0xa9fe0000, mask: 0xffff0000 }, // 169.254.0.0/16
   { value: 0xe0000000, mask: 0xe0000000 }, // 224.0.0.0/3
 ];
