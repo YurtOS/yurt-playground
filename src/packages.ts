@@ -1591,10 +1591,9 @@ async function installWatched(
   const trustFile = options.trustedReposPath ??
     (repoId === undefined ? TRUSTED_REPOS_PATH : IMAGE_TRUSTED_REPOS_PATH);
   const trusted = new TextDecoder().decode(
-    await watcher.watched(() => host.readFile(trustFile)).catch(() => {
-      throw new Error(
-        `this image has no ${trustFile}, so it cannot install packages`,
-      );
+    await watcher.watched(() => host.readFile(trustFile)).catch((error) => {
+      const why = error instanceof Error ? error.message : String(error);
+      throw new Error(`cannot install packages without ${trustFile}: ${why}`);
     }),
   );
   /** Stage the repository copy, with `archives` (by repository path), and

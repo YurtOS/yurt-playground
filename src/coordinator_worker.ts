@@ -407,7 +407,8 @@ async function servePackages(msg: ToWorker): Promise<void> {
         host: workerPackageHost(session),
         tablet: msg.tablet,
         progress: (text) => post({ type: "pkg-progress", req, text }),
-        // As the terminal installs: one repository cache for both.
+        // As the terminal installs: one repository cache for both (a
+        // server's page picks its trust entry again instead).
         relayed: session.pkgRelay === true,
       });
     });
