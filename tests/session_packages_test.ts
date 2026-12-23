@@ -255,6 +255,16 @@ Deno.test("the worker's host runs pkg recover as root, watched, staging nothing"
   ]);
 });
 
+Deno.test("the worker's host refuses a file it read only the start of", async () => {
+  const { session } = fakeSession([{ stdout: "#".repeat(1024 * 1024) }], 10);
+  const host = workerPackageHost(session as unknown as BootedSession);
+  await assertRejects(
+    () => host.readFile("/etc/yurt-pkg/trusted-repos.toml"),
+    Error,
+    "too long",
+  );
+});
+
 Deno.test("pkg recover alone gives the heartbeat no child to see; in a shell that waits on it, it beats", async () => {
   // The guest's BusyBox ash, given `sh -c` with one simple command, execs
   // it in place of the shell, which then has no child: the loop beats

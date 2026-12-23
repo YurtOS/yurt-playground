@@ -1137,7 +1137,7 @@ async function startPlayground(
   const relayOptions = env.pkgRelay;
   const reached = relayOptions === undefined
     ? undefined
-    : await choosePackageEntry(env, mk, relayOptions);
+    : await choosePackageEntry(env.term, mk, relayOptions);
   const pkgRelay = relayOptions === undefined || reached === undefined
     ? undefined
     : startPkgRelay(mk, relayOptions);
@@ -1191,8 +1191,25 @@ async function startPlayground(
 const readGuestText = (mk: KernelHostInterface, path: string) =>
   new TextDecoder().decode(vfsReadWhole(mk, path));
 
-const writeGuestText = (mk: KernelHostInterface, path: string, text: string) =>
-  writeRamfsFile(mk, path, new TextEncoder().encode(text));
+/** Writes a trust file whole. When it cannot be (a full disk), throws with
+ * the file as it was, not cut short to some of its entries. */
+function writeGuestText(
+  mk: KernelHostInterface,
+  path: string,
+  text: string,
+): void {
+  const write = (text: string) =>
+    writeRamfsFile(mk, path, new TextEncoder().encode(text));
+  const before = readGuestText(mk, path);
+  try {
+    write(text);
+    if (readGuestText(mk, path) === text) return;
+  } catch {
+    // Said below, once what was written is gone.
+  }
+  write(before);
+  throw new Error(`cannot write ${path}`);
+}
 
 /** Point the image's `pkg` at the relay (src/pkg_relay.ts), at the entry
  * this page's packages belong to: the one its server names, else the page's
@@ -1200,8 +1217,8 @@ const writeGuestText = (mk: KernelHostInterface, path: string, text: string) =>
  * `undefined` when there is no entry to give it, or the files could not be
  * read or written, which the terminal says: the relay then stays off, and
  * the sandbox starts all the same. */
-async function choosePackageEntry(
-  env: PlaygroundEnv,
+export async function choosePackageEntry(
+  term: { write(text: string): void },
   mk: KernelHostInterface,
   options: RelayOptions,
 ): Promise<boolean | undefined> {
@@ -1217,7 +1234,7 @@ async function choosePackageEntry(
     return true;
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
-    env.term.write(`No packages: ${why}.\r\n`);
+    term.write(`No packages: ${why}.\r\n`);
     return undefined;
   }
 }
@@ -1238,9 +1255,6 @@ function selectTrustedRepo(mk: KernelHostInterface, id: string | Error): void {
       // Kept as it is; the selection below says what is wrong with it.
     }
     writeGuestText(mk, IMAGE_TRUSTED_REPOS_PATH, image);
-    if (readGuestText(mk, IMAGE_TRUSTED_REPOS_PATH) !== image) {
-      throw new Error(`cannot write ${IMAGE_TRUSTED_REPOS_PATH}`);
-    }
   }
   let selected = "";
   try {
@@ -1257,19 +1271,15 @@ function selectTrustedRepo(mk: KernelHostInterface, id: string | Error): void {
  * first. */
 function pointPkgAtRelay(mk: KernelHostInterface): boolean {
   const image = readGuestText(mk, IMAGE_TRUSTED_REPOS_PATH);
-  if (image !== "") {
-    writeGuestText(mk, TRUSTED_REPOS_PATH, image);
-    if (readGuestText(mk, TRUSTED_REPOS_PATH) !== image) {
-      throw new Error(`cannot write ${TRUSTED_REPOS_PATH}`);
-    }
-    // Emptied: from here on the file `pkg` reads is the image's own again.
-    writeGuestText(mk, IMAGE_TRUSTED_REPOS_PATH, "");
+  const toml = image === "" ? readGuestText(mk, TRUSTED_REPOS_PATH) : image;
+  const relayed = relayTrustedRepos(toml) ?? toml;
+  if (relayed !== toml || image !== "") {
+    writeGuestText(mk, TRUSTED_REPOS_PATH, relayed);
   }
-  const toml = readGuestText(mk, TRUSTED_REPOS_PATH);
-  const relayed = relayTrustedRepos(toml);
-  if (relayed !== undefined) writeGuestText(mk, TRUSTED_REPOS_PATH, relayed);
+  // Emptied, last: from here on the file `pkg` reads is the image's own again.
+  if (image !== "") writeGuestText(mk, IMAGE_TRUSTED_REPOS_PATH, "");
   // Whether the image's pkg now reaches the repository through it.
-  return trustsRelay(relayed ?? toml);
+  return trustsRelay(relayed);
 }
 
 /** The session on a staged or restored sandbox: its login shell on the

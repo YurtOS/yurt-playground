@@ -43,6 +43,7 @@ import {
   STAGING_DIR,
   stalledSandboxWhy,
   TABLET_MAX_BYTES,
+  TRUSTED_REPOS_PATH,
 } from "../src/packages.ts";
 import { TOOL_PACKAGES } from "../src/snapshot_pin.ts";
 import {
@@ -1183,6 +1184,19 @@ Deno.test("a server's page installs a name only by the image's own file, and for
     'id = "official"',
   );
   assertEquals(log.filter((line) => line.endsWith(".bundle")), []);
+  // The Suspend/Resume check's sandbox: no page chose an entry in it, so it
+  // names the file that holds them all.
+  const check = fakeHost(PLAN, INSTALLED);
+  check.host.readFile = without.host.readFile;
+  await installPackage("greet", {
+    host: check.host,
+    tablet: false,
+    fetcher: await fakeRepo(archive),
+    repoId: "official",
+    trustedReposPath: TRUSTED_REPOS_PATH,
+    progress: () => {},
+  });
+  assertEquals(check.runs.length, 2);
 });
 
 Deno.test("a cached archive that is not the release is dropped and downloaded again", async () => {
