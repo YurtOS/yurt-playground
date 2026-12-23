@@ -47,7 +47,8 @@ and `https://token.actions.githubusercontent.com`. Write these two strings down:
 the image trusts the repository by them. `tools/repo_signing.py check --strict`
 verifies every bundle before you publish.
 
-The page fetches the files from the browser, and it is served with
+Your own server hands the files out itself, so this is only for a page that you
+build: it fetches them from the browser, and it is served with
 `Cross-Origin-Embedder-Policy: require-corp`. Serve the repository from the
 page's own origin, or answer with `Access-Control-Allow-Origin` (`*`, or your
 page's origin).
@@ -56,8 +57,8 @@ page's origin).
 
 `pkg` reads its trusted repositories from `/etc/yurt-pkg/trusted-repos.toml` in
 the image. Add an entry whose `url` is the URL the page is built with (a final
-`/` may be left out), and whose `signing_subject` and `signing_issuer` are your
-repository's:
+`/` may be left out; your own server goes by the `id` and not by the `url`), and
+whose `signing_subject` and `signing_issuer` are your repository's:
 
 ```toml
 [[repo]]

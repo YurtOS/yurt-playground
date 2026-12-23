@@ -17,10 +17,10 @@ browser                                your machine
 ```
 
 The container keeps no state. It runs as an ordinary user, needs no privilege,
-and writes nothing. It is published for linux/amd64 and linux/arm64, one tag for
-each [release](https://github.com/YurtOS/yurt-playground/releases)
-(`playground-<date>-<revision>`). Name a tag rather than `latest` for a server
-that others use, so that it changes when you decide.
+and writes nothing. It is published for linux/amd64 and linux/arm64 on
+[Docker Hub](https://hub.docker.com/r/yurtos/yurt-server/tags), one tag for each
+release (`playground-<date>-<revision>`). Name a tag rather than `latest` for a
+server that others use, so that it changes when you decide.
 
 ## Try it on your own machine
 
@@ -46,9 +46,12 @@ machines need a certificate that they already trust, for a host name that is the
 server's own: browsers send the sign-in cookie to every port of a host name, so
 another service on the same name would receive it.
 
-The server runs as user 65532, which must be able to read the files you give it.
+The server runs as user 65532, which must be able to read the files you give it,
+and nobody else needs to. With `cert.pem` and `key.pem` in this directory:
 
 ```sh
+(umask 077 && docker run --rm yurtos/yurt-server:<release> new-code > code)
+cat code
 sudo chown 65532 code key.pem && sudo chmod 400 code key.pem
 docker run -d --name yurt-server --restart unless-stopped -p 443:8080 \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
@@ -62,10 +65,20 @@ docker run -d --name yurt-server --restart unless-stopped -p 443:8080 \
   yurtos/yurt-server:<release>
 ```
 
-`cert.pem` holds the certificate and any intermediate ones after it. Everything
-is read at the start: to renew the certificate, or change a setting or a mounted
-image, restart the container. That signs everyone out. Their sandboxes go on in
-their tabs, and work with the server again after a new sign-in.
+`cert.pem` holds the certificate and any intermediate ones after it.
+
+**To change something:**
+
+- **A file's content** (a renewed certificate, a new code, a new image): replace
+  the file, give it the owner and mode above again, and run
+  `docker restart yurt-server`.
+- **A setting, a mount or the release:** `docker rm -f yurt-server`, then the
+  `docker run` command with the change. A restart alone keeps the old settings.
+
+Both sign everyone out. Their sandboxes go on in their tabs, and work with the
+server again after a new sign-in. After a change that the page depends on, such
+as another image or release, the tab asks its user to save their work and go on
+in a new tab.
 
 ### Behind a proxy
 
@@ -129,7 +142,9 @@ the user signs out, or the server restarts. Only the sign-in page, `/healthz`
 and one public script (`/worker_bootstrap.js`) answer without a session.
 
 - **One code for everyone.** The record knows sessions, not people. To shut one
-  person out, make a new code, give it to the others and restart.
+  person out, make a new code, give it to the others and restart. To make one
+  once the old file has another owner:
+  `docker run --rm yurtos/yurt-server:<release> new-code | sudo tee code > /dev/null`.
 - **`YURT_ACCESS=open`** is for a server behind your own sign-in proxy, or on a
   network where everyone may use it. Make sure that nobody can go around the
   proxy to the container's port. The record still has no names. Keeping the code
@@ -179,7 +194,8 @@ them.
 
 Mount a `.yurtimg` file at `/data/image.yurtimg`.
 [Build your own service](BUILD_YOUR_OWN.md) shows how to make one from a sandbox
-with `yurt commit`. Two things differ from Yurt's image:
+with `yurt commit`, which prints where the file is. Two things differ from
+Yurt's image:
 
 - It starts more slowly, because Yurt's starts from a saved snapshot.
 - The full-page Notebook and JupyterLab need that snapshot, so they are not
@@ -192,12 +208,13 @@ A sandbox has no network unless you set `YURT_RELAY_ALLOW` and its user turns
 "Network" on. Its connections then leave from your server, over IPv4 and TCP.
 
 ```sh
--e YURT_RELAY_ALLOW=registry.npmjs.org,*.githubusercontent.com
+-e 'YURT_RELAY_ALLOW=registry.npmjs.org,github.com'
 ```
 
 An entry is a name, or `*.` and a domain for every name under it. `*` alone
-allows every public address. A name that is not listed is refused before it is
-looked up, and only addresses that a listed name led to can be connected to.
+allows every public address. Keep the quotes: a shell may read a `*` itself. A
+name that is not listed is refused before it is looked up, and only addresses
+that a listed name led to can be connected to.
 
 > **This list narrows what a sandbox can reach. It does not stop an agent that
 > is trying to send data out.** The server sees addresses, not sites. Large
@@ -207,20 +224,28 @@ looked up, and only addresses that a listed name led to can be connected to.
 > And every listed site can receive whatever the agent can read. Give an agent
 > only data that you would let it send to the places you list.
 
-**Private networks.** By default nothing private can be reached. To let a
-sandbox reach an internal service, give all three:
+**Private networks.** Unless you list them, private address ranges cannot be
+reached (`10.0.0.0/8`, `192.168.0.0/16` and the like). That goes by the address
+alone: an internal service on a public address is reachable with `*`, or by a
+name you list. And every connection comes from your server, so a service that
+trusts your server's address trusts the sandboxes. If that matters, limit what
+the server's machine can reach with a firewall too.
+
+To let a sandbox reach an internal service, give all three:
 
 ```sh
--e YURT_RELAY_ALLOW=registry.npmjs.org,git.corp.example \
+-e 'YURT_RELAY_ALLOW=registry.npmjs.org,git.corp.example' \
 -e YURT_RELAY_PRIVATE_NETS=10.20.0.0/16 \
 -e YURT_RELAY_PRIVATE_NAMES=git.corp.example
 ```
 
 A listed name that is not among the private ones is refused when it leads to a
 private address. With `*`, every address in the private networks is reachable,
-by number too. Do not list a network that holds the container's own neighbours
-and gateway unless you mean them. Loopback, link-local and the clouds' internal
-addresses are refused whatever you list.
+by number too. List the smallest network that will do, and none that holds the
+container's own neighbours and gateway, or your cloud's own services, unless you
+mean them. Whatever you list, `0.0.0.0/8`, `127.0.0.0/8`, `169.254.0.0/16`
+(where most clouds keep a machine's credentials), `224.0.0.0/3` and
+`168.63.129.16` (Azure's platform) stay refused.
 
 The relay connects directly. It cannot use a proxy that your servers may need to
 reach the internet.
