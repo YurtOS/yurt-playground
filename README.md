@@ -21,9 +21,9 @@ own.
   prompt in about 2 s and Jupyter ready in about 4.5 s on a desktop (measured in
   Chromium; WebKit, Safari's engine, takes about 7 s to Jupyter; see
   [Benchmarks](docs/BENCHMARKS.md)).
-- **First visit.** A desktop browser downloads a 143.1 MB snapshot with Python
-  and Jupyter once, plus the kernel (11.7 MB as a file). A tablet or phone
-  downloads an 84.1 MB snapshot with Python on the home page, plus the kernel. A
+- **First visit.** A desktop browser downloads a 66.6 MB snapshot with Python
+  and Jupyter once, plus the kernel (3 MB compressed). A tablet or phone
+  downloads a 50.2 MB snapshot with Python on the home page, plus the kernel. A
   repeat visit takes them from the browser's cache.
 - **Phones and tablets boot too**: both get the shell and Python. On a tablet
   the Notebook and JupyterLab run too, each restoring the desktop's snapshot in

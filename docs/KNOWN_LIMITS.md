@@ -16,15 +16,21 @@ it applies to and links its issue when one is public. What does work is in the
   arm64 Linux binary, or a Docker image, does not run as it is.
 - **Python native extensions need a wheel built for Yurt, or a build from
   source.** A package's native `.so` loads at run time: in the desktop app and
-  `yurt`, from a `linux_wasm32` wheel (the image carries `cffi`, `markupsafe`
-  and `regex` in `/usr/local/share/yurt-wheels`) or after a build from source
+  `yurt`, from a `linux_wasm32` wheel (the image carries `cffi`, `cryptography`,
+  `jiter`, `markupsafe`, `msgpack`, `pydantic-core`, `regex`, `rpds-py` and
+  `watchfiles` in `/usr/local/share/yurt-wheels`) or after a build from source
   with `clang` and `python-dev` installed (see the
   [README](../README.md#installing-more)); in the browser tab, from such a wheel
   uploaded with _Upload_ and installed with
   `pip install --no-deps --no-index FILE`. A build from source in the tab is
   untested. NumPy and pyzmq are built into the Python set itself.
-- **`pkg` needs root.** Every `pkg` command writes system directories, so use
-  `sudo pkg …`. The sandbox's default user has a passwordless `sudo`.
+- **Installing packages needs root.** `sudo pkg install …`; `pkg list`, `search`
+  and `info` work without it. The sandbox's default user has a passwordless
+  `sudo`.
+- **Programs compiled inside the sandbox have two gaps.** One that starts a
+  thread with `pthread_create` hangs, and C++ code needs `-fwasm-exceptions` to
+  catch exceptions; without it the program aborts when it throws. Programs built
+  outside with the `yurtos/yurt-sdk` image have neither.
 
 ## In the browser
 
@@ -34,17 +40,19 @@ it applies to and links its issue when one is public. What does work is in the
   The exception is the Python set, which comes back with the snapshot. Use
   _Download home_ first to keep your home directory, or _Save sandbox_ to keep
   the sandbox's files and installed packages in a file.
+- **Ctrl-C does not stop a Python program that is busy computing.** The terminal
+  stays with it until you reload.
 - **Save sandbox is refused while a network connection is open.** While a
   program holds a connection through Yurt's relay, _Save sandbox_ and the
   notebook's Suspend are refused and say why.
 - **A saved sandbox loads only where it was saved.** _Load sandbox_ takes a file
   saved in the same browser by the same playground release; after a playground
   update, files saved before it are refused, by name, and nothing changes.
-- **The first visit is a large download.** A desktop browser downloads a 143.1
-  MB snapshot with Python and Jupyter, plus the kernel (11.7 MB as a file), and
-  a tablet or phone an 84.1 MB snapshot on the home page, plus the kernel; a
+- **The first visit is a large download.** A desktop browser downloads a 66.6 MB
+  snapshot with Python and Jupyter, plus the kernel (3 MB compressed), and a
+  tablet or phone a 50.2 MB snapshot on the home page, plus the kernel; a
   tablet's Notebook and JupyterLab pages restore the desktop snapshot instead.
-  Go's environment (`?env=go`) downloads a 233.8 MB snapshot. Later visits load
+  Go's environment (`?env=go`) downloads a 103.7 MB snapshot. Later visits load
   these from the browser's cache.
 - **Firefox is not supported.** Use Chrome or Edge on a desktop, or Safari on a
   Mac, iPhone or iPad.
@@ -64,11 +72,13 @@ it applies to and links its issue when one is public. What does work is in the
 - **The network is off until you turn it on, and narrow when it is on.**
   Programs in the sandbox have no network until you press Network above the
   terminal. Their connections then go out through Yurt's relay, only to ports
-  80, 443 and 9418 at public addresses, never to your local network.
-  `sudo pkg install` works either way, because the page fetches signed packages
-  for it. `pip install` does not: with Network off it finds nothing
-  (`No matching distribution found`), as the page has no wheel set of its own
-  ([#477](https://github.com/YurtOS/yurt-playground/issues/477)).
+  80, 443 and 9418 at public addresses, never to your local network. Sites
+  served by Cloudflare cannot be reached through the relay. The npm registry is
+  one, so `npm install` does not work in the tab; it does in the desktop app and
+  with `yurt`. `sudo pkg install` works either way, because the page fetches
+  signed packages for it. `pip install` does not: with Network off it finds
+  nothing (`No matching distribution found`), as the page has no wheel set of
+  its own ([#477](https://github.com/YurtOS/yurt-playground/issues/477)).
 - **Typing while the shell starts can arrive split**
   ([#298](https://github.com/YurtOS/yurt-playground/issues/298)).
 
@@ -78,10 +88,15 @@ it applies to and links its issue when one is public. What does work is in the
   no build for Windows or for Intel Macs.
 - **The macOS app is not notarized.** macOS blocks its first open. Allow it
   under _System Settings → Privacy & Security → Open Anyway_.
-- **The install is large and needs `sudo`.** The `yurt` command line is an 85.7
-  MB download on macOS (110.3 MB `.deb` on x86_64 Linux, 88.7 MB on arm64), and
-  `yurt pull playground` adds 49.5 MB. Most of it is programs compiled ahead of
+- **The install is large and needs `sudo`.** The `yurt` command line is a 92.4
+  MB download on macOS (117.4 MB `.deb` on x86_64 Linux, 93.2 MB on arm64), and
+  `yurt pull playground` adds 58.7 MB. Most of it is programs compiled ahead of
   time, so that they start fast.
+- **Images and checkpoints belong to a release.** After an upgrade, run
+  `yurt pull playground` again. An image or a checkpoint made with a release
+  before 2026-12-22 does not work with a later one: make it again.
+- **A checkpoint of a sandbox with the `yurtos-x86` package installed cannot be
+  restored.**
 - **BusyBox `wget` does not verify TLS certificates.** Python does.
 - **Two pages that share one desktop kernel can disturb each other.** Two starts
   at the same time race, and restarting one page kills the other's kernel
