@@ -731,6 +731,12 @@ Deno.test("server: an own image is served as the site's would be, and what goes 
       (await a.json("/session")).settings !==
         (await b.json("/session")).settings,
     );
+    const corp = await from(await testServer(dir, { packagesRepoId: "corp" }));
+    assertEquals(await corp.json("/config/packages.json"), { repoId: "corp" });
+    assert(
+      (await a.json("/session")).settings !==
+        (await corp.json("/session")).settings,
+    );
     // Another image in the same place.
     await Deno.writeFile(path, bytes.subarray(1));
     const other = await from(await testServer(dir, { image: path }));
@@ -936,7 +942,12 @@ Deno.test("server: Yurt's packages, passed on", async () => {
     assertEquals(init?.redirect, "error");
     assertEquals(new Headers(init?.headers).get("accept-encoding"), "identity");
     for (
-      const path of ["README.md", "packages/..%5C.json", "../other/index.json"]
+      const path of [
+        "README.md",
+        "packages/..%5C.json",
+        "../other/index.json",
+        `packages/${"a".repeat(600)}.json`,
+      ]
     ) {
       assertEquals((await get(path))[0], 404, path);
     }
@@ -1135,14 +1146,21 @@ Deno.test("server: a relay for whoever is signed in, from the server's own pages
       const refused = await dns("b.example");
       assertEquals(refused.status, 403);
       await refused.body?.cancel();
-      record();
+      assertEquals(record().map(({ event, allowed }) => [event, allowed]), [
+        ["lookup", false],
+      ]);
+      for (let i = 0; i < REFUSED_PER_MINUTE + 5; i++) {
+        await (await dns("b.example")).body?.cancel();
+      }
+      assertEquals(record().length, REFUSED_PER_MINUTE - 1);
       const query = `host=93.184.216.34&port=443&token=${token}`;
       const ws = { cookie, origin };
       assert((await connect(query, ws)).code >= 4000, "not looked up yet");
+      assertEquals(record(), [], "a session that is refused too often");
       assertEquals(await (await dns("a.example")).json(), {
         addresses: ["93.184.216.34"],
       });
-      const handshakes = [{ cookie, origin: elsewhere }, { cookie }, {
+      const handshakes = [{ cookie, origin: elsewhere }, page, {
         origin,
       }];
       for (const headers of handshakes) {
@@ -1165,9 +1183,8 @@ Deno.test("server: a relay for whoever is signed in, from the server's own pages
       await socket.closed;
       assertEquals(socket.code, 4013);
       assertEquals(await status("/token", page), 401);
-      const [early, lookup, connection, ...rest] = record();
+      const [lookup, connection, ...rest] = record();
       assertEquals(rest, []);
-      assertEquals([early.event, early.refused], ["connection", true]);
       assertEquals(lookup, {
         event: "lookup",
         session,
@@ -1188,6 +1205,57 @@ Deno.test("server: a relay for whoever is signed in, from the server's own pages
         down: 5,
       });
     }, { network: ECHO });
+  });
+});
+
+Deno.test("server: the relay lasts no longer than a session, and takes only so many", async () => {
+  await withDir(async (dir) => {
+    let t = Date.now();
+    let looked = Promise.withResolvers<string[]>();
+    const { relay } = await readSettings({
+      YURT_ORIGIN: ORIGIN,
+      YURT_ACCESS: "open",
+      YURT_RELAY_ALLOW: "*",
+    }, dir);
+    const { ask, send, signIn } = await testServer(
+      dir,
+      { relay },
+      () => t,
+      undefined,
+      { network: { resolve: () => looked.promise } },
+    );
+    const get = (path: string, cookie: string) =>
+      ask(path, { headers: { cookie, "sec-fetch-site": "same-origin" } });
+    const signOut = (cookie: string) =>
+      send("/signout", {}, { cookie }).then((r) => r.body?.cancel());
+    // A name still being looked up when its session is signed out.
+    const cookie = await signIn();
+    const { token } = await (await get("/token", cookie)).json();
+    const answer = get(`/dns?name=a.example&token=${token}`, cookie);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await signOut(cookie);
+    looked.resolve(["93.184.216.34"]);
+    assertEquals((await answer).status, 401);
+    looked = Promise.withResolvers();
+    // A token near the session's end.
+    const late = await signIn();
+    t += SESSION_MS - 60_000;
+    assertEquals((await (await get("/token", late)).json()).ttl, 60);
+    t += 60_000;
+    // Full: no relay for the next session, but the page.
+    const cookies: string[] = [];
+    for (let i = 0; i < 1000; i++) {
+      cookies.push(await signIn());
+      assertEquals((await get("/token", cookies[i])).status, 200);
+    }
+    const next = await signIn();
+    assertEquals((await get("/token", next)).status, 503);
+    const home = await get("/", next);
+    assertEquals(home.status, 200);
+    await home.body?.cancel();
+    assertEquals((await get("/token", cookies[0])).status, 200);
+    await signOut(cookies[1]);
+    assertEquals((await get("/token", next)).status, 200);
   });
 });
 
