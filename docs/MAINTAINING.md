@@ -497,29 +497,38 @@ it. When the index cannot be read, the page restores the snapshot too. So:
 - **A newer build needs no re-pin.** Visitors keep the sealed releases, and the
   next train captures the newer ones.
 - **Re-pin at once when one of those releases is yanked, removed or listed with
-  another archive.** The page then refuses the snapshot. On the home page a
-  desktop boots the image and installs the packages (Go's and Playwright's too);
-  a tablet or phone gets a shell without Python. The Notebook and JupyterLab do
-  not start without the desktop's. In CI a refused tablet snapshot fails
-  `memory_budget` on every PR, and a refused desktop one fails `jupyterlite`,
-  which pull requests leave out.
-- **A security fix does not reach these visitors by itself.** Yank the old
-  release (it counts once yurt-packages has signed a new index) or pin a new
-  snapshot. The Python install a desktop browser keeps after booting the image
-  (`src/python_layer.ts`) follows the same rule; a new snapshot does not replace
-  it, a yank or a new slim image does.
+  another archive.** The page then refuses the snapshot (table below).
+- **A security fix does not reach these visitors by itself.** Pin a new snapshot
+  for those who restore one. The Python install a desktop browser keeps after
+  booting the image (`src/python_layer.ts`) follows the same rule: it goes with
+  a yank, not with a new snapshot. A yank counts once yurt-packages has
+  published the new index. If the desktop's snapshot holds that release, the
+  Notebook and JupyterLab then do not start until the re-pin is deployed, so
+  re-pin first if you can.
+
+| Where                                     | After its snapshot is refused                                                    |
+| ----------------------------------------- | -------------------------------------------------------------------------------- |
+| Home page, desktop: Python or Go          | boots the image and installs the packages                                        |
+| Home page, desktop: Playwright            | boots the image; installs only node, once the user allows the browser bridge     |
+| Home page, tablet or phone; the Agent tab | a shell without Python                                                           |
+| Notebook, JupyterLab                      | do not start                                                                     |
+| CI, the tablet's                          | `memory_budget` fails on every PR that is not docs-only                          |
+| CI, the desktop's                         | `jupyterlite` fails (PRs leave it out); `sandbox_file` installs and may time out |
 
 To re-pin, capture each refused kind again with a new `--tag`
 (`snapshot-<train>-2`, `snapshot-tablet-<train>-2`, `snapshot-go-<train>-2`,
 `snapshot-playwright-<train>-2`; `-3` when `-2` is taken), pin them, and deploy.
 
 `release-snapshot.ts --check-pin --kind K` asks a different question, the
-train's: whether the pin is built from these pins and holds the newest set the
-index offers. After a publish it can refuse a pin that the page still restores.
-To see whether the page restores the pins, install the snapshots
+train's: whether the pin is built from the current pins and holds the newest set
+the index offers. It also keeps the pin when the index cannot be read. After a
+publish it can refuse a pin that the page still restores. To see whether the
+page restores the pins, install the snapshots
 (`YURT_INSTALL_SNAPSHOT=1 scripts/install-pinned-artifacts.sh`) and run
 `deno run -A scripts/verify-snapshots.ts --live --kind K`; it reports
-`not restored from its snapshot` when the page boots the image instead.
+`not restored from its snapshot` when the page boots the image instead. Check
+first that the install printed no `WARNING`: a snapshot that is not there is
+reported the same way.
 
 Never add `&platform` to a capture URL. The capture kind alone (`capture`,
 `capture-tablet`, `capture-go`, `capture-playwright`) picks what is captured,
