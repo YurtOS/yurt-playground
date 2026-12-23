@@ -729,7 +729,6 @@ export function stageLayer(
   mk: KernelHostInterface,
   entries: LayerEntry[],
 ): void {
-  setPidCredentials(mk, KERNEL_PID, 0, 0);
   const dirs = new Set<string>();
   for (const entry of entries) {
     for (const parent of parentDirectories(entry.path)) dirs.add(parent);

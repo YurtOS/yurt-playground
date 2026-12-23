@@ -1110,6 +1110,9 @@ async function startPlayground(
   stopWatchingRefusals: () => void,
   restored: boolean,
 ): Promise<PlaygroundSession> {
+  // The page writes into the guest as the kernel's process: root, whichever
+  // way this kernel got its image.
+  setPidCredentials(mk, KERNEL_PID, 0, 0);
   let sh: Uint8Array | undefined;
   if (restored) {
     sh = readGuestFile(mk, KERNEL_PID, "/bin/sh", 64 * 1024 * 1024);
