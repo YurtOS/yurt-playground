@@ -209,14 +209,16 @@ and 4; the others are by hand, and nothing checks them yet:
 6. Publish the Docker Hub image `yurtos/yurt-server`, the self-hosted server.
    Its notices come from the release of step 3 and its license texts from the
    image of step 5, so both come first; `server/THIRD_PARTY_NOTICES.md` needs no
-   change for a new train. With the owner's OK for the push, run
+   change for a new train. The run stops if either is missing. With the owner's
+   OK for the push, run
    `gh workflow run server-image.yml --ref main -f push=true` after the merge of
-   step 4: it builds main's page with the train's pins, tests the image in a
-   browser and tags it `<train>` and `latest`. A tag is never replaced, so a fix
-   waits for the next train. A `--browser-only` train publishes it too. The push
-   uses the environment `dockerhub` of this repository, limited to main, which
-   holds `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`; keep them out of the
-   repository's own secrets, because it is public.
+   step 4: it builds main's page with the train's pins, runs the image in a
+   browser on both architectures and tags it `<train>` and `latest`. A tag is
+   never replaced, so a fix waits for the next train. Start a new run after a
+   failed one. A `--browser-only` train publishes it too. The push uses the
+   environment `dockerhub` of this repository, limited to main, which holds
+   `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`; keep them out of the repository's
+   own secrets, because it is public.
 7. When there is a new guest SDK or Yurt Rust release, update `yurtos/yurt-sdk`
    too: pin it in `docker/yurt-sdk/PINS`, then run `sdk-image.yml` with
    `push=true`.
@@ -245,7 +247,7 @@ and 4; the others are by hand, and nothing checks them yet:
    - **`yurtos/yurt`**: `docker pull` the new tag, start a sandbox in it, and
      run the `pip install` check.
    - **`yurtos/yurt-server`**: start it, sign in, start a sandbox and run a
-     command. The workflow ran the amd64 image only, so do not skip arm64.
+     command.
    - **`yurtos/yurt-sdk`**: build a small C program and a small Rust program and
      run each in a sandbox.
    - **`yurtos/yurt-poc`**: follow its README. `POST /start` twice: all three

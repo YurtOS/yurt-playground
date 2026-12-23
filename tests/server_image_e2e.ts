@@ -7,6 +7,7 @@
  * openssl and a browser. What the server's page and its settings do is
  * tests/server_page_e2e.ts's and tests/server_test.ts's.
  */
+import { join } from "node:path";
 import { launchBrowser } from "../scripts/browser.ts";
 
 const BOOT_MS = 180_000;
@@ -96,9 +97,12 @@ async function check(image: string, data: string): Promise<void> {
     await page.getByLabel("Access code").fill(code);
     await page.getByRole("button", { name: "Sign in" }).click();
     await page.locator("#sidebar").waitFor();
-    const snapshot = page.waitForResponse((response) =>
-      response.url().includes("/snapshot/") && response.ok()
-    );
+    // What the page says once it restored one; without, it boots the image.
+    const snapshot = page.waitForEvent("console", {
+      predicate: (message) =>
+        /^\[snapshot\] \d+ bytes of kernel memory/.test(message.text()),
+      timeout: BOOT_MS,
+    });
     await page.goto(`${origin}/?start#shell`, {
       waitUntil: "domcontentloaded",
     });
@@ -150,18 +154,24 @@ async function check(image: string, data: string): Promise<void> {
   const exit = await docker("inspect", "-f", "{{.State.ExitCode}}", NAME);
   expect("it stops when it is told to", exit === "0", exit);
 
-  await docker("cp", `${NAME}:${DOCS}`, data);
-  const notices = `${data}/${DOCS.split("/").at(-1)}`;
+  // Read as the user the image runs as.
+  const read = (file: string) =>
+    docker(
+      ..."run --rm --entrypoint deno".split(" "),
+      image,
+      "eval",
+      `console.log(await Deno.readTextFile("${join(DOCS, file)}"))`,
+    );
   const { train } = JSON.parse(await Deno.readTextFile("artifacts/pins.json"));
-  const sources = await Deno.readTextFile(
-    `${notices}/THIRD_PARTY_SOURCES.md`,
-  );
+  const sources = await read("THIRD_PARTY_SOURCES.md");
   expect(
     "it holds the train's third-party notices and the licenses",
     sources.includes(`release train \`${train}\``) &&
-      (await Deno.stat(`${notices}/LICENSE`)).size > 0 &&
-      (await Deno.stat(`${notices}/licenses/GPL-2.0-only-BusyBox.txt`)).size >
-        0,
+      (await read("THIRD_PARTY_NOTICES.md")).includes(
+        "# Third-party notices",
+      ) &&
+      (await read("LICENSE")).includes("Apache License") &&
+      (await read("licenses/GPL-2.0-only-BusyBox.txt")).includes("GNU GENERAL"),
     sources.slice(0, 200),
   );
 }

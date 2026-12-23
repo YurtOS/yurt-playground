@@ -25,10 +25,11 @@ Yurt's patches and build recipes, is in the release that
 <https://github.com/YurtOS/yurt-playground/releases?q=gpl-sources-playground>.
 Whoever passes the image on must make that source available too.
 
-`licenses/` comes from the image `yurtos/yurt` of the same release train, whose
-programs are these compiled ahead of time. It therefore also holds texts for
-Yurt's programs for Linux, which are not in this image. The Python packages of
-the sandbox carry their own license files, in their `*.dist-info` directories.
+`licenses/` comes from the image `yurtos/yurt` of the same release train (of the
+last full one, for a train of the page alone), whose programs are these compiled
+ahead of time. It therefore also holds texts for Yurt's programs for Linux,
+which are not in this image. The Python packages of the sandbox carry their own
+license files, in their `*.dist-info` directories.
 
 ## The page
 
@@ -39,6 +40,12 @@ the sandbox carry their own license files, in their `*.dist-info` directories.
 | `fzstd` 0.1.1                                | MIT          | 2020 Arjun Barrett                                                                                                                                                                                |
 | `hash-wasm` 4.12.0                           | MIT          | 2020 Dani Biró                                                                                                                                                                                    |
 | JupyterLite, JupyterLab and what they bundle | BSD-3-Clause | Project Jupyter Contributors; the packages they bundle, with their licenses, are in `/app/dist/jupyter/`, in the files named `third-party-licenses.json`                                          |
+
+Two of the packages JupyterLab bundles are not under a permissive license, and
+are unchanged: `elkjs` 0.9.3 (EPL-2.0, source:
+<https://github.com/kieler/elkjs/tree/0.9.3>) and the Font Awesome Free 5.15.4
+icons (CC-BY-4.0, its fonts OFL-1.1, <https://fontawesome.com>). `dompurify`,
+offered under MPL-2.0 or Apache-2.0, is used under Apache-2.0.
 
 The text of the MIT license is in `licenses/MIT.txt`, and that of the BSD
 license in `licenses/BSD-3-Clause.txt`.

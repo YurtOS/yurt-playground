@@ -5,11 +5,11 @@ name: Server image
 # of that train (docs/MAINTAINING.md): after its source release, whose notices
 # go into the image, and its yurtos/yurt image, whose license texts do.
 #
-# Dispatch only. Without `push` it builds the image and runs it
-# (tests/server_image_e2e.ts), and publishes nothing. With it, from main only,
-# in the environment `dockerhub`, the image that passed is tagged with the
-# train's name and `latest`. A train's tag is never replaced. The test runs the
-# amd64 image; the arm64 one differs in its base image alone.
+# Dispatch only. `build` makes one archive with both platforms' images, `test`
+# runs that on a machine of each (tests/server_image_e2e.ts), and with `push`,
+# from main only, `push` copies the same archive to Docker Hub, tagged with the
+# train's name and `latest`. A train's tag is never replaced. Only `push` can
+# read the Docker Hub token, and it runs nothing that the other jobs installed.
 #
 #   gh workflow run server-image.yml -f push=false
 on:
@@ -32,12 +32,11 @@ env:
   IMAGE: yurtos/yurt-server
 
 jobs:
-  image:
-    name: build, test and (with push) push
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    # The Docker Hub token is this environment's, which only main can use.
-    environment: ${{ inputs.push && 'dockerhub' || '' }}
+    timeout-minutes: 45
+    outputs:
+      train: ${{ steps.train.outputs.train }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,31 +74,81 @@ jobs:
           deno task build-static --server
           # The site is built without one that is missing or not this train's.
           test -f dist/snapshot/sandbox.seal.zip.0
-      # One builder for what is tested and what is pushed: the second build
-      # takes every step from the first.
       - name: Build the image
         working-directory: playground
         run: |
           set -euo pipefail
           docker buildx create --use --driver docker-container
-          scripts/build-server-image.sh "$IMAGE:test" --platform linux/amd64 --provenance=false --load
-          docker image inspect "$IMAGE:test" --format '{{.Size}} bytes' | tee -a "$GITHUB_STEP_SUMMARY"
+          scripts/build-server-image.sh "$IMAGE" --platform linux/amd64,linux/arm64 \
+            --provenance=false --output "type=oci,dest=$RUNNER_TEMP/image.tar"
+          ls -l "$RUNNER_TEMP/image.tar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  test:
+    name: test (${{ matrix.runner }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.7.14
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      - name: Load this machine's image
+        run: |
+          set -euo pipefail
+          skopeo copy "oci-archive:$RUNNER_TEMP/image.tar" docker-daemon:yurt-server:test
+          docker image inspect yurt-server:test --format '{{.Architecture}}: {{.Size}} bytes' | tee -a "$GITHUB_STEP_SUMMARY"
+      # Chrome has no build for Linux on arm64.
+      - name: Install Chromium
+        run: |
+          deno install
+          deno run --allow-all node_modules/playwright/cli.js install --with-deps chromium
       - name: Test the image
-        working-directory: playground
-        timeout-minutes: 15
-        run: deno run --allow-all tests/server_image_e2e.ts "$IMAGE:test"
+        env:
+          PLAYGROUND_BROWSER: chromium
+        run: deno run --allow-all tests/server_image_e2e.ts yurt-server:test
+
+  push:
+    needs: [build, test]
+    if: inputs.push
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: dockerhub
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}
       - name: Push the image
-        if: inputs.push
-        working-directory: playground
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-          TRAIN: ${{ steps.train.outputs.train }}
+          TRAIN: ${{ needs.build.outputs.train }}
         run: |
           set -euo pipefail
+          # The tag was new, and the train main's, when the run was started.
+          [ "$GITHUB_RUN_ATTEMPT" = 1 ] || { echo "::error::start a new run instead of running this one again"; exit 1; }
           [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ] || { echo "::error::the environment dockerhub has no DOCKERHUB_USERNAME and DOCKERHUB_TOKEN"; exit 1; }
-          trap 'docker logout >/dev/null 2>&1 || true' EXIT
-          printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
-          scripts/build-server-image.sh "$IMAGE:$TRAIN" -t "$IMAGE:latest" \
-            --platform linux/amd64,linux/arm64 --provenance=false --push
-          docker buildx imagetools inspect "$IMAGE:$TRAIN" | tee -a "$GITHUB_STEP_SUMMARY"
+          trap 'skopeo logout docker.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | skopeo login -u "$DOCKERHUB_USERNAME" --password-stdin docker.io
+          # The train's tag last: without it a new run may try again.
+          for tag in latest "$TRAIN"; do
+            skopeo copy --all "oci-archive:$RUNNER_TEMP/image.tar" "docker://docker.io/$IMAGE:$tag"
+          done
+          echo "pushed $IMAGE:$TRAIN: $(skopeo inspect --format '{{.Digest}}' "docker://docker.io/$IMAGE:$TRAIN")" | tee -a "$GITHUB_STEP_SUMMARY"
