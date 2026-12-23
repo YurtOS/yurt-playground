@@ -35,8 +35,9 @@
  *            Linux through window.yurt: `ps`, `command -v python3`, the
  *            imports, /proc/meminfo, `df`, on the desktop the
  *            Notebook's start, and on Go's a first `go build -x` (which
- *            must compile only its own package). Prints one JSON line per
- *            kind
+ *            must compile only its own package) and the same build again
+ *            (which must end within GO_REBUILD_LIMIT_SECONDS). Prints one
+ *            JSON line per kind
  *   --kind   only this kind, for --live
  */
 import { dirname, join } from "node:path";
@@ -287,6 +288,9 @@ export type SnapshotProbe = {
   goCompiled: string[] | null;
   /** That build's seconds. */
   goBuildSeconds: number | null;
+  /** The seconds of the same build again, with nothing left to compile;
+   * null when go is absent or a build failed. */
+  goRebuildSeconds: number | null;
   /** Each probed module: whether it imported. */
   imports: Record<string, boolean>;
   notebook: boolean;
@@ -296,6 +300,13 @@ export type SnapshotProbe = {
 
 /** The modules a live probe tries, on every kind. */
 export const PROBED_IMPORTS = ["numpy", "zmq"];
+
+/** The most an up-to-date `go build` may take in a restored page. It only
+ * reads the build cache, so a slow one is the browser's system calls, not
+ * the compiler. Measured on an arm64 Mac in headless Chromium: 11.2 to
+ * 11.5 s with the slow file mappings this limit is for, 1.7 to 1.8 s
+ * without. */
+export const GO_REBUILD_LIMIT_SECONDS = 5;
 
 /** Every way `probe` differs from what its kind should do. */
 export function verifySnapshotProbe(
@@ -334,6 +345,14 @@ export function verifySnapshotProbe(
       `${kind}: a first go build compiled the standard library's ${
         probe.goCompiled.join(", ")
       } (the build cache is cold)`,
+    );
+  }
+  if (
+    expected.go && probe.goRebuildSeconds !== null &&
+    probe.goRebuildSeconds > GO_REBUILD_LIMIT_SECONDS
+  ) {
+    problems.push(
+      `${kind}: an up-to-date go build took ${probe.goRebuildSeconds} s, the limit is ${GO_REBUILD_LIMIT_SECONDS} s`,
     );
   }
   for (const [module, imported] of Object.entries(probe.imports)) {
@@ -434,6 +453,7 @@ async function probeKind(
     )).code === 0;
     let goCompiled: string[] | null = null;
     let goBuildSeconds: number | null = null;
+    let goRebuildSeconds: number | null = null;
     if (go) {
       await page.evaluate(
         (text) =>
@@ -452,6 +472,24 @@ async function probeKind(
       goCompiled = build.code === 0
         ? compiledPackages(build.stdout)
         : [`(go build exited ${build.code}: ${build.stdout.slice(-300)})`];
+      if (build.code === 0) {
+        const again = Date.now();
+        const rebuild = await exec(
+          "cd /tmp && go build -o /tmp/go-probe go-probe.go 2>&1",
+        );
+        if (rebuild.code === 0) {
+          goRebuildSeconds = Math.round((Date.now() - again) / 100) / 10;
+          console.log(
+            `${kind}: an up-to-date go build took ${goRebuildSeconds} s (limit ${GO_REBUILD_LIMIT_SECONDS} s)`,
+          );
+        } else {
+          goCompiled.push(
+            `(a second go build exited ${rebuild.code}: ${
+              rebuild.stdout.slice(-300)
+            })`,
+          );
+        }
+      }
     }
     let notebook = false;
     if (kind === "desktop") {
@@ -491,6 +529,7 @@ async function probeKind(
       playwright,
       goCompiled,
       goBuildSeconds,
+      goRebuildSeconds,
       imports,
       notebook,
       memTotalKiB: memTotal === undefined ? null : Number(memTotal),

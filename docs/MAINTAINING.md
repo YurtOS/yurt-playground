@@ -470,19 +470,21 @@ capture. Go gets 75 minutes for capture, leaving 15 minutes of the job for
 setup, verification and publication. Run `scripts/measure-boot.ts` with
 `--query 'start&platform=desktop&env=go'` for its `restorePeakMiB`, and
 `scripts/verify-snapshots.ts --live --kind go` checks that a first build
-compiles nothing of the standard library. Playwright's capture installs `node`
-with pkg, then stages playwright-core (the site's own `playwright-core.tgz`),
-the `yurt-chrome` module and the example in the login home with the same code
-the `?env=playwright` page runs (`src/playwright_setup.ts`), so a restored page
-only checks them; `verify-snapshots.ts --live --kind playwright` checks node
-loads both. Like Go's, it is optional: a train without it is whole, and the page
-then installs live. `--dry-run` stops before the release and the pin; `--tag`
-names a second snapshot of one train (a published one is never replaced). A
-train keeps the pin only while `release-snapshot.ts --check-pin` accepts it, and
-otherwise drops it and says to run the script again; so does a change to the
-page's boot setup (`BOOT_SETUP` in `src/snapshot_pin.ts`). The deploy fetches
-every snapshot (`YURT_INSTALL_SNAPSHOT=1`), and a problem with one never fails
-the deploy. CI's jupyterlite and sandbox_file scenes fetch the desktop's
+compiles nothing of the standard library and that the same build again, with
+nothing to compile, is not slow (`GO_REBUILD_LIMIT_SECONDS`). Playwright's
+capture installs `node` with pkg, then stages playwright-core (the site's own
+`playwright-core.tgz`), the `yurt-chrome` module and the example in the login
+home with the same code the `?env=playwright` page runs
+(`src/playwright_setup.ts`), so a restored page only checks them;
+`verify-snapshots.ts --live --kind playwright` checks node loads both. Like
+Go's, it is optional: a train without it is whole, and the page then installs
+live. `--dry-run` stops before the release and the pin; `--tag` names a second
+snapshot of one train (a published one is never replaced). A train keeps the pin
+only while `release-snapshot.ts --check-pin` accepts it, and otherwise drops it
+and says to run the script again; so does a change to the page's boot setup
+(`BOOT_SETUP` in `src/snapshot_pin.ts`). The deploy fetches every snapshot
+(`YURT_INSTALL_SNAPSHOT=1`), and a problem with one never fails the deploy. CI's
+jupyterlite and sandbox_file scenes fetch the desktop's
 (`YURT_INSTALL_SNAPSHOT=snapshot`; the notebook cannot start without it), and
 its memory_budget scene the tablet's (`tabletSnapshot`); no PR scene fetches the
 go or playwright snapshot.

@@ -1,6 +1,7 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
   compiledPackages,
+  GO_REBUILD_LIMIT_SECONDS,
   OPTIONAL_KINDS,
   SNAPSHOT_EXPECTED,
   type SnapshotProbe,
@@ -260,6 +261,7 @@ Deno.test("the Playwright snapshot is optional, holds node and loads playwright-
     playwright: false,
     goCompiled: null,
     goBuildSeconds: null,
+    goRebuildSeconds: null,
     imports: { numpy: false, zmq: false },
     notebook: false,
     memTotalKiB: null,
@@ -292,6 +294,7 @@ Deno.test("a live probe is held to its kind", () => {
     playwright: false,
     goCompiled: null,
     goBuildSeconds: null,
+    goRebuildSeconds: null,
     imports: { numpy: false, zmq: false },
     notebook: false,
     memTotalKiB: null,
@@ -327,6 +330,7 @@ Deno.test("a live probe of Go's snapshot needs go and a warm build cache", () =>
     playwright: false,
     goCompiled: [],
     goBuildSeconds: 20,
+    goRebuildSeconds: GO_REBUILD_LIMIT_SECONDS,
     imports: { numpy: false, zmq: false },
     notebook: false,
     memTotalKiB: null,
@@ -352,6 +356,30 @@ Deno.test("a live probe of Go's snapshot needs go and a warm build cache", () =>
     }),
     ["desktop: go is on the PATH"],
   );
+});
+
+Deno.test("a live probe of Go's snapshot refuses a slow up-to-date build", () => {
+  const probe: SnapshotProbe = {
+    kind: "go",
+    restored: true,
+    restoredBytes: 1,
+    processes: [],
+    python: false,
+    go: true,
+    playwright: false,
+    goCompiled: [],
+    goBuildSeconds: 20,
+    goRebuildSeconds: 1.8,
+    imports: { numpy: false, zmq: false },
+    notebook: false,
+    memTotalKiB: null,
+    df: "",
+  };
+  assertEquals(verifySnapshotProbe(probe), []);
+  // What the live page took on 2026-12-23.
+  assertEquals(verifySnapshotProbe({ ...probe, goRebuildSeconds: 11.2 }), [
+    "go: an up-to-date go build took 11.2 s, the limit is 5 s",
+  ]);
 });
 
 Deno.test("compiledPackages reads the packages go build -x compiled", () => {
