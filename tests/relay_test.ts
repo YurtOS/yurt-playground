@@ -1506,3 +1506,102 @@ Deno.test("relay: an address is ended by the key it is counted by", async () => 
   relay.endSession("2a00:1:2:3::1");
   assertEquals(open.closed?.reason, "the session is over");
 });
+
+Deno.test("relay: a page that leaves mid-connect holds its place until the connect settles", async () => {
+  const settle: ((connection: RelayConnection) => void)[] = [];
+  const { tcp } = testRelay({
+    limits: { socketsTotal: 1 },
+    connect: () => new Promise((resolve) => settle.push(resolve)),
+  });
+  const left = await tcp(A, 443, undefined, "192.0.2.1");
+  left.emit("close");
+  assertEquals((await tcp(A, 443, undefined, "192.0.2.2")).closed?.code, 4011);
+  const late = echoConnection();
+  settle[0](late.connection);
+  await tick();
+  assert(late.isClosed());
+  const next = await tcp(A, 443, undefined, "192.0.2.2");
+  settle[1](echoConnection().connection);
+  await tick();
+  assertEquals(next.sent[0], "ok");
+  next.emit("close");
+});
+
+Deno.test("relay: a record that cannot be written stops nothing", async () => {
+  const { relay, tcp } = testRelay({
+    onEvent: () => {
+      throw new Error("no space left on the disk");
+    },
+  });
+  const open = [await tcp(A, 443), await tcp(A, 443)];
+  await tick();
+  assertEquals((await tcp("10.0.0.1", 443)).closed?.code, 4013);
+  relay.endSession(CLIENT);
+  assertEquals(
+    open.map((s) => s.closed?.reason),
+    ["the session is over", "the session is over"],
+  );
+  assertEquals(relay.usage.clients.get(CLIENT)?.open, 0);
+});
+
+Deno.test("relay: a socket that fails is told of as that", async () => {
+  const events: RelayEvent[] = [];
+  const { tcp } = testRelay({ onEvent: (event) => events.push(event) });
+  const open = await tcp(A, 443);
+  await tick();
+  open.emit("error");
+  open.emit("close");
+  assertEquals(
+    events.map((e) => e.type === "connection" && e.result),
+    ["the page's connection failed"],
+  );
+});
+
+Deno.test("relay names: a name that answered too long ago is not told of", async () => {
+  let t = 1_000_000;
+  const { ask, opens, events } = listedRelay(
+    { "a.example": [A], "b.example": [A] },
+    "*.example",
+    { now: () => t },
+  );
+  await ask("a.example");
+  t += 60 * 60 * 1000;
+  await ask("b.example");
+  events.length = 0;
+  await opens(A);
+  assertEquals(
+    events.map((e) => e.type === "connection" && e.names),
+    [["b.example"]],
+  );
+});
+
+Deno.test("relay: without a list, a caller's place is free when its token expires", async () => {
+  let t = 1_000_000;
+  const { get, token } = testRelay({
+    now: () => t,
+    limits: { callersTotal: 1 },
+  });
+  await token("192.0.2.1");
+  t += 20 * 60 * 1000 - 1;
+  const status = async () =>
+    (await get("/token?turnstile=human", {}, "192.0.2.2")).status;
+  assertEquals(await status(), 503);
+  t += 1;
+  assertEquals(await status(), 200);
+});
+
+Deno.test("relay: an answer that comes after the session is not given", async () => {
+  let answer: (ips: string[]) => void = () => {};
+  const deadlines = { "session-1": 2_000_000 };
+  const { get, token } = testRelay({
+    now: () => 1_000_000,
+    resolve: () => new Promise((resolve) => answer = resolve),
+    deadlines,
+  });
+  const t = encodeURIComponent(await token("session-1"));
+  const asking = get(`/dns?name=a.example&token=${t}`, {}, "session-1");
+  await tick();
+  deadlines["session-1"] = 0;
+  answer([A]);
+  assertEquals((await asking).status, 401);
+});
