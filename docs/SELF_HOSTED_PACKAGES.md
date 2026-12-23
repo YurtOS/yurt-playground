@@ -2,8 +2,11 @@
 
 The page installs packages (the Packages panel, `pkg` in the terminal, the
 notebooks' Python) from a package repository. play.yurtos.com uses Yurt's,
-YurtOS/yurt-packages. If you serve the page yourself, you can point it at your
-own repository with one build variable, with no change to the source.
+YurtOS/yurt-packages. To run the playground on your own machine, with Yurt's
+packages or your copy of them, use [your own server](SELF_HOSTED_SERVER.md): one
+container, nothing to build. This page is about a repository that you sign
+yourself, and about a page that you build yourself, which you can point at your
+own repository with one build variable and no change to the source.
 
 Two things decide what a sandbox installs, and they live in different places:
 
@@ -74,11 +77,15 @@ and commit that sandbox as your image (`yurt commit`, as in
 (`sudo tee /etc/yurt-pkg/trusted-repos.toml`): `pkg add-repo` refuses, with
 `add-repo requires repo:write capability integration`.
 
-The page serves the playground image it was built with
-(`artifacts/playground.yurtimg`); serving it with an image of your own is not
-documented yet.
+[Your own server](SELF_HOSTED_SERVER.md) takes that image as a file. A page that
+you build yourself serves the one it was built with
+(`artifacts/playground.yurtimg`).
 
 ## 3. Point the page at it
+
+On your own server, mount the repository at `/data/packages` and set
+`YURT_PACKAGES_REPO_ID` to your entry's `id`. The rest of this section is for a
+page that you build yourself.
 
 ```sh
 PLAYGROUND_PACKAGE_REPO_URL=https://pkgs.example.com/yurt/ \

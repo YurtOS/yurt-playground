@@ -344,7 +344,9 @@ Packages are signed and published in
 [YurtOS/yurt-packages](https://github.com/YurtOS/yurt-packages); its signed
 [`index.json`](https://github.com/YurtOS/yurt-packages/blob/main/index.json) is
 the list. To serve packages of your own, see
-[Serving your own packages](docs/SELF_HOSTED_PACKAGES.md).
+[Serving your own packages](docs/SELF_HOSTED_PACKAGES.md). To run the whole
+playground from your own machine, for yourself or for others, see
+[Running your own server](docs/SELF_HOSTED_SERVER.md).
 
 - **Desktop app and `yurt run`:** the sandbox has a network, so
   `sudo pkg update`, then `sudo pkg install NAME`, in the terminal. Every `pkg`

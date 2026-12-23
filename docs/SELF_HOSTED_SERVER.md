@@ -1,0 +1,265 @@
+# Running your own server
+
+One container serves the playground from your own machine: the page, the kernel,
+the sandbox's image, packages and, if you want it, a way out to the network. The
+sandbox runs in the user's browser tab. Users install nothing, and the page
+itself contacts no host but yours.
+
+```text
+browser                                your machine
+┌─────────────────────┐    HTTPS     ┌─ yurtos/yurt-server ─────────┐
+│ page, kernel and    │ ───────────▶ │ sign-in                      │
+│ sandbox, in the tab │  one origin  │  ├ page, kernel, image       │
+└─────────────────────┘              │  ├ packages                  │
+                                     │  └ relay (off by default) ───┼─▶ the names
+                                     │ a record on stdout           │   you list
+                                     └──────────────────────────────┘
+```
+
+The container keeps no state. It runs as an ordinary user, needs no privilege,
+and writes nothing. It is published for linux/amd64 and linux/arm64, one tag for
+each [release](https://github.com/YurtOS/yurt-playground/releases)
+(`playground-<date>-<revision>`). Name a tag rather than `latest` for a server
+that others use, so that it changes when you decide.
+
+## Try it on your own machine
+
+```sh
+docker run --rm yurtos/yurt-server new-code > code
+docker run -d --name yurt-server -p 127.0.0.1:8080:8080 \
+  --read-only --cap-drop ALL \
+  -v "$PWD/code:/run/yurt/code:ro" \
+  -e YURT_ORIGIN=http://localhost:8080 \
+  -e YURT_ACCESS_CODE_FILE=/run/yurt/code \
+  -e YURT_PACKAGES=yurt \
+  yurtos/yurt-server
+```
+
+Open <http://localhost:8080>, type the code from the file `code`, and start a
+sandbox. `docker logs yurt-server` shows the record, or, when the server did not
+start, the one line that says why.
+
+## Run it for others
+
+A browser gives the page what the kernel needs only over HTTPS. So other
+machines need a certificate that they already trust, for a host name that is the
+server's own: browsers send the sign-in cookie to every port of a host name, so
+another service on the same name would receive it.
+
+The server runs as user 65532, which must be able to read the files you give it.
+
+```sh
+sudo chown 65532 code key.pem && sudo chmod 400 code key.pem
+docker run -d --name yurt-server --restart unless-stopped -p 443:8080 \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v "$PWD/code:/run/yurt/code:ro" \
+  -v "$PWD/cert.pem:/run/yurt/cert.pem:ro" \
+  -v "$PWD/key.pem:/run/yurt/key.pem:ro" \
+  -e YURT_ORIGIN=https://yurt.example.com \
+  -e YURT_ACCESS_CODE_FILE=/run/yurt/code \
+  -e YURT_TLS_CERT=/run/yurt/cert.pem \
+  -e YURT_TLS_KEY=/run/yurt/key.pem \
+  yurtos/yurt-server:<release>
+```
+
+`cert.pem` holds the certificate and any intermediate ones after it. Everything
+is read at the start: to renew the certificate, or change a setting or a mounted
+image, restart the container. That signs everyone out. Their sandboxes go on in
+their tabs, and work with the server again after a new sign-in.
+
+### Behind a proxy
+
+A proxy can do the HTTPS instead. Leave out the two `YURT_TLS_` settings, keep
+`YURT_ORIGIN` the address users open, and publish the container's port only
+where the proxy reaches it (`-p 127.0.0.1:8080:8080`, or a private container
+network). The proxy must keep the `Host` header, pass WebSockets on, and leave
+the response headers alone. For nginx:
+
+```nginx
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+server {
+  listen 443 ssl;
+  server_name yurt.example.com;
+  ssl_certificate     /etc/nginx/cert.pem;
+  ssl_certificate_key /etc/nginx/key.pem;
+  location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_read_timeout 1h;
+  }
+}
+```
+
+The record then shows the proxy's address for every sign-in. The limits are not
+affected: they belong to a session, not to an address. The server sends no
+`Strict-Transport-Security`; if you want it, set it at the proxy.
+
+## Settings
+
+Environment variables. An unknown `YURT_` variable, a bad value or two settings
+that contradict each other stop the start.
+
+| Variable                        | Meaning                                                                                                 | When unset                                  |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `YURT_ORIGIN`                   | The address users open, such as `https://yurt.example.com`. `http` only for `localhost` or `127.0.0.1`. | does not start                              |
+| `YURT_ACCESS_CODE_FILE`         | A file with the access code. `new-code` makes one; it has at least 32 characters.                       | does not start without the next             |
+| `YURT_ACCESS=open`              | No code: everyone who can reach the server may use it.                                                  |                                             |
+| `YURT_TLS_CERT`, `YURT_TLS_KEY` | Files with the certificate and its key, in PEM. The server then speaks HTTPS.                           | HTTP                                        |
+| `YURT_PACKAGES=yurt`            | Pass package requests on to Yurt's public repository.                                                   | packages only from `/data/packages`         |
+| `YURT_PACKAGES_REPO_ID`         | The `id` of the image's trust entry the packages are checked against.                                   | `official`, Yurt's                          |
+| `YURT_RELAY_ALLOW`              | The names sandboxes may reach. See "The network".                                                       | no network                                  |
+| `YURT_RELAY_PORTS`              | The TCP ports they may reach, comma-separated.                                                          | `80,443,9418`                               |
+| `YURT_RELAY_PRIVATE_NETS`       | Private IPv4 networks they may reach, comma-separated, such as `10.20.0.0/16`.                          | public addresses only                       |
+| `YURT_RELAY_PRIVATE_NAMES`      | Those of the allowed names that may be in these networks.                                               | needed with networks, unless all is allowed |
+
+| Mount                 | What it is                                |
+| --------------------- | ----------------------------------------- |
+| `/data/packages`      | Your copy of a package repository.        |
+| `/data/image.yurtimg` | Your own sandbox image, instead of Yurt's |
+
+`GET /healthz` answers `ok` without a sign-in, for a health check.
+
+## Who may use it
+
+Everyone types the same access code, once. A session lasts 12 hours, or until
+the user signs out, or the server restarts. Only the sign-in page, `/healthz`
+and one public script (`/worker_bootstrap.js`) answer without a session.
+
+- **One code for everyone.** The record knows sessions, not people. To shut one
+  person out, make a new code, give it to the others and restart.
+- **`YURT_ACCESS=open`** is for a server behind your own sign-in proxy, or on a
+  network where everyone may use it. Make sure that nobody can go around the
+  proxy to the container's port. The record still has no names. Keeping the code
+  as well is safer.
+- **Anyone who gets in can use up the relay for the others:** it serves at most
+  1,000 sessions and 1,000 connections at a time.
+- **The server is trusted by its users.** It supplies the page, the kernel and
+  the image, so whoever controls it controls what runs in the tab.
+
+When a session ends, the tab says so. The sandbox in it goes on without packages
+or network until someone signs in again, in another tab.
+
+## Packages
+
+With neither `/data/packages` nor `YURT_PACKAGES=yurt`, a sandbox has what its
+image holds and installs nothing.
+
+**Passed on.** `YURT_PACKAGES=yurt` fetches each file from YurtOS/yurt-packages
+on GitHub when a sandbox asks for it. The browser still talks only to your
+server.
+
+**Your own copy** needs no internet once it is made. All of Yurt's packages are
+about 2 GB:
+
+```sh
+git clone --depth 1 https://github.com/YurtOS/yurt-packages.git packages
+docker run ... -v "$PWD/packages:/data/packages:ro" ... yurtos/yurt-server:<release>
+```
+
+Keep it fresh with `git -C packages pull`; that needs no restart. An index says
+when it expires, a week after it was made, and `pkg` refuses it 30 days after
+that. The record has both dates at the start, and again every day once the index
+has expired.
+
+Either way `pkg`, in the sandbox, checks every package against a signer the
+image trusts. A copy of Yurt's repository therefore works with Yurt's image and
+needs no signature of yours. For a repository that you sign yourself, see
+[Serving your own packages](SELF_HOSTED_PACKAGES.md): add your entry to your
+image, and name its `id` in `YURT_PACKAGES_REPO_ID`. The address in the entry
+does not matter here, and only the named entry is used.
+
+A saved sandbox keeps the signers of the image it was made from. If you drop one
+because its key was stolen, sandboxes saved earlier still trust it: discard
+them.
+
+## Your own image
+
+Mount a `.yurtimg` file at `/data/image.yurtimg`.
+[Build your own service](BUILD_YOUR_OWN.md) shows how to make one from a sandbox
+with `yurt commit`. Two things differ from Yurt's image:
+
+- It starts more slowly, because Yurt's starts from a saved snapshot.
+- The full-page Notebook and JupyterLab need that snapshot, so they are not
+  offered. The notebook on the home page is, if the image or the packages have
+  what it needs.
+
+## The network
+
+A sandbox has no network unless you set `YURT_RELAY_ALLOW` and its user turns
+"Network" on. Its connections then leave from your server, over IPv4 and TCP.
+
+```sh
+-e YURT_RELAY_ALLOW=registry.npmjs.org,*.githubusercontent.com
+```
+
+An entry is a name, or `*.` and a domain for every name under it. `*` alone
+allows every public address. A name that is not listed is refused before it is
+looked up, and only addresses that a listed name led to can be connected to.
+
+> **This list narrows what a sandbox can reach. It does not stop an agent that
+> is trying to send data out.** The server sees addresses, not sites. Large
+> hosting networks serve many customers from one address, so a sandbox that may
+> reach one site there can reach others, an attacker's included, and the record
+> shows the name you listed. A wildcard can cover storage that anyone can rent.
+> And every listed site can receive whatever the agent can read. Give an agent
+> only data that you would let it send to the places you list.
+
+**Private networks.** By default nothing private can be reached. To let a
+sandbox reach an internal service, give all three:
+
+```sh
+-e YURT_RELAY_ALLOW=registry.npmjs.org,git.corp.example \
+-e YURT_RELAY_PRIVATE_NETS=10.20.0.0/16 \
+-e YURT_RELAY_PRIVATE_NAMES=git.corp.example
+```
+
+A listed name that is not among the private ones is refused when it leads to a
+private address. With `*`, every address in the private networks is reachable,
+by number too. Do not list a network that holds the container's own neighbours
+and gateway unless you mean them. Loopback, link-local and the clouds' internal
+addresses are refused whatever you list.
+
+The relay connects directly. It cannot use a proxy that your servers may need to
+reach the internet.
+
+## The record
+
+One line of JSON for each event, on stdout, for your own log system. It never
+holds content, the code, a cookie or a token.
+
+| `event`                      | What it says                                                                                             |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `start`                      | the version and the settings, without the code                                                           |
+| `package index`              | until when your copy's index is good (`expires`), and when `pkg` refuses it (`refused`)                  |
+| `sign-in`, `refused sign-in` | the address; for a sign-in the new session                                                               |
+| `lookup`                     | session, name, whether it was allowed                                                                    |
+| `connection`                 | session, address, port, the listed names that led to it, bytes each way, how long, or why it was refused |
+| `package file`               | session, path, status and size                                                                           |
+| `not recorded`               | how many more events of one kind there were in a minute                                                  |
+
+It shows what left through your server. It does not show what happened inside a
+sandbox: that is in the user's browser, which the user controls.
+
+Refused events, and sign-ins with `YURT_ACCESS=open`, are written at most 30
+times a minute for each session or kind, then only counted. With `open` anyone
+can start many sessions, so do not take the record there as complete, and limit
+its size in your log system. (Docker's own log grows without a limit unless you
+set one: `--log-opt max-size=50m --log-opt max-file=5`.)
+
+## Limits today
+
+- One container: sessions and the relay's limits live in the process. Two behind
+  a load balancer do not know each other's sessions.
+- A sandbox needs about 1 GiB of memory in the browser.
+- The relay does TCP over IPv4 only, and cannot use an outgoing proxy.
+- Without the network, `pip` cannot install packages from PyPI.
+- The page's local agent, uploaded snapshots and the Playwright bridge need
+  other hosts, so your server's page does not offer them.
+
+## Licenses
+
+The image's third-party notices are in it, in `/usr/share/doc/yurt-server/`. If
+you pass the image on to others, pass them on too.
