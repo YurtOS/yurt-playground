@@ -1,16 +1,18 @@
 # Benchmarks
 
-_Measured between 2026-10-29 and 2026-12-13. Every number has its own date,
+_Measured between 2026-10-29 and 2026-12-23. Every number has its own date,
 train, hardware and command; nothing here is an average over time. Where a
-number is older than the train `playground-2026.12.10-e7aee5a` (the one
-`artifacts/pins.json` names), the row says so._
+number is older than the train `playground-2026.12.10-e7aee5a`, the row says
+so._
 
 These are measurements on the machines named, not guarantees. One section
 compares Yurt with another system, Unkernel, on the same machine and workloads
 ([2026-12-12](#yurt-and-unkernel-the-same-workloads-2026-12-12), and the first
-run, [2026-12-06](#yurt-and-unkernel-the-same-workloads-2026-12-06)); nothing
-here was measured against Unikraft, Firecracker or a container runtime. What
-does not work yet is in [Known limits](KNOWN_LIMITS.md).
+run, [2026-12-06](#yurt-and-unkernel-the-same-workloads-2026-12-06)), and one
+compares Python in Yurt with native Linux and Pyodide
+([2026-12-23](#python-yurt-native-linux-and-pyodide-2026-12-23)); nothing here
+was measured against Unikraft, Firecracker or a container runtime. What does not
+work yet is in [Known limits](KNOWN_LIMITS.md).
 
 ## In the browser
 
@@ -530,6 +532,110 @@ For the phases, start the daemon with `RUST_LOG=debug` and
 `YURT_RUNTIME_BIN=runtime-debug-wrapper.sh` (and `REAL_RUNTIME`), run
 `bench.py timed`, then `phases.py` and `phase-table.py`.
 
+## Python: Yurt, native Linux and Pyodide (2026-12-23)
+
+How much slower is ordinary CPU-bound Python in Yurt than the same Python run
+natively on the same machine? On seven pure Python workloads, taking native
+CPython's time as 1, `yurt run` takes about **6.5x** as long, the playground
+page in Chromium **4.3x**, and Pyodide in the same Chromium **2.6x** (geometric
+means). So Pyodide runs this Python about 1.6x as fast as the Yurt page.
+
+Measured on a Google Cloud `n2-standard-8` rented for this run alone. Each cell
+is the median of five rounds' ratios, each round against its own native run;
+then the time per loop, and the lowest and highest round:
+
+| Workload                                 | Native CPython | `yurt run`                  | Yurt page, Chromium           | Pyodide, Chromium             |
+| ---------------------------------------- | -------------- | --------------------------- | ----------------------------- | ----------------------------- |
+| nbody                                    | 104 ms         | 6.65x (693 ms, 6.57-6.73)   | 4.95x (516 ms, 4.85-5.22)     | 3.30x (344 ms, 3.28-3.40)     |
+| richards                                 | 46.4 ms        | 7.92x (369 ms, 7.84-8.38)   | 4.21x (196 ms, 4.17-4.22)     | 2.01x (93.6 ms, 2.01-2.04)    |
+| fannkuch                                 | 455 ms         | 6.04x (2750 ms, 6.01-6.33)  | 4.26x (1950 ms, 4.18-4.55)    | 2.84x (1290 ms, 2.81-2.94)    |
+| spectral_norm                            | 113 ms         | 7.87x (888 ms, 7.78-7.96)   | 5.29x (597 ms, 5.12-5.37)     | 3.07x (346 ms, 3.06-3.20)     |
+| float                                    | 86.7 ms        | 6.14x (537 ms, 6.09-6.24)   | 4.08x (355 ms, 4.05-4.17)     | 2.63x (229 ms, 2.53-2.67)     |
+| json_loads                               | 0.667 ms       | 4.54x (3.02 ms, 4.43-4.76)  | 3.28x (2.2 ms, 3.25-3.34)     | 1.83x (1.22 ms, 1.81-1.85)    |
+| regex_compile                            | 116 ms         | 6.80x (787 ms, 6.72-6.93)   | 4.35x (500 ms, 4.27-4.40)     | 2.98x (343 ms, 2.94-3.14)     |
+| NumPy `float64` matrix multiply, 256x256 | 0.664 ms       | 51.18x (34 ms, 50.90-51.80) | 30.67x (20.4 ms, 30.45-31.10) | 29.00x (19.2 ms, 28.86-29.23) |
+| NumPy `int64` matrix multiply, 128x128   | 1.46 ms        | 2.64x (3.85 ms, 2.64-2.69)  | 1.48x (2.15 ms, 1.46-1.49)    | 1.20x (1.75 ms, 1.19-1.23)    |
+| **geometric mean of the first seven**    | 1x             | **6.47x**                   | **4.30x**                     | **2.61x**                     |
+
+Start-up is not in these numbers. They are not comparable with each other:
+opening the page to a shell prompt took 4.2-4.8 s, before Python starts and with
+the download from the live site, and Pyodide's `loadPyodide()` alone took
+2.3-2.4 s, its files served locally.
+
+### What the ratio is made of
+
+Only one part has a figure of its own. **Asyncify**, the instrumentation that
+lets Yurt suspend a guest (for `fork` and checkpoints), makes CPython 3.14.7
+take 1.9-2.0x as long as the same module without it: measured separately
+(December 2026, the same machine type, on Wasmtime, 10 other workloads) and
+recorded in a repository that is not public. If it holds for these seven
+workloads too, which was not tested, 6.5x leaves very roughly 3.3x for
+everything else: WebAssembly itself, Wasmtime's code generation, and the build.
+**The build** differs too: the native CPython has profile-guided and link-time
+optimisation and Yurt's has neither, so the ratio is not wasm's cost alone. The
+Asyncify figure is not applied to the browser columns, which run on V8. Why the
+page is faster than `yurt run` was not investigated.
+
+The `float64` product measures the BLAS library more than Python: native NumPy
+calls OpenBLAS on a CPU with AVX-512, Yurt's NumPy its own small `yurt-blas`,
+and Pyodide's build reports no BLAS library and no SIMD. The `int64` product
+uses NumPy's own loops everywhere.
+
+### Versions and method
+
+| Configuration   | Python | NumPy | Runs on                                                                                           |
+| --------------- | ------ | ----- | ------------------------------------------------------------------------------------------------- |
+| Native CPython  | 3.14.6 | 2.5.0 | `uv`'s build: PGO, LTO, BOLT, tail-calling interpreter; its JIT is built in but off               |
+| `yurt run`      | 3.14.7 | 2.5.0 | train `playground-2026.12.22-d0a5a6b.2`, `playground` image; no PGO or LTO                        |
+| Yurt page       | 3.14.7 | 2.5.0 | the live site, on the same train; Chromium 153.0.8010.12, headless, from Playwright 1.63.0        |
+| Pyodide 314.0.8 | 3.14.2 | 2.4.6 | a worker in a cross-origin isolated page, same Chromium; configured with `--enable-optimizations` |
+
+- **Machine:** Google Cloud `n2-standard-8`, 8 vCPUs of an Intel Xeon at 2.80
+  GHz, 32 GB, Ubuntu 24.04, Linux 7.0; Node 22.23.3 for the harness.
+- **Workloads:** pyperformance 1.14.0's own files, unmodified, with their
+  default sizes, plus the two NumPy products. `json_loads` scales its input by
+  `sys.maxsize`, so the 32-bit Pythons are given the 64-bit value while it
+  loads. Its loop is 20 `json.loads` calls per document, so pyperformance
+  reports a twentieth of the time shown here. `bench.py` stands in for `pyperf`,
+  which starts worker processes and so does not run in Pyodide.
+- **Values:** a loop count calibrated to take at least 0.4 s, 3 values thrown
+  away, 8 kept, all in one process. The nine workloads share that process,
+  except on the Yurt page, which starts a new `python3` for each. Five rounds,
+  one configuration at a time, each round starting one configuration later.
+  OpenBLAS is limited to one thread.
+- **Answers:** each workload's result is computed once, outside the timing, and
+  compared; the summary fails if one differs between configurations or a round
+  is missing.
+
+### Reproduce
+
+The scripts and the raw log are in
+[`benchmarks/python-vs-native-2026-12-23/`](benchmarks/python-vs-native-2026-12-23/).
+Everything comes from public downloads. The live page moves to each new train:
+`https://yurt-playground.pages.dev/pins.json` names the one it is on. Use that
+train's CLI and image; if it has no `desktop-<train>` release (a browser-only
+train), the page and `yurt run` cannot be compared on one train. On x86-64
+Ubuntu 24.04 with `curl`, `uv` and Node 22 (with `npm`), about 35 minutes:
+
+```sh
+B=$PWD/docs/benchmarks/python-vs-native-2026-12-23
+U=https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.22-d0a5a6b.2
+curl -fLO $U/yurt-x86_64-unknown-linux-gnu.deb && sudo apt-get install -y ./yurt-x86_64-unknown-linux-gnu.deb
+curl -fLO $U/playground.yurtimg && yurt pull -t playground ./playground.yurtimg
+uvx pip download --no-deps --no-binary :all: pyperformance==1.14.0 && tar xzf pyperformance-1.14.0.tar.gz
+uv venv -p 3.14.6 native && uv pip install -p native/bin/python numpy==2.5.0
+npm pack pyodide@314.0.8 && tar xzf pyodide-314.0.8.tgz   # unpacks to package/
+(cd package && curl -fLO https://cdn.jsdelivr.net/pyodide/v314.0.8/full/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl)
+npm install --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
+NODE_PATH=$PWD/node_modules BENCH=$PWD/pyperformance-1.14.0/pyperformance/data-files/benchmarks \
+  NATIVE=$PWD/native/bin/python YURT_IMAGE=playground PAGE='https://yurt-playground.pages.dev/?start' \
+  PYODIDE=$PWD/package OUT=$PWD/python.jsonl ROUNDS=5 bash $B/scripts/run.sh
+python3 $B/scripts/summarize.py python.jsonl
+```
+
+To compare another build, point `NATIVE`, `YURT_IMAGE` or `PAGE` at it;
+`CONFIGS` and `WORKLOADS` narrow the run (keep `native` in `CONFIGS`).
+
 ## Yurt and Unkernel: the same workloads (2026-12-12)
 
 The [2026-12-06 comparison](#yurt-and-unkernel-the-same-workloads-2026-12-06)
@@ -987,7 +1093,7 @@ the live site, and `UNKERNEL_PAGE` at another Unkernel page.
 - First-command latency for the native CLI after a boot (after a restore it is
   above), and Jupyter-ready time natively.
 - Browser first-visit bytes from a network capture.
-- Any other system than Unkernel, run on the same machine with the same
-  workload.
+- Any other system than Unkernel, native Linux and Pyodide, run on the same
+  machine with the same workload.
 
 Add a row only with its date, train or version, hardware and command.
