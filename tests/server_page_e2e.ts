@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { launchBrowser } from "../scripts/browser.ts";
 import { ensureBundle } from "../scripts/serve.ts";
 import { PACKAGES_CONFIG_PATH } from "../src/package_repo.ts";
+import { PKG_RELAY_URL } from "../src/packages.ts";
 import { LAYER_CACHE } from "../src/python_layer.ts";
 import { handlePlaygroundRequest, ISOLATION_HEADERS } from "../src/serve.ts";
 
@@ -86,13 +87,13 @@ async function visit(browser: Browser, config: unknown) {
         };
       }).yurt.exec(
         "cat /etc/yurt-pkg/trusted-repos.toml; echo image:; " +
-          "cat /etc/yurt-pkg/trusted-repos.image.toml; sudo pkg update; true",
+          "cat /etc/yurt-pkg/trusted-repos.image.toml; sudo pkg update 2>&1; true",
         { timeoutMs: 60_000 },
       )
     );
     const [selected, image] = exec.stdout.split("image:\n");
     const caches = await page.evaluate(() => globalThis.caches.keys());
-    return { terminal, selected, image, packages, others, caches };
+    return { origin, terminal, selected, image, packages, others, caches };
   } finally {
     await context.close();
     await server.shutdown();
@@ -114,8 +115,11 @@ if (import.meta.main) {
     );
     expect(
       "pkg and the page ask the page's own server",
-      named.packages.includes("/packages/index.json"),
-      named.packages,
+      // pkg's own words: the page's catalog fetch is no proof of the relay.
+      named.image.includes(
+        `${PKG_RELAY_URL}index.json: ${named.origin}/packages/index.json: `,
+      ) && named.packages.includes("/packages/index.json"),
+      [named.image, named.packages],
     );
     expect("no other host is asked", named.others.length === 0, named.others);
     expect(

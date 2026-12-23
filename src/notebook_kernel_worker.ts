@@ -50,6 +50,7 @@ import {
   loadCatalog,
   type PinnedRelease,
   resolveSet,
+  TRUSTED_REPOS_PATH,
 } from "./packages.ts";
 import {
   PYTHON_SET,
@@ -908,6 +909,8 @@ async function verifySealSet(set: SealSet, isolated: boolean): Promise<void> {
         tablet: false,
         progress: (text) => status(text),
         cache: await sealCache(),
+        // Booted above without a relay, so with the image's own file alone.
+        trustedReposPath: TRUSTED_REPOS_PATH,
         // This sandbox goes when the check ends: nothing to recover.
         recoverAfterStall: false,
       },

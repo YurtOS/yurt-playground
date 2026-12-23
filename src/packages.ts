@@ -33,7 +33,8 @@ import {
 import { PACKAGE_REPO_BY_ID, PACKAGE_REPO_URL } from "./package_repo_url.ts";
 
 /** Where the page fetches the repository from: YurtOS/yurt-packages on
- * GitHub's raw file host, or the build's `PLAYGROUND_PACKAGE_REPO_URL`
+ * GitHub's raw file host, the build's `PLAYGROUND_PACKAGE_REPO_URL`, or
+ * `/packages/` on a server's own origin
  * (src/package_repo.ts). */
 export { PACKAGE_REPO_BY_ID, PACKAGE_REPO_URL };
 
@@ -1492,11 +1493,15 @@ type InstallOptions = {
    * Suspend/Resume check): a stall then runs no `pkg recover`, and its
    * error is the stall alone. */
   recoverAfterStall?: boolean;
+  /** The guest file that holds every entry the image trusts, when no page
+   * chose one of them at the sandbox's boot (the Suspend/Resume check). */
+  trustedReposPath?: string;
   /** Install a name the way the user would in the terminal: `sudo pkg
    * update && sudo pkg install NAME` against the image's configuration,
    * which the boot pointed at the page's relay (src/pkg_relay.ts), so the
    * panel and the terminal share one repository cache. Names only; a set
-   * or a pinned list always goes through the staged copy. */
+   * or a pinned list always goes through the staged copy, and so does a
+   * name on a server's page, which picks the entry again for it. */
   relayed?: boolean;
 };
 
@@ -1543,7 +1548,10 @@ async function installWatched(
       throw new Error(`no package named ${wanted}`);
     }
   }
-  if (typeof request === "string" && options.relayed === true) {
+  if (
+    typeof request === "string" && options.relayed === true &&
+    repoId === undefined
+  ) {
     return await installRelayed(request, catalog, options, watcher);
   }
   // The exact releases, for a set or a pinned list, each asked of pkg by
@@ -1580,16 +1588,12 @@ async function installWatched(
   const command = `pkg install ${specs.join(" ")}`;
   // A guest process too: a sandbox that stops answering here is the
   // sandbox's stall, not a download's.
+  const trustFile = options.trustedReposPath ??
+    (repoId === undefined ? TRUSTED_REPOS_PATH : IMAGE_TRUSTED_REPOS_PATH);
   const trusted = new TextDecoder().decode(
-    await watcher.watched(() =>
-      // A sandbox no server's page started has only the image's own file.
-      repoId === undefined
-        ? host.readFile(TRUSTED_REPOS_PATH)
-        : host.readFile(IMAGE_TRUSTED_REPOS_PATH)
-          .catch(() => host.readFile(TRUSTED_REPOS_PATH))
-    ).catch(() => {
+    await watcher.watched(() => host.readFile(trustFile)).catch(() => {
       throw new Error(
-        `this image has no ${TRUSTED_REPOS_PATH}, so it cannot install packages`,
+        `this image has no ${trustFile}, so it cannot install packages`,
       );
     }),
   );

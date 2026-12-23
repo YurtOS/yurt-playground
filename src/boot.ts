@@ -1186,8 +1186,10 @@ async function startPlayground(
   }
 }
 
+/** A whole trust file, "" when there is none. Throws when it cannot be read
+ * whole: what is missing could name the entry a second time. */
 const readGuestText = (mk: KernelHostInterface, path: string) =>
-  new TextDecoder().decode(readGuestFile(mk, KERNEL_PID, path, 1024 * 1024));
+  new TextDecoder().decode(vfsReadWhole(mk, path));
 
 const writeGuestText = (mk: KernelHostInterface, path: string, text: string) =>
   writeRamfsFile(mk, path, new TextEncoder().encode(text));
@@ -1195,8 +1197,9 @@ const writeGuestText = (mk: KernelHostInterface, path: string, text: string) =>
 /** Point the image's `pkg` at the relay (src/pkg_relay.ts), at the entry
  * this page's packages belong to: the one its server names, else the page's
  * own repository's. Whether `pkg` now reaches the repository through it;
- * `undefined` when a server's page has no entry to give it, which the
- * terminal says: the relay then stays off. */
+ * `undefined` when there is no entry to give it, or the files could not be
+ * read or written, which the terminal says: the relay then stays off, and
+ * the sandbox starts all the same. */
 async function choosePackageEntry(
   env: PlaygroundEnv,
   mk: KernelHostInterface,
@@ -1208,8 +1211,8 @@ async function choosePackageEntry(
   } catch (error) {
     id = error instanceof Error ? error : new Error(String(error));
   }
-  if (id === undefined) return pointPkgAtRelay(mk);
   try {
+    if (id === undefined) return pointPkgAtRelay(mk);
     selectTrustedRepo(mk, id);
     return true;
   } catch (error) {
@@ -1256,11 +1259,11 @@ function pointPkgAtRelay(mk: KernelHostInterface): boolean {
   const image = readGuestText(mk, IMAGE_TRUSTED_REPOS_PATH);
   if (image !== "") {
     writeGuestText(mk, TRUSTED_REPOS_PATH, image);
-    // Emptied once restored: from here on the file `pkg` reads is the
-    // image's own again.
-    if (readGuestText(mk, TRUSTED_REPOS_PATH) === image) {
-      writeGuestText(mk, IMAGE_TRUSTED_REPOS_PATH, "");
+    if (readGuestText(mk, TRUSTED_REPOS_PATH) !== image) {
+      throw new Error(`cannot write ${TRUSTED_REPOS_PATH}`);
     }
+    // Emptied: from here on the file `pkg` reads is the image's own again.
+    writeGuestText(mk, IMAGE_TRUSTED_REPOS_PATH, "");
   }
   const toml = readGuestText(mk, TRUSTED_REPOS_PATH);
   const relayed = relayTrustedRepos(toml);
