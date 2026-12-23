@@ -156,8 +156,9 @@ async function visit(browser: Browser, config: unknown, image?: string) {
       document.getElementById("verify-commit")?.textContent !== ""
     );
     const commit = await page.locator("#verify-commit").textContent();
-    const checks = await page.locator("[data-testid=verify-summary]")
-      .textContent();
+    const summary = page.locator("[data-testid=verify-summary]");
+    await summary.filter({ hasNotText: "…" }).waitFor();
+    const checks = await summary.textContent();
     const links = await page.evaluate(() =>
       [...document.querySelectorAll<HTMLAnchorElement>("a[href]")]
         .map((a) => a.href).filter((href) => !href.startsWith(location.origin))
@@ -319,8 +320,8 @@ if (import.meta.main) {
     );
     expect(
       "an own image: what the browser downloaded is what the server names",
-      own.checks === named.checks,
-      [own.checks, named.checks],
+      /^(\d+) of \1 files match/.test(own.checks ?? ""),
+      own.checks,
     );
 
     for (const config of [undefined, { repoId: "nobody" }]) {
