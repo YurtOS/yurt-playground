@@ -29,8 +29,8 @@ server that others use, so that it changes when you decide.
 ## Try it on your own machine
 
 ```sh
-mkdir -m 700 yurt-trial && cd yurt-trial
-docker run --rm yurtos/yurt-server new-code > code && chmod 644 code
+mkdir -p -m 700 yurt-trial && cd yurt-trial &&
+  docker run --rm yurtos/yurt-server new-code > code && chmod 644 code
 docker run -d --name yurt-server -p 127.0.0.1:8080:8080 \
   --read-only --cap-drop ALL \
   -v "$PWD/code:/run/yurt/code:ro" \
@@ -128,18 +128,18 @@ at the proxy.
 Environment variables. An unknown `YURT_` variable, a bad value or two settings
 that contradict each other stop the start.
 
-| Variable                        | Meaning                                                                                                                      | When unset                                  |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `YURT_ORIGIN`                   | The address users open, such as `https://yurt.example.com`, without a path. `http` only for `localhost` or `127.0.0.1`.      | does not start                              |
-| `YURT_ACCESS_CODE_FILE`         | A file with the access code. `new-code` makes one; your own needs 32 to 1,024 ASCII characters, no spaces, and to be random. | does not start without the next             |
-| `YURT_ACCESS=open`              | No code: everyone who can reach the server may use it.                                                                       |                                             |
-| `YURT_TLS_CERT`, `YURT_TLS_KEY` | Files with the certificate and its key, in PEM. The server then speaks HTTPS.                                                | HTTP                                        |
-| `YURT_PACKAGES=yurt`            | Pass package requests on to Yurt's public repository.                                                                        | packages only from `/data/packages`         |
-| `YURT_PACKAGES_REPO_ID`         | The `id` of the image's trust entry the packages are checked against.                                                        | `official`, Yurt's                          |
-| `YURT_RELAY_ALLOW`              | The names sandboxes may reach. Narrows the way out, does not close it: see "The network".                                    | no network                                  |
-| `YURT_RELAY_PORTS`              | The TCP ports they may reach, comma-separated.                                                                               | `80,443,9418`                               |
-| `YURT_RELAY_PRIVATE_NETS`       | Private IPv4 networks they may reach, comma-separated, such as `10.20.0.0/16`.                                               | public addresses only                       |
-| `YURT_RELAY_PRIVATE_NAMES`      | Those of the allowed names that may be in these networks.                                                                    | needed with networks, unless all is allowed |
+| Variable                        | Meaning                                                                                                                                | When unset                                  |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `YURT_ORIGIN`                   | The address users open, such as `https://yurt.example.com`, without a path. `http` only for `localhost` or `127.0.0.1`.                | does not start                              |
+| `YURT_ACCESS_CODE_FILE`         | A file with the access code. `new-code` makes one; your own needs 32 to 1,024 printable ASCII characters, no spaces, and to be random. | does not start without the next             |
+| `YURT_ACCESS=open`              | No code: everyone who can reach the server may use it.                                                                                 |                                             |
+| `YURT_TLS_CERT`, `YURT_TLS_KEY` | Files with the certificate and its key, in PEM. The server then speaks HTTPS.                                                          | HTTP                                        |
+| `YURT_PACKAGES=yurt`            | Pass package requests on to Yurt's public repository.                                                                                  | packages only from `/data/packages`         |
+| `YURT_PACKAGES_REPO_ID`         | The `id` of the image's trust entry the packages are checked against.                                                                  | `official`, Yurt's                          |
+| `YURT_RELAY_ALLOW`              | The names sandboxes may reach. Narrows the way out, does not close it: see "The network".                                              | no network                                  |
+| `YURT_RELAY_PORTS`              | The TCP ports they may reach, comma-separated.                                                                                         | `80,443,9418`                               |
+| `YURT_RELAY_PRIVATE_NETS`       | Private IPv4 networks they may reach, comma-separated, such as `10.20.0.0/16`.                                                         | public addresses only                       |
+| `YURT_RELAY_PRIVATE_NAMES`      | Those of the allowed names that may be in these networks.                                                                              | needed with networks, unless all is allowed |
 
 | Mount                 | What it is                                |
 | --------------------- | ----------------------------------------- |
