@@ -39,6 +39,10 @@
  *            (which must end within GO_REBUILD_LIMIT_SECONDS). Prints one
  *            JSON line per kind
  *   --kind   only this kind, for --live
+ *
+ * scripts/release-snapshot.ts makes the same checks on each capture before
+ * it publishes it (verifyCapturedSnapshot), all but restorePeakMiB, which is
+ * measured later.
  */
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -542,6 +546,50 @@ async function probeKind(
     };
   } finally {
     await browser.close();
+  }
+}
+
+/** Checks a snapshot just captured (its file at its place in
+ * public/snapshot/), before it is published or pinned, and throws an error
+ * with every problem found: its `pin` entry
+ * (verifySnapshotPins) and what a page that pins it restores
+ * (verifySnapshotProbe). `pins` is artifacts/pins.json, which does not name
+ * it yet; the page must be bundled (scripts/serve.ts ensureBundle).
+ * scripts/release-snapshot.ts runs it, so the release workflow does. A
+ * restorePeakMiB is not asked for: scripts/measure-boot.ts measures it on
+ * the pinned snapshot, later. */
+export async function verifyCapturedSnapshot(
+  kind: SnapshotKind,
+  pin: SnapshotPin,
+  pins: Record<string, unknown>,
+  probe: typeof probeKind = probeKind,
+): Promise<void> {
+  // Only this kind's entry: another may be of an older train or shape.
+  const withPin = { ...pins };
+  for (const name of SNAPSHOT_KIND_NAMES) {
+    delete withPin[SNAPSHOT_KINDS[name].pinKey];
+  }
+  withPin[SNAPSHOT_KINDS[kind].pinKey] = pin;
+  const { kernelRootIsStore } = await import("./lib/snapshot_file.ts");
+  const problems = verifySnapshotPins(withPin, {
+    complete: false,
+    rootStore: kernelRootIsStore(pins),
+  });
+  const { servePageWithPins } = await import("./serve.ts");
+  const server = servePageWithPins(withPin);
+  try {
+    const shown = await probe(kind, `http://127.0.0.1:${server.addr.port}`);
+    console.log(JSON.stringify(shown));
+    problems.push(...verifySnapshotProbe(shown, pin));
+  } finally {
+    await server.shutdown();
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `the ${kind} snapshot failed its checks; it is not published or pinned:\n${
+        problems.join("\n")
+      }`,
+    );
   }
 }
 

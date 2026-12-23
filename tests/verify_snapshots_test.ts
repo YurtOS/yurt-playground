@@ -1,13 +1,15 @@
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import {
   compiledPackages,
   GO_REBUILD_LIMIT_SECONDS,
   OPTIONAL_KINDS,
   SNAPSHOT_EXPECTED,
   type SnapshotProbe,
+  verifyCapturedSnapshot,
   verifySnapshotPins,
   verifySnapshotProbe,
 } from "../scripts/verify-snapshots.ts";
+import { parseSnapshotPin } from "../src/pins.ts";
 
 type Pinned = {
   contents: { packages: { name: string; version: string; build: string }[] };
@@ -413,4 +415,98 @@ Deno.test("a pin of another format than the page's is refused", () => {
   assertEquals(verifySnapshotPins(pins), [
     "tablet: the pinned snapshot is format 5, not 4",
   ]);
+});
+
+/** What a good Go snapshot's restore shows. */
+const GO_PROBE: SnapshotProbe = {
+  kind: "go",
+  restored: true,
+  restoredBytes: 420_000_000,
+  processes: [],
+  python: false,
+  go: true,
+  playwright: false,
+  goCompiled: [],
+  goBuildSeconds: 3,
+  goRebuildSeconds: 1.8,
+  imports: { numpy: false, zmq: false },
+  notebook: false,
+  memTotalKiB: null,
+  df: "",
+};
+
+Deno.test("a new capture is restored by a page that pins it, unmeasured, and passes", async () => {
+  // As release-snapshot.ts has them: pins.json with another train's entries,
+  // and the new entry with no restorePeakMiB yet.
+  const { goSnapshot, ...older } = fixture();
+  delete goSnapshot.restorePeakMiB;
+  let served: Record<string, unknown> = {};
+  await verifyCapturedSnapshot(
+    "go",
+    parseSnapshotPin(goSnapshot),
+    { train: "t", ...older },
+    async (_kind, url) => {
+      served = await (await fetch(`${url}/pins.json`)).json();
+      return GO_PROBE;
+    },
+  );
+  assertEquals(Object.keys(served).sort(), ["goSnapshot", "train"]);
+  assertEquals(served.goSnapshot, goSnapshot);
+});
+
+Deno.test("a capture that fails a check, or a page that fails, throws", async () => {
+  const pin = parseSnapshotPin(fixture().goSnapshot);
+  await assertRejects(
+    () =>
+      verifyCapturedSnapshot("go", pin, {}, () =>
+        Promise.resolve({
+          ...GO_PROBE,
+          restored: false,
+          goRebuildSeconds: GO_REBUILD_LIMIT_SECONDS + 0.1,
+        })),
+    Error,
+    "go: not restored from its snapshot\ngo: an up-to-date go build took",
+  );
+  await assertRejects(
+    () =>
+      verifyCapturedSnapshot(
+        "go",
+        pin,
+        {},
+        () => Promise.reject(new Error("the page crashed")),
+      ),
+    Error,
+    "the page crashed",
+  );
+  // The entry itself: Go's snapshot with Python in it.
+  await assertRejects(
+    () =>
+      verifyCapturedSnapshot(
+        "go",
+        parseSnapshotPin(fixture().snapshot),
+        {},
+        () => Promise.resolve(GO_PROBE),
+      ),
+    Error,
+    "go: holds python",
+  );
+});
+
+Deno.test("release-snapshot.ts checks the capture before it publishes or pins it", async () => {
+  const source = await Deno.readTextFile(
+    new URL("../scripts/release-snapshot.ts", import.meta.url),
+  );
+  const main = source.slice(source.indexOf("async function main()"));
+  const at = (text: string) => {
+    assertEquals(main.split(text).length, 2, `one ${text} in main`);
+    return main.indexOf(text);
+  };
+  const check = at("\n    await verifyCapturedSnapshot(kind, pin, raw);\n");
+  for (
+    const later of [
+      '"create",',
+      "Deno.writeTextFile(pinsOut,",
+      "Deno.writeTextFile(pinsPath,",
+    ]
+  ) assertEquals(check < at(later), true, later);
 });

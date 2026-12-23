@@ -18,10 +18,13 @@
  *      from the Python set the live index offers (a capture starts only
  *      when the index answers with a complete set);
  *   3. split it into the site's parts and hash them;
- *   4. create the prerelease `snapshot-<train>` on YurtOS/yurt-playground
+ *   4. restore it in headless Chromium and check what it holds and does
+ *      (scripts/verify-snapshots.ts verifyCapturedSnapshot): any problem
+ *      stops here, with nothing published and no pin written;
+ *   5. create the prerelease `snapshot-<train>` on YurtOS/yurt-playground
  *      (never "latest") with the parts and a .sha256, or find it already
  *      there with the same file (a no-op);
- *   5. write the `snapshot` entry into artifacts/pins.json.
+ *   6. write the `snapshot` entry into artifacts/pins.json.
  *
  * Usage: deno run -A scripts/release-snapshot.ts [--kind K] [--dry-run] [--resume] [--tag TAG] [--pins-out FILE]
  *        deno run -A scripts/release-snapshot.ts --check-pin [--kind K] [--pins PATH]
@@ -69,14 +72,14 @@
  */
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ensureBundle, kernelRoot } from "./serve.ts";
+import { ensureBundle, kernelRoot, servePageWithPins } from "./serve.ts";
 import { checkSnapshotFile, kernelRootIsStore } from "./lib/snapshot_file.ts";
+import { verifyCapturedSnapshot } from "./verify-snapshots.ts";
 import {
   livePythonSet,
   NO_COMPLETE_SET,
   pythonInstallRequest,
 } from "../src/python_install.ts";
-import { handlePlaygroundRequest, ISOLATION_HEADERS } from "../src/serve.ts";
 import { imagePartRange, imagePartsManifest } from "../src/image_parts.ts";
 import { sha256Hex } from "../src/integrity.ts";
 import {
@@ -325,13 +328,7 @@ export async function capture(
   delete pins.tabletSnapshot;
   delete pins.goSnapshot;
   delete pins.playwrightSnapshot;
-  const server = Deno.serve(
-    { port: 0, hostname: "127.0.0.1", onListen: () => {} },
-    (request) =>
-      new URL(request.url).pathname === "/pins.json"
-        ? Response.json(pins, { headers: ISOLATION_HEADERS })
-        : handlePlaygroundRequest(request),
-  );
+  const server = servePageWithPins(pins);
   const url = `http://127.0.0.1:${server.addr.port}/?${query}`;
   // Playwright's pinned Chromium, not real Chrome (scripts/browser.ts): a
   // browser that updates itself could change what a snapshot contains
@@ -751,6 +748,8 @@ async function main(): Promise<void> {
   let check = resume || reused ? await thisTrains() : undefined;
   if (check?.ok) {
     say(`${reused ? "published" : "--resume"}: reusing ${snapshotPath}`);
+    // A capture bundles the page; step 4 needs it too.
+    await ensureBundle();
   } else {
     if (check !== undefined) say(`--resume: capturing again: ${check.problem}`);
     await capture({
@@ -794,7 +793,12 @@ async function main(): Promise<void> {
       }`,
     );
 
-    // Step 4.
+    // Step 4: throws on any problem, so nothing below runs.
+    say("restoring the snapshot to check it");
+    await verifyCapturedSnapshot(kind, pin, raw);
+    say("the restored snapshot passed its checks");
+
+    // Step 5.
     const existing = await gh(
       ["release", "view", tag, "--repo", REPO, "--json", "assets"],
       { allowFailure: true },
@@ -854,7 +858,7 @@ async function main(): Promise<void> {
       say(`released ${REPO} ${tag}`);
     }
 
-    // Step 5.
+    // Step 6.
     if (pinsOut !== undefined) {
       await Deno.mkdir(dirname(resolve(pinsOut)), { recursive: true });
       await Deno.writeTextFile(pinsOut, pinsOutText(pinKey, pin));

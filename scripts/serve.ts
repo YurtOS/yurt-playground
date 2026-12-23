@@ -6,7 +6,11 @@ import {
   DEFAULT_PACKAGE_REPO_URL,
   packageRepoUrl,
 } from "../src/package_repo.ts";
-import { startPlaygroundServer } from "../src/serve.ts";
+import {
+  handlePlaygroundRequest,
+  ISOLATION_HEADERS,
+  startPlaygroundServer,
+} from "../src/serve.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -94,6 +98,20 @@ export async function packageRepoImports(
     [pathToFileURL(join(repoRoot, "src/package_repo_url.ts")).href]:
       pathToFileURL(module).href,
   };
+}
+
+/** This checkout's page on a free local port, with `pins` as its
+ * `/pins.json` instead of artifacts/pins.json. */
+export function servePageWithPins(
+  pins: Record<string, unknown>,
+): Deno.HttpServer<Deno.NetAddr> {
+  return Deno.serve(
+    { port: 0, hostname: "127.0.0.1", onListen: () => {} },
+    (request) =>
+      new URL(request.url).pathname === "/pins.json"
+        ? Response.json(pins, { headers: ISOLATION_HEADERS })
+        : handlePlaygroundRequest(request),
+  );
 }
 
 export async function ensureBundle(kernel = kernelRoot()): Promise<void> {
