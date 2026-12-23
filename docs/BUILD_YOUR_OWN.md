@@ -62,7 +62,7 @@ your project directory. Files the container writes (images, checkpoints) stay in
 the container, under `/var/lib/yurt`.
 
 **Without the `yurt` container.** The `yurt` command line is also a download,
-for macOS (Apple Silicon) and Debian or Ubuntu, from the
+for macOS (Apple Silicon) and Debian or Ubuntu (Linux 6.2 or newer), from the
 [latest release](https://github.com/YurtOS/yurt-playground/releases/latest); the
 daemon starts itself. On macOS, follow _Command line_ under _Run it on your
 machine_ on [play.yurtos.com](https://play.yurtos.com/#install). On Linux, with
