@@ -3,12 +3,12 @@
  * packages come from `/packages/` on its own origin, against the image's
  * entry that `config/packages.json` names, and nothing else puts packages
  * in the sandbox. A server that cannot say which entry leaves a page that
- * works and installs nothing.
+ * works and installs nothing. The server is server/'s own, and the browser
+ * signs in to it as a user does.
  *
  * Run: `deno run --allow-all tests/server_page_e2e.ts`; needs what the
- * static build needs, builds the server's site into dist/ and serves that,
- * under its own `_headers`. The stub
- * repository is empty, so nothing is downloaded; what `pkg` verifies is
+ * static build needs, builds the server's site into dist/ and serves that.
+ * The stub repository is empty, so nothing is downloaded; what `pkg` verifies is
  * tests/pkg_relay_boot_test.ts's.
  */
 import type { Browser, Page } from "playwright";
@@ -17,10 +17,11 @@ import { buildStaticSite } from "../scripts/build-static.ts";
 import { PACKAGES_CONFIG_PATH } from "../src/package_repo.ts";
 import { PKG_RELAY_URL } from "../src/packages.ts";
 import { LAYER_CACHE } from "../src/python_layer.ts";
-import { ISOLATION_HEADERS } from "../src/serve.ts";
-import { distHandler } from "./dist_server.ts";
+import { ISOLATION_HEADERS } from "../src/site_files.ts";
+import { newCode } from "../server/config.ts";
+import { createServer } from "../server/server.ts";
 
-const dist = new URL("../dist/", import.meta.url);
+const dist = new URL("../dist", import.meta.url);
 const BOOT_MS = 180_000;
 
 function expect(what: string, ok: boolean, got: unknown): void {
@@ -42,15 +43,20 @@ const JUPYTER_HELP = [
 ];
 
 /** A sandbox on a server that answers {@link PACKAGES_CONFIG_PATH} with
- * `config` (404 when undefined): what its terminal shows, `pkg`'s
+ * `config` (404 when undefined) and has the operator's own `image`, if any:
+ * what its terminal shows, `pkg`'s
  * configuration, what was asked of `/packages/`, the other hosts the page
  * asked, and the browser's caches. */
-async function visit(browser: Browser, config: unknown) {
-  const site = await distHandler();
+async function visit(browser: Browser, config: unknown, image?: string) {
   const packages: string[] = [];
+  // The server needs its address, which is known once it listens.
+  const { promise: serving, resolve: serve } = Promise.withResolvers<
+    Awaited<ReturnType<typeof createServer>>
+  >();
   const server = Deno.serve(
     { port: 0, hostname: "127.0.0.1", onListen: () => {} },
     async (request) => {
+      const site = await serving;
       const { pathname } = new URL(request.url);
       const missing = new Response("not found", {
         status: 404,
@@ -69,6 +75,11 @@ async function visit(browser: Browser, config: unknown) {
     },
   );
   const origin = `http://127.0.0.1:${server.addr.port}`;
+  const code = newCode();
+  serve(createServer(
+    { origin: new URL(origin), code, image },
+    dist.pathname,
+  ));
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
@@ -96,6 +107,10 @@ async function visit(browser: Browser, config: unknown) {
         return post.apply(this, args);
       };
     });
+    await page.goto(origin);
+    await page.getByLabel("Access code").fill(code);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.locator("#sidebar").waitFor();
     // #agent: the address of a section a server's page does not have.
     await page.goto(`${origin}/?start&snapshot=0#agent`, {
       waitUntil: "domcontentloaded",
@@ -141,6 +156,9 @@ async function visit(browser: Browser, config: unknown) {
       document.getElementById("verify-commit")?.textContent !== ""
     );
     const commit = await page.locator("#verify-commit").textContent();
+    const summary = page.locator("[data-testid=verify-summary]");
+    await summary.filter({ hasNotText: "…" }).waitFor();
+    const checks = await summary.textContent();
     const links = await page.evaluate(() =>
       [...document.querySelectorAll<HTMLAnchorElement>("a[href]")]
         .map((a) => a.href).filter((href) => !href.startsWith(location.origin))
@@ -181,8 +199,30 @@ async function visit(browser: Browser, config: unknown) {
       }
       await lab.close();
     }
+    // Signing out in a tab of its own leaves the sandbox running, and its
+    // programs starting.
+    await page.locator('[data-view-button="shell"]').click();
+    const jupyter = await page.locator("nav.interfaces").isVisible();
+    const [away] = await Promise.all([
+      context.waitForEvent("page"),
+      page.getByTestId("sign-out").click(),
+    ]);
+    await away.getByRole("button", { name: "Sign out" }).click();
+    await away.getByText("Signed out").waitFor();
+    const signedOut = await page.evaluate(async () => ({
+      status: (await fetch("/session")).status,
+      ran: (await (globalThis as unknown as {
+        yurt: { exec(cmd: string): Promise<{ stdout: string }> };
+      }).yurt.exec(
+        'for i in 1 2 3 4 5 6; do sleep 1 & p="$p $!"; done; for c in $p; do wait $c || exit 1; done; uname -s',
+      ))
+        .stdout,
+    }));
     return {
       origin,
+      jupyter,
+      checks,
+      signedOut,
       terminal,
       selected,
       image,
@@ -239,6 +279,11 @@ if (import.meta.main) {
       named.commit === "Built from commit 0123456789ab.",
       named.commit,
     );
+    expect(
+      "after signing out the server answers nothing, and the sandbox runs on",
+      named.signedOut.status === 401 && named.signedOut.ran === "Linux\n",
+      named.signedOut,
+    );
     expect("no other host is asked", named.others.length === 0, named.others);
     expect("no other host is linked", named.links.length === 0, named.links);
     expect(
@@ -263,6 +308,22 @@ if (import.meta.main) {
       "no stored Python layer is read or kept",
       !named.caches.includes(LAYER_CACHE),
       named.caches,
+    );
+
+    const own = await visit(
+      browser,
+      undefined,
+      new URL("../artifacts/playground.yurtimg", import.meta.url).pathname,
+    );
+    expect(
+      "an own image starts, without what goes with the site's",
+      own.views.join() === "shell,proof,about" && !own.jupyter && named.jupyter,
+      [own.views, own.jupyter, named.jupyter],
+    );
+    expect(
+      "an own image: what the browser downloaded is what the server names",
+      /^([1-9]\d*) of \1 files match/.test(own.checks ?? ""),
+      own.checks,
     );
 
     for (const config of [undefined, { repoId: "nobody" }]) {

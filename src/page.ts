@@ -1384,6 +1384,19 @@ async function runPage(): Promise<void> {
   // terminal.
   const noPython = shellOnly || (desktop === undefined && phone);
   // Go's sandbox holds no Python: no Notebook or JupyterLab there.
+  if (SERVER_PAGE) {
+    // The operator's own image: no slim image beside it, and no snapshot.
+    void fetchSitePins().then((pins) => {
+      if (pins === undefined || pins.browserImage !== undefined) return;
+      for (
+        const part of document.querySelectorAll<HTMLElement>(
+          "[data-stock-image]",
+        )
+      ) {
+        part.hidden = true;
+      }
+    });
+  }
   const applyEnv = () => {
     // The agent is off in the Playwright sandbox (it would drive the
     // browser): hidden too when the start screen switches to it. Only this

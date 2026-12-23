@@ -14,6 +14,7 @@ const root = new URL("..", import.meta.url);
 const SERVER_SIDE = new Set([
   "src/serve.ts",
   "src/desktop.ts",
+  "src/site_files.ts",
   "src/desktop_api.ts",
   "src/csp.ts",
 ]);

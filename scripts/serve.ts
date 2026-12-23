@@ -8,9 +8,9 @@ import {
 } from "../src/package_repo.ts";
 import {
   handlePlaygroundRequest,
-  ISOLATION_HEADERS,
   startPlaygroundServer,
 } from "../src/serve.ts";
+import { ISOLATION_HEADERS } from "../src/site_files.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 

@@ -2,11 +2,10 @@ import { assert, assertEquals } from "@std/assert";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  directoryRule,
   handlePlaygroundRequest,
-  ISOLATION_HEADERS,
   resolvePlaygroundPath,
 } from "../src/serve.ts";
+import { directoryRule, ISOLATION_HEADERS } from "../src/site_files.ts";
 import { kernelImportMap, resolveKernelRoot } from "../scripts/serve.ts";
 
 const isolation = {

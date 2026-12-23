@@ -182,6 +182,9 @@
         margin-top: 10px;
         color: var(--muted);
       }
+      [data-stock-image][hidden] {
+        display: none;
+      }
       /* A phone or Go offers neither. */
       .interfaces:not(:has(a:not([hidden]))) {
         display: none;
@@ -872,6 +875,12 @@
             >Source</a>
           </nav>
           <!-- /hosted -->
+          <!-- server
+          <nav class="links" aria-label="your session">
+            <a href="./signout" target="_blank" data-testid="sign-out"
+            >Sign out</a>
+          </nav>
+          /server -->
         </aside>
         <div class="content">
           <p id="another-tab-note" data-testid="another-tab-note" hidden>
@@ -1233,7 +1242,12 @@
               data-testid="notebook"
             >
             </section>
-            <nav class="interfaces" aria-label="interfaces" data-view="shell">
+            <nav
+              class="interfaces"
+              aria-label="interfaces"
+              data-view="shell"
+              data-stock-image
+            >
               <span>Full Jupyter, with a sandbox of its own:</span>
               <a
                 href="./jupyter/notebooks/index.html?path=welcome.ipynb"
@@ -1543,6 +1557,7 @@ yurt stop web web2</pre>
               id="snapshots"
               data-testid="snapshots"
               data-view="suspend"
+              data-stock-image
             >
               <summary data-testid="snapshots-toggle">
                 <h2 id="snapshots-title">Suspend and resume</h2>

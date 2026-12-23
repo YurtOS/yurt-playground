@@ -14,7 +14,7 @@ import {
   writeGhPagesPreview,
 } from "../scripts/lib/gh_pages_preview.ts";
 import { cspSources, documentPolicy, inlineScriptHashes } from "../src/csp.ts";
-import { ISOLATION_HEADERS } from "../src/serve.ts";
+import { ISOLATION_HEADERS } from "../src/site_files.ts";
 
 const path = (relative: string) =>
   decodeURIComponent(new URL(relative, import.meta.url).pathname);

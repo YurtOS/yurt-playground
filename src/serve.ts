@@ -12,17 +12,8 @@ import {
   playwrightCoreTarball,
 } from "./playwright_assets.ts";
 import { fileURLToPath } from "node:url";
-import {
-  contentSecurityPolicy,
-  documentPolicy,
-  inlineScriptHashes,
-} from "./csp.ts";
-import {
-  imagePartIndex,
-  imagePartRange,
-  imagePartsManifest,
-  PYTHON_SEAL_NAME,
-} from "./image_parts.ts";
+import { documentPolicy, inlineScriptHashes } from "./csp.ts";
+import { PYTHON_SEAL_NAME } from "./image_parts.ts";
 import { SNAPSHOT_KINDS } from "./snapshot_pin.ts";
 import {
   IMAGE_NAME,
@@ -32,40 +23,16 @@ import {
 } from "./integrity.ts";
 import { LOCAL_MODELS } from "./llm_models.ts";
 import { NETWORK_CONFIG_PATH, networkConfigJson } from "./network_config.ts";
+import {
+  contentType,
+  directoryRule,
+  imagePartResponse,
+  ISOLATION_HEADERS,
+} from "./site_files.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const publicDir = join(repoRoot, "public");
 const artifactsDir = join(repoRoot, "artifacts");
-
-export const ISOLATION_HEADERS = {
-  "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Embedder-Policy": "require-corp",
-  // Nested module workers (guest WorkerHost) are COEP subresources.
-  "Cross-Origin-Resource-Policy": "same-origin",
-  // Non-document responses carry the policy too: a worker script's own CSP
-  // is what governs the worker.
-  "Content-Security-Policy": contentSecurityPolicy(),
-  // Script in the page origin (a guest's notebook output) must not be able to
-  // raise device prompts under the playground's name. Clipboard (terminal) and
-  // GPU (agent) are left alone: the page uses them. Not exhaustive: it
-  // covers the features that raise prompts or read sensors.
-  "Permissions-Policy": [
-    "camera",
-    "microphone",
-    "geolocation",
-    "usb",
-    "serial",
-    "bluetooth",
-    "hid",
-    "payment",
-    "display-capture",
-    "midi",
-    "accelerometer",
-    "gyroscope",
-    "magnetometer",
-    "xr-spatial-tracking",
-  ].map((feature) => `${feature}=()`).join(", "),
-};
 
 /** xterm's stylesheet, served from the npm package rather than copied into
  * public/. The static build copies it from here too. */
@@ -120,49 +87,11 @@ export function resolvePlaygroundPath(pathname: string): string | null {
   return resolved;
 }
 
-export function contentType(path: string): string {
-  if (path.endsWith(".html")) return "text/html; charset=utf-8";
-  if (path.endsWith(".js") || path.endsWith(".ts")) {
-    return "text/javascript; charset=utf-8";
-  }
-  if (path.endsWith(".css")) return "text/css; charset=utf-8";
-  if (path.endsWith(".wasm")) return "application/wasm";
-  if (path.endsWith(".svg")) return "image/svg+xml";
-  if (path.endsWith(".ico")) return "image/x-icon";
-  if (path.endsWith(".yurtimg")) return "application/octet-stream";
-  if (path.endsWith(".json")) return "application/json; charset=utf-8";
-  return "application/octet-stream";
-}
-
 function notFound(): Response {
   return new Response("not found", {
     status: 404,
     headers: ISOLATION_HEADERS,
   });
-}
-
-/** Cloudflare Pages' directory rule, which both local servers follow so a
- * link works the same everywhere: `/dir` is sent to `/dir/` with the query
- * kept, and `/dir/` serves `dir/index.html`. Notebook 7 opens "New Console
- * for Notebook" at `consoles?path=…`, and the app's assets are relative, so
- * only the slash form can serve it (#73). Returns the redirect, the index
- * file to serve, or null when `resolved` is not a directory. */
-export async function directoryRule(
-  resolved: string,
-  url: URL,
-): Promise<Response | string | null> {
-  const stat = await Deno.stat(resolved).catch(() => null);
-  if (stat === null || !stat.isDirectory) return null;
-  if (!url.pathname.endsWith("/")) {
-    return new Response(null, {
-      status: 308,
-      headers: {
-        ...ISOLATION_HEADERS,
-        location: `${url.pathname}/${url.search}`,
-      },
-    });
-  }
-  return join(resolved, "index.html");
 }
 
 /** The files the static build publishes in parts (Cloudflare Pages' 25 MiB
@@ -183,51 +112,11 @@ const PARTED_FILES: Record<string, string> = {
  * page's fetch path is the same here and deployed. */
 async function handleImagePart(pathname: string): Promise<Response | null> {
   const relative = pathname.replace(/^\/+/, "");
-  const name = Object.keys(PARTED_FILES).find((candidate) =>
-    relative === `${candidate}.parts.json` ||
-    imagePartIndex(relative, candidate) !== undefined
-  );
-  if (name === undefined) return null;
-  const isManifest = relative === `${name}.parts.json`;
-  const index = imagePartIndex(relative, name);
-  let file: Deno.FsFile;
-  try {
-    file = await Deno.open(PARTED_FILES[name]);
-  } catch {
-    return notFound();
+  for (const [name, path] of Object.entries(PARTED_FILES)) {
+    const part = imagePartResponse(relative, name, path, ISOLATION_HEADERS);
+    if (part !== undefined) return await part;
   }
-  try {
-    const size = (await file.stat()).size;
-    if (isManifest) {
-      return new Response(
-        JSON.stringify(imagePartsManifest(name, size)),
-        {
-          headers: {
-            ...ISOLATION_HEADERS,
-            "Content-Type": "application/json; charset=utf-8",
-          },
-        },
-      );
-    }
-    const range = imagePartRange(index!, size);
-    if (range === undefined) return notFound();
-    const bytes = new Uint8Array(range[1] - range[0]);
-    await file.seek(range[0], Deno.SeekMode.Start);
-    let read = 0;
-    while (read < bytes.byteLength) {
-      const n = await file.read(bytes.subarray(read));
-      if (n === null) break;
-      read += n;
-    }
-    return new Response(bytes.subarray(0, read), {
-      headers: {
-        ...ISOLATION_HEADERS,
-        "Content-Type": "application/octet-stream",
-      },
-    });
-  } finally {
-    file.close();
-  }
+  return null;
 }
 
 /** The dev-server counterpart of the static build's integrity.json,

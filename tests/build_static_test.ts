@@ -80,6 +80,14 @@ Deno.test("a self-hosted server's build ships nothing that needs another host", 
   ) {
     assertEquals(await has(`dist/${file}`), false, file);
   }
+  // A chunk refused once a session is over is a disk error in the sandbox.
+  assertEquals(await has("dist/image-chunks"), false);
+  const pins = JSON.parse(await dist("pins.json"));
+  assertEquals(typeof pins.browserImage.sha256, "string");
+  assertEquals(
+    [pins.browserImage.chunkIndex, pins.keptImageChunks],
+    [undefined, undefined],
+  );
   for (
     const file of [
       "integrity.json",

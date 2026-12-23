@@ -218,12 +218,14 @@ export const JUPYTER_PREFIX = "/jupyter/";
 export function documentPolicy(
   pathname: string,
   scriptHashes: string[],
+  server = false,
 ): string {
   const jupyter = pathname.startsWith(JUPYTER_PREFIX);
   return contentSecurityPolicy({
     scriptHashes,
     allowEval: jupyter,
     sameOriginOnly: jupyter,
+    server,
   });
 }
 

@@ -33,7 +33,8 @@
  */
 import { launchOptions } from "./browser.ts";
 import { ensureBundle } from "./serve.ts";
-import { handlePlaygroundRequest, ISOLATION_HEADERS } from "../src/serve.ts";
+import { handlePlaygroundRequest } from "../src/serve.ts";
+import { ISOLATION_HEADERS } from "../src/site_files.ts";
 
 /** iPadOS Safari asks for the desktop site: its UA is a Mac Safari's;
  * only its touch points (5) tell it from a Mac (tests/playground_e2e.ts). */
