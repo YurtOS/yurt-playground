@@ -13,12 +13,7 @@ import {
 } from "./playwright_assets.ts";
 import { fileURLToPath } from "node:url";
 import { documentPolicy, inlineScriptHashes } from "./csp.ts";
-import {
-  imagePartIndex,
-  imagePartRange,
-  imagePartsManifest,
-  PYTHON_SEAL_NAME,
-} from "./image_parts.ts";
+import { PYTHON_SEAL_NAME } from "./image_parts.ts";
 import { SNAPSHOT_KINDS } from "./snapshot_pin.ts";
 import {
   IMAGE_NAME,
@@ -28,7 +23,12 @@ import {
 } from "./integrity.ts";
 import { LOCAL_MODELS } from "./llm_models.ts";
 import { NETWORK_CONFIG_PATH, networkConfigJson } from "./network_config.ts";
-import { contentType, directoryRule, ISOLATION_HEADERS } from "./site_files.ts";
+import {
+  contentType,
+  directoryRule,
+  imagePartResponse,
+  ISOLATION_HEADERS,
+} from "./site_files.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const publicDir = join(repoRoot, "public");
@@ -112,51 +112,11 @@ const PARTED_FILES: Record<string, string> = {
  * page's fetch path is the same here and deployed. */
 async function handleImagePart(pathname: string): Promise<Response | null> {
   const relative = pathname.replace(/^\/+/, "");
-  const name = Object.keys(PARTED_FILES).find((candidate) =>
-    relative === `${candidate}.parts.json` ||
-    imagePartIndex(relative, candidate) !== undefined
-  );
-  if (name === undefined) return null;
-  const isManifest = relative === `${name}.parts.json`;
-  const index = imagePartIndex(relative, name);
-  let file: Deno.FsFile;
-  try {
-    file = await Deno.open(PARTED_FILES[name]);
-  } catch {
-    return notFound();
+  for (const [name, path] of Object.entries(PARTED_FILES)) {
+    const part = imagePartResponse(relative, name, path, ISOLATION_HEADERS);
+    if (part !== undefined) return await part;
   }
-  try {
-    const size = (await file.stat()).size;
-    if (isManifest) {
-      return new Response(
-        JSON.stringify(imagePartsManifest(name, size)),
-        {
-          headers: {
-            ...ISOLATION_HEADERS,
-            "Content-Type": "application/json; charset=utf-8",
-          },
-        },
-      );
-    }
-    const range = imagePartRange(index!, size);
-    if (range === undefined) return notFound();
-    const bytes = new Uint8Array(range[1] - range[0]);
-    await file.seek(range[0], Deno.SeekMode.Start);
-    let read = 0;
-    while (read < bytes.byteLength) {
-      const n = await file.read(bytes.subarray(read));
-      if (n === null) break;
-      read += n;
-    }
-    return new Response(bytes.subarray(0, read), {
-      headers: {
-        ...ISOLATION_HEADERS,
-        "Content-Type": "application/octet-stream",
-      },
-    });
-  } finally {
-    file.close();
-  }
+  return null;
 }
 
 /** The dev-server counterpart of the static build's integrity.json,

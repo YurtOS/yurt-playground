@@ -10,15 +10,22 @@ import {
   documentPolicy,
   inlineScriptHashes,
 } from "./csp.ts";
+import {
+  imagePartIndex,
+  imagePartRange,
+  imagePartsManifest,
+} from "./image_parts.ts";
 
-export const ISOLATION_HEADERS = {
+/** Every response's headers; `server`: a self-hosted server's, whose policy
+ * names no other host. */
+export const isolationHeaders = (server = false) => ({
   "Cross-Origin-Opener-Policy": "same-origin",
   "Cross-Origin-Embedder-Policy": "require-corp",
   // Nested module workers (guest WorkerHost) are COEP subresources.
   "Cross-Origin-Resource-Policy": "same-origin",
   // Non-document responses carry the policy too: a worker script's own CSP
   // is what governs the worker.
-  "Content-Security-Policy": contentSecurityPolicy(),
+  "Content-Security-Policy": contentSecurityPolicy({ server }),
   // Script in the page origin (a guest's notebook output) must not be able to
   // raise device prompts under the playground's name. Clipboard (terminal) and
   // GPU (agent) are left alone: the page uses them. Not exhaustive: it
@@ -39,7 +46,9 @@ export const ISOLATION_HEADERS = {
     "magnetometer",
     "xr-spatial-tracking",
   ].map((feature) => `${feature}=()`).join(", "),
-};
+});
+
+export const ISOLATION_HEADERS = isolationHeaders();
 
 export function contentType(path: string): string {
   if (path.endsWith(".html")) return "text/html; charset=utf-8";
@@ -64,6 +73,7 @@ export function contentType(path: string): string {
 export async function directoryRule(
   resolved: string,
   url: URL,
+  headers: Record<string, string> = ISOLATION_HEADERS,
 ): Promise<Response | string | null> {
   const stat = await Deno.stat(resolved).catch(() => null);
   if (stat === null || !stat.isDirectory) return null;
@@ -71,7 +81,7 @@ export async function directoryRule(
     return new Response(null, {
       status: 308,
       headers: {
-        ...ISOLATION_HEADERS,
+        ...headers,
         location: `${url.pathname}/${url.search}`,
       },
     });
@@ -79,11 +89,52 @@ export async function directoryRule(
   return join(resolved, "index.html");
 }
 
-function notFound(): Response {
-  return new Response("not found", {
-    status: 404,
-    headers: ISOLATION_HEADERS,
-  });
+function notFound(headers: Record<string, string>): Response {
+  return new Response("not found", { status: 404, headers });
+}
+
+/** What `relative` answers when it is the list of `name`'s parts or one of
+ * them (src/image_parts.ts), sliced from the whole file at `path`. */
+export function imagePartResponse(
+  relative: string,
+  name: string,
+  path: string,
+  headers: Record<string, string>,
+): Promise<Response> | undefined {
+  const index = imagePartIndex(relative, name);
+  if (index === undefined && relative !== `${name}.parts.json`) {
+    return undefined;
+  }
+  return (async () => {
+    let file: Deno.FsFile;
+    try {
+      file = await Deno.open(path);
+    } catch {
+      return notFound(headers);
+    }
+    const { size } = await file.stat();
+    const range = index === undefined ? undefined : imagePartRange(index, size);
+    if (range === undefined) {
+      file.close();
+      return index === undefined
+        ? Response.json(imagePartsManifest(name, size), { headers })
+        : notFound(headers);
+    }
+    await file.seek(range[0], Deno.SeekMode.Start);
+    let left = range[1] - range[0];
+    const body = file.readable.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          controller.enqueue(chunk.subarray(0, left));
+          left -= chunk.byteLength;
+          if (left <= 0) controller.terminate();
+        },
+      }),
+    );
+    return new Response(body, {
+      headers: { ...headers, "Content-Type": "application/octet-stream" },
+    });
+  })();
 }
 
 /** `pathname` as a file under `distDir`, or null when it would leave it. */
@@ -108,32 +159,35 @@ export function resolveDistPath(
   return resolved;
 }
 
-/** A request handler serving the built site under `distDir`. */
+/** A request handler serving the built site under `distDir`; `server`: with
+ * a self-hosted server's policy. */
 export function handleDistRequest(
   distDir: string,
+  server = false,
 ): (req: Request) => Promise<Response> {
+  const isolation = isolationHeaders(server);
   return async (req) => {
     const url = new URL(req.url);
     let pathname: string;
     try {
       pathname = decodeURIComponent(url.pathname);
     } catch {
-      return notFound();
+      return notFound(isolation);
     }
     let filePath = resolveDistPath(distDir, pathname);
-    if (filePath === null) return notFound();
-    const directory = await directoryRule(filePath, url);
+    if (filePath === null) return notFound(isolation);
+    const directory = await directoryRule(filePath, url, isolation);
     if (directory instanceof Response) return directory;
     if (directory !== null) filePath = directory;
     let file: Deno.FsFile;
     try {
       file = await Deno.open(filePath);
     } catch {
-      return notFound();
+      return notFound(isolation);
     }
     if (!(await file.stat()).isFile) {
       file.close();
-      return notFound();
+      return notFound(isolation);
     }
     // The document's policy keys on the path served (`/jupyter/…` may eval).
     const path = directory !== null
@@ -142,7 +196,7 @@ export function handleDistRequest(
       ? "/index.html"
       : pathname;
     const headers: Record<string, string> = {
-      ...ISOLATION_HEADERS,
+      ...isolation,
       "content-type": contentType(path),
     };
     if (path.endsWith(".html")) {
@@ -152,6 +206,7 @@ export function handleDistRequest(
       headers["Content-Security-Policy"] = documentPolicy(
         path,
         await inlineScriptHashes(html),
+        server,
       );
       return new Response(html, { headers });
     }

@@ -1,0 +1,523 @@
+import { assert, assertEquals, assertRejects } from "@std/assert";
+import { join } from "node:path";
+import { createAccess, SESSION_MS } from "../server/access.ts";
+import {
+  newCode,
+  readSettings,
+  type Settings,
+  SettingsError,
+} from "../server/config.ts";
+import { createServer } from "../server/server.ts";
+import { cspSources } from "../src/csp.ts";
+import { sha256Hex } from "../src/integrity.ts";
+import { IMAGE_PART_BYTES } from "../src/image_parts.ts";
+
+const ORIGIN = "https://yurt.example.com";
+const CODE = "0123456789abcdef0123456789abcdef";
+
+async function withDir(run: (dir: string) => Promise<void>): Promise<void> {
+  const dir = await Deno.makeTempDir();
+  try {
+    await run(dir);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+/** A built site, as small as one can be. */
+async function site(dir: string): Promise<string> {
+  const dist = join(dir, "dist");
+  const files: Record<string, string> = {
+    "index.html": "<script>1</script>home",
+    "page.js": "page",
+    "worker_bootstrap.js": "bootstrap",
+    "jupyter/lab/index.html": "lab",
+    "jupyter/build/lab.js": "lab code",
+    "config/network.json": '{"relay":"the build\'s"}',
+    "playground.yurtimg.parts.json": "the site's parts",
+    "playground.yurtimg.0": "the site's image",
+    "integrity.json": JSON.stringify({
+      commit: "c0ffee",
+      files: {
+        "page.js": "aa",
+        "playground.yurtimg": "bb",
+        "playground-slim.yurtimg": "cc",
+      },
+    }),
+    "pins.json": JSON.stringify({
+      train: "t",
+      kernelWasm: { sha256: "dd" },
+      image: { sha256: "bb" },
+      browserImage: { sha256: "cc", chunkIndex: "ee" },
+      snapshot: {},
+      keptImageChunks: [],
+    }),
+  };
+  for (const [path, text] of Object.entries(files)) {
+    await Deno.mkdir(join(dist, path, ".."), { recursive: true });
+    await Deno.writeTextFile(join(dist, path), text);
+  }
+  return dist;
+}
+
+type Ask = {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: BodyInit;
+};
+
+/** A server on a small site, and a way to ask it with what a browser at
+ * `origin` sends. */
+async function testServer(
+  dir: string,
+  settings: Partial<Settings> = {},
+  now?: () => number,
+) {
+  const origin = new URL(settings.origin ?? ORIGIN);
+  const handle = await createServer(
+    { origin, code: CODE, ...settings },
+    await site(dir),
+    now,
+  );
+  const ask = (path: string, { method, headers, body }: Ask = {}) =>
+    handle(
+      new Request(new URL(path, origin), {
+        method,
+        headers: { host: origin.host, ...headers },
+        body,
+      }),
+    );
+  const visit = (path: string, headers: Record<string, string> = {}) =>
+    ask(path, { headers: { accept: "text/html,*/*;q=0.8", ...headers } });
+  const send = (path: string, form: Record<string, string>, more = {}) =>
+    ask(path, {
+      method: "POST",
+      headers: { origin: origin.origin, ...more },
+      body: new URLSearchParams(form),
+    });
+  const signIn = async (code = CODE) =>
+    cookieOf(await send("/signin", { code }));
+  return { ask, visit, send, signIn };
+}
+
+/** What the browser sends back of `response`'s cookie. */
+const cookieOf = (response: Response) =>
+  response.headers.get("set-cookie")!.split(";")[0];
+
+Deno.test("server settings: each supported set-up starts", async () => {
+  await withDir(async (dir) => {
+    const file = async (name: string, text: string) => {
+      await Deno.writeTextFile(join(dir, name), text);
+      return join(dir, name);
+    };
+    const code = await file("code", `${newCode()}\n`);
+    const cert = await file("cert", "a certificate");
+    const key = await file("key", "a key");
+    const read = (env: Record<string, string>) =>
+      readSettings({ PATH: "/bin", ...env }, dir);
+    const local = await read({
+      YURT_ORIGIN: "http://localhost:8080",
+      YURT_ACCESS_CODE_FILE: code,
+    });
+    assertEquals(local.origin.host, "localhost:8080");
+    assertEquals(local.code?.length, 32, "without the file's last newline");
+    assertEquals([local.tls, local.image], [undefined, undefined]);
+    const image = await file("image.yurtimg", "an image");
+    assertEquals(
+      await read({
+        YURT_ORIGIN: `${ORIGIN}/`,
+        YURT_ACCESS: "open",
+        YURT_TLS_CERT: cert,
+        YURT_TLS_KEY: key,
+      }),
+      {
+        origin: new URL(ORIGIN),
+        code: undefined,
+        tls: { cert: "a certificate", key: "a key" },
+        image,
+      },
+    );
+  });
+  assert(newCode() !== newCode());
+});
+
+Deno.test("server settings: whatever is wrong stops the start and is named", async () => {
+  await withDir(async (dir) => {
+    const good = join(dir, "good");
+    const short = join(dir, "short");
+    const two = join(dir, "two");
+    await Deno.writeTextFile(good, CODE);
+    await Deno.writeTextFile(short, CODE.slice(1));
+    await Deno.writeTextFile(two, `${CODE}\n${CODE}`);
+    const base = { YURT_ORIGIN: ORIGIN, YURT_ACCESS_CODE_FILE: good };
+    const cases: [string, Record<string, string | undefined>][] = [
+      ["YURT_ORIGIN is not set", { YURT_ORIGIN: undefined }],
+      ["YURT_ORIGIN is empty", { YURT_ORIGIN: "" }],
+      ["YURT_ORIGIN is not an address", { YURT_ORIGIN: "yurt.example.com" }],
+      ["YURT_ORIGIN is not an address", { YURT_ORIGIN: `${ORIGIN}/path` }],
+      ["YURT_ORIGIN is not an address", { YURT_ORIGIN: "ftp://a.example" }],
+      ["YURT_ORIGIN is not an address", { YURT_ORIGIN: "https://u@a.example" }],
+      ["only over https", { YURT_ORIGIN: "http://yurt.example.com" }],
+      ["YURT_ACCESS_CODE_FILE is not set", {
+        YURT_ACCESS_CODE_FILE: undefined,
+      }],
+      ["do not go together", { YURT_ACCESS: "open" }],
+      ['only be "open"', { YURT_ACCESS: "closed" }],
+      ["32 characters or more", { YURT_ACCESS_CODE_FILE: short }],
+      ["one code", { YURT_ACCESS_CODE_FILE: two }],
+      ["cannot read", { YURT_ACCESS_CODE_FILE: join(dir, "none") }],
+      ["go together", { YURT_TLS_CERT: good }],
+      ["go together", { YURT_TLS_KEY: good }],
+      ["YURT_TLS_KEY: cannot read", {
+        YURT_TLS_CERT: good,
+        YURT_TLS_KEY: join(dir, "none"),
+      }],
+      ["YURT_ORIGIN is http", {
+        YURT_ORIGIN: "http://localhost",
+        YURT_TLS_CERT: good,
+        YURT_TLS_KEY: good,
+      }],
+      ["YURT_PASSWORD is not a setting", { YURT_PASSWORD: "x" }],
+    ];
+    const read = (env: Record<string, string | undefined>) =>
+      readSettings(
+        Object.fromEntries(
+          Object.entries({ ...base, ...env }).filter(([, v]) =>
+            v !== undefined
+          ),
+        ) as Record<string, string>,
+        dir,
+      );
+    await read({});
+    for (const [why, env] of cases) {
+      const error = await assertRejects(() => read(env), SettingsError, why);
+      assert(!error.message.includes(CODE.slice(1)), "quotes the code");
+      assert(!error.message.includes("\n"), "is one line");
+    }
+    await Deno.mkdir(join(dir, "image.yurtimg"));
+    await assertRejects(() => read({}), SettingsError, "is not a file");
+  });
+});
+
+Deno.test("server: three public routes, and a session for all the others", async () => {
+  await withDir(async (dir) => {
+    let t = Date.now();
+    const { ask, visit, signIn } = await testServer(dir, {}, () => t);
+    const other = await testServer(dir);
+    const open = ["/healthz", "/worker_bootstrap.js", "/signin"];
+    const closed = [
+      "/",
+      "/page.js",
+      "/pins.json",
+      "/session",
+      "/signout",
+      "/config/network.json",
+      "/jupyter/lab/index.html",
+      "/nothing/here",
+      "/%77orker_bootstrap.js",
+    ];
+    for (const path of open) {
+      const response = await ask(path);
+      assertEquals(response.status, 200, path);
+      await response.body?.cancel();
+    }
+    const good = await signIn();
+    const [name, value] = good.split("=");
+    const [id, expires, mac] = value.split(".");
+    const later = Number(expires) + 1;
+    const bad = {
+      none: "",
+      "a later end": `${name}=${id}.${later}.${mac}`,
+      "another id": `${name}=${"A".repeat(22)}.${expires}.${mac}`,
+      "no signature": `${name}=${id}.${expires}.`,
+      "another server's": await other.signIn(),
+      "another name": `x${good}`,
+    };
+    for (const path of closed) {
+      for (const [what, cookie] of Object.entries(bad)) {
+        const response = await ask(path, { headers: { cookie } });
+        assertEquals(response.status, 401, `${path}, ${what}`);
+        const page = await visit(path, { cookie });
+        assertEquals(page.status, 303, `${path}, ${what}`);
+        assertEquals(
+          page.headers.get("location"),
+          `${ORIGIN}/signin?return=${encodeURIComponent(path)}`,
+        );
+      }
+      const response = await ask(path, {
+        headers: { cookie: `a=b; ${name}=junk; ${good}` },
+      });
+      assertEquals(response.status, path === "/nothing/here" ? 404 : 200, path);
+      assert(
+        /private|no-store/.test(response.headers.get("cache-control") ?? ""),
+        path,
+      );
+      await response.body?.cancel();
+    }
+    t += SESSION_MS;
+    assertEquals((await ask("/", { headers: { cookie: good } })).status, 401);
+  });
+});
+
+Deno.test("server: the code signs in, once per session, and goes back where it was", async () => {
+  await withDir(async (dir) => {
+    const { ask, visit, send, signIn } = await testServer(dir);
+    const form = await visit("/signin?return=%2Fa%3Fb%3D%22%3E%3Cscript%3E");
+    const html = await form.text();
+    assert(!html.includes("<script>"), html);
+    const policy = form.headers.get("content-security-policy")!;
+    assertEquals(cspSources(policy, "form-action"), ["'self'"]);
+    assertEquals(cspSources(policy, "frame-ancestors"), ["'none'"]);
+    const wrong = await Promise.all(
+      Array.from({ length: 50 }, () => send("/signin", { code: `${CODE}x` })),
+    );
+    for (const response of wrong) {
+      assertEquals(response.status, 403);
+      assertEquals(response.headers.get("set-cookie"), null);
+    }
+    const right = await send("/signin", { code: `${CODE}\n`, return: "/a?b" });
+    assertEquals(right.status, 303);
+    assertEquals(right.headers.get("location"), `${ORIGIN}/a?b`);
+    const [cookie, ...attributes] = right.headers.get("set-cookie")!
+      .split("; ");
+    assert(cookie.startsWith("__Host-"), cookie);
+    assertEquals(attributes.sort(), [
+      "HttpOnly",
+      "Max-Age=43200",
+      "Path=/",
+      "SameSite=Lax",
+      "Secure",
+    ]);
+    assert(await signIn() !== cookie, "another session each time");
+    for (
+      const [to, goes] of [
+        ["https://evil.example/", "/"],
+        ["//evil.example", "/"],
+        ["/\\evil.example", "/"],
+        ["javascript:alert(1)", "/"],
+        ["https://", "/"],
+        // On this server, however it looks.
+        ["/.//evil.example", "//evil.example"],
+      ]
+    ) {
+      const response = await send("/signin", { code: CODE, return: to });
+      assertEquals(response.headers.get("location"), `${ORIGIN}${goes}`, to);
+      const again = await visit(`/signin?return=${encodeURIComponent(to)}`, {
+        cookie,
+      });
+      assertEquals(again.headers.get("location"), `${ORIGIN}${goes}`, to);
+    }
+    // Another site's form, and one too long to be one.
+    for (const origin of ["https://evil.example", "null"]) {
+      const response = await send("/signin", { code: CODE }, { origin });
+      assertEquals(response.status, 403);
+      assertEquals(response.headers.get("set-cookie"), null);
+    }
+    const long = await send("/signin", { code: CODE, x: "x".repeat(9000) });
+    assertEquals(long.status, 413);
+    const post = await ask("/page.js", { method: "POST", headers: { cookie } });
+    assertEquals(post.status, 405);
+  });
+});
+
+Deno.test("server: signing out ends the session for every copy of its cookie", async () => {
+  await withDir(async (dir) => {
+    const { ask, send, signIn } = await testServer(dir);
+    const [mine, other] = [await signIn(), await signIn()];
+    const works = async (cookie: string) =>
+      (await ask("/session", { headers: { cookie } })).status === 200;
+    // A link leads to a page that asks; another site's form does nothing.
+    await ask("/signout", { headers: { cookie: mine } });
+    const theirs = { cookie: mine, origin: "https://evil.example" };
+    assertEquals((await send("/signout", {}, theirs)).status, 403);
+    assertEquals(await works(mine), true);
+    const out = await send("/signout", {}, { cookie: mine });
+    assertEquals(out.status, 200);
+    assert(out.headers.get("set-cookie")!.includes("; Max-Age=0;"));
+    assertEquals([await works(mine), await works(other)], [false, true]);
+  });
+});
+
+Deno.test("server: a session signed out is remembered until it would have ended", () => {
+  let t = 1_000_000;
+  const access = createAccess({ origin: new URL(ORIGIN), now: () => t });
+  const session = (cookie: string) =>
+    access.session(new Request(ORIGIN, { headers: { cookie } }));
+  const first = access.signIn().split(";")[0];
+  t += 1000;
+  const second = access.signIn().split(";")[0];
+  access.signOut(session(first)!);
+  t += SESSION_MS - 1001;
+  access.signOut(session(second)!);
+  assertEquals([session(first), session(second)], [undefined, undefined]);
+  t += 1;
+  access.signOut({ id: "x", expires: t });
+  assertEquals([session(first), session(second)], [undefined, undefined]);
+});
+
+Deno.test("server: open to all, a visit gets a session and keeps it", async () => {
+  await withDir(async (dir) => {
+    const { ask, visit } = await testServer(dir, {
+      origin: new URL("http://localhost:8080"),
+      code: undefined,
+    });
+    assertEquals((await ask("/page.js")).status, 401);
+    const first = await visit("/?x=1");
+    const signIn = await visit(first.headers.get("location")!);
+    assertEquals(signIn.status, 303);
+    assertEquals(signIn.headers.get("location"), "http://localhost:8080/?x=1");
+    const cookie = cookieOf(signIn);
+    assert(!signIn.headers.get("set-cookie")!.includes("Secure"));
+    assert(cookie.startsWith("yurt-session="), cookie);
+    const home = await visit("/?x=1", { cookie });
+    assertEquals([home.status, home.headers.get("set-cookie")], [200, null]);
+    await home.text();
+  });
+});
+
+Deno.test("server: only its own name is answered", async () => {
+  await withDir(async (dir) => {
+    const { ask } = await testServer(dir, { code: undefined });
+    for (const path of ["/", "/signin", "/worker_bootstrap.js", "/session"]) {
+      for (
+        const [url, host] of [
+          [path, "evil.example"],
+          [path, "yurt.example.com:8443"],
+          [`https://evil.example${path}`, "yurt.example.com"],
+        ]
+      ) {
+        const response = await ask(url, { headers: { host } });
+        assertEquals(response.status, 421, `${url} for ${host}`);
+      }
+    }
+    const health = await ask("/healthz", { headers: { host: "10.0.0.1" } });
+    assertEquals(health.status, 200);
+  });
+});
+
+Deno.test("server: every page keeps to this server and is isolated", async () => {
+  await withDir(async (dir) => {
+    const { ask, signIn } = await testServer(dir);
+    const cookie = await signIn();
+    for (
+      const path of ["/", "/page.js", "/jupyter/lab/", "/none", "/session"]
+    ) {
+      const response = await ask(path, { headers: { cookie } });
+      const { headers } = response;
+      assertEquals(headers.get("cross-origin-opener-policy"), "same-origin");
+      assertEquals(headers.get("cross-origin-embedder-policy"), "require-corp");
+      const policy = headers.get("content-security-policy")!;
+      assertEquals(cspSources(policy, "connect-src"), ["'self'"], path);
+      assert(!/https?:/.test(policy), path);
+      await response.body?.cancel();
+    }
+    // Whatever the files say, the server says whether it has a relay.
+    const network = await ask("/config/network.json", { headers: { cookie } });
+    assertEquals((await network.json()).relay, null);
+  });
+});
+
+Deno.test("server: an own image is served as the site's would be, and what goes with the site's is not", async () => {
+  await withDir(async (dir) => {
+    const path = join(dir, "own.yurtimg");
+    const bytes = new Uint8Array(IMAGE_PART_BYTES + 5).map((_, i) => i % 251);
+    await Deno.writeFile(path, bytes);
+    const stock = await testServer(dir);
+    const own = await testServer(dir, { image: path });
+    const from = async (server: typeof own) => {
+      const cookie = await server.signIn();
+      return {
+        json: async (path: string) =>
+          (await server.ask(path, { headers: { cookie } })).json(),
+        bytes: async (path: string) =>
+          (await server.ask(path, { headers: { cookie } })).bytes(),
+        visit: (path: string) => server.visit(path, { cookie }),
+        ask: (path: string) => server.ask(path, { headers: { cookie } }),
+      };
+    };
+    const [a, b] = [await from(stock), await from(own)];
+    const sha256 = await sha256Hex(bytes);
+    const pins = await b.json("/pins.json");
+    assertEquals(Object.keys(pins).sort(), ["image", "kernelWasm"]);
+    assertEquals(pins.image.sha256, sha256);
+    assertEquals(await b.json("/integrity.json"), {
+      commit: "c0ffee",
+      files: { "page.js": "aa", "playground.yurtimg": sha256 },
+    });
+    const list = await b.json("/playground.yurtimg.parts.json");
+    assertEquals([list.size, list.parts.length], [bytes.length, 2]);
+    const parts = [
+      await b.bytes("/playground.yurtimg.0"),
+      await b.bytes("/playground.yurtimg.1"),
+    ];
+    assertEquals(parts.map((p) => p.length), [IMAGE_PART_BYTES, 5]);
+    assertEquals(
+      await sha256Hex(new Uint8Array([...parts[0], ...parts[1]])),
+      sha256,
+    );
+    const past = await b.ask("/playground.yurtimg.2");
+    assertEquals(past.status, 404);
+    // The stock image's own files and pages, with it and without.
+    assertEquals((await a.json("/pins.json")).train, "t");
+    const lab = [
+      await a.visit("/jupyter/lab/index.html"),
+      await b.visit("/jupyter/lab/index.html"),
+    ];
+    assertEquals(lab.map((page) => page.status), [200, 404]);
+    assert((await lab[1].text()).includes("an image of its own"));
+    await lab[0].text();
+    assert(
+      (await a.json("/session")).settings !==
+        (await b.json("/session")).settings,
+    );
+  });
+});
+
+Deno.test("server: over https, as a browser asks it", async () => {
+  await withDir(async (dir) => {
+    const made = await new Deno.Command("openssl", {
+      args: "req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes "
+        .concat(
+          "-days 1 -subj /CN=localhost -addext basicConstraints=CA:FALSE -addext ",
+        )
+        .concat("subjectAltName=DNS:localhost -keyout key -out cert")
+        .split(" "),
+      cwd: dir,
+      stderr: "null",
+    }).output();
+    assert(made.success, "openssl made no certificate");
+    const [cert, key] = await Promise.all(
+      ["cert", "key"].map((name) => Deno.readTextFile(join(dir, name))),
+    );
+    let handle = (_: Request) => Promise.resolve(new Response());
+    const server = Deno.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      cert,
+      key,
+      onListen: () => {},
+    }, (request) => handle(request));
+    const origin = new URL(`https://localhost:${server.addr.port}`);
+    handle = await createServer({ origin, code: CODE }, await site(dir));
+    // HTTP/2, which names the host outside the headers, and HTTP/1.1.
+    for (const http2 of [true, false]) {
+      using client = Deno.createHttpClient({ caCerts: [cert], http2 });
+      const signIn = await fetch(new URL("/signin", origin), {
+        client,
+        method: "POST",
+        headers: { origin: origin.origin },
+        body: new URLSearchParams({ code: CODE }),
+        redirect: "manual",
+      });
+      assertEquals(signIn.status, 303, `http2: ${http2}`);
+      await signIn.body?.cancel();
+      const home = await fetch(origin, {
+        client,
+        headers: { cookie: cookieOf(signIn) },
+      });
+      assertEquals(home.status, 200, `http2: ${http2}`);
+      assert((await home.text()).endsWith("home"));
+    }
+    await server.shutdown();
+  });
+});
