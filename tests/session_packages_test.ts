@@ -256,13 +256,14 @@ Deno.test("the worker's host runs pkg recover as root, watched, staging nothing"
 });
 
 Deno.test("the worker's host refuses a file it read only the start of", async () => {
-  const { session } = fakeSession([{ stdout: "#".repeat(1024 * 1024) }], 10);
-  const host = workerPackageHost(session as unknown as BootedSession);
-  await assertRejects(
-    () => host.readFile("/etc/yurt-pkg/trusted-repos.toml"),
-    Error,
-    "too long",
-  );
+  // The cap hands over one byte more than it allows (src/desktop_api.ts).
+  const read = (size: number) =>
+    workerPackageHost(
+      fakeSession([{ stdout: "#".repeat(size) }], 10)
+        .session as unknown as BootedSession,
+    ).readFile("/etc/yurt-pkg/trusted-repos.toml");
+  assertEquals((await read(1024 * 1024)).byteLength, 1024 * 1024);
+  await assertRejects(() => read(1024 * 1024 + 1), Error, "too long");
 });
 
 Deno.test("pkg recover alone gives the heartbeat no child to see; in a shell that waits on it, it beats", async () => {

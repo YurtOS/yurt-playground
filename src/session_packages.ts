@@ -209,7 +209,7 @@ export function workerPackageHost(session: BootedSession): PackageHost {
       if (code !== 0) throw new Error(`cannot read ${path}`);
       const bytes = process.takeStdout();
       // Cut short: a trust file could hide that it names an entry twice.
-      if (bytes.byteLength >= PKG_OUTPUT_BYTES) {
+      if (bytes.byteLength > PKG_OUTPUT_BYTES) {
         throw new Error(`${path} is too long`);
       }
       return bytes;

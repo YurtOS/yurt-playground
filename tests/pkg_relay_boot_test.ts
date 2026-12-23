@@ -367,54 +367,67 @@ Deno.test({
 });
 
 Deno.test("pkg relay: a trust file written short is not kept, and the whole one survives", async () => {
-  // A kernel that is only these two files, whose writes may stop short.
-  const files = new Map<string, string>();
-  let room = Infinity;
-  const mk = {
-    scratchLen: 1 << 16,
-    registerRamfsFile(path: Uint8Array, bytes: Uint8Array) {
-      files.set(
-        new TextDecoder().decode(path),
-        new TextDecoder().decode(bytes.subarray(0, room)),
+  // A kernel that is only these two files, whose writes may stop short: the
+  // real one then throws, and a short one that says nothing is caught too.
+  for (const throws of [true, false]) {
+    const files = new Map<string, string>();
+    let room = Infinity;
+    const mk = {
+      scratchLen: 1 << 16,
+      registerRamfsFile(path: Uint8Array, bytes: Uint8Array) {
+        files.set(
+          new TextDecoder().decode(path),
+          new TextDecoder().decode(bytes.subarray(0, room)),
+        );
+        if (throws && bytes.length > room) throw new Error("no space");
+      },
+      syscall(_method: number, request: Uint8Array) {
+        const text = files.get(new TextDecoder().decode(request.subarray(8)));
+        return text === undefined ? { rc: -2n, response: new Uint8Array() } : {
+          rc: BigInt(text.length),
+          response: new TextEncoder().encode(text),
+        };
+      },
+    } as unknown as Parameters<typeof choosePackageEntry>[1];
+    const entry = (id: string, url: string) =>
+      `[[repo]]\nid = "${id}"\nurl = "${url}"\n` +
+      'signing_subject = "s"\nsigning_issuer = "i"\n';
+    const official = entry("official", PACKAGE_REPO_URL);
+    const both = official + entry("corp", "https://corp.example/");
+    let said = "";
+    const choose = (id?: string) =>
+      choosePackageEntry(
+        { write: (text) => said += text },
+        mk,
+        { tablet: false, repoId: () => Promise.resolve(id) },
       );
-    },
-    syscall(_method: number, request: Uint8Array) {
-      const text = files.get(new TextDecoder().decode(request.subarray(8)));
-      return text === undefined
-        ? { rc: -2n, response: new Uint8Array() }
-        : { rc: BigInt(text.length), response: new TextEncoder().encode(text) };
-    },
-  } as unknown as Parameters<typeof choosePackageEntry>[1];
-  const entry = (id: string, url: string) =>
-    `[[repo]]\nid = "${id}"\nurl = "${url}"\n` +
-    'signing_subject = "s"\nsigning_issuer = "i"\n';
-  const official = entry("official", PACKAGE_REPO_URL);
-  const both = official + entry("corp", "https://corp.example/");
-  let said = "";
-  const choose = (id?: string) =>
-    choosePackageEntry(
-      { write: (text) => said += text },
-      mk,
-      { tablet: false, repoId: () => Promise.resolve(id) },
+    // The copy a server's page keeps: cut after its first entry.
+    files.set(TRUSTED_REPOS_PATH, both);
+    room = official.length;
+    assertEquals(await choose("official"), undefined);
+    assertEquals(files.get(TRUSTED_REPOS_PATH), both);
+    assertEquals(files.get(IMAGE_TRUSTED_REPOS_PATH), "");
+    assertStringIncludes(said, `cannot write ${IMAGE_TRUSTED_REPOS_PATH}`);
+    // The one an ordinary page puts back: the kept copy goes last.
+    files.set(TRUSTED_REPOS_PATH, official);
+    files.set(IMAGE_TRUSTED_REPOS_PATH, both);
+    room = both.length;
+    assertEquals(await choose(), undefined);
+    assertEquals(files.get(TRUSTED_REPOS_PATH), official);
+    assertEquals(files.get(IMAGE_TRUSTED_REPOS_PATH), both);
+    room = Infinity;
+    assertEquals(await choose(), true);
+    assertStringIncludes(
+      files.get(TRUSTED_REPOS_PATH)!,
+      "https://corp.example/",
     );
-  // The copy a server's page keeps: cut after its first entry.
-  files.set(TRUSTED_REPOS_PATH, both);
-  room = official.length;
-  assertEquals(await choose("official"), undefined);
-  assertEquals(files.get(TRUSTED_REPOS_PATH), both);
-  assertEquals(files.get(IMAGE_TRUSTED_REPOS_PATH), "");
-  assertStringIncludes(said, `cannot write ${IMAGE_TRUSTED_REPOS_PATH}`);
-  // The one an ordinary page puts back: the kept copy goes last.
-  files.set(TRUSTED_REPOS_PATH, official);
-  files.set(IMAGE_TRUSTED_REPOS_PATH, both);
-  room = both.length;
-  assertEquals(await choose(), undefined);
-  assertEquals(files.get(TRUSTED_REPOS_PATH), official);
-  assertEquals(files.get(IMAGE_TRUSTED_REPOS_PATH), both);
-  room = Infinity;
-  assertEquals(await choose(), true);
-  assertStringIncludes(files.get(TRUSTED_REPOS_PATH)!, "https://corp.example/");
-  assertEquals(files.get(IMAGE_TRUSTED_REPOS_PATH), "");
+    assertEquals(files.get(IMAGE_TRUSTED_REPOS_PATH), "");
+    // No kept copy: the file is as it was.
+    files.set(TRUSTED_REPOS_PATH, both);
+    room = both.length;
+    assertEquals(await choose(), undefined);
+    assertEquals(files.get(TRUSTED_REPOS_PATH), both);
+  }
 });
 
 /** MB/s for `command`, which moves `size` bytes and prints its count:
