@@ -13,6 +13,7 @@ import {
   type Catalog,
   type Fetcher,
   fetchWithProgress,
+  IMAGE_TRUSTED_REPOS_PATH,
   INSTALL_RUN_CEILING_MS,
   INSTALL_STALL_MS,
   installPackage,
@@ -42,6 +43,7 @@ import {
   STAGING_DIR,
   stalledSandboxWhy,
   TABLET_MAX_BYTES,
+  TRUSTED_REPOS_PATH,
 } from "../src/packages.ts";
 import { TOOL_PACKAGES } from "../src/snapshot_pin.ts";
 import {
@@ -1098,6 +1100,103 @@ Deno.test("a cached archive that is still the release is used without a download
   const staged = runs[1].files.find((f) => f.path.endsWith(".yurtpkg"));
   assertEquals(staged?.bytes, archive);
   assertEquals(log.some((l) => l.startsWith("put")), false);
+});
+
+Deno.test("a server's page installs by the entry's id, never with a cached signature", async () => {
+  // The same archive may carry another signature once the operator points
+  // the id, or its signer, at another repository.
+  const archive = new Uint8Array([4, 5, 6]);
+  const bundle = `${await key(archive)}.bundle`;
+  const { cache, log } = memoryCache({
+    [await key(archive)]: archive,
+    [bundle]: new TextEncoder().encode('"another signer\'s bundle"'),
+  });
+  const { host, runs } = fakeHost(PLAN, INSTALLED);
+  // The image's own file, not the one the boot left pkg.
+  const readFile = host.readFile;
+  host.readFile = (path) =>
+    path === IMAGE_TRUSTED_REPOS_PATH
+      ? readFile(path)
+      : Promise.resolve(new Uint8Array());
+  await installPackage("greet", {
+    host,
+    tablet: false,
+    fetcher: await fakeRepo(archive),
+    cache,
+    repoId: "official",
+    progress: () => {},
+  });
+  const staged = (end: string) =>
+    new TextDecoder().decode(
+      runs[1].files.find((f) => f.path.endsWith(end))?.bytes,
+    );
+  assertEquals(staged(".yurtpkg.bundle"), '"archive bundle"');
+  assertEquals(log.filter((line) => line.endsWith(bundle)), []);
+  assertStringIncludes(staged("trusted-repos.toml"), 'id = "official"');
+  await assertRejects(
+    async () =>
+      installPackage("greet", {
+        host: fakeHost(PLAN, INSTALLED).host,
+        tablet: false,
+        fetcher: await fakeRepo(archive),
+        repoId: "corp",
+        progress: () => {},
+      }),
+    Error,
+    'has no repository "corp"',
+  );
+});
+
+Deno.test("a server's page installs a name only by the image's own file, and forgets no signature", async () => {
+  // As when the boot could not keep that file: the terminal has no packages.
+  const without = fakeHost(PLAN, INSTALLED);
+  const readFile = without.host.readFile;
+  without.host.readFile = (path) =>
+    path === IMAGE_TRUSTED_REPOS_PATH
+      ? Promise.reject(new Error("is a directory"))
+      : readFile(path);
+  const archive = new Uint8Array([4, 5, 6]);
+  const { cache, log } = memoryCache();
+  const install = async (host: PackageHost) =>
+    await installPackage("greet", {
+      host,
+      tablet: false,
+      fetcher: await fakeRepo(archive),
+      cache,
+      repoId: "official",
+      // The relay is up; the entry is picked again all the same.
+      relayed: true,
+      progress: () => {},
+    });
+  await assertRejects(
+    () => install(without.host),
+    Error,
+    "trusted-repos.image.toml",
+  );
+  assertEquals(without.runs.length, 0);
+  const refused = fakeHost(PLAN, { code: 1, stdout: "", stderr: "no" });
+  await assertRejects(() => install(refused.host));
+  assertStringIncludes(
+    new TextDecoder().decode(
+      refused.runs[0].files.find((f) => f.path.endsWith("trusted-repos.toml"))
+        ?.bytes,
+    ),
+    'id = "official"',
+  );
+  assertEquals(log.filter((line) => line.endsWith(".bundle")), []);
+  // The Suspend/Resume check's sandbox: no page chose an entry in it, so it
+  // names the file that holds them all.
+  const check = fakeHost(PLAN, INSTALLED);
+  check.host.readFile = without.host.readFile;
+  await installPackage("greet", {
+    host: check.host,
+    tablet: false,
+    fetcher: await fakeRepo(archive),
+    repoId: "official",
+    trustedReposPath: TRUSTED_REPOS_PATH,
+    progress: () => {},
+  });
+  assertEquals(check.runs.length, 2);
 });
 
 Deno.test("a cached archive that is not the release is dropped and downloaded again", async () => {

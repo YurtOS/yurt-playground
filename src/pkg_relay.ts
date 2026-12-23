@@ -1,6 +1,7 @@
 /**
  * The package relay: how the guest's own `pkg`, typed into the terminal,
- * reaches YurtOS/yurt-packages from a tab whose sandbox has no network.
+ * reaches YurtOS/yurt-packages (on a server's page, the server's own
+ * repository) from a tab whose sandbox has no network.
  *
  * The page listens on the sandbox's loopback, at {@link PKG_RELAY_URL}, as
  * the kernel's own host process, and the boot points the image's
@@ -48,6 +49,10 @@ export type RelayFetch = (url: string, init: RequestInit) => Promise<Response>;
 export type RelayOptions = {
   /** A tablet's cap per response ({@link TABLET_MAX_BYTES}, #200). */
   tablet: boolean;
+  /** On a server's page, the image's entry the relay serves
+   * (src/packages.ts `packageRepoId`), asked at each boot. When it throws,
+   * the sandbox starts without packages. */
+  repoId?: () => Promise<string | undefined>;
   fetch?: RelayFetch;
   /** Bytes of `path` forwarded so far, of `total` when it is known. */
   onFetch?: (path: string, received: number, total?: number) => void;
@@ -206,7 +211,8 @@ export async function relayReply(
       method: "GET",
       cache: "no-cache",
       redirect: "error",
-      credentials: "omit",
+      // A server's page is behind a sign-in; another origin gets none.
+      credentials: "same-origin",
       signal: guard.signal,
     });
   } catch (error) {

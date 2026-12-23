@@ -99,7 +99,14 @@ Kernel primitives stay in `yurtos-kernel`. Image composition stays in
   with `PLAYGROUND_PACKAGE_REPO_URL` (`src/package_repo.ts`,
   `docs/SELF_HOSTED_PACKAGES.md`): it moves where the page fetches from and what
   the CSP admits, never what is trusted. `pkg` verifies against the signing
-  identity of the image's own trusted-repos.toml entry for that URL.
+  identity of the image's own trusted-repos.toml entry for that URL. A
+  self-hosted server's page (`build-static.ts --server`) is the one exception:
+  its packages are always on its own origin, so the server names the image's
+  entry by `id` (`config/packages.json`). The guest's `trusted-repos.toml` then
+  holds that entry alone, and `trusted-repos.image.toml` beside it keeps them
+  all; an ordinary page that opens the sandbox puts them back. The id only picks
+  among identities the image already trusts; an unknown or repeated one installs
+  nothing.
 - The Notebook/Lab interface is JupyterLite's frontend and server shim with one
   kernel, `yurt`, relaying to the guest `ipykernel`. JupyterLite's own kernels
   (Pyodide, xeus) never ship: the kernel is not replaced, only fronted.

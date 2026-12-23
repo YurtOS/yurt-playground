@@ -8,3 +8,7 @@
 import { packageRepoUrl } from "./package_repo.ts";
 
 export const PACKAGE_REPO_URL: string = packageRepoUrl();
+
+/** Whether this is a server's build: the packages are on the page's own
+ * origin, and the image's entry is chosen by id (src/package_repo.ts). */
+export const PACKAGE_REPO_BY_ID: boolean = false;

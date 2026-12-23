@@ -138,7 +138,7 @@ export class RelayClient {
         `${this.origin}/dns?name=${encodeURIComponent(key)}&token=${
           encodeURIComponent(token)
         }`,
-        { credentials: "omit" },
+        { credentials: "same-origin" },
       );
     let response = await query(await this.token());
     if (response.status === 401) {

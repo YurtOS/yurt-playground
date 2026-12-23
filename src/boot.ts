@@ -54,6 +54,10 @@ import type { ChunkedLowerBoot } from "./image_chunks.ts";
 import { captureLayer } from "./python_layer.ts";
 import { watchGuestMemoryRefusals } from "./memory_refused.ts";
 import {
+  browserTrustedRepos,
+  IMAGE_TRUSTED_REPOS_PATH,
+  ownTrustedRepos,
+  PKG_RELAY_URL,
   relayTrustedRepos,
   TRUSTED_REPOS_PATH,
   trustsRelay,
@@ -1130,9 +1134,13 @@ async function startPlayground(
   }
   // Before any guest process: the relay's port is free, and the first
   // `pkg` already finds the configuration pointing at it.
-  const pkgRelay = env.pkgRelay === undefined
+  const relayOptions = env.pkgRelay;
+  const reached = relayOptions === undefined
     ? undefined
-    : startPkgRelay(mk, env.pkgRelay);
+    : await choosePackageEntry(env.term, mk, relayOptions);
+  const pkgRelay = relayOptions === undefined || reached === undefined
+    ? undefined
+    : startPkgRelay(mk, relayOptions);
   // The guest's DevTools endpoint (src/cdp_bridge.ts): a port taken for
   // nothing is no failure, so a refused one only says so.
   let cdp: CdpBridge | undefined;
@@ -1164,27 +1172,130 @@ async function startPlayground(
       },
     };
   try {
-    const relayed = pkgRelay !== undefined && pointPkgAtRelay(mk);
-    return await startShell(env, mk, stopWatchingRefusals, sh, relay, relayed);
+    return await startShell(
+      env,
+      mk,
+      stopWatchingRefusals,
+      sh,
+      relay,
+      reached === true,
+    );
   } catch (error) {
     relay?.stop();
     throw error;
   }
 }
 
-/** Point the image's `pkg` at the relay (src/pkg_relay.ts): its
- * YurtOS/yurt-packages entry, nothing else. A file already pointing there
- * (a restored sandbox) is left as it is. */
-function pointPkgAtRelay(mk: KernelHostInterface): boolean {
-  const toml = new TextDecoder().decode(
-    readGuestFile(mk, KERNEL_PID, TRUSTED_REPOS_PATH, 1024 * 1024),
-  );
-  const relayed = relayTrustedRepos(toml);
-  if (relayed !== undefined) {
-    writeRamfsFile(mk, TRUSTED_REPOS_PATH, new TextEncoder().encode(relayed));
+/** A whole trust file, "" when there is none. Throws when it cannot be read
+ * whole: what is missing could name the entry a second time. */
+const readGuestText = (mk: KernelHostInterface, path: string) =>
+  new TextDecoder().decode(vfsReadWhole(mk, path));
+
+/** A trust file was cut short and stayed so: no sandbox starts on it, and
+ * none is saved with it. */
+class TrustFileCut extends Error {}
+
+/** Writes a trust file whole. When it cannot be (a full disk), throws with
+ * the file as it was, not cut short to some of its entries; when it cannot
+ * be put back either, {@link TrustFileCut}. */
+function writeGuestText(
+  mk: KernelHostInterface,
+  path: string,
+  text: string,
+): void {
+  const write = (text: string) =>
+    writeRamfsFile(mk, path, new TextEncoder().encode(text));
+  const before = readGuestText(mk, path);
+  try {
+    write(text);
+    if (readGuestText(mk, path) === text) return;
+  } catch {
+    // Said below, once what was written is gone.
   }
+  let whole = false;
+  try {
+    write(before);
+    whole = readGuestText(mk, path) === before;
+  } catch {
+    // Not put back.
+  }
+  if (!whole) {
+    throw new TrustFileCut(`${path} was cut short and could not be put back`);
+  }
+  throw new Error(`cannot write ${path}`);
+}
+
+/** Point the image's `pkg` at the relay (src/pkg_relay.ts), at the entry
+ * this page's packages belong to: the one its server names, else the page's
+ * own repository's. Whether `pkg` now reaches the repository through it;
+ * `undefined` when there is no entry to give it, or the files could not be
+ * read or written, which the terminal says: the relay then stays off, and
+ * the sandbox starts all the same. Throws only {@link TrustFileCut}, which
+ * stops the boot. */
+export async function choosePackageEntry(
+  term: { write(text: string): void },
+  mk: KernelHostInterface,
+  options: RelayOptions,
+): Promise<boolean | undefined> {
+  let id: string | Error | undefined;
+  try {
+    id = await options.repoId?.();
+  } catch (error) {
+    id = error instanceof Error ? error : new Error(String(error));
+  }
+  try {
+    if (id === undefined) return pointPkgAtRelay(mk);
+    selectTrustedRepo(mk, id);
+    return true;
+  } catch (error) {
+    if (error instanceof TrustFileCut) throw error;
+    const why = error instanceof Error ? error.message : String(error);
+    term.write(`No packages: ${why}.\r\n`);
+    return undefined;
+  }
+}
+
+/** On a server's page: leave `pkg` the one entry with this id, at the relay,
+ * and keep the image's whole file beside it. The relay can fetch only that
+ * repository, and `pkg update` fails when any entry cannot be reached. An
+ * image without the entry, or with a file the page cannot read, gets none,
+ * never another one. Throws why, as when the image's file cannot be kept:
+ * then nothing is changed. */
+function selectTrustedRepo(mk: KernelHostInterface, id: string | Error): void {
+  let image = readGuestText(mk, IMAGE_TRUSTED_REPOS_PATH);
+  if (image === "") {
+    image = readGuestText(mk, TRUSTED_REPOS_PATH);
+    try {
+      image = ownTrustedRepos(image);
+    } catch {
+      // Kept as it is; the selection below says what is wrong with it.
+    }
+    writeGuestText(mk, IMAGE_TRUSTED_REPOS_PATH, image);
+  }
+  let selected = "";
+  try {
+    if (id instanceof Error) throw id;
+    selected = browserTrustedRepos(image, PKG_RELAY_URL, { id }).toml;
+  } finally {
+    writeGuestText(mk, TRUSTED_REPOS_PATH, selected);
+  }
+}
+
+/** On any other page: point the image's YurtOS/yurt-packages entry at the
+ * relay, nothing else. A file already pointing there (a restored sandbox) is
+ * left as it is; one a server's page cut to its own entry is whole again
+ * first. */
+function pointPkgAtRelay(mk: KernelHostInterface): boolean {
+  const image = readGuestText(mk, IMAGE_TRUSTED_REPOS_PATH);
+  const toml = image === "" ? readGuestText(mk, TRUSTED_REPOS_PATH) : image;
+  const relayed = relayTrustedRepos(toml) ?? toml;
+  if (relayed !== toml || image !== "") {
+    writeGuestText(mk, TRUSTED_REPOS_PATH, relayed);
+  }
+  // Emptied, last: from here on the file `pkg` reads is the image's own again.
+  if (image !== "") writeGuestText(mk, IMAGE_TRUSTED_REPOS_PATH, "");
   // Whether the image's pkg now reaches the repository through it.
-  return trustsRelay(relayed ?? toml);
+  return trustsRelay(relayed);
 }
 
 /** The session on a staged or restored sandbox: its login shell on the

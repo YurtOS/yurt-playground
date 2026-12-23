@@ -4,7 +4,8 @@
  * (docs/SELF_HOSTED_PACKAGES.md). The URL only says where the bytes are. What the
  * sandbox trusts is the image's own: its `pkg` verifies every index and
  * archive against the signing identity of the image's trusted-repos.toml
- * entry for this URL (src/packages.ts `browserTrustedRepos`), so a page
+ * entry for this URL (src/packages.ts `browserTrustedRepos`; on a server's
+ * page, for the id the server names, `packageRepoId`), so a page
  * pointed at another repository installs nothing the image does not trust.
  *
  * The browser has no environment: the build compiles the configured URL
@@ -12,6 +13,7 @@
  * `packageRepoImports`), and the policy (src/csp.ts) admits it.
  */
 import { denoEnv } from "./network_config.ts";
+import { siteUrl } from "./site_url.ts";
 
 /** GitHub's raw file host, which answers with
  * `Access-Control-Allow-Origin: *`. */
@@ -59,4 +61,37 @@ export function packageSources(url: string): string[] {
   return url === DEFAULT_PACKAGE_REPO_URL
     ? ["https://raw.githubusercontent.com/YurtOS/yurt-packages/"]
     : [url];
+}
+
+/** Where a server's page reads which trust entry its packages belong to. */
+export const PACKAGES_CONFIG_PATH = "config/packages.json";
+
+/** The entry's id in {@link PACKAGES_CONFIG_PATH}'s JSON. Throws on anything
+ * that is not one: a page that guessed could pick another signer. */
+export function packageRepoIdOf(config: unknown): string {
+  const id = (config as { repoId?: unknown } | null)?.repoId;
+  // pkg's own rule for an id (yurt-pkg `validate_package_name`).
+  if (typeof id !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(id)) {
+    throw new Error(`${PACKAGES_CONFIG_PATH}: no repository id`);
+  }
+  return id;
+}
+
+export async function loadPackageRepoId(
+  fetchFn: typeof fetch = fetch,
+): Promise<string> {
+  // The boot waits for this: a server that does not answer must not hold it.
+  const signal = AbortSignal.timeout(10_000);
+  let config: unknown;
+  try {
+    const response = await fetchFn(siteUrl(`./${PACKAGES_CONFIG_PATH}`), {
+      signal,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    config = await response.json();
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    throw new Error(`${PACKAGES_CONFIG_PATH}: ${why}`);
+  }
+  return packageRepoIdOf(config);
 }

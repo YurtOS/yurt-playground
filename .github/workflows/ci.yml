@@ -322,6 +322,7 @@ jobs:
           sandbox_file,
           memory_budget,
           storage_blocked,
+          server_page,
         ]
         exclude: ${{ fromJSON(needs.checks.outputs.exclude) }}
     env:

@@ -62,6 +62,8 @@ import {
   browserArchiveCache,
   installPackage,
   InstallStalled,
+  PACKAGE_REPO_BY_ID,
+  packageRepoId,
   stalledSandboxWhy,
 } from "./packages.ts";
 import {
@@ -405,7 +407,8 @@ async function servePackages(msg: ToWorker): Promise<void> {
         host: workerPackageHost(session),
         tablet: msg.tablet,
         progress: (text) => post({ type: "pkg-progress", req, text }),
-        // As the terminal installs: one repository cache for both.
+        // As the terminal installs: one repository cache for both (a
+        // server's page picks its trust entry again instead).
         relayed: session.pkgRelay === true,
       });
     });
@@ -1090,7 +1093,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
     // The terminal's `pkg` fetches through the page (src/pkg_relay.ts);
     // the desktop app's guest has the network itself.
     pkgRelay: kernelPorts === undefined
-      ? { tablet: msg.tablet === true }
+      ? { tablet: msg.tablet === true, repoId: packageRepoId }
       : undefined,
     cdpBridge: kernelPorts === undefined && msg.cdpBridge === true
       ? {
@@ -1130,7 +1133,11 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       layerInstalled = undefined;
       // A capture installs with pkg, never from a stored layer: the
       // snapshot is what the live index gives now.
-      const store = tablet || capturing ? undefined : await browserLayerStore();
+      // Nor on a server's page: a layer puts Python in place without asking
+      // pkg, whichever entry the server now names.
+      const store = tablet || capturing || PACKAGE_REPO_BY_ID
+        ? undefined
+        : await browserLayerStore();
       try {
         // Instant on a later visit: this browser's earlier install, kept
         // as a layer (src/python_layer.ts), while it is still offered. All

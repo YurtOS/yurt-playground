@@ -207,7 +207,12 @@ export function workerPackageHost(session: BootedSession): PackageHost {
       const status = await process.exited;
       const code = typeof status === "number" ? status : status.code;
       if (code !== 0) throw new Error(`cannot read ${path}`);
-      return process.takeStdout();
+      const bytes = process.takeStdout();
+      // Cut short: a trust file could hide that it names an entry twice.
+      if (bytes.byteLength > PKG_OUTPUT_BYTES) {
+        throw new Error(`${path} is too long`);
+      }
+      return bytes;
     },
     stageAndRun: (files, script, watch) =>
       runStaged(session, files, script, watch),

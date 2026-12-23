@@ -23,8 +23,14 @@ function fakeSession(
   const lines: string[] = [];
   let stdout = "";
   let stderr = "";
-  const process = (line: string): Promise<SpawnedProcess> => {
+  const process = (
+    line: string,
+    io?: { maxOutputBytes?: number },
+  ): Promise<SpawnedProcess> => {
     lines.push(line);
+    // As the real one: at most one byte past the limit.
+    const capped = (text: string) =>
+      enc.encode(text).subarray(0, (io?.maxOutputBytes ?? Infinity) + 1);
     if (lines.length > 1) {
       return Promise.resolve({
         pid: lines.length,
@@ -50,8 +56,8 @@ function fakeSession(
     return Promise.resolve({
       pid: 1,
       exited,
-      takeStdout: () => enc.encode(stdout),
-      takeStderr: () => enc.encode(stderr),
+      takeStdout: () => capped(stdout),
+      takeStderr: () => capped(stderr),
       peek: () => ({ stdout: enc.encode(stdout), stderr: enc.encode(stderr) }),
     });
   };
@@ -253,6 +259,17 @@ Deno.test("the worker's host runs pkg recover as root, watched, staging nothing"
       withHeartbeat(recoverScript()).replaceAll("'", "'\\''")
     }'`,
   ]);
+});
+
+Deno.test("the worker's host refuses a file it read only the start of", async () => {
+  // The cap hands over one byte more than it allows (src/desktop_api.ts).
+  const read = (size: number) =>
+    workerPackageHost(
+      fakeSession([{ stdout: "#".repeat(size) }], 10)
+        .session as unknown as BootedSession,
+    ).readFile("/etc/yurt-pkg/trusted-repos.toml");
+  assertEquals((await read(1024 * 1024)).byteLength, 1024 * 1024);
+  await assertRejects(() => read(1024 * 1024 + 1), Error, "too long");
 });
 
 Deno.test("pkg recover alone gives the heartbeat no child to see; in a shell that waits on it, it beats", async () => {
