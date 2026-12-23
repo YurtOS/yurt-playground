@@ -146,8 +146,14 @@ export class RelayClient {
       this.dropToken();
       response = await query(await this.token());
     }
-    if (!response.ok) throw new Error(`relay dns: ${response.status}`);
-    const { addresses } = await response.json() as { addresses: string[] };
+    // A name the relay does not allow is no name here: remembered, so that a
+    // program that keeps asking does not use up the others' questions.
+    if (!response.ok && response.status !== 403) {
+      throw new Error(`relay dns: ${response.status}`);
+    }
+    const { addresses } = response.ok
+      ? await response.json() as { addresses: string[] }
+      : { addresses: [] };
     this.#remember(key, addresses);
     return addresses;
   }

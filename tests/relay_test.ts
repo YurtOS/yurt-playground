@@ -153,6 +153,10 @@ class FakeSocket implements RelayWebSocket {
     this.sent.push(data);
   }
   close(code?: number, reason?: string) {
+    // As a real one, where nobody catches it.
+    if (new TextEncoder().encode(reason).length > 123) {
+      throw new SyntaxError("the close reason is too long");
+    }
     this.closed ??= { code, reason };
   }
   addEventListener(type: string, listener: (event: { data: unknown }) => void) {
@@ -246,7 +250,7 @@ function testRelay(
         headers: { Origin: ORIGIN, ...headers },
       }),
       client,
-      client === undefined ? undefined : options.deadlines?.[client],
+      () => options.deadlines?.[client ?? ""] ?? Infinity,
     );
   const token = async (client = CLIENT) =>
     (await (await get("/token?turnstile=human", {}, client)).json()).token;
@@ -1220,7 +1224,7 @@ Deno.test("relay names: only a private name may answer with a private address", 
 Deno.test("relay names: lists that are malformed or do not fit together are refused", () => {
   for (
     const bad of ["", "localhost", "*.", "a*.com", "a.example,", "*,a.example"]
-      .concat("a.example.", "10.0.0.1", "https://a.example")
+      .concat("a.example.", "10.0.0.1", "*.0.0.1", "https://a.example")
   ) {
     assertThrows(
       () => reachOf(undefined, undefined, bad),
@@ -1234,6 +1238,7 @@ Deno.test("relay names: lists that are malformed or do not fit together are refu
     assertThrows(() => reachOf(undefined, ...args as [string]), Error, why);
   refused("without private names", nets, "a.example");
   refused("without private networks", undefined, "a.example", "a.example");
+  refused("and a list", nets, undefined, "a.example");
   refused("not an allowed one", nets, "a.example", "b.example");
   refused("not an allowed one", nets, "a.x.example", "*.x.example");
   reachOf(undefined, nets, "*.x.example", "*.y.x.example, a.x.example");
@@ -1257,6 +1262,27 @@ Deno.test("relay names: an address lasts an hour from its last answer, across to
   await ask("a.example");
   t += hour - 1;
   assertEquals(await opens(A), true, "the later answer counts");
+  // A caller that keeps coming back is not forgotten between answers.
+  for (let i = 0; i < 6; i++) {
+    t += hour / 2;
+    await ask("a.example");
+  }
+  assertEquals(await opens(A), true);
+});
+
+Deno.test("relay names: at most the latest 8 names are kept for an address", async () => {
+  const names = Array.from({ length: 10 }, (_, i) => `n${i}.example`);
+  const { ask, opens, events } = listedRelay(
+    Object.fromEntries(names.map((name) => [name, [A]])),
+    "*.example",
+  );
+  for (const name of names) await ask(name);
+  events.length = 0;
+  await opens(A);
+  assertEquals(
+    events.map((e) => e.type === "connection" && e.names),
+    [names.slice(2)],
+  );
 });
 
 Deno.test("relay names: past the most addresses the oldest answer goes first", async () => {
@@ -1300,8 +1326,12 @@ Deno.test("relay: nothing of a session outlasts its deadline", async () => {
 });
 
 Deno.test("relay: an ended session loses its connections, addresses and token", async () => {
-  let t = 1_000_000;
+  const t = 1_000_000;
   let answerLate: (ips: string[]) => void = () => {};
+  const deadlines: Record<string, number> = {
+    "session-1": 2_000_000,
+    "session-2": 2_000_000,
+  };
   const { relay, get, tcp, token, sockets } = testRelay({
     now: () => t,
     reach: reachOf(undefined, undefined, "a.example,late.example"),
@@ -1309,7 +1339,7 @@ Deno.test("relay: an ended session loses its connections, addresses and token", 
       name === "a.example"
         ? Promise.resolve([A])
         : new Promise((resolve) => answerLate = resolve),
-    deadlines: { "session-1": 2_000_000, "session-2": 2_000_000 },
+    deadlines,
   });
   const tokens = {
     one: encodeURIComponent(await token("session-1")),
@@ -1324,7 +1354,8 @@ Deno.test("relay: an ended session loses its connections, addresses and token", 
   await tick();
   const asking = dns("late.example", tokens.one, "session-1");
   await tick();
-  relay.endSession("session-1", 2_000_000);
+  deadlines["session-1"] = 0;
+  relay.endSession("session-1");
   assertEquals(mine.closed?.reason, "the session is over");
   assertEquals(other.closed, undefined);
   answerLate([B]);
@@ -1341,12 +1372,6 @@ Deno.test("relay: an ended session loses its connections, addresses and token", 
     assertEquals((await get(path, headers, "session-1")).status, 401, path);
   }
   assertEquals(sockets.length, before);
-  // Its deadline has passed by itself: still nothing.
-  t = 2_000_000;
-  assertEquals(
-    (await get("/token?turnstile=human", {}, "session-1")).status,
-    401,
-  );
   other.emit("close");
   await tick();
 });
@@ -1356,7 +1381,7 @@ Deno.test("relay: a full relay takes no new caller, and one that ends frees its 
   const { relay, get, token } = testRelay({
     now: () => t,
     limits: { callersTotal: 2 },
-    deadlines: { "session-1": 1_500_000, "session-2": 3_000_000 },
+    deadlines: { "session-1": 1_001_000, "session-2": 3_000_000 },
   });
   const status = async (client: string) =>
     (await get("/token?turnstile=human", {}, client)).status;
@@ -1364,10 +1389,10 @@ Deno.test("relay: a full relay takes no new caller, and one that ends frees its 
   await token("session-2");
   assertEquals(await status("session-3"), 503);
   assertEquals(await status("session-1"), 200, "the known ones go on");
-  t = 1_500_000; // session-1 is over
+  t = 1_001_000; // session-1 is over
   assertEquals(await status("session-3"), 200);
   assertEquals(await status("session-4"), 503);
-  relay.endSession("session-2", 3_000_000);
+  relay.endSession("session-2");
   assertEquals(await status("session-4"), 200);
 });
 
@@ -1430,12 +1455,14 @@ Deno.test("relay: every lookup and connection is told of once, with what it was"
   open.emit("close");
   open.emit("close");
   await tcp("8.8.8.8", 443);
+  await tcp("x".repeat(300), NaN);
   const base = { type: "connection" as const, client: CLIENT, port: 443 };
   assertEquals(events, [
     {
       ...base,
       address: A,
       names: ["a.example", "b.example"],
+      refused: false,
       result: "",
       up: 3,
       down: 3,
@@ -1445,10 +1472,36 @@ Deno.test("relay: every lookup and connection is told of once, with what it was"
       ...base,
       address: "8.8.8.8",
       names: [],
+      refused: true,
       result: "no allowed name answered with 8.8.8.8",
       up: 0,
       down: 0,
       durationMs: 0,
     },
+    {
+      ...base,
+      address: "x".repeat(253),
+      port: 0,
+      names: [],
+      refused: true,
+      result: "port NaN is not allowed",
+      up: 0,
+      down: 0,
+      durationMs: 0,
+    },
   ]);
+});
+
+Deno.test("relay: a refusal of any length closes the socket", async () => {
+  const { tcp } = testRelay();
+  const refused = await tcp("x".repeat(5000), 443);
+  assertEquals(refused.closed?.code, 4013);
+});
+
+Deno.test("relay: an address is ended by the key it is counted by", async () => {
+  const { relay, tcp } = testRelay();
+  const open = await tcp(A, 443, undefined, "2a00:1:2:3::9");
+  await tick();
+  relay.endSession("2a00:1:2:3::1");
+  assertEquals(open.closed?.reason, "the session is over");
 });

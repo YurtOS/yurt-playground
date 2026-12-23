@@ -143,8 +143,10 @@ export type RelayEvent =
     client: string;
     address: string;
     port: number;
-    /** The listed names that answered with the address. */
+    /** The listed names that answered with the address: the latest 8. */
     names: string[];
+    /** Refused by the relay's own rules; no connection was tried. */
+    refused: boolean;
     /** Why it was refused or ended; "" for an ordinary end. */
     result: string;
     /** Bytes from the page, and to it. */
@@ -177,7 +179,8 @@ export type RelayPlatform = {
   humanCheck?: "none";
   /** What tabs may reach; {@link PUBLIC_REACH} when unset. */
   reach?: Reach;
-  /** Told of every lookup, and of every connection when it is over. */
+  /** Told of every lookup within the limit on questions, and of every
+   * connection when it is over. */
   onEvent?(event: RelayEvent): void;
   limits?: Partial<Limits>;
   now?: () => number;
@@ -229,15 +232,16 @@ type Caller = {
 export type Relay = {
   /** Serve `request` from `client`, the caller's address as the platform
    * saw it, or a session's name; a request without one is refused. No token
-   * or connection of the caller's lasts past `deadline`. */
+   * or connection of the caller's lasts past `deadline()`, asked again after
+   * each wait: 0 once its session has ended early. */
   handle(
     request: Request,
     client: string | undefined,
-    deadline?: number,
+    deadline?: () => number,
   ): Promise<Response>;
-  /** Close `client`'s connections, forget its addresses, and refuse it
-   * until `until`, when its session would have ended by itself. */
-  endSession(client: string, until: number): void;
+  /** Close `client`'s connections and forget its addresses. Its `deadline`
+   * is 0 from before this on: the platform knows which sessions ended. */
+  endSession(client: string): void;
   /** Live usage per token id and per caller, for tests. */
   usage: { tokens: Map<string, Usage>; clients: Map<string, Usage> };
 };
@@ -410,9 +414,12 @@ export function createRelay(platform: RelayPlatform): Relay {
   /** Every open connection, for the isolate-wide budgets' evictions. */
   const live = new Set<Live>();
   const callers = new Map<string, Caller>();
-  /** Sessions ended early, until when each is refused. */
-  const endedUntil = new Map<string, number>();
-  const hasEnded = (client: string) => (endedUntil.get(client) ?? 0) > now();
+  const forgetCallers = () => {
+    const t = now();
+    for (const [key, caller] of callers) {
+      if (caller.until <= t) callers.delete(key);
+    }
+  };
   const mayIssue = windowCounter(limits.tokensPerMinute, 60_000, now);
   const mayAsk = windowCounter(limits.dnsPerMinute, 60_000, now);
   const mayClientAsk = windowCounter(
@@ -495,13 +502,8 @@ export function createRelay(platform: RelayPlatform): Relay {
       known.until = Math.max(known.until, until);
       return true;
     }
-    if (callers.size >= limits.callersTotal) {
-      const t = now();
-      for (const [key, caller] of callers) {
-        if (caller.until <= t) callers.delete(key);
-      }
-      if (callers.size >= limits.callersTotal) return false;
-    }
+    if (callers.size >= limits.callersTotal) forgetCallers();
+    if (callers.size >= limits.callersTotal) return false;
     callers.set(client, { until, addresses: new Map() });
     return true;
   };
@@ -533,12 +535,7 @@ export function createRelay(platform: RelayPlatform): Relay {
     const t = now();
     if (t - pruned < PRUNE_EVERY_MS) return;
     pruned = t;
-    for (const [key, caller] of callers) {
-      if (caller.until <= t) callers.delete(key);
-    }
-    for (const [key, until] of endedUntil) {
-      if (until <= t) endedUntil.delete(key);
-    }
+    forgetCallers();
     for (const map of [tokens, clients]) {
       for (const [key, use] of map) {
         if (
@@ -605,9 +602,10 @@ export function createRelay(platform: RelayPlatform): Relay {
         type: "connection",
         client,
         address: host.slice(0, MAX_NAME),
-        port,
+        port: port || 0,
         names: names ?? [],
-        result: why.slice(0, MAX_NAME),
+        refused: true,
+        result: why,
         up: 0,
         down: 0,
         durationMs: 0,
@@ -619,7 +617,7 @@ export function createRelay(platform: RelayPlatform): Relay {
       return refuse(EACCES, `port ${port} is not allowed`);
     }
     if (!isIpv4(host) || !reach.address(host)) {
-      return refuse(EACCES, `${host} is not an allowed IPv4 address`);
+      return refuse(EACCES, "not an allowed IPv4 address");
     }
     if (names === undefined) {
       return refuse(EACCES, `no allowed name answered with ${host}`);
@@ -718,6 +716,7 @@ export function createRelay(platform: RelayPlatform): Relay {
         address: host,
         port,
         names,
+        refused: false,
         result: why,
         up: received,
         down: sent,
@@ -921,7 +920,7 @@ export function createRelay(platform: RelayPlatform): Relay {
   const handle = async (
     request: Request,
     address: string | undefined,
-    deadline = Infinity,
+    deadline = () => Infinity,
   ): Promise<Response> => {
     const url = new URL(request.url);
     const origin = request.headers.get("Origin") ?? "";
@@ -936,7 +935,7 @@ export function createRelay(platform: RelayPlatform): Relay {
     }
     const client = clientKey(address);
     const over = () =>
-      hasEnded(client) || deadline <= now()
+      deadline() <= now()
         ? json(origin, { error: "the session is over" }, 401)
         : undefined;
     if (request.method !== "GET") {
@@ -958,12 +957,13 @@ export function createRelay(platform: RelayPlatform): Relay {
       if (refused !== undefined) return refused;
       prune();
       const t = now();
-      const ttlMs = Math.min(limits.tokenTtlMs, deadline - t);
+      const end = Math.floor(deadline());
+      const ttlMs = Math.min(limits.tokenTtlMs, end - t);
       // Without a deadline, for as long as an address could last that its
       // token asks for.
-      const until = deadline === Infinity
+      const until = end === Infinity
         ? t + limits.tokenTtlMs + limits.addressMs
-        : deadline;
+        : end;
       if (!admit(client, until)) {
         return json(origin, { error: "the relay is full" }, 503);
       }
@@ -1037,8 +1037,8 @@ export function createRelay(platform: RelayPlatform): Relay {
     return new Response("not found\n", { status: 404, headers: cors(origin) });
   };
 
-  const endSession = (client: string, until: number) => {
-    endedUntil.set(client, until);
+  const endSession = (session: string) => {
+    const client = clientKey(session);
     callers.delete(client);
     for (const c of [...live]) {
       if (c.client === client) {

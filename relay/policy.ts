@@ -232,8 +232,9 @@ function nameEntry(text: string): string {
   const entry = text.trim().toLowerCase();
   // `*.corp` is a suffix too; a name alone needs its dot.
   const name = entry.replace(/^\*\./, "any.");
-  // An address is not looked up, so one listed here would open nothing.
-  if (!isHostname(name) || name.endsWith(".") || isIpv4(name)) {
+  // No name ends in a number; an address is not looked up, so one listed
+  // here would open nothing.
+  if (!isHostname(name) || /(^|\.)\d*$/.test(name)) {
     throw new Error(`not a name or *.suffix: ${text.trim()}`);
   }
   return entry;
@@ -270,8 +271,8 @@ export function reachOf(
   const inside = privateNames === undefined || privateNames.trim() === ""
     ? []
     : namesOf(privateNames);
-  if (inside.length > 0 && extra === undefined) {
-    throw new Error("private names without private networks");
+  if (inside.length > 0 && (extra === undefined || allow === undefined)) {
+    throw new Error("private names without private networks and a list");
   }
   if (list !== undefined && extra !== undefined && inside.length === 0) {
     throw new Error("private networks without private names");
