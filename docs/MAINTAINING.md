@@ -439,16 +439,33 @@ A train captures its snapshots in CI. After it pushes the pins branch, if the
 pins lack any of the four snapshot entries (`--check-pin` dropped it, see
 below), `scripts/release-playground.sh` dispatches `release-snapshots.yml`
 (`publish=true`, at the branch head, with the one automatic rerun; it captures
-all four kinds on hosted runners and publishes the `snapshot-<train>`
-prereleases), downloads the run's `snapshot-pins` artifact, merges its entries
-into `artifacts/pins.json`, checks each with `--check-pin` and pushes the commit
-to the pin PR's branch, before the merge prompt. When `--check-pin` keeps all
-four pins nothing is dispatched. `--local-snapshots` keeps the manual flow below
-(no dispatch; the train ends with the reminder to capture by hand). The workflow
-also runs on its own with `publish=false`: it uploads the zips and entries as
-workflow artifacts and `release-snapshot.ts --dry-run` only warns ("would refuse
-to publish") when the train's snapshot release already exists with another
-sha256; with `publish=true` that stays an error.
+all four kinds on hosted runners, checks each one and publishes the
+`snapshot-<train>` prereleases), downloads the run's `snapshot-pins` artifact,
+merges its entries into `artifacts/pins.json`, checks each with `--check-pin`
+and pushes the commit to the pin PR's branch, before the merge prompt. When
+`--check-pin` keeps all four pins nothing is dispatched. `--local-snapshots`
+keeps the manual flow below (no dispatch; the train ends with the reminder to
+capture by hand). The workflow also runs on its own with `publish=false`: it
+uploads the zips and entries as workflow artifacts and
+`release-snapshot.ts --dry-run` only warns ("would refuse to publish") when the
+train's snapshot release already exists with another sha256; with `publish=true`
+that stays an error.
+
+Nobody has to run the snapshot checks for a release: `release-snapshot.ts`, in
+CI and by hand, restores its own capture in headless Chromium before it
+publishes or pins it, and runs the `--live` checks of
+`scripts/verify-snapshots.ts` on it (what it holds, the Notebook's start, Go's
+complete build cache, an up-to-date `go build` within
+`GO_REBUILD_LIMIT_SECONDS`). A kind that fails has no release and no pin entry,
+its job fails, and without all four entries there is no `snapshot-pins`
+artifact, so the train stops. The kinds that passed keep their prereleases, and
+a rerun reuses them. The error in the job's log says which check failed.
+
+What a person still does, once the snapshots are pinned: measure each one's
+`restorePeakMiB` with `scripts/measure-boot.ts` and add it to its pin. It feeds
+the README's table and says nothing about whether the snapshot works, so the
+release does not wait for it. `scripts/verify-snapshots.ts --files`, run by hand
+on the finished pins, still exits 1 while one is missing.
 
 By hand, a snapshot is the kernel's memory after an install in the browser, so
 it is captured locally:
@@ -459,8 +476,8 @@ train (with the pinned blobs installed, the sibling kernel checkout clean at the
 pinned rev, and Playwright's Chromium). It serves the page, runs
 `?snapshot=capture` in headless Chromium, checks that the file decodes in full
 and was built from the pinned kernel and image and the Python the live index
-offers, publishes it as the prerelease `snapshot-<train>`
-(`snapshot-tablet-<train>`, `snapshot-go-<train>`,
+offers, restores it and checks it as above, publishes it as the prerelease
+`snapshot-<train>` (`snapshot-tablet-<train>`, `snapshot-go-<train>`,
 `snapshot-playwright-<train>`) and writes its pin, with its kernel memory and
 what it holds. Go's capture installs `go` with pkg and then builds a warm-up
 program as the login user, so `~/.cache/go-build` holds the compiled standard
@@ -468,17 +485,16 @@ library when it is sealed: a user's first `go run` then compiles only their own
 package. On December 14 the warm-up took 47 minutes of a 49-minute hosted
 capture. Go gets 75 minutes for capture, leaving 15 minutes of the job for
 setup, verification and publication. Run `scripts/measure-boot.ts` with
-`--query 'start&platform=desktop&env=go'` for its `restorePeakMiB`, and
-`scripts/verify-snapshots.ts --live --kind go` checks that a first build
-compiles nothing of the standard library and that the same build again, with
-nothing to compile, is not slow (`GO_REBUILD_LIMIT_SECONDS`). Playwright's
-capture installs `node` with pkg, then stages playwright-core (the site's own
-`playwright-core.tgz`), the `yurt-chrome` module and the example in the login
-home with the same code the `?env=playwright` page runs
-(`src/playwright_setup.ts`), so a restored page only checks them;
-`verify-snapshots.ts --live --kind playwright` checks node loads both. Like
-Go's, it is optional: a train without it is whole, and the page then installs
-live. `--dry-run` stops before the release and the pin; `--tag` names a second
+`--query 'start&platform=desktop&env=go'` for its `restorePeakMiB`. The check of
+its restore makes a first build, which must compile nothing of the standard
+library, and the same build again, which has nothing to compile and must not be
+slow (`GO_REBUILD_LIMIT_SECONDS`). Playwright's capture installs `node` with
+pkg, then stages playwright-core (the site's own `playwright-core.tgz`), the
+`yurt-chrome` module and the example in the login home with the same code the
+`?env=playwright` page runs (`src/playwright_setup.ts`), so a restored page only
+checks them; the check of its restore is that node loads both. Like Go's, it is
+optional: a train without it is whole, and the page then installs live.
+`--dry-run` stops before the release and the pin; `--tag` names a second
 snapshot of one train (a published one is never replaced). A train keeps the pin
 only while `release-snapshot.ts --check-pin` accepts it, and otherwise drops it
 and says to run the script again; so does a change to the page's boot setup
