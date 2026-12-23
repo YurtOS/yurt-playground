@@ -8,7 +8,7 @@
  * changed-paths log, drained just before and just after -- are read out of
  * the guest by the host and kept as one gzipped tar in the Cache API, keyed
  * by the slim image and the exact releases of the set. On a later visit,
- * when the live index still resolves to that set (or the page is offline),
+ * while the live index still offers those releases (or the page is offline),
  * the layer is written straight into the guest's filesystem (seconds) and
  * `pkg` is not run at all.
  *
@@ -348,7 +348,9 @@ export type LayerStore = {
   drop(): Promise<void>;
 };
 
-const LAYER_CACHE = "yurt-python-layer-v1";
+const LAYER_CACHE = "yurt-python-layer-v2";
+/** Deleted unread: it could hold one set's files under another's key. */
+const OLD_LAYER_CACHE = "yurt-python-layer-v1";
 const LAYER_URL = "https://yurt-python-layer.invalid/layer.tar.gz";
 const KEY_HEADER = "x-yurt-layer-key";
 const SHA_HEADER = "x-yurt-layer-sha256";
@@ -362,6 +364,7 @@ export async function browserLayerStore(): Promise<LayerStore | undefined> {
   } catch {
     return undefined;
   }
+  await caches.delete(OLD_LAYER_CACHE).catch(() => false);
   const stored = async () => {
     try {
       return await cache.match(LAYER_URL) ?? undefined;
@@ -369,6 +372,9 @@ export async function browserLayerStore(): Promise<LayerStore | undefined> {
       return undefined;
     }
   };
+  /** A response not read out: its body is let go. */
+  const discard = (response?: Response) =>
+    response?.body?.cancel().catch(() => {});
   const drop = async () => {
     try {
       await cache.delete(LAYER_URL);
@@ -378,12 +384,15 @@ export async function browserLayerStore(): Promise<LayerStore | undefined> {
   };
   return {
     async storedKey(imageSha256) {
-      const key = (await stored())?.headers.get(KEY_HEADER) ?? undefined;
+      const response = await stored();
+      await discard(response);
+      const key = response?.headers.get(KEY_HEADER) ?? undefined;
       return key?.startsWith(`${imageSha256.toLowerCase()}/`) ? key : undefined;
     },
     async get(key) {
       const response = await stored();
       if (response === undefined || response.headers.get(KEY_HEADER) !== key) {
+        await discard(response);
         return undefined;
       }
       try {
@@ -451,16 +460,20 @@ export type LayerInstallDeps<E> = {
    * `pkg` wrote would not be the whole set, while its records, which the
    * layer copies, would list more). */
   pristine: boolean;
-  /** The key the live index resolves the set to now. `undefined` when the
+  /** `stored`, the kept layer's key, while the live index still offers its
+   * releases; else the newest set's key. `undefined` when the
    * repository answered but names no usable set (yanked, removed): then no
    * layer is used either, and `pkg` says why. Throws IndexUnreadable when
    * the index cannot be had (the stored layer is then used); any other
    * throw uses no layer, with a warning. */
-  liveKey(): Promise<string | undefined>;
+  liveKey(stored?: string): Promise<string | undefined>;
   /** The guest's own install; `between` runs right before `pkg` and right
    * after it succeeded. The caller runs all of this in one turn of the
-   * install queue, so nothing else installs meanwhile. */
-  install(between: { before(): void; after(): void }): Promise<void>;
+   * install queue, so nothing else installs meanwhile. Answers the layer
+   * key of what it installed, which may be newer than `liveKey`'s. */
+  install(
+    between: { before(): void; after(): void },
+  ): Promise<string | undefined>;
   /** Whether the sandbox has the Python set now, python3 and the
    * kernel's packages (src/coordinator_start.ts): `undefined` when the
    * probe could not tell. */
@@ -473,10 +486,10 @@ export type LayerInstallDeps<E> = {
  * used. */
 export class IndexUnreadable extends Error {}
 
-/** Install the Python set: from this browser's stored layer when it is
- * the set the live index resolves to (or, when the index cannot be had,
- * the one stored for this image), else with the guest's `pkg` -- keeping
- * what that install wrote as the layer for the next visit. A layer that
+/** Install the Python set: from this browser's stored layer while the live
+ * index still offers its releases (or when the index cannot be had), else
+ * with the guest's `pkg` -- keeping what that install wrote, under the
+ * releases it installed, as the layer for the next visit. A layer that
  * does not apply, or leaves no Python set, is dropped and fails as
  * {@link LayerFailed}. Failing to keep a layer fails nothing. */
 export async function installWithLayer<E>(
@@ -488,11 +501,12 @@ export async function installWithLayer<E>(
     layer !== undefined && store !== undefined && image !== undefined &&
     deps.pristine
   ) {
+    const stored = await store.storedKey(image);
     let key: string | undefined;
     /** The live index could not be had: offline. */
     let offline: IndexUnreadable | undefined;
     try {
-      live = await deps.liveKey();
+      live = await deps.liveKey(stored);
       key = live;
     } catch (error) {
       // No live answer (the index could not be had: offline, not in time,
@@ -501,7 +515,7 @@ export async function installWithLayer<E>(
       // install below uses pkg -- said, not swallowed.
       if (error instanceof IndexUnreadable) {
         offline = error;
-        key = await store.storedKey(image);
+        key = stored;
       } else {
         console.warn("the live Python set could not be resolved:", error);
         key = undefined;
@@ -536,7 +550,7 @@ export async function installWithLayer<E>(
     live !== undefined;
   let drained = false;
   let captured: E[] | undefined;
-  await deps.install({
+  const installed = await deps.install({
     before: () => {
       if (!keep) return;
       try {
@@ -556,10 +570,12 @@ export async function installWithLayer<E>(
     },
   });
   // Nothing written (pkg found the set installed): nothing to keep.
-  if (live !== undefined && captured !== undefined && captured.length > 0) {
+  if (
+    installed !== undefined && captured !== undefined && captured.length > 0
+  ) {
     deps.progress("Python: keeping the install for the next visit");
     try {
-      await store!.put(live, captured);
+      await store!.put(installed, captured);
     } catch {
       // Storage full or blocked: the next visit installs with pkg.
     }

@@ -16,7 +16,8 @@
  *   PLAYGROUND_SLIM_REPO_PARTIAL=<dir>  the same, plus part of a newer set:
  *     a reload must install the same set as before, downloading nothing
  *   PLAYGROUND_SLIM_REPO_NEXT=<dir>     the same, plus a complete newer set:
- *     a reload must install that one, with no change to the page
+ *     a reload must still use the stored install, whose releases are still
+ *     offered, downloading nothing (yurt-playground#490)
  *
  *   deno run -A tests/slim_e2e.ts
  */
@@ -28,7 +29,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureBundle } from "../scripts/serve.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
-import { PACKAGE_REPO_URL } from "../src/packages.ts";
+import { loadCatalog, PACKAGE_REPO_URL } from "../src/packages.ts";
+import {
+  livePythonSet,
+  NO_COMPLETE_SET,
+  pythonInstallRequest,
+} from "../src/python_install.ts";
+import { parsePins } from "../src/pins.ts";
 import { watchCspViolations } from "./csp_watch.ts";
 import {
   aMissingIndexStagesTheImage,
@@ -146,6 +153,14 @@ if (import.meta.main) {
     Deno.env.get("YURT_KERNEL_ROOT") ?? join(repoRoot, "../yurtos-kernel"),
   );
   const repo = Deno.env.get("PLAYGROUND_SLIM_REPO");
+  for (
+    const name of ["PLAYGROUND_SLIM_REPO_PARTIAL", "PLAYGROUND_SLIM_REPO_NEXT"]
+  ) {
+    if (repo === undefined && Deno.env.get(name) !== undefined) {
+      console.error(`slim e2e: ${name} needs PLAYGROUND_SLIM_REPO`);
+      Deno.exit(1);
+    }
+  }
   /** The directory the route answers from: switched between visits. */
   let current = repo;
   const server = startPlaygroundServer(0);
@@ -163,6 +178,8 @@ if (import.meta.main) {
     // Every repository request the browser makes, the coordinator Worker's
     // included, whether the route below answers it or the live repository.
     const fetched: string[] = [];
+    /** Repository requests the directory had no file for. */
+    const missing: string[] = [];
     context.on("request", (request) => {
       if (request.url().startsWith(PACKAGE_REPO_URL)) {
         fetched.push(request.url());
@@ -182,6 +199,7 @@ if (import.meta.main) {
             headers: { "access-control-allow-origin": "*" },
           });
         } catch {
+          missing.push(url);
           await r.fulfill({ status: 404 });
         }
       });
@@ -208,6 +226,14 @@ if (import.meta.main) {
         (globalThis as { __statuses?: string[] }).__statuses ?? []
       );
     const csp = watchCspViolations(page);
+    /** This visit's page could not have the live index, as it logs: it then
+     * takes the stored layer whatever is published. */
+    let offline = false;
+    page.on("console", (m) => {
+      if (m.text().startsWith("the live index could not be had")) {
+        offline = true;
+      }
+    });
     /** What this visit's boot logged about the image, and the slim images it
      * downloaded: a chunk boot that fails stages the image instead. */
     const image: string[] = [];
@@ -228,6 +254,7 @@ if (import.meta.main) {
       from: "pkg" | "layer" = "pkg",
       root: "chunks" | "staged" = "chunks",
     ): Promise<string[]> => {
+      offline = false;
       image.length = 0;
       imagesFetched = 0;
       const statuses: string[] = [];
@@ -356,12 +383,12 @@ if (import.meta.main) {
     // A reload loses the sandbox's files (#81). The live index still names
     // the same set, so the install the first visit kept is written in, and
     // pkg does not run: no archive is fetched, only the index read.
-    let before = fetched.length;
+    const before = fetched.length;
     await bootToReady("reload", "layer");
     if (archivesSince(before).length > 0) {
       throw new Error(`the reload downloaded again: ${archivesSince(before)}`);
     }
-    if (fetched.length === before) {
+    if (fetched.length === before || offline) {
       throw new Error("the reload did not read the repository's index");
     }
     await numpyCell();
@@ -371,35 +398,61 @@ if (import.meta.main) {
     await context.route(index, (route) => route.fulfill({ status: 404 }));
     await context.route(`${PACKAGE_REPO_URL}**`, (route) => route.abort());
     await bootToReady("repository unreachable", "layer", "staged");
+    if (!offline) {
+      throw new Error("the page did not log that the index was unreachable");
+    }
     await numpyCell();
     await context.unroute(index);
     await context.unroute(`${PACKAGE_REPO_URL}**`);
+    /** The set the page's own rule finds newest in the repository `dir`. */
+    const newestIn = async (dir: string) => {
+      const key = await livePythonSet(
+        pythonInstallRequest(parsePins(pins)),
+        undefined,
+        () =>
+          loadCatalog((url) =>
+            Deno.readFile(join(dir, url.slice(PACKAGE_REPO_URL.length)))
+          ),
+      );
+      if (!key || key === NO_COMPLETE_SET) {
+        throw new Error(`${dir} offers no Python set: ${key}`);
+      }
+      return key;
+    };
+    /** A visit with `dir` as the repository: the stored install, with the
+     * index read in full and no archive downloaded. */
+    const staysOnLayer = async (label: string, dir: string) => {
+      current = dir;
+      const before = fetched.length;
+      missing.length = 0;
+      await bootToReady(label, "layer");
+      if (missing.length > 0) {
+        throw new Error(`${label}: ${dir} has no ${missing}`);
+      }
+      if (archivesSince(before).length > 0) {
+        throw new Error(`${label}: downloaded ${archivesSince(before)}`);
+      }
+      if (fetched.length === before || offline) {
+        throw new Error(`${label}: the index was not read in full`);
+      }
+    };
     // Part of a newer set is published: still the complete one.
     const partial = Deno.env.get("PLAYGROUND_SLIM_REPO_PARTIAL");
     if (partial !== undefined) {
-      current = partial;
-      before = fetched.length;
-      // Still the stored install's set: the layer.
-      await bootToReady("partial newer set", "layer");
-      if (archivesSince(before).length > 0) {
-        throw new Error(
-          `with a partial newer set the page downloaded ${
-            archivesSince(before)
-          }`,
-        );
+      if (await newestIn(partial) !== await newestIn(repo!)) {
+        throw new Error(`${partial} offers another complete set`);
       }
+      await staysOnLayer("partial newer set", partial);
       console.log("slim e2e: a partly published set was not chosen");
     }
-    // A complete newer set: the page installs it, with no change to it.
+    // A complete newer set, the stored one still offered: still the layer.
     const next = Deno.env.get("PLAYGROUND_SLIM_REPO_NEXT");
     if (next !== undefined) {
-      current = next;
-      before = fetched.length;
-      const newer = installed(await bootToReady("newer set"));
-      if (newer === first || archivesSince(before).length === 0) {
-        throw new Error(`the newer set was not installed: ${newer}`);
+      if (await newestIn(next) === await newestIn(repo!)) {
+        throw new Error(`${next} offers no newer set`);
       }
-      console.log(`slim e2e: installed the newer set: ${newer}`);
+      await staysOnLayer("newer set", next);
+      console.log("slim e2e: a newer set left the stored install in use");
       await numpyCell();
     }
     csp();
