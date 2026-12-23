@@ -233,7 +233,8 @@ export type Relay = {
   /** Serve `request` from `client`, the caller's address as the platform
    * saw it, or a session's name; a request without one is refused. No token
    * or connection of the caller's lasts past `deadline()`, asked again after
-   * each wait: 0 once its session has ended early. */
+   * each wait: 0 once its session has ended early. An open connection keeps
+   * the end its token had: `endSession` closes it sooner. */
   handle(
     request: Request,
     client: string | undefined,
@@ -910,6 +911,10 @@ export function createRelay(platform: RelayPlatform): Relay {
     Promise.race([dial, timeout]).then(
       async (up) => {
         clearTimeout(timer);
+        // The timer that ends it may be about to run.
+        if (expires <= now()) {
+          end(CLOSE_ERRNO_BASE + EACCES, "the token expired");
+        }
         if (ended) {
           // The page left while the connection was being made.
           up.close();
@@ -1029,7 +1034,8 @@ export function createRelay(platform: RelayPlatform): Relay {
         allowed,
       });
       if (!asked) return json(origin, { error: "not a host name" }, 400);
-      // Before the lookup, which could itself carry data out.
+      // Before the lookup, which could itself carry data out. The page knows
+      // this answer by its words (src/network.ts).
       if (!allowed) return json(origin, { error: "not an allowed name" }, 403);
       let addresses: string[];
       try {

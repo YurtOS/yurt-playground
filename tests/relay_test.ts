@@ -1141,7 +1141,7 @@ function listedRelay(
       client,
     );
     const body = await response.json();
-    return response.ok ? body.addresses : response.status;
+    return response.ok ? body.addresses : `${response.status} ${body.error}`;
   };
   /** Whether a connection opens; it is closed again. */
   const opens = async (host: string, client = CLIENT, port = 443) => {
@@ -1187,7 +1187,7 @@ Deno.test("relay names: a listed name's address is reached, and nothing else", a
       "registry.example.org.evil.test",
     ]
   ) {
-    assertEquals(await ask(name), 403, name);
+    assertEquals(await ask(name), "403 not an allowed name", name);
   }
   assertEquals(looked, [], "a refused name is not looked up");
   for (const name of ["evil.example.com", "inside.example.com"]) {
@@ -1439,10 +1439,12 @@ Deno.test("relay: every lookup and connection is told of once, with what it was"
   );
   await ask("a.example.");
   await ask("b.example");
+  await ask("b.example"); // named once, however often it is asked
   await ask("no.test");
   await ask("x".repeat(400));
   assertEquals(events.splice(0), [
     { type: "lookup", client: CLIENT, name: "a.example.", allowed: true },
+    { type: "lookup", client: CLIENT, name: "b.example", allowed: true },
     { type: "lookup", client: CLIENT, name: "b.example", allowed: true },
     { type: "lookup", client: CLIENT, name: "no.test", allowed: false },
     { type: "lookup", client: CLIENT, name: "x".repeat(253), allowed: false },
@@ -1604,4 +1606,44 @@ Deno.test("relay: an answer that comes after the session is not given", async ()
   deadlines["session-1"] = 0;
   answer([A]);
   assertEquals((await asking).status, 401);
+});
+
+Deno.test("relay: a connect that comes up when its token is over is not used", async () => {
+  let t = 1_000_000;
+  let up: (connection: RelayConnection) => void = () => {};
+  const { tcp } = testRelay({
+    now: () => t,
+    connect: () => new Promise((resolve) => up = resolve),
+  });
+  const socket = await tcp(A, 443);
+  t += 20 * 60 * 1000;
+  const late = echoConnection();
+  up(late.connection);
+  await tick();
+  assertEquals(socket.sent, []);
+  assertEquals(socket.closed?.reason, "the token expired");
+  assert(late.isClosed());
+});
+
+Deno.test("relay: bytes are told of by their direction", async () => {
+  const events: RelayEvent[] = [];
+  const peer: RelayConnection = {
+    readable: new ReadableStream({
+      start: (controller) => controller.enqueue(new Uint8Array(7)),
+    }),
+    writable: new WritableStream(),
+    close: () => {},
+  };
+  const { tcp } = testRelay({
+    onEvent: (event) => events.push(event),
+    connect: () => Promise.resolve(peer),
+  });
+  const open = await tcp(A, 443);
+  await tick();
+  open.emit("message", new Uint8Array(3).buffer);
+  open.emit("close");
+  assertEquals(
+    events.map((e) => e.type === "connection" && [e.up, e.down]),
+    [[3, 7]],
+  );
 });

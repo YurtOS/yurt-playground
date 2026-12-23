@@ -147,13 +147,17 @@ export class RelayClient {
       response = await query(await this.token());
     }
     // A name the relay does not allow is no name here: remembered, so that a
-    // program that keeps asking does not use up the others' questions.
-    if (!response.ok && response.status !== 403) {
+    // program that keeps asking does not use up the others' questions. Any
+    // other 403 (a proxy's own) is a fault.
+    const refused = response.status === 403 &&
+      (await response.json().catch(() => undefined))?.error ===
+        "not an allowed name"; // relay/relay.ts
+    if (!response.ok && !refused) {
       throw new Error(`relay dns: ${response.status}`);
     }
-    const { addresses } = response.ok
-      ? await response.json() as { addresses: string[] }
-      : { addresses: [] };
+    const { addresses } = refused
+      ? { addresses: [] }
+      : await response.json() as { addresses: string[] };
     this.#remember(key, addresses);
     return addresses;
   }
