@@ -1659,6 +1659,13 @@ Deno.test("relay: pages that leave mid-connect use up their caller's places, not
   const other = await tcp(A, 443, undefined, "192.0.2.2");
   assertEquals([connects.length, other.closed], [33, undefined]);
   other.emit("close");
+  // Without a total, as on the public relay, only open ones count.
+  const open = testRelay({
+    limits: { connectMs: 50 },
+    connect: () => new Promise(() => {}),
+  });
+  for (let i = 0; i < 40; i++) (await open.tcp(A, 443)).emit("close");
+  assertEquals(open.connects.length, 40);
   await new Promise((r) => setTimeout(r, 60)); // the connects' timers
 });
 
@@ -1702,10 +1709,10 @@ Deno.test("relay: a connection ends by its session's deadline as it is then", as
   const deadlines = { "session-1": start + 60_000 };
   const { tcp, token } = testRelay({ deadlines });
   const t = await token("session-1");
-  deadlines["session-1"] = Date.now() + 40;
+  deadlines["session-1"] = Date.now() + 400;
   const open = await tcp(A, 443, t, "session-1");
   await tick();
   assertEquals(open.closed, undefined);
-  await new Promise((r) => setTimeout(r, 60));
+  await new Promise((r) => setTimeout(r, 450));
   assertEquals(open.closed?.reason, "the token expired");
 });

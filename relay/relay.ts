@@ -214,7 +214,7 @@ type Live = {
 
 type Usage = {
   open: number;
-  /** Connects still under way whose page has left. */
+  /** Connects still under way whose connection has ended. */
   abandoned: number;
   bytes: number;
   queued: number;
