@@ -48,6 +48,9 @@ export type RelayFetch = (url: string, init: RequestInit) => Promise<Response>;
 export type RelayOptions = {
   /** A tablet's cap per response ({@link TABLET_MAX_BYTES}, #200). */
   tablet: boolean;
+  /** On a server's page, the image's entry the relay serves
+   * (src/packages.ts `packageRepoId`). */
+  repoId?: string;
   fetch?: RelayFetch;
   /** Bytes of `path` forwarded so far, of `total` when it is known. */
   onFetch?: (path: string, received: number, total?: number) => void;
@@ -206,7 +209,8 @@ export async function relayReply(
       method: "GET",
       cache: "no-cache",
       redirect: "error",
-      credentials: "omit",
+      // A server's page is behind a sign-in; another origin gets none.
+      credentials: "same-origin",
       signal: guard.signal,
     });
   } catch (error) {

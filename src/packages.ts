@@ -25,13 +25,29 @@ import {
 } from "./installed_list.ts";
 import { COMMAND_DIRS } from "./image_tools.ts";
 import { TOOL_PACKAGES } from "./snapshot_pin.ts";
-import { DEFAULT_PACKAGE_REPO_URL, packageSources } from "./package_repo.ts";
-import { PACKAGE_REPO_URL } from "./package_repo_url.ts";
+import {
+  DEFAULT_PACKAGE_REPO_URL,
+  loadPackageRepoId,
+  packageSources,
+} from "./package_repo.ts";
+import { PACKAGE_REPO_BY_ID, PACKAGE_REPO_URL } from "./package_repo_url.ts";
 
 /** Where the page fetches the repository from: YurtOS/yurt-packages on
  * GitHub's raw file host, or the build's `PLAYGROUND_PACKAGE_REPO_URL`
  * (src/package_repo.ts). */
-export { PACKAGE_REPO_URL };
+export { PACKAGE_REPO_BY_ID, PACKAGE_REPO_URL };
+
+let configuredRepoId: Promise<string | undefined> | undefined;
+
+/** On a server's page ({@link PACKAGE_REPO_BY_ID}), the id of the image's
+ * trust entry its packages are checked against; `undefined` on any other,
+ * which finds the entry by {@link PACKAGE_REPO_URL}. Read once: a tab keeps
+ * the setting it started with. */
+export function packageRepoId(): Promise<string | undefined> {
+  return configuredRepoId ??= PACKAGE_REPO_BY_ID
+    ? loadPackageRepoId()
+    : Promise.resolve(undefined);
+}
 
 /** What `connect-src` must allow for {@link PACKAGE_REPO_URL}: that
  * repository's files, not every file the host serves. */
@@ -50,6 +66,12 @@ const TRUSTED_REPO = ["YurtOS", "yurt-packages"];
 
 /** The image's `pkg` configuration (yurt-pkg docs/pkg.md, "Trust Inputs"). */
 export const TRUSTED_REPOS_PATH = "/etc/yurt-pkg/trusted-repos.toml";
+/** On a server's page, every entry the image trusts, each at its own URL:
+ * {@link TRUSTED_REPOS_PATH} then holds only the selected one, made from
+ * this at every start (src/boot.ts). Saved with the sandbox, so one saved
+ * under one id can be restored under another. */
+export const IMAGE_TRUSTED_REPOS_PATH =
+  "/etc/yurt-pkg/trusted-repos.image.toml";
 export const TRUST_ROOT_PATH =
   "/etc/yurt-pkg/sigstore-trust-root/trusted_root.json";
 
@@ -277,18 +299,26 @@ function repoTables(toml: string): TomlRepo[] {
  * copy. The signing identity is what `pkg` verifies against; the URL only
  * says where the bytes are. An image with no entry for the repository
  * installs nothing from it.
+ *
+ * On a server's page `repo` is `{ id }`: every address there is the
+ * server's, so the entry is found by its id, whatever its URL.
  */
 export function browserTrustedRepos(
   toml: string,
   mirrorUrl: string,
-  repoUrl: string = PACKAGE_REPO_URL,
+  wanted: string | { id: string } = PACKAGE_REPO_URL,
 ): { toml: string; id: string } {
-  const repo = repoTables(toml).find((table) => isPackageRepo(table, repoUrl));
+  const tables = repoTables(toml);
+  const repo = typeof wanted === "string"
+    ? tables.find((table) => isPackageRepo(table, wanted))
+    : tableById(tables, wanted.id);
   if (repo === undefined) {
     throw new Error(
-      `${TRUSTED_REPOS_PATH} does not trust ${
-        repoUrl === DEFAULT_PACKAGE_REPO_URL ? TRUSTED_REPO.join("/") : repoUrl
-      }`,
+      typeof wanted !== "string"
+        ? `the image has no repository ${JSON.stringify(wanted.id)}`
+        : `${TRUSTED_REPOS_PATH} does not trust ${
+          wanted === DEFAULT_PACKAGE_REPO_URL ? TRUSTED_REPO.join("/") : wanted
+        }`,
     );
   }
   for (const key of ["id", "signing_subject", "signing_issuer"]) {
@@ -304,6 +334,19 @@ export function browserTrustedRepos(
     line.startsWith("url ") ? `url = ${JSON.stringify(mirrorUrl)}` : line
   );
   return { toml: ["[[repo]]", ...lines, ""].join("\n"), id: repo.values.id };
+}
+
+/** The table with this id. Two tables with one id are refused, as `pkg`
+ * refuses them: once one is picked, `pkg` cannot see the other. */
+function tableById(tables: TomlRepo[], id: string): TomlRepo | undefined {
+  const seen = new Set<string>();
+  for (const { values } of tables) {
+    if (seen.has(values.id)) {
+      throw new Error(`the image names ${JSON.stringify(values.id)} twice`);
+    }
+    seen.add(values.id);
+  }
+  return tables.find((table) => table.values.id === id);
 }
 
 /** The table for the page's repository `repoUrl`. At the relay, where the
@@ -376,15 +419,9 @@ export function relayTrustedRepos(
   }
   const relayTarget = tables[target].values.url !== PKG_RELAY_URL;
   let table = -1;
-  return toml.split("\n").flatMap((raw) => {
+  return withOwnUrls(toml, tables, restore).split("\n").flatMap((raw) => {
     const line = raw.trim();
     if (line === "[[repo]]") table++;
-    if (table < 0) return [raw];
-    if (restore(table)) {
-      if (line === RELAY_NOTE || RELAYED_FROM.test(line)) return [];
-      if (!/^url\s*=/.test(line)) return [raw];
-      return [`url = ${JSON.stringify(tables[table].relayedFrom)}`];
-    }
     if (!relayTarget || table !== target || !/^url\s*=/.test(line)) {
       return [raw];
     }
@@ -394,6 +431,37 @@ export function relayTrustedRepos(
       `url = ${JSON.stringify(PKG_RELAY_URL)}`,
     ];
   }).join("\n");
+}
+
+/** `toml` with the tables `restore` picks back at the URL they were relayed
+ * from, without the comment {@link relayTrustedRepos} wrote. */
+function withOwnUrls(
+  toml: string,
+  tables: TomlRepo[],
+  restore: (table: number) => boolean,
+): string {
+  let table = -1;
+  return toml.split("\n").flatMap((raw) => {
+    const line = raw.trim();
+    if (line === "[[repo]]") table++;
+    if (table < 0 || !restore(table)) return [raw];
+    if (line === RELAY_NOTE || RELAYED_FROM.test(line)) return [];
+    if (!/^url\s*=/.test(line)) return [raw];
+    return [`url = ${JSON.stringify(tables[table].relayedFrom)}`];
+  }).join("\n");
+}
+
+/** The image's own `trusted-repos.toml`: `toml` with every entry a page
+ * pointed at its relay back at its own URL. */
+export function ownTrustedRepos(toml: string): string {
+  const tables = repoTables(toml);
+  return withOwnUrls(
+    toml,
+    tables,
+    (i) =>
+      tables[i].values.url === PKG_RELAY_URL &&
+      tables[i].relayedFrom !== undefined,
+  );
 }
 
 /** The first line of the comment {@link relayTrustedRepos} writes. */
@@ -1400,6 +1468,9 @@ type InstallOptions = {
   fetcher?: Fetcher;
   base?: string;
   cache?: ArchiveCache;
+  /** {@link packageRepoId}, for tests: install against the image's entry
+   * with this id. */
+  repoId?: string;
   /** {@link INSTALL_STALL_MS}; shorter in tests. */
   stallMs?: number;
   /** {@link INSTALL_RUN_CEILING_MS}; shorter in tests. */
@@ -1447,6 +1518,7 @@ async function installWatched(
     return bytes;
   };
   const base = options.base ?? PACKAGE_REPO_URL;
+  const repoId = options.repoId ?? await packageRepoId();
   const names = typeof request === "string"
     ? [request]
     : "set" in request
@@ -1503,7 +1575,13 @@ async function installWatched(
   // A guest process too: a sandbox that stops answering here is the
   // sandbox's stall, not a download's.
   const trusted = new TextDecoder().decode(
-    await watcher.watched(() => host.readFile(TRUSTED_REPOS_PATH)).catch(() => {
+    await watcher.watched(() =>
+      // A sandbox no server's page started has only the image's own file.
+      repoId === undefined
+        ? host.readFile(TRUSTED_REPOS_PATH)
+        : host.readFile(IMAGE_TRUSTED_REPOS_PATH)
+          .catch(() => host.readFile(TRUSTED_REPOS_PATH))
+    ).catch(() => {
       throw new Error(
         `this image has no ${TRUSTED_REPOS_PATH}, so it cannot install packages`,
       );
@@ -1515,7 +1593,11 @@ async function installWatched(
   const run = (archives: Map<string, Uint8Array>, status: string) => {
     const dir = STAGING_DIR;
     const mirror = `${dir}/repo`;
-    const config = browserTrustedRepos(trusted, `file://${mirror}/`);
+    const config = browserTrustedRepos(
+      trusted,
+      `file://${mirror}/`,
+      repoId === undefined ? undefined : { id: repoId },
+    );
     // Copies: the catalog keeps its own, and staged files are transferred.
     const files: StagedFile[] = [
       { path: `${mirror}/index.json`, bytes: catalog.indexBytes.slice() },
@@ -1611,13 +1693,16 @@ async function installWatched(
   for (const release of releases) {
     const key = `sha256:${release.sha256.toLowerCase()}.bundle`;
     used.push(key);
-    let bundle = await cache?.get(key);
+    // Not on a server's page: its operator can point one id at another
+    // repository or signer, and the same archive then has another signature.
+    const bundles = repoId === undefined ? cache : undefined;
+    let bundle = await bundles?.get(key);
     if (bundle === undefined) {
       bundle = await fetcher(
         `${base}${release.url}.bundle`,
         METADATA_MAX_BYTES,
       );
-      await cache?.put(key, bundle);
+      await bundles?.put(key, bundle);
     }
     // A signature is only known good once pkg has verified it.
     fromCache.push(key);

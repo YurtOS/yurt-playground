@@ -54,6 +54,10 @@ import type { ChunkedLowerBoot } from "./image_chunks.ts";
 import { captureLayer } from "./python_layer.ts";
 import { watchGuestMemoryRefusals } from "./memory_refused.ts";
 import {
+  browserTrustedRepos,
+  IMAGE_TRUSTED_REPOS_PATH,
+  ownTrustedRepos,
+  PKG_RELAY_URL,
   relayTrustedRepos,
   TRUSTED_REPOS_PATH,
   trustsRelay,
@@ -1130,7 +1134,10 @@ async function startPlayground(
   }
   // Before any guest process: the relay's port is free, and the first
   // `pkg` already finds the configuration pointing at it.
-  const pkgRelay = env.pkgRelay === undefined
+  // On a server's page only once the image has the entry the server names.
+  const repoId = env.pkgRelay?.repoId;
+  const selected = repoId === undefined || selectTrustedRepo(env, mk, repoId);
+  const pkgRelay = env.pkgRelay === undefined || !selected
     ? undefined
     : startPkgRelay(mk, env.pkgRelay);
   // The guest's DevTools endpoint (src/cdp_bridge.ts): a port taken for
@@ -1164,11 +1171,45 @@ async function startPlayground(
       },
     };
   try {
-    const relayed = pkgRelay !== undefined && pointPkgAtRelay(mk);
+    const relayed = pkgRelay !== undefined &&
+      (repoId !== undefined || pointPkgAtRelay(mk));
     return await startShell(env, mk, stopWatchingRefusals, sh, relay, relayed);
   } catch (error) {
     relay?.stop();
     throw error;
+  }
+}
+
+/** On a server's page: leave `pkg` the one entry with this id, at the relay,
+ * and keep the image's whole file beside it. The relay can fetch only that
+ * repository, and `pkg update` fails when any entry cannot be reached. An
+ * image without the entry, or with a file the page cannot read, gets none,
+ * never another one, and the terminal says why. */
+function selectTrustedRepo(
+  env: PlaygroundEnv,
+  mk: KernelHostInterface,
+  id: string,
+): boolean {
+  const read = (path: string) =>
+    new TextDecoder().decode(readGuestFile(mk, KERNEL_PID, path, 1024 * 1024));
+  const write = (path: string, text: string) =>
+    writeRamfsFile(mk, path, new TextEncoder().encode(text));
+  try {
+    let image = read(IMAGE_TRUSTED_REPOS_PATH);
+    if (image === "") {
+      image = ownTrustedRepos(read(TRUSTED_REPOS_PATH));
+      write(IMAGE_TRUSTED_REPOS_PATH, image);
+    }
+    write(
+      TRUSTED_REPOS_PATH,
+      browserTrustedRepos(image, PKG_RELAY_URL, { id }).toml,
+    );
+    return true;
+  } catch (error) {
+    write(TRUSTED_REPOS_PATH, "");
+    const why = error instanceof Error ? error.message : String(error);
+    env.term.write(`No packages: ${why}.\r\n`);
+    return false;
   }
 }
 

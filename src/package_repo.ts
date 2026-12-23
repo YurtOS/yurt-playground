@@ -12,6 +12,7 @@
  * `packageRepoImports`), and the policy (src/csp.ts) admits it.
  */
 import { denoEnv } from "./network_config.ts";
+import { siteUrl } from "./site_url.ts";
 
 /** GitHub's raw file host, which answers with
  * `Access-Control-Allow-Origin: *`. */
@@ -59,4 +60,28 @@ export function packageSources(url: string): string[] {
   return url === DEFAULT_PACKAGE_REPO_URL
     ? ["https://raw.githubusercontent.com/YurtOS/yurt-packages/"]
     : [url];
+}
+
+/** Where a server's page reads which trust entry its packages belong to. */
+export const PACKAGES_CONFIG_PATH = "config/packages.json";
+
+/** The entry's id in {@link PACKAGES_CONFIG_PATH}'s JSON. Throws on anything
+ * that is not one: a page that guessed could pick another signer. */
+export function packageRepoIdOf(config: unknown): string {
+  const id = (config as { repoId?: unknown } | null)?.repoId;
+  // pkg's own rule for an id (yurt-pkg `validate_package_name`).
+  if (typeof id !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(id)) {
+    throw new Error(`${PACKAGES_CONFIG_PATH}: no repository id`);
+  }
+  return id;
+}
+
+export async function loadPackageRepoId(
+  fetchFn: typeof fetch = fetch,
+): Promise<string> {
+  const response = await fetchFn(siteUrl(`./${PACKAGES_CONFIG_PATH}`));
+  if (!response.ok) {
+    throw new Error(`${PACKAGES_CONFIG_PATH}: HTTP ${response.status}`);
+  }
+  return packageRepoIdOf(await response.json());
 }

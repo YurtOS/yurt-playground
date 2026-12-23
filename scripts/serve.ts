@@ -75,18 +75,29 @@ async function writeAtomic(path: string, text: string): Promise<void> {
  * bundles: src/package_repo_url.ts replaced by a module holding the
  * configured URL, since the browser has no environment to read it from
  * (src/package_repo.ts). None when it is unset: the bundles are as before.
+ * For a server's build (`ownOrigin`) the module instead names `packages/`
+ * next to the bundles, and says the image's entry is chosen by id.
  * The module is named by its content and kept, next to the import map
  * (gitignored), so overlapping {@link ensureBundle} calls write and read
  * the same bytes.
  */
 export async function packageRepoImports(
   env: (name: string) => string | undefined = denoEnv,
+  ownOrigin = false,
 ): Promise<Record<string, string>> {
   const url = packageRepoUrl(env);
-  if (url === DEFAULT_PACKAGE_REPO_URL) return {};
+  const configured = url !== DEFAULT_PACKAGE_REPO_URL;
+  if (ownOrigin && configured) {
+    throw new Error(
+      "a server's build has its packages on its own origin: unset PLAYGROUND_PACKAGE_REPO_URL",
+    );
+  }
+  if (!ownOrigin && !configured) return {};
   const text = `export const PACKAGE_REPO_URL: string = ${
-    JSON.stringify(url)
-  };\n`;
+    ownOrigin
+      ? 'new URL("./packages/", import.meta.url).href'
+      : JSON.stringify(url)
+  };\nexport const PACKAGE_REPO_BY_ID: boolean = ${ownOrigin};\n`;
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
   );
@@ -114,8 +125,11 @@ export function servePageWithPins(
   );
 }
 
-export async function ensureBundle(kernel = kernelRoot()): Promise<void> {
-  await bundleAll(kernel, await packageRepoImports());
+export async function ensureBundle(
+  kernel = kernelRoot(),
+  ownOriginPackages = false,
+): Promise<void> {
+  await bundleAll(kernel, await packageRepoImports(denoEnv, ownOriginPackages));
 }
 
 async function bundleAll(

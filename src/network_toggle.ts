@@ -144,7 +144,7 @@ async function fetchRelayToken(
       encodeURIComponent(await humanAnswer(network.siteKey, container))
     }`;
   const response = await fetch(`${network.relay}/token${query}`, {
-    credentials: "omit",
+    credentials: "same-origin",
   });
   if (!response.ok) throw new Error(`relay token: ${response.status}`);
   const { token, ttl } = await response.json();

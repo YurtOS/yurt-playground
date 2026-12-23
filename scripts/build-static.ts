@@ -261,6 +261,10 @@ export type BuildOptions = {
    * only the snapshots in PREVIEW_SNAPSHOT_KINDS
    * (scripts/lib/gh_pages_preview.ts). Never with analytics. */
   ghPagesPreview?: boolean;
+  /** The page a self-hosted server serves (`--server`): it installs from
+   * `/packages/` on its own origin, and the server answers
+   * `config/packages.json` (src/package_repo.ts) with the trust entry's id. */
+  server?: boolean;
 };
 
 /** The device snapshots a build publishes when it has them: every kind,
@@ -293,7 +297,7 @@ export function beaconToken(
 export async function buildStaticSite(
   options: BuildOptions = {},
 ): Promise<void> {
-  await ensureBundle(kernelRoot());
+  await ensureBundle(kernelRoot(), options.server);
   await Deno.remove(distDir, { recursive: true }).catch(() => {});
   await Deno.mkdir(join(distDir, "demo"), { recursive: true });
   await copyFiles(STATIC_FILES, publicDir, distDir);
@@ -552,7 +556,7 @@ export async function siteHeaders(
 }
 
 if (import.meta.main) {
-  const flags = ["--web-analytics", "--gh-pages-preview"];
+  const flags = ["--web-analytics", "--gh-pages-preview", "--server"];
   const unknown = Deno.args.filter((arg) => !flags.includes(arg));
   if (unknown.length > 0) {
     throw new Error(`build-static: unknown arguments ${unknown.join(" ")}`);
@@ -562,5 +566,9 @@ if (import.meta.main) {
   if (webAnalytics && ghPagesPreview) {
     throw new Error("build-static: a preview never counts visitors");
   }
-  await buildStaticSite({ webAnalytics, ghPagesPreview });
+  const server = Deno.args.includes("--server");
+  if (server && (webAnalytics || ghPagesPreview)) {
+    throw new Error("build-static: --server goes with no other flag");
+  }
+  await buildStaticSite({ webAnalytics, ghPagesPreview, server });
 }
