@@ -44,13 +44,13 @@ yurt pull playground
 ```
 
 ```text
-using the playground image from desktop-playground-2026.12.19-8fe11f7 (this CLI's train)
-pulling https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.19-8fe11f7/playground.yurtimg
+using the playground image from desktop-playground-2026.12.22-d0a5a6b.2 (this CLI's train), pinned to sha256 b2acf115bcc95844de45e1f51266fde4733ccf61c3c00076a9827a027eb15ee8
+pulling https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.22-d0a5a6b.2/playground.yurtimg
 /var/lib/yurt/.yurt/images/playground.yurtimg
 compiling node and python3 in the background (log: /var/lib/yurt/.yurt/state/warm.log)
 ```
 
-That is the output of `yurt` `0.1.3+playground.2026.12.19.8fe11f7` (what
+That is the output of `yurt` `0.1.3+playground.2026.12.22.d0a5a6b.2` (what
 `yurt --version` prints; the `docker pull` lines make sure your cached `latest`
 is not an older one). `yurt pull playground` takes the playground image of the
 CLI's own train.
@@ -80,7 +80,7 @@ yours instead of `/var/lib/yurt`. The Python service then needs nothing else. Go
 and Rust still use Docker to build and package: the Rust build runs in the
 `yurtos/yurt-sdk` container, and both images are written by `docker build`. For
 Go, copy the program straight into the image directory,
-`mkdir go/image && yurt cp go-build:/home/user/counter/server go/image/server`,
+`mkdir -p go/image && yurt cp go-build:/home/user/counter/server go/image/server`,
 in place of the `yurt cp` and `docker cp` lines. The rest of this guide uses the
 container.
 
@@ -258,7 +258,7 @@ permission, so `chmod` gives it back; without it, the sandbox does not boot
 what `docker save` writes:
 
 ```sh
-mkdir go/image
+mkdir -p go/image
 docker cp doc-yurt:/var/lib/yurt/go-server go/image/server
 chmod 755 go/image/server
 printf 'root:x:0:0:root:/root:/usr/local/bin/server\n' > go/image/passwd
@@ -423,10 +423,10 @@ rust-8083
 
 ## Measured times
 
-Measured on 2026-12-20 (UTC), in a run of this guide's commands: on an Apple
+Measured on 2026-12-23 (UTC), in a run of this guide's commands: on an Apple
 Silicon Mac (arm64), in Docker (colima, 6 CPUs, 12 GiB), with the released
-images `yurtos/yurt:latest` (yurt 0.1.3+playground.2026.12.19.8fe11f7) and
-`yurtos/yurt-sdk:latest` (SDK 0.0.55, Rust 1.100.1). "First answer" runs from
+images `yurtos/yurt:latest` (yurt 0.1.3+playground.2026.12.22.d0a5a6b.2) and
+`yurtos/yurt-sdk:latest` (SDK 0.0.58, Rust 1.100.1). "First answer" runs from
 `yurt run` to the first HTTP answer, in a new container, and "restore" from
 `yurt restore` to the restored copy's first answer, for each of three copies:
 each time was taken by running the command, then `curl` in a loop until the
@@ -435,26 +435,23 @@ counts toward the service's request counter.
 
 | Service                          | Build                                                                                | First answer | Checkpoint      | Restore (3 copies) |
 | -------------------------------- | ------------------------------------------------------------------------------------ | ------------ | --------------- | ------------------ |
-| Python (`yurt commit`, `run -d`) | 5.9 s (sandbox, copy, commit)                                                        | 2.1 s        | 0.30 s, 49.6 MB | 0.54-0.64 s        |
-| Go (`FROM scratch`, `--init`)    | 1 min 53 s: `pkg update` 3.0 s, `pkg install go` 12.4 s, `go build` 98 s             | 1.6 s        | 0.33 s, 22.5 MB | 0.21-0.23 s        |
-| Rust (`FROM scratch`, `--init`)  | 3.9 s `cargo-yurt build` (with the container's start), 0.3 s `docker build` + import | 0.22 s       | 0.05 s, 0.8 MB  | 0.09-0.10 s        |
+| Python (`yurt commit`, `run -d`) | 6.8 s (sandbox, copy, commit)                                                        | 2.1 s        | 0.34 s, 49.6 MB | 0.44-0.47 s        |
+| Go (`FROM scratch`, `--init`)    | 1 min 52 s: `pkg update` 2.4 s, `pkg install go` 12.4 s, `go build` 97 s             | 1.6 s        | 0.33 s, 22.5 MB | 0.17-0.20 s        |
+| Rust (`FROM scratch`, `--init`)  | 2.4 s `cargo-yurt build` (with the container's start), 0.3 s `docker build` + import | 0.23 s       | 0.06 s, 0.8 MB  | 0.09 s             |
 
 ## Things to know
 
-- **An `--init` program gets no arguments.** `yurt run --init PATH IMAGE` boots
-  `PATH` with no arguments but its own name, and a command after the image is
-  refused. The image's `Entrypoint`, `Cmd` and `Env` are not used either. Pass
-  settings with `-e`, which does reach the program:
+- **An `--init` program takes arguments.** What follows the image goes to the
+  program that `--init` names; without any, the image's `Cmd` does. `-e` sets
+  environment variables, which reach the program too:
 
   ```sh
-  yurt run --name rust-args --init /usr/local/bin/server rust-server --port 9000
   yurt run --name rust-env -e PORT=9000 -p 0.0.0.0:8083:9000 --init /usr/local/bin/server rust-server
   until curl -sf localhost:8083; do sleep 0.2; done
   yurt rm rust-env
   ```
 
   ```text
-  yurt: --init boots one program as pid 1: there is no shell to run a command in, and no terminal
   rust-env
   rust count=1 started_ms=1797750655507
   rust-env
