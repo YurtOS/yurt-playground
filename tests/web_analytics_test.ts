@@ -101,6 +101,11 @@ Deno.test("with no token the policy and the pages are untouched", async () => {
     await injectBeacon(dir, "");
     assertEquals(await readPages(dir), before);
     const headers = await siteHeaders(dir, "");
+    // Browsers must never load the site over plain http again.
+    assertStringIncludes(
+      headers,
+      "\n  Strict-Transport-Security: max-age=31536000\n",
+    );
     assertEquals(headers.includes("cloudflareinsights"), false);
   } finally {
     await Deno.remove(dir, { recursive: true });
