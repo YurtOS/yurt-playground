@@ -540,7 +540,7 @@ CPython's time as 1, `yurt run` takes about **6.5x** as long, the playground
 page in Chromium **4.3x**, and Pyodide in the same Chromium **2.6x** (geometric
 means). So Pyodide runs this Python about 1.6x as fast as the Yurt page.
 
-Measured on a Google Cloud `n2-standard-8` with nothing else running. Each cell
+Measured on a Google Cloud `n2-standard-8` rented for this run alone. Each cell
 is the median of five rounds' ratios, each round against its own native run;
 then the time per loop, and the lowest and highest round:
 
@@ -566,19 +566,20 @@ the download from the live site, and Pyodide's `loadPyodide()` alone took
 
 Only one part has a figure of its own. **Asyncify**, the instrumentation that
 lets Yurt suspend a guest (for `fork` and checkpoints), makes CPython 3.14.7
-1.9-2.0x slower than the same module without it: measured separately (December
-2026, the same machine type, on Wasmtime, 10 other workloads) and recorded in a
-repository that is not public. If it holds for these seven workloads too, which
-was not tested, 6.5x leaves very roughly 3.3x for everything else: WebAssembly
-itself, Wasmtime's code generation, and the build. **The build** differs too:
-the native CPython has profile-guided and link-time optimisation and Yurt's has
-neither, so the ratio is not wasm's cost alone. The Asyncify figure is not
-applied to the browser columns, which run on V8. Why the page is faster than
-`yurt run` was not investigated.
+take 1.9-2.0x as long as the same module without it: measured separately
+(December 2026, the same machine type, on Wasmtime, 10 other workloads) and
+recorded in a repository that is not public. If it holds for these seven
+workloads too, which was not tested, 6.5x leaves very roughly 3.3x for
+everything else: WebAssembly itself, Wasmtime's code generation, and the build.
+**The build** differs too: the native CPython has profile-guided and link-time
+optimisation and Yurt's has neither, so the ratio is not wasm's cost alone. The
+Asyncify figure is not applied to the browser columns, which run on V8. Why the
+page is faster than `yurt run` was not investigated.
 
 The `float64` product measures the BLAS library more than Python: native NumPy
-calls OpenBLAS on a CPU with AVX-512, Yurt's NumPy its own small `yurt-blas`.
-The `int64` product uses NumPy's own loops everywhere.
+calls OpenBLAS on a CPU with AVX-512, Yurt's NumPy its own small `yurt-blas`,
+and Pyodide's build reports no BLAS library and no SIMD. The `int64` product
+uses NumPy's own loops everywhere.
 
 ### Versions and method
 
@@ -596,12 +597,12 @@ The `int64` product uses NumPy's own loops everywhere.
   `sys.maxsize`, so the 32-bit Pythons are given the 64-bit value while it
   loads. Its loop is 20 `json.loads` calls per document, so pyperformance
   reports a twentieth of the time shown here. `bench.py` stands in for `pyperf`,
-  which starts a process per value and does not run in Pyodide.
-- **Values:** a loop count calibrated to take about 0.4 s, 3 values thrown away,
-  8 kept, all in one process. The nine workloads share that process, except on
-  the Yurt page, which starts a new `python3` for each. Five rounds, one
-  configuration at a time, each round starting with a different one. OpenBLAS is
-  limited to one thread.
+  which starts worker processes and so does not run in Pyodide.
+- **Values:** a loop count calibrated to take at least 0.4 s, 3 values thrown
+  away, 8 kept, all in one process. The nine workloads share that process,
+  except on the Yurt page, which starts a new `python3` for each. Five rounds,
+  one configuration at a time, each round starting one configuration later.
+  OpenBLAS is limited to one thread.
 - **Answers:** each workload's result is computed once, outside the timing, and
   compared; the summary fails if one differs between configurations or a round
   is missing.
@@ -611,15 +612,17 @@ The `int64` product uses NumPy's own loops everywhere.
 The scripts and the raw log are in
 [`benchmarks/python-vs-native-2026-12-23/`](benchmarks/python-vs-native-2026-12-23/).
 Everything comes from public downloads. The live page moves to each new train:
-`https://yurt-playground.pages.dev/pins.json` names the one it is on, so use
-that train's CLI and image. On x86-64 Ubuntu 24.04, about 35 minutes:
+`https://yurt-playground.pages.dev/pins.json` names the one it is on. Use that
+train's CLI and image; if it has no `desktop-<train>` release (a browser-only
+train), the page and `yurt run` cannot be compared on one train. On x86-64
+Ubuntu 24.04 with `curl`, `uv` and Node 22 (with `npm`), about 35 minutes:
 
 ```sh
 B=$PWD/docs/benchmarks/python-vs-native-2026-12-23
 U=https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.22-d0a5a6b.2
 curl -fLO $U/yurt-x86_64-unknown-linux-gnu.deb && sudo apt-get install -y ./yurt-x86_64-unknown-linux-gnu.deb
 curl -fLO $U/playground.yurtimg && yurt pull -t playground ./playground.yurtimg
-pip download --no-deps --no-binary :all: pyperformance==1.14.0 && tar xzf pyperformance-1.14.0.tar.gz
+uvx pip download --no-deps --no-binary :all: pyperformance==1.14.0 && tar xzf pyperformance-1.14.0.tar.gz
 uv venv -p 3.14.6 native && uv pip install -p native/bin/python numpy==2.5.0
 npm pack pyodide@314.0.8 && tar xzf pyodide-314.0.8.tgz   # unpacks to package/
 (cd package && curl -fLO https://cdn.jsdelivr.net/pyodide/v314.0.8/full/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl)
