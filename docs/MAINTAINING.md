@@ -456,8 +456,8 @@ CI and by hand, restores its own capture in headless Chromium before it
 publishes or pins it, and runs the `--live` checks of
 `scripts/verify-snapshots.ts` on it (what it holds, the Notebook's start, Go's
 complete build cache, an up-to-date `go build` within
-`GO_REBUILD_LIMIT_SECONDS`). A kind that fails has no release and no pin entry,
-its job fails, and without all four entries there is no `snapshot-pins`
+`GO_REBUILD_LIMIT_SECONDS`). A kind that fails is not released and has no pin
+entry, its job fails, and without all four entries there is no `snapshot-pins`
 artifact, so the train stops. The kinds that passed keep their prereleases, and
 a rerun reuses them. The error in the job's log says which check failed.
 

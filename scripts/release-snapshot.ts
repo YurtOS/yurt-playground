@@ -107,7 +107,8 @@ const REPO = "YurtOS/yurt-playground";
 const ASSET = "sandbox.seal.zip";
 /** Go warms its standard library cache before sealing. This took 47 minutes
  * on December 14. The December 10 capture timed out after an hour (#442).
- * Reserve 15 minutes of the 90-minute job for setup and publication. */
+ * Reserve 15 minutes of the 90-minute job for setup, the check of the
+ * restored snapshot and publication. */
 export function captureTimeoutMs(kind: SnapshotKind): number {
   return (kind === "go" ? 75 : 15) * 60_000;
 }

@@ -523,12 +523,13 @@ async function probeKind(
     const meminfo = (await exec("cat /proc/meminfo")).stdout;
     const df = (await exec("df -k")).stdout.trim();
     const line = logs.find((text) => /bytes of kernel memory/.test(text));
+    const refusal = logs.find((text) => /booting the image instead/.test(text));
+    if (refusal !== undefined) console.error(`${kind}: ${refusal}`);
     const bytes = line?.match(/(\d+) bytes of kernel memory/)?.[1];
     const memTotal = meminfo.match(/MemTotal:\s+(\d+)/)?.[1];
     return {
       kind,
-      restored: line !== undefined &&
-        !logs.some((text) => /booting the image instead/.test(text)),
+      restored: line !== undefined && refusal === undefined,
       restoredBytes: bytes === undefined ? null : Number(bytes),
       processes: ps.stdout.trim().split("\n").slice(1).map((row) => row.trim()),
       python,
@@ -585,7 +586,7 @@ export async function verifyCapturedSnapshot(
   }
   if (problems.length > 0) {
     throw new Error(
-      `the ${kind} snapshot failed its checks; it is not published or pinned:\n${
+      `the ${kind} snapshot failed its checks; this run did not publish or pin it (if ${pin.release} is already published, every run reuses it: delete that release and its tag by hand if it is bad):\n${
         problems.join("\n")
       }`,
     );
