@@ -261,10 +261,10 @@ and 4; the others are by hand, and nothing checks them yet:
    shell/userland suite, plus timings. Add the latest LTP nightly result (its
    cases run and passed) and the agents (`pkg install gemini-cli`, then
    `gemini --version`). Compare with the previous train's rates and file each
-   new failure as an issue on that Project. The 2026-12-20 baseline (train
-   `playground-2026.12.19-8fe11f7`) is PyPI 118 of 150 (pure Python 115 of 116:
-   soupsieve's import check needs bs4), npm 55 of 61, shell 59 of 63 (no `flock`
-   or `mkfifo` applet, and `timeout` does not exit with 124).
+   new failure as an issue on that Project. The 2026-12-23 baseline (train
+   `playground-2026.12.22-d0a5a6b.2`) is PyPI 134 of 150 (soupsieve's import
+   check needs bs4), npm 55 of 61, shell 59 of 63 (no `flock` or `mkfifo`
+   applet, and `timeout` does not exit with 124).
 10. When a number or a fact on <https://yurtos.com> changed, update it in
     YurtOS/yurtos-site (`public/index.html`, and `onepager/CLAIMS.md` for the
     onepagers) and deploy by hand, with the owner's OK:
