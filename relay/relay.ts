@@ -236,7 +236,7 @@ export type Relay = {
    * saw it, or a session's name; a request without one is refused. No token
    * or connection of the caller's lasts past `deadline()`, asked again after
    * each wait: 0 once its session has ended early. An open connection keeps
-   * the end its token had: `endSession` closes it sooner. */
+   * the end it opened with: `endSession` closes it sooner. */
   handle(
     request: Request,
     client: string | undefined,
@@ -921,7 +921,8 @@ export function createRelay(platform: RelayPlatform): Relay {
         limits.connectMs,
       );
     });
-    const dial = platform.connect(host, port);
+    // A throw is a failed connect too.
+    const dial = (async () => await platform.connect(host, port))();
     const settled = () => {
       connecting = false;
       if (ended) abandon(-1);
@@ -1088,7 +1089,8 @@ export function createRelay(platform: RelayPlatform): Relay {
           headers: cors(origin),
         });
       }
-      return tcp(request, url, token, client);
+      const expires = Math.min(token.expires, deadline());
+      return tcp(request, url, { ...token, expires }, client);
     }
     return new Response("not found\n", { status: 404, headers: cors(origin) });
   };

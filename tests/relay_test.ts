@@ -1594,7 +1594,7 @@ Deno.test("relay: without a list, a caller's place is free when its token expire
 });
 
 Deno.test("relay: an answer that comes after the session is not given", async () => {
-  let answer: (ips: string[]) => void = () => {};
+  let answer: ((ips: string[]) => void) | undefined;
   const deadlines = { "session-1": 2_000_000 };
   const { get, token } = testRelay({
     now: () => 1_000_000,
@@ -1603,7 +1603,7 @@ Deno.test("relay: an answer that comes after the session is not given", async ()
   });
   const t = encodeURIComponent(await token("session-1"));
   const asking = get(`/dns?name=a.example&token=${t}`, {}, "session-1");
-  await tick();
+  while (answer === undefined) await tick();
   deadlines["session-1"] = 0;
   answer([A]);
   assertEquals((await asking).status, 401);
@@ -1676,4 +1676,36 @@ Deno.test("relay: a socket that cannot be told of its connection ends it", async
   await tick();
   assert(peer.isClosed());
   assertEquals(relay.usage.clients.get(CLIENT)?.open, 0);
+});
+
+Deno.test("relay: a connect that throws frees its place", async () => {
+  let fail = true;
+  const { tcp } = testRelay({
+    limits: { socketsTotal: 1 },
+    connect: () => {
+      if (fail) throw new Error("no such network");
+      return Promise.resolve(echoConnection().connection);
+    },
+  });
+  const failed = await tcp(A, 443);
+  await tick();
+  assertEquals(failed.closed?.code, 4111);
+  fail = false;
+  const next = await tcp(A, 443);
+  await tick();
+  assertEquals(next.sent[0], "ok");
+  next.emit("close");
+});
+
+Deno.test("relay: a connection ends by its session's deadline as it is then", async () => {
+  const start = Date.now();
+  const deadlines = { "session-1": start + 60_000 };
+  const { tcp, token } = testRelay({ deadlines });
+  const t = await token("session-1");
+  deadlines["session-1"] = Date.now() + 40;
+  const open = await tcp(A, 443, t, "session-1");
+  await tick();
+  assertEquals(open.closed, undefined);
+  await new Promise((r) => setTimeout(r, 60));
+  assertEquals(open.closed?.reason, "the token expired");
 });
