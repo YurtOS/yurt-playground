@@ -99,7 +99,8 @@ only public addresses are reachable.
 
 Whatever either list names, neither check lets a tab reach `0.0.0.0/8`,
 `127.0.0.0/8` (loopback), `169.254.0.0/16` (where cloud metadata services live)
-or `224.0.0.0/3`.
+or `224.0.0.0/3`. The relay also always refuses `168.63.129.16`, the address of
+Azure's platform services.
 
 The page's half needs a kernel from yurtos-kernel#6957 or later; an older kernel
 ignores the list and refuses every private address.
