@@ -112,10 +112,12 @@ Deno.test("server session: the relay client keeps nothing of the one before", as
   relay.forget();
   const next = relay.token();
   assertEquals(tokens.length, 2, "not the old one's");
-  tokens[1]("new");
-  await next;
   tokens[0]("old");
   await early;
+  const same = relay.token();
+  assertEquals(tokens.length, 2, "one at a time");
+  tokens[1]("new");
+  assertEquals(await Promise.all([next, same]), ["new", "new"]);
   assertEquals(await relay.token(), "new");
   // A name under way, and one that is known.
   const before = relay.resolve("a.example");
