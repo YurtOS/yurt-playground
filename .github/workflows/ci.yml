@@ -326,7 +326,7 @@ jobs:
         exclude: ${{ fromJSON(needs.checks.outputs.exclude) }}
     env:
       # The notebook on a desktop restores the default snapshot and has no
-      # other way to start (src/lite_bridge.ts snapshotRequired), so this
+      # other way to start (src/device.ts snapshotRequired), so this
       # scene fetches that one (scripts/install-pinned-artifacts.sh), and so
       # does Save/Load's, which saves and loads a sandbox with Jupyter in it
       # (from the image, its Python install alone is minutes). The memory

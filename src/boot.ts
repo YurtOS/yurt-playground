@@ -27,7 +27,7 @@ import {
   probeAvailableBytes,
 } from "./guest_memory_reservation.ts";
 import {
-  drainDirtyPaths,
+  changedFromNow,
   type LayerEntry,
   setPidCredentials,
   stageLayer,
@@ -1561,7 +1561,7 @@ async function startShell(
       for (const { path, bytes } of files) writeRamfsTree(mk, path, bytes);
     },
     layer: {
-      drainChanged: () => drainDirtyPaths(mk),
+      drainChanged: changedFromNow(mk),
       capture: (touched) =>
         captureLayer({
           stat: (path) => vfsStat(mk, path),

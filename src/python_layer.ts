@@ -18,6 +18,7 @@
  * Nothing here is downloaded from anywhere.
  */
 import type { LayerEntry } from "./stage.ts";
+import { INSTALLED_LIST_PATH, parseInstalledList } from "./installed_list.ts";
 
 /** What a layer never holds, whatever the guest touched there during the
  * install: the user's files (their home, root's), scratch (/tmp, the
@@ -25,7 +26,7 @@ import type { LayerEntry } from "./stage.ts";
  * repository copy (src/packages.ts `STAGING_DIR`, removed after each run).
  * Everything else the install changed is the install's: what `pkg` put in
  * place (/usr, /etc/pip.conf) and its records (/var/lib/yurt-pkg, what
- * `pkg list` reads; the cached index under /var/cache/yurt-pkg). */
+ * `pkg list` reads). */
 export const LAYER_EXCLUDED = [
   "/tmp/",
   "/var/tmp/",
@@ -312,6 +313,10 @@ function releaseSpec(
   }`;
 }
 
+/** The releases a layer key names; a version may hold a "+" of its own. */
+const keySpecs = (key: string) =>
+  key.slice(key.indexOf("/") + 1).split(/\+(?=[^@+]+@)/);
+
 /** The releases of `names` that layer key `key` names, as `catalog`'s
  * metadata lists them (any, yanked included: the set's resolution then
  * judges them); a name whose release in the key the catalog does not list
@@ -323,7 +328,7 @@ export function keyReleases(
   names: readonly string[],
   key: string,
 ): { name: string; version: string; build: string }[] {
-  const specs = new Set(key.slice(key.indexOf("/") + 1).split("+"));
+  const specs = new Set(keySpecs(key));
   return names.flatMap((name) => {
     const release = catalog.metadata.get(name)?.file.versions.find((v) =>
       specs.has(releaseSpec({ ...v, name }))
@@ -348,9 +353,9 @@ export type LayerStore = {
   drop(): Promise<void>;
 };
 
-const LAYER_CACHE = "yurt-python-layer-v2";
-/** Deleted unread: it could hold one set's files under another's key. */
-const OLD_LAYER_CACHE = "yurt-python-layer-v1";
+const LAYER_CACHE = "yurt-python-layer-v3";
+/** Deleted unread: v1 may hold another set's files, v2 lack a package's. */
+const OLD_CACHES = ["yurt-python-layer-v1", "yurt-python-layer-v2"];
 const LAYER_URL = "https://yurt-python-layer.invalid/layer.tar.gz";
 const KEY_HEADER = "x-yurt-layer-key";
 const SHA_HEADER = "x-yurt-layer-sha256";
@@ -364,7 +369,7 @@ export async function browserLayerStore(): Promise<LayerStore | undefined> {
   } catch {
     return undefined;
   }
-  await caches.delete(OLD_LAYER_CACHE).catch(() => false);
+  await Promise.all(OLD_CACHES.map((old) => caches.delete(old))).catch(() => 0);
   const stored = async () => {
     try {
       return await cache.match(LAYER_URL) ?? undefined;
@@ -408,6 +413,14 @@ export async function browserLayerStore(): Promise<LayerStore | undefined> {
       }
     },
     async put(key, entries) {
+      const list = entries.find((entry) => entry.path === INSTALLED_LIST_PATH);
+      const have = list?.type === "file" ? parseInstalledList(list.bytes) : [];
+      const whole = keySpecs(key).every((spec) =>
+        have.some((r) => spec.startsWith(`${r.name}@${r.version}-${r.build}:`))
+      );
+      if (!whole) {
+        throw new Error("pkg's list in it lacks a release of its set");
+      }
       const gz = await gzipTar(entries);
       await cache.put(
         LAYER_URL,
@@ -454,7 +467,7 @@ export type LayerInstallDeps<E> = {
   };
   /** The slim image's sha256 (the site's pins); absent: no layers. */
   image?: string;
-  /** No package install has run in this sandbox yet -- not Python's, not
+  /** The page has run no package install here yet -- not Python's, not
    * the Packages panel's. Only then may a layer be used (its records would
    * replace pkg's, leaving what was installed unmanaged) or kept (what
    * `pkg` wrote would not be the whole set, while its records, which the
@@ -467,9 +480,9 @@ export type LayerInstallDeps<E> = {
    * the index cannot be had (the stored layer is then used); any other
    * throw uses no layer, with a warning. */
   liveKey(stored?: string): Promise<string | undefined>;
-  /** The guest's own install; `between` runs right before `pkg` and right
+  /** The guest's own install; `between` runs right before it writes and right
    * after it succeeded. The caller runs all of this in one turn of the
-   * install queue, so nothing else installs meanwhile. Answers the layer
+   * install queue, so the page installs nothing else. Answers the layer
    * key of what it installed, which may be newer than `liveKey`'s. */
   install(
     between: { before(): void; after(): void },
@@ -486,6 +499,8 @@ export type LayerInstallDeps<E> = {
  * used. */
 export class IndexUnreadable extends Error {}
 
+const PKG_RECORDS = "/var/lib/yurt-pkg";
+
 /** Install the Python set: from this browser's stored layer while the live
  * index still offers its releases (or when the index cannot be had), else
  * with the guest's `pkg` -- keeping what that install wrote, under the
@@ -497,6 +512,22 @@ export async function installWithLayer<E>(
 ): Promise<"layer" | "pkg"> {
   const { layer, store, image } = deps;
   let live: string | undefined;
+  let clean = deps.pristine;
+  /** Whether nobody else ran pkg here ("/": a path unknown). Stays false: a
+   * drain empties the log. Not seen: a pkg that marks nothing until after it.
+   * A layer applied may fail it or unlist its package; a layer kept has what
+   * it added, maybe unfinished, and lacks the record of what it removed. */
+  const stillClean = (under = "/") => {
+    try {
+      clean &&= !layer!.drainChanged().some((path) =>
+        path === "/" || path === PKG_RECORDS ||
+        path.startsWith(PKG_RECORDS + under)
+      );
+    } catch {
+      clean = false;
+    }
+    return clean;
+  };
   if (
     layer !== undefined && store !== undefined && image !== undefined &&
     deps.pristine
@@ -521,7 +552,10 @@ export async function installWithLayer<E>(
         key = undefined;
       }
     }
-    const entries = key === undefined ? undefined : await store.get(key);
+    // Here only to save unpacking a layer that will not be used.
+    let entries = key && stillClean() ? await store.get(key) : undefined;
+    // Decides: nothing is awaited between this and the layer's write.
+    if (!stillClean()) entries = undefined;
     if (offline !== undefined) {
       console.info(
         entries === undefined
@@ -546,19 +580,12 @@ export async function installWithLayer<E>(
       throw new LayerFailed(cause);
     }
   }
-  const keep = layer !== undefined && store !== undefined &&
-    live !== undefined;
   let drained = false;
   let captured: E[] | undefined;
   const installed = await deps.install({
     before: () => {
-      if (!keep) return;
-      try {
-        layer!.drainChanged();
-        drained = true;
-      } catch {
-        // Not kept; the install goes ahead.
-      }
+      // The database alone: the page's planning run has staged by now.
+      drained = live !== undefined && stillClean("/installed.sqlite");
     },
     after: () => {
       if (!drained) return;
@@ -576,8 +603,8 @@ export async function installWithLayer<E>(
     deps.progress("Python: keeping the install for the next visit");
     try {
       await store!.put(installed, captured);
-    } catch {
-      // Storage full or blocked: the next visit installs with pkg.
+    } catch (error) {
+      console.warn("this Python install is not kept:", error);
     }
   }
   return "pkg";
