@@ -8,9 +8,9 @@
 # SNAPSHOT_KINDS) unless
 # `scripts/release-snapshot.ts --check-pin --kind KIND` refuses it (exit 3,
 # with a "snapshot pin refused: <reason>" line): well formed, this page's
-# format, built from these pins, of the Python set the live index offers --
-# the checks the page makes. A kept entry sets snapshot_kept=1. A refused
-# entry is removed, then
+# format, built from these pins, of the newest set the live index offers (the
+# page only asks that it still offers the snapshot's own). A kept entry sets
+# snapshot_kept=1. A refused entry is removed, then
 # snapshot_dropped=1 and snapshot_why says why. Any other outcome (deno
 # missing, a crash, exit 1) and a failed removal return 1 with
 # snapshot_error saying which (the check's whole output goes to stderr),

@@ -1,6 +1,6 @@
 /**
  * Go's page without Go's snapshot: when the pinned one cannot be restored
- * (the live index now offers another go build, a download that failed),
+ * (the live index no longer offers its go build, a download that failed),
  * the page boots the slim image instead, which has no go. Rather than
  * leave a bare shell where the start screen promised Go, the coordinator
  * installs the go package with the guest's pkg, as the Python page

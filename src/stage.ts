@@ -535,6 +535,19 @@ export function drainDirtyPaths(mk: KernelHostInterface): string[] {
   }
 }
 
+/** {@link drainDirtyPaths} for what changes from here on. If the log cannot
+ * be read now, it may be empty and unread: "/" is then always changed. */
+export function changedFromNow(mk: KernelHostInterface): () => string[] {
+  const lost: string[] = [];
+  try {
+    drainDirtyPaths(mk);
+  } catch (error) {
+    console.warn("no stored Python layer in this sandbox:", error);
+    lost.push("/");
+  }
+  return () => [...lost, ...drainDirtyPaths(mk)];
+}
+
 /** An entry's type and metadata, not following a final symlink;
  * `undefined` when there is none. `mtime` in seconds. */
 export function vfsStat(

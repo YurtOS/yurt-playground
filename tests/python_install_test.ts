@@ -234,7 +234,7 @@ Deno.test("each boot makes its own live answers (coordinator_worker's begin)", a
     true,
   );
   assertEquals(
-    /install: async \(between\) => \{[^]*?resolved: \(releases\) => \{\s*if \(python\.image === undefined\) return;\s*key = layerKey\(python\.image, \[\.\.\.releases\]\);[^]*?between\.after\(\);\s*return key;/
+    /install: async \(between\) => \{[^]*?resolved: \(releases\) => \{\s*if \(python\.image === undefined\) return;\s*key = layerKey\(python\.image, \[\.\.\.releases\]\);[^]*?installing: between\.before,[^]*?between\.after\(\);\s*return key;/
       .test(worker),
     true,
   );

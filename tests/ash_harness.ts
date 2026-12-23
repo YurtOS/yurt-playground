@@ -128,12 +128,16 @@ export type AshSession = {
   /** Every "This Linux" remark the boot told the page, in order. */
   remarks: string[];
   refreshRemark: NonNullable<PlaygroundSession["refreshRemark"]>;
+  /** The sandbox's Python layer operations (src/python_layer.ts). */
+  layer: NonNullable<PlaygroundSession["layer"]>;
 };
 
 export type AshSessionOptions = {
   requireArtifacts?: boolean;
   /** Serve the guest's `pkg` from the host (src/pkg_relay.ts). */
   pkgRelay?: RelayOptions;
+  /** The image to boot; the full one when absent. */
+  imagePath?: string;
 };
 
 export async function bootAshSession(
@@ -154,6 +158,7 @@ export async function bootAshSession(
     term,
     linuxRemark: (remark) => remarks.push(remark),
     pkgRelay: options.pkgRelay,
+    imagePath: options.imagePath,
   });
   await waitFor(
     () => /[$#]/.test(term.output()) || term.output().length > 0,
@@ -177,6 +182,7 @@ export async function bootAshSession(
     seal: session.seal,
     remarks,
     refreshRemark: session.refreshRemark!,
+    layer: session.layer!,
   };
 }
 

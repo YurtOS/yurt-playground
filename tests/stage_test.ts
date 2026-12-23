@@ -9,6 +9,7 @@ import {
 import { handlePlaygroundRequest } from "../src/serve.ts";
 import { loadPins, resolveArtifacts } from "../src/pins.ts";
 import {
+  changedFromNow,
   drainDirtyPaths,
   stageYurtimg,
   vfsReadWhole,
@@ -919,6 +920,11 @@ Deno.test("drainDirtyPaths reads tagged records: a PATH's path, an ATTR's name h
       threw = String(error);
     }
     assert(threw.includes("a malformed record at byte 0"), threw);
-    drains.length = 0;
+    // Such a drain at the boot emptied the log unread: from then on what
+    // changed is unknown, "/", though later drains read well.
+    drains.push(bad, new Uint8Array(), record(0, "/etc"), new Uint8Array());
+    const changed = changedFromNow(kernel);
+    assertEquals(changed(), ["/"]);
+    assertEquals(changed(), ["/", "/etc"]);
   }
 });

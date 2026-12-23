@@ -4,6 +4,7 @@ import {
   assertRejects,
   assertStringIncludes,
   assertThrows,
+  fail,
 } from "@std/assert";
 import {
   type ArchiveCache,
@@ -336,6 +337,7 @@ Deno.test("pkg plans the install; the page stages exactly what it names", async 
     tablet: false,
     fetcher,
     progress: (m) => messages.push(m),
+    installing: () => messages.push(`installing: run ${runs.length + 1}`),
   });
   assertEquals(output, "install greet 0.1.0-yurt_0");
   assertEquals(runs.length, 2);
@@ -369,10 +371,12 @@ Deno.test("pkg plans the install; the page stages exactly what it names", async 
     );
     assertEquals(script, installScript("greet", "official"));
   }
-  assertEquals(
-    messages.at(-1),
+  // Told of the installing run after the downloads, right before it.
+  assertEquals(messages.at(-3)?.startsWith("greet: downloading"), true);
+  assertEquals(messages.slice(-2), [
+    "installing: run 2",
     "greet: verifying and installing (pkg install greet)",
-  );
+  ]);
 });
 
 Deno.test("a relayed install by name runs the user's own pkg commands and stages nothing", async () => {
@@ -793,6 +797,7 @@ Deno.test("an install with nothing to install downloads nothing", async () => {
       tablet: false,
       fetcher,
       progress: () => {},
+      installing: () => fail("nothing is installed"),
     }),
     "nothing to install",
   );

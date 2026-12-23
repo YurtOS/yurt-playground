@@ -86,10 +86,16 @@ it applies to and links its issue when one is public. What does work is in the
 
 - **macOS on Apple Silicon, or Debian and Ubuntu on x86_64 or arm64.** There is
   no build for Windows or for Intel Macs.
+- **On Linux, `yurt` and its Docker image need Linux 6.2 or newer**, with
+  Landlock (`uname -r` shows the version). Ubuntu 24.04 and Debian 13 have it.
+  On an older one, such as Ubuntu 22.04's standard kernel or Debian 12's, `yurt`
+  does not start and says why. `YURT_UNCONFINED_RUNTIMES=1 yurt daemon start`
+  runs it without that protection: code that breaks out of a sandbox could then
+  reach your files. The desktop app does not need it.
 - **The macOS app is not notarized.** macOS blocks its first open. Allow it
   under _System Settings → Privacy & Security → Open Anyway_.
-- **The install is large and needs `sudo`.** The `yurt` command line is a 92.4
-  MB download on macOS (117.4 MB `.deb` on x86_64 Linux, 93.2 MB on arm64), and
+- **The install is large and needs `sudo`.** The `yurt` command line is a 92.6
+  MB download on macOS (118.5 MB `.deb` on x86_64 Linux, 93.6 MB on arm64), and
   `yurt pull playground` adds 58.7 MB. Most of it is programs compiled ahead of
   time, so that they start fast.
 - **Images and checkpoints belong to a release.** After an upgrade, run
