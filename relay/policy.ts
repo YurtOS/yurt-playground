@@ -149,10 +149,17 @@ export function clientKey(address: string): string {
 }
 
 /** What a relay lets a tab reach: these ports, at addresses `address`
- * passes. */
+ * passes, and with `names` only at those one of its names answered with. */
 export type Reach = {
   ports: ReadonlySet<number>;
   address(ip: string): boolean;
+  names?: {
+    /** Whether `name`, in lower case, may be looked up. */
+    allows(name: string): boolean;
+    /** Whether an answer for `name` may be this address, one that
+     * `address` passes. */
+    answer(name: string, ip: string): boolean;
+  };
 };
 
 /** The default, and the only reach the deployed Worker has. */
@@ -219,17 +226,70 @@ function toInt(a: V4): number {
   return ((a[0] << 24) | (a[1] << 16) | (a[2] << 8) | a[3]) >>> 0;
 }
 
+/** An allowed name as the sandbox profile writes one: exact, or
+ * `*.suffix` for every name below the suffix, at any depth. */
+function nameEntry(text: string): string {
+  const entry = text.trim().toLowerCase();
+  // `*.corp` is a suffix too; a name alone needs its dot.
+  const name = entry.replace(/^\*\./, "any.");
+  // An address is not looked up, so one listed here would open nothing.
+  if (!isHostname(name) || name.endsWith(".") || isIpv4(name)) {
+    throw new Error(`not a name or *.suffix: ${text.trim()}`);
+  }
+  return entry;
+}
+
+/** Whether `name` (or a narrower `*.suffix`) is within `entry`. */
+function covers(entry: string, name: string): boolean {
+  return entry === name ||
+    (entry.startsWith("*.") && name.endsWith(entry.slice(1)));
+}
+
+/** Names, comma-separated, as {@link nameEntry} reads each. */
+const namesOf = (text: string) => text.split(",").map(nameEntry);
+
 /** The reach a relay's operator configured: `ports` in place of the
  * default three, and `privateNets` reachable besides public addresses.
- * Either unset keeps the default for it. */
+ * Either unset keeps the default for it. `allow` narrows it to the names it
+ * lists; unset or `*`, any address is reached with no lookup. With a list,
+ * only the `privateNames` in it may answer with an address in
+ * `privateNets`: whoever runs the DNS of another could point it inside.
+ * Throws on a malformed list, and on lists that do not fit together. */
 export function reachOf(
   ports: string | undefined,
   privateNets: string | undefined,
+  allow?: string,
+  privateNames?: string,
 ): Reach {
   const extra = privateNets === undefined || privateNets.trim() === ""
     ? undefined
     : inNets(privateNets);
+  const list = allow === undefined || allow.trim() === "*"
+    ? undefined
+    : namesOf(allow);
+  const inside = privateNames === undefined || privateNames.trim() === ""
+    ? []
+    : namesOf(privateNames);
+  if (inside.length > 0 && extra === undefined) {
+    throw new Error("private names without private networks");
+  }
+  if (list !== undefined && extra !== undefined && inside.length === 0) {
+    throw new Error("private networks without private names");
+  }
+  for (const name of list === undefined ? [] : inside) {
+    if (!list!.some((entry) => covers(entry, name))) {
+      throw new Error(`a private name that is not an allowed one: ${name}`);
+    }
+  }
+  const within = (entries: string[], name: string) =>
+    entries.some((entry) => covers(entry, name.replace(/\.$/, "")));
   return {
+    ...(list === undefined ? {} : {
+      names: {
+        allows: (name) => within(list, name),
+        answer: (name, ip) => isPublicAddress(ip) || within(inside, name),
+      },
+    }),
     ports: ports === undefined || ports.trim() === ""
       ? ALLOWED_PORTS
       : portsOf(ports),
