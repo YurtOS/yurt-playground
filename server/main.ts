@@ -6,32 +6,43 @@
  *   main.ts new-code   an access code on stdout
  */
 import { newCode, readSettings, SettingsError } from "./config.ts";
-import { createServer } from "./server.ts";
+import { createLog } from "./log.ts";
+import { createServer, recordIndex } from "./server.ts";
 
 const PORT = 8080;
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
 
 async function serve(): Promise<void> {
   const settings = await readSettings(Deno.env.toObject());
+  const log = createLog();
   const handler = await createServer(
     settings,
     new URL("../dist", import.meta.url).pathname,
+    { log },
   );
-  Deno.serve({
-    port: PORT,
-    hostname: "0.0.0.0",
-    ...settings.tls,
-    onListen: () =>
-      console.log(
-        `serving ${settings.origin.origin} on port ${PORT}, ${
-          settings.tls ? "https" : "http"
-        }, ${settings.code === undefined ? "open to all" : "with a code"}${
-          settings.image === undefined ? "" : ", with its own image"
-        }`,
-      ),
-  }, handler);
+  Deno.serve(
+    { port: PORT, hostname: "0.0.0.0", ...settings.tls, onListen: () => {} },
+    (request, { remoteAddr }) => handler(request, remoteAddr.hostname),
+  );
+  setInterval(() => log.flush(), MINUTE_MS);
+  const dir = settings.packages?.from?.dir;
+  if (dir !== undefined) {
+    await recordIndex(log, dir);
+    setInterval(
+      () =>
+        recordIndex(log, dir, true).catch(() =>
+          log.write("package index", { error: "cannot be read" })
+        ),
+      DAY_MS,
+    );
+  }
   // A container's first process gets no default action for these.
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
-    Deno.addSignalListener(signal, () => Deno.exit(0));
+    Deno.addSignalListener(signal, () => {
+      log.flush(true);
+      Deno.exit(0);
+    });
   }
 }
 

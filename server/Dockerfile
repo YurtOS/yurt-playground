@@ -8,9 +8,10 @@ FROM denoland/deno:distroless-2.7.14@sha256:230f9b5d81890d94843a53d416e1b45074d9
 WORKDIR /app
 ENV DENO_DIR=/app/.deno DENO_NO_UPDATE_CHECK=1
 COPY src/ src/
+COPY relay/ relay/
 COPY server/ server/
 RUN ["deno", "cache", "--no-config", "server/main.ts"]
 COPY dist/ dist/
 USER 65532:65532
 EXPOSE 8080
-ENTRYPOINT ["deno", "run", "--no-config", "--cached-only", "--allow-env", "--allow-read", "--allow-net=0.0.0.0:8080", "server/main.ts"]
+ENTRYPOINT ["deno", "run", "--no-config", "--cached-only", "--allow-env", "--allow-read", "--allow-net", "server/main.ts"]

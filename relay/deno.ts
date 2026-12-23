@@ -19,6 +19,7 @@ import {
   type Limits,
   originsOf,
   type RelayConnection,
+  type RelayPlatform,
   type RelayWebSocket,
   siteverify,
   TURNSTILE_ACTION,
@@ -46,6 +47,34 @@ function openWhenReady(socket: WebSocket): RelayWebSocket {
       socket.addEventListener(type, listener as EventListener),
   } as RelayWebSocket;
 }
+
+/** Names, connections and WebSockets as Deno has them: this relay's, and the
+ * self-hosted server's (server/server.ts). */
+export const DENO_PLATFORM: Pick<
+  RelayPlatform,
+  "resolve" | "connect" | "upgrade"
+> = {
+  async resolve(name) {
+    try {
+      return await Deno.resolveDns(name, "A");
+    } catch (error) {
+      if (error instanceof Deno.errors.NotFound) return [];
+      throw error;
+    }
+  },
+  async connect(ip, port) {
+    const conn = await Deno.connect({ hostname: ip, port });
+    return {
+      readable: conn.readable,
+      writable: conn.writable,
+      close: () => conn.close(),
+    };
+  },
+  upgrade(request) {
+    const { socket, response } = Deno.upgradeWebSocket(request);
+    return { socket: openWhenReady(socket), response };
+  },
+};
 
 export type DenoRelayOptions = {
   secret: string;
@@ -106,28 +135,9 @@ export function startDenoRelay(options: DenoRelayOptions) {
     secret: options.secret,
     allowedOrigins: options.allowedOrigins,
     limits: options.limits,
-    resolve: options.resolve ??
-      (async (name) => {
-        try {
-          return await Deno.resolveDns(name, "A");
-        } catch (error) {
-          if (error instanceof Deno.errors.NotFound) return [];
-          throw error;
-        }
-      }),
-    connect: options.connect ??
-      (async (ip, port) => {
-        const conn = await Deno.connect({ hostname: ip, port });
-        return {
-          readable: conn.readable,
-          writable: conn.writable,
-          close: () => conn.close(),
-        };
-      }),
-    upgrade: (request) => {
-      const { socket, response } = Deno.upgradeWebSocket(request);
-      return { socket: openWhenReady(socket), response };
-    },
+    resolve: options.resolve ?? DENO_PLATFORM.resolve,
+    connect: options.connect ?? DENO_PLATFORM.connect,
+    upgrade: DENO_PLATFORM.upgrade,
   });
   const server = Deno.serve(
     {
