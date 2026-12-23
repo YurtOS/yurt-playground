@@ -76,7 +76,7 @@ function post(message: SnapshotDemoFromWorker): void {
 function imageBytes(image: SandboxSealImage): number {
   return image.kernelMemory.byteLength +
     image.processes.reduce(
-      (sum, process) => sum + process.snapshot.memoryBytes.byteLength,
+      (sum, process) => sum + process.memory.byteLength,
       0,
     );
 }
@@ -178,7 +178,8 @@ async function restoreStored(
 ): Promise<Live> {
   post({ type: "status", text: "restoring the sandbox" });
   // The withheld syscall's 56-byte envelope starts with its number (i64).
-  const envelope = stored.image.processes[0]?.snapshot.checkpoint.envelope;
+  const envelope = stored.image.processes[0]?.continuation.checkpoint
+    .envelope;
   console.log(
     "[snapshot] restoring: withheld syscall nr",
     envelope

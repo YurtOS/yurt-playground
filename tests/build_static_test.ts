@@ -305,14 +305,14 @@ Deno.test("the static build publishes a sandbox snapshot only when it is the pin
   const built = {
     kernelSha256: hex("a"),
     kernelRev: "v",
-    sealVersion: 4,
+    sealVersion: 5,
     bootSetup: BOOT_SETUP,
     imageSha256: hex("b"),
     pythonSealSha256: hex("c"),
     pythonSet: "b/python@3.14.7-yurt_0:0123456789abcdef",
   };
   const seal = {
-    version: 4 as const,
+    version: 5 as const,
     kernelToken: 1n,
     kernelMemory: new Uint8Array(64),
     processes: [],
