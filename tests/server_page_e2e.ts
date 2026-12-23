@@ -213,7 +213,9 @@ async function visit(browser: Browser, config: unknown, image?: string) {
       status: (await fetch("/session")).status,
       ran: (await (globalThis as unknown as {
         yurt: { exec(cmd: string): Promise<{ stdout: string }> };
-      }).yurt.exec("for i in 1 2 3 4 5 6; do sleep 1 & done; wait && uname -s"))
+      }).yurt.exec(
+        'for i in 1 2 3 4 5 6; do sleep 1 & p="$p $!"; done; for c in $p; do wait $c || exit 1; done; uname -s',
+      ))
         .stdout,
     }));
     return {

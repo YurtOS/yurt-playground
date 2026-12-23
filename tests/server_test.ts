@@ -519,6 +519,11 @@ Deno.test("server: a file the browser has is not sent again, until a restart", a
       assertEquals(after.status, 200);
       await after.text();
     }
+    const page = await get("/page.js");
+    await page.body?.cancel();
+    const tag = page.headers.get("etag")!;
+    // What is not a file is no copy the browser has.
+    assertEquals((await get("/none", tag)).status, 404);
     for (const path of ["/session", "/signout", "/none"]) {
       const response = await get(path);
       assertEquals(response.headers.get("etag"), null, path);
@@ -598,12 +603,15 @@ Deno.test("server: an own image is served as the site's would be, and what goes 
         "/.//pins.json",
         "/%2E%2Fpins.json",
         "/pins.json%2F%2E",
+        "/jupyter/lab%2F",
+        "/pins.json/",
+        "/pins.json/%2E",
+        "/jupyter%2flab/index.html",
         "/%",
       ]
     ) {
       assertEquals((await b.ask(path)).status, 404, path);
     }
-    assertEquals((await b.visit("/jupyter%2Flab/index.html")).status, 404);
     const cookie = await own.signIn();
     const page = await own.ask("/page.js", { headers: { cookie } });
     await page.body?.cancel();
@@ -613,6 +621,11 @@ Deno.test("server: an own image is served as the site's would be, and what goes 
       "if-none-match": tag,
     });
     assertEquals(known.status, 404, "though the browser has the site's");
+    const head = await own.ask("/jupyter/lab/index.html", {
+      method: "HEAD",
+      headers: { cookie, accept: "text/html" },
+    });
+    assertEquals(head.status, 404, "as a GET is answered");
     // The stock image's own files and pages, with it and without.
     assertEquals((await a.json("/pins.json")).train, "t");
     const lab = [
@@ -625,6 +638,13 @@ Deno.test("server: an own image is served as the site's would be, and what goes 
     assert(
       (await a.json("/session")).settings !==
         (await b.json("/session")).settings,
+    );
+    // Another image in the same place.
+    await Deno.writeFile(path, bytes.subarray(1));
+    const other = await from(await testServer(dir, { image: path }));
+    assert(
+      (await b.json("/session")).settings !==
+        (await other.json("/session")).settings,
     );
   });
 });

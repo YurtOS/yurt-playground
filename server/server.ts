@@ -112,13 +112,15 @@ export async function createServer(
     ) {
       return noJupyterPage();
     }
+    const response = await (image?.handle(path) ?? files(request));
+    if (response.status !== 200) return response;
     if (request.headers.get("if-none-match")?.includes(version)) {
+      await response.body?.cancel();
       // No other header: the browser keeps those it has, a page's own policy
       // among them.
       return new Response(null, { status: 304, headers: { ETag: version } });
     }
-    const response = await (image?.handle(path) ?? files(request));
-    if (response.status === 200) response.headers.set("ETag", version);
+    response.headers.set("ETag", version);
     return response;
   };
 
@@ -163,11 +165,11 @@ export async function createServer(
 }
 
 /** `pathname` as the routes and the files are named; undefined for one that
- * spells its way around a route (`//pins.json`). */
+ * spells its way around a route: `//pins.json`, or a slash as `%2F`. */
 function decoded(pathname: string): string | undefined {
+  if (/\/\/|%2f/i.test(pathname)) return undefined;
   try {
-    const path = decodeURIComponent(pathname);
-    return /\/\.?\/|\/\.$/.test(path) ? undefined : path;
+    return decodeURIComponent(pathname);
   } catch {
     return undefined;
   }
@@ -175,7 +177,7 @@ function decoded(pathname: string): string | undefined {
 
 /** Someone opening a page, not a page's own request. */
 function isVisit(request: Request): boolean {
-  return request.method === "GET" &&
+  return (request.method === "GET" || request.method === "HEAD") &&
     (request.headers.get("accept") ?? "").includes("text/html");
 }
 
