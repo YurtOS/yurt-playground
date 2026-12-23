@@ -73,6 +73,7 @@ import {
 } from "./sandbox_snapshot.ts";
 import type { JupyterReply, JupyterStream } from "./jupyter.ts";
 import { SERVER_PAGE } from "./package_repo_url.ts";
+import { watchServerSession } from "./server_session.ts";
 import { capturePackages, isUploadedSnapshotId } from "./snapshot_source.ts";
 import {
   type DesktopInfo,
@@ -91,6 +92,7 @@ import { type SandboxFileMessage, sandboxFileOk } from "./sandbox_file.ts";
 import { siteUrl } from "./site_url.ts";
 import {
   answerTokenRequest,
+  forgetRelayToken,
   loadNetwork,
   type NetworkControls,
   networkWanted,
@@ -444,6 +446,7 @@ function boot(
   // Classic worker: Chrome will not start a nested *module* Worker.
   // A classic coordinator can spawn the module guest bootstrap.
   const worker = new Worker(siteUrl("./coordinator.bundle.js"));
+  watchServerSession(worker, forgetRelayToken);
   attachGuestWorkerFactory(worker);
   let suspendAnswer: ((why?: string) => void) | undefined;
   // The in-tab sandbox, and not a capture's, which ends sealed.

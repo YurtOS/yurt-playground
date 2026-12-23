@@ -55,6 +55,7 @@ export class RelayClient {
   #token: { token: string; fetched: number; lifeMs: number } | undefined;
   /** The fetch in flight, which every connect waiting for a token shares. */
   #fetching: Promise<string> | undefined;
+  /** Another map for each session ({@link forget}). */
   #names = new Map<string, { addresses: string[]; until: number }>();
   #asking = new Map<string, Promise<string[]>>();
 
@@ -82,14 +83,17 @@ export class RelayClient {
       return held.token;
     }
     if (this.#fetching === undefined) {
+      const session = this.#names;
       this.#fetching = (async () => {
         const fetched = this.now();
         try {
           const { token, ttl } = await this.fetchToken();
-          this.#token = { token, fetched, lifeMs: ttl * 1000 };
+          if (session === this.#names) {
+            this.#token = { token, fetched, lifeMs: ttl * 1000 };
+          }
           return token;
         } finally {
-          this.#fetching = undefined;
+          if (session === this.#names) this.#fetching = undefined;
         }
       })();
       // A failure past every waiter's deadline is no one's to handle.
@@ -116,6 +120,15 @@ export class RelayClient {
     this.#token = undefined;
   }
 
+  /** Keep nothing the relay said so far, or is about to say: it was said to
+   * a session that is over (src/server_session.ts). */
+  forget(): void {
+    this.dropToken();
+    this.#fetching = undefined;
+    this.#names = new Map();
+    this.#asking = new Map();
+  }
+
   /** `name`'s public IPv4 addresses, cached for {@link DNS_TTL_S}. */
   resolve(name: string): Promise<string[]> {
     const key = name.toLowerCase();
@@ -126,13 +139,15 @@ export class RelayClient {
     // The resolver resends while it waits: one relay question per name.
     let pending = this.#asking.get(key);
     if (pending === undefined) {
-      pending = this.#ask(key).finally(() => this.#asking.delete(key));
-      this.#asking.set(key, pending);
+      const asking = this.#asking;
+      pending = this.#ask(key).finally(() => asking.delete(key));
+      asking.set(key, pending);
     }
     return pending;
   }
 
   async #ask(key: string): Promise<string[]> {
+    const names = this.#names;
     const query = (token: string) =>
       this.fetchFn(
         `${this.origin}/dns?name=${encodeURIComponent(key)}&token=${
@@ -158,7 +173,7 @@ export class RelayClient {
     const { addresses } = refused
       ? { addresses: [] }
       : await response.json() as { addresses: string[] };
-    this.#remember(key, addresses);
+    if (names === this.#names) this.#remember(key, addresses);
     return addresses;
   }
 
@@ -240,6 +255,8 @@ export class RelayTcp implements TcpSocketImpl {
     /** The ports the relay lets through; a connect to another is refused
      * here, without asking it. */
     private readonly ports: ReadonlySet<number> = new Set(DEFAULT_PORTS),
+    /** Told when the relay refuses a connection or ends one with an error. */
+    private readonly failed: () => void = () => {},
   ) {}
 
   get enabled(): boolean {
@@ -365,6 +382,7 @@ export class RelayTcp implements TcpSocketImpl {
       const errno = event.code >= CLOSE_ERRNO_BASE && event.code < 5000
         ? event.code - CLOSE_ERRNO_BASE
         : undefined;
+      if (connection.state !== "closed" && event.code !== 1000) this.failed();
       // A handshake that never came up was refused; an open connection the
       // relay ended normally is the peer's EOF.
       this.#end(
@@ -763,9 +781,16 @@ export class TabNetwork {
     changed: (status: NetworkStatus) => void,
     ports: readonly number[] = DEFAULT_PORTS,
     privateNets: readonly string[] = [],
+    failed?: () => void,
   ) {
     this.relay = new RelayClient(relayOrigin, fetchToken);
-    this.tcp = new RelayTcp(this.relay, changed, undefined, new Set(ports));
+    this.tcp = new RelayTcp(
+      this.relay,
+      changed,
+      undefined,
+      new Set(ports),
+      failed,
+    );
     this.privateNets = [...privateNets];
   }
 

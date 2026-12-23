@@ -54,9 +54,10 @@ async function visit(browser: Browser, repoId?: string, image?: string) {
   const packages: string[] = [];
   const lines: string[] = [];
   // The server needs its address, which is known once it listens.
-  const { promise: serving, resolve: serve } = Promise.withResolvers<
+  const first = Promise.withResolvers<
     Awaited<ReturnType<typeof createServer>>
   >();
+  let serving = first.promise;
   const server = Deno.serve(
     { port: 0, hostname: "127.0.0.1", onListen: () => {} },
     async (request) => {
@@ -79,31 +80,33 @@ async function visit(browser: Browser, repoId?: string, image?: string) {
   );
   const origin = `http://127.0.0.1:${server.addr.port}`;
   const code = newCode();
-  serve(createServer(
-    {
-      origin: new URL(origin),
-      code,
-      image,
-      packagesRepoId: repoId ?? "official",
-      relay: {
-        allow: "a.example",
-        reach: reachOf("80", undefined, "a.example"),
-      },
-    },
-    dist.pathname,
-    {
-      log: createLog((line) => lines.push(line)),
-      network: {
-        resolve: () => Promise.resolve(["93.184.216.34"]),
-        connect: async () => {
-          const { readable, writable } = await Deno.connect({
-            port: web.addr.port,
-          });
-          return { readable, writable, close: () => {} };
+  const start = (ports: string) =>
+    createServer(
+      {
+        origin: new URL(origin),
+        code,
+        image,
+        packagesRepoId: repoId ?? "official",
+        relay: {
+          allow: "a.example",
+          reach: reachOf(ports, undefined, "a.example"),
         },
       },
-    },
-  ));
+      dist.pathname,
+      {
+        log: createLog((line) => lines.push(line)),
+        network: {
+          resolve: () => Promise.resolve(["93.184.216.34"]),
+          connect: async () => {
+            const { readable, writable } = await Deno.connect({
+              port: web.addr.port,
+            });
+            return { readable, writable, close: () => {} };
+          },
+        },
+      },
+    );
+  first.resolve(start("80"));
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
@@ -131,10 +134,13 @@ async function visit(browser: Browser, repoId?: string, image?: string) {
         return post.apply(this, args);
       };
     });
-    await page.goto(origin);
-    await page.getByLabel("Access code").fill(code);
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await page.locator("#sidebar").waitFor();
+    const signIn = async (page: Page) => {
+      await page.goto(origin);
+      await page.getByLabel("Access code").fill(code);
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await page.locator("#sidebar").waitFor();
+    };
+    await signIn(page);
     // #agent: the address of a section a server's page does not have.
     await page.goto(`${origin}/?start&snapshot=0#agent`, {
       waitUntil: "domcontentloaded",
@@ -258,8 +264,38 @@ async function visit(browser: Browser, repoId?: string, image?: string) {
       ))
         .stdout,
     }));
+    // What this tab says of its session, while others come and go.
+    const sessions: Record<string, string | null> = {};
+    if (repoId === "official") {
+      const notice = page.getByTestId("server-session");
+      const says = async (kind: string) => {
+        await page.locator(`[data-notice=${kind}]`).waitFor();
+        return await notice.textContent();
+      };
+      sessions.out = await says("over");
+      sessions.outCurl = await curl("a.example");
+      await signIn(away);
+      await notice.waitFor({ state: "detached" });
+      sessions.inAgain = await curl("a.example");
+      // A restart, and someone signs in before this tab asks for anything:
+      // its token and the address it knows are the old session's.
+      (await serving).stop();
+      serving = start("80");
+      await signIn(away);
+      await curl("a.example");
+      sessions.restarted = await curl("a.example");
+      sessions.restartedNotice = String(await notice.count());
+      (await serving).stop();
+      serving = start("80,81");
+      await curl("a.example");
+      sessions.over = await says("over");
+      await signIn(away);
+      sessions.settings = await says("settings");
+      sessions.settingsCurl = await curl("a.example");
+    }
     return {
       origin,
+      sessions,
       network,
       record: lines.map((line) => JSON.parse(line)),
       jupyter,
@@ -344,6 +380,23 @@ if (import.meta.main) {
           event === "connection" && names.join() === "a.example" && down > 0
         ),
       named.record,
+    );
+    const { sessions } = named;
+    expect(
+      "a tab whose session ended says so, and goes on in the next one",
+      !!sessions.out?.startsWith("You are signed out.") &&
+        !sessions.outCurl?.includes("you asked") &&
+        sessions.inAgain === "you asked a.example",
+      sessions,
+    );
+    expect(
+      "after a restart it goes on, and says when the settings are others",
+      sessions.restarted === "you asked a.example" &&
+        sessions.restartedNotice === "0" &&
+        sessions.over === sessions.out &&
+        !!sessions.settings?.includes("settings have changed") &&
+        sessions.settingsCurl === "you asked a.example",
+      sessions,
     );
     expect("no other host is asked", named.others.length === 0, named.others);
     expect("no other host is linked", named.links.length === 0, named.links);

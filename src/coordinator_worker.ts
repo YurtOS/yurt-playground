@@ -115,6 +115,7 @@ import { KernelHostInterface } from "@yurt/kernel-host-interface-js";
 import { type PageSeal, rootStoreOf } from "./root_store.ts";
 import { indexedDbKeyStore, saveKeys } from "./save_key.ts";
 import { type NetworkStatus, TabNetwork } from "./network.ts";
+import { SESSION_CHANGED, tellSessionDoubts } from "./server_session.ts";
 import { type BootedSession, workerPackageHost } from "./session_packages.ts";
 import {
   type MemoryRefusedMessage,
@@ -248,6 +249,8 @@ type ToWorker =
   // The page's network toggle, and its "cut all connections".
   | { type: "network"; on: boolean }
   | { type: "network-cut" }
+  // On a server's page: whoever was signed in no longer is.
+  | { type: typeof SESSION_CHANGED }
   // A relay token the coordinator asked for (`network-token`): the page
   // passes Turnstile, which only it can, then asks the relay.
   | {
@@ -263,6 +266,7 @@ let cdpBridge: CdpBridge | undefined;
 
 /** The in-tab sandbox's network, when a relay is configured. */
 let network: TabNetwork | undefined;
+const sessionDoubt = tellSessionDoubts((message) => self.postMessage(message));
 /** Relay tokens asked of the page, by request number. */
 const tokenRequests = new Map<
   number,
@@ -868,6 +872,10 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
     network?.tcp.cutAll();
     return;
   }
+  if (msg.type === SESSION_CHANGED) {
+    network?.relay.forget();
+    return;
+  }
   if (msg.type === "network-token-reply") {
     const waiter = tokenRequests.get(msg.req);
     tokenRequests.delete(msg.req);
@@ -1029,6 +1037,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       (status) => post({ type: "network-status", status }),
       msg.networkPorts,
       msg.networkPrivateNets,
+      sessionDoubt,
     );
     if (msg.networkOn === true) network.setEnabled(true);
   }
