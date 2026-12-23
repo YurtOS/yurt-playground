@@ -32,9 +32,9 @@ own.
 - **Go, on a desktop.** Choose _Go_ on the start screen, or open `?env=go`: the
   sandbox comes with `go` and its standard library already compiled, so the
   first `go run` of a small program (one that imports `fmt`, `bufio`, `os`,
-  `strings`) takes about 10 s instead of about 10 minutes (measured in headless
-  Chromium). It holds no Python or Jupyter, downloads a 103.7 MB snapshot once,
-  and is never offered on a phone or tablet.
+  `strings`) takes about 4 s instead of about 10 minutes, and a repeated one
+  about 2 s (measured in headless Chromium). It holds no Python or Jupyter,
+  downloads a 103.7 MB snapshot once, and is never offered on a phone or tablet.
 
 The Notebook and JupyterLab links at the top of the page open the full Jupyter
 interfaces. What changed in each release is in
