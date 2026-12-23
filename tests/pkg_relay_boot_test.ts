@@ -249,7 +249,7 @@ Deno.test({
 
 Deno.test({
   name:
-    "pkg relay: a server's page that cannot keep the image's file changes nothing",
+    "pkg relay: a page that cannot keep or restore the image's file loses nothing",
   sanitizeOps: false,
   sanitizeResources: false,
   async fn() {
@@ -281,6 +281,32 @@ Deno.test({
       assert(!said.includes(PKG_RELAY_URL), said);
     } finally {
       session.dispose();
+    }
+    // Nor does an ordinary page that cannot put it back.
+    const server = (await bootAshSession({
+      pkgRelay: { ...pkgRelay, repoId: () => Promise.resolve("official") },
+    }))!;
+    await typeCommand(
+      server.term,
+      "cd /etc/yurt-pkg; sudo rm trusted-repos.toml; sudo mkdir trusted-repos.toml; echo mine > ~/file",
+      30_000,
+    );
+    const cut = await server.seal();
+    server.dispose();
+    const ordinary = (await bootAshSession({ pkgRelay, saved: cut }))!;
+    try {
+      assertStringIncludes(clean(ordinary.term.output()), "No packages: ");
+      const said = clean(
+        await typeCommand(
+          ordinary.term,
+          "cat ~/file /etc/yurt-pkg/trusted-repos.image.toml",
+          30_000,
+        ),
+      );
+      assertStringIncludes(said, "\nmine\n");
+      assertStringIncludes(said, "[[repo]]");
+    } finally {
+      ordinary.dispose();
     }
   },
 });
