@@ -97,7 +97,7 @@ export async function packageRepoImports(
     ownOrigin
       ? 'new URL("./packages/", import.meta.url).href'
       : JSON.stringify(url)
-  };\nexport const PACKAGE_REPO_BY_ID: boolean = ${ownOrigin};\n`;
+  };\nexport const SERVER_PAGE: boolean = ${ownOrigin};\n`;
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
   );

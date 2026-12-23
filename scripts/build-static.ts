@@ -45,6 +45,12 @@ import {
   writeGhPagesPreview,
 } from "./lib/gh_pages_preview.ts";
 import {
+  otherHosts,
+  serverHtml,
+  serverJupyterConfig,
+  withoutTrustLink,
+} from "./lib/server_page.ts";
+import {
   BEACON_PAGES,
   WEB_ANALYTICS_TOKEN,
   withBeacon,
@@ -100,6 +106,9 @@ const STATIC_FILES = [
   "memory-probe.html",
   "memory-probe.js",
 ];
+/** What only Yurt's own site uses: a server's page has no local agent, and
+ * no link preview names it. */
+const HOSTED_FILES = ["llm_worker.bundle.js", "og-image.jpg"];
 /** The JupyterLite site (jupyterlite/build.sh); served under /jupyter/. */
 const JUPYTER_DIR = "jupyter";
 
@@ -263,7 +272,8 @@ export type BuildOptions = {
   ghPagesPreview?: boolean;
   /** The page a self-hosted server serves (`--server`): it installs from
    * `/packages/` on its own origin, and the server answers
-   * `config/packages.json` (src/package_repo.ts) with the trust entry's id. */
+   * `config/packages.json` (src/package_repo.ts) with the trust entry's id.
+   * It contacts and links to no other host. */
   server?: boolean;
 };
 
@@ -276,6 +286,8 @@ export function publishedSnapshotKinds(
     ? SNAPSHOT_KIND_NAMES.filter((kind) =>
       PREVIEW_SNAPSHOT_KINDS.includes(kind)
     )
+    : options.server
+    ? SNAPSHOT_KIND_NAMES.filter((kind) => kind !== "playwright")
     : SNAPSHOT_KIND_NAMES;
 }
 
@@ -297,23 +309,49 @@ export function beaconToken(
 export async function buildStaticSite(
   options: BuildOptions = {},
 ): Promise<void> {
+  // The build's relay settings (src/network_config.ts) do nothing here.
+  const relaySet = [
+    "PLAYGROUND_NETWORK_RELAY",
+    "PLAYGROUND_TURNSTILE_SITE_KEY",
+    "PLAYGROUND_NETWORK_PORTS",
+    "PLAYGROUND_NETWORK_HUMAN_CHECK",
+    "PLAYGROUND_NETWORK_PRIVATE_NETS",
+  ].filter((name) => Deno.env.get(name));
+  if (options.server && (options.webAnalytics || options.ghPagesPreview)) {
+    throw new Error("build-static: --server goes with no other flag");
+  }
+  if (options.server && relaySet.length > 0) {
+    throw new Error(
+      `a server says itself whether it has a relay: unset ${
+        relaySet.join(" ")
+      }`,
+    );
+  }
   await ensureBundle(kernelRoot(), options.server);
   await Deno.remove(distDir, { recursive: true }).catch(() => {});
   await Deno.mkdir(join(distDir, "demo"), { recursive: true });
-  await copyFiles(STATIC_FILES, publicDir, distDir);
+  await copyFiles(
+    options.server
+      ? STATIC_FILES.filter((file) => !HOSTED_FILES.includes(file))
+      : STATIC_FILES,
+    publicDir,
+    distDir,
+  );
   // terminal.html links ./xterm.css; the dev server maps it to the npm package.
   await Deno.copyFile(XTERM_CSS_PATH, join(distDir, "xterm.css"));
   // The Playwright demo's assets (src/playwright_assets.ts): a site
   // published without them offers a Playwright choice that can only fail,
   // so a build that cannot make them fails.
-  await Deno.writeFile(
-    join(distDir, PLAYWRIGHT_CORE_TGZ),
-    await playwrightCoreTarball(),
-  );
-  await Deno.writeFile(
-    join(distDir, BRIDGE_EXTENSION_ZIP),
-    await bridgeExtensionZip(),
-  );
+  if (!options.server) {
+    await Deno.writeFile(
+      join(distDir, PLAYWRIGHT_CORE_TGZ),
+      await playwrightCoreTarball(),
+    );
+    await Deno.writeFile(
+      join(distDir, BRIDGE_EXTENSION_ZIP),
+      await bridgeExtensionZip(),
+    );
+  }
   const jupyter = join(publicDir, JUPYTER_DIR);
   try {
     await Deno.stat(join(jupyter, "index.html"));
@@ -330,15 +368,20 @@ export async function buildStaticSite(
   await Deno.mkdir(join(distDir, dirname(AGENT_MODELS_PATH)), {
     recursive: true,
   });
-  await Deno.copyFile(
-    join(repoRoot, AGENT_MODELS_PATH),
-    join(distDir, AGENT_MODELS_PATH),
-  );
+  if (!options.server) {
+    await Deno.copyFile(
+      join(repoRoot, AGENT_MODELS_PATH),
+      join(distDir, AGENT_MODELS_PATH),
+    );
+  }
   // So does the network relay's setting (src/network_config.ts); the
-  // policy in _headers admits the same relay.
+  // policy in _headers admits the same relay. A server says itself whether
+  // it has one: the files name none.
   await Deno.writeTextFile(
     join(distDir, NETWORK_CONFIG_PATH),
-    networkConfigJson(),
+    options.server
+      ? JSON.stringify({ relay: null, turnstileSiteKey: null }) + "\n"
+      : networkConfigJson(),
   );
   // Cloudflare Pages refuses files over 25 MiB; the image ships in parts.
   // The full image stays in the site: with no slim pin, the suspend/resume
@@ -414,8 +457,13 @@ export async function buildStaticSite(
       2,
     ) + "\n",
   );
-  await writeLlmRuntime();
-  await writeSiteDocuments(distDir, beaconToken(options.webAnalytics ?? false));
+  if (options.server) await writeServerPages(distDir);
+  else await writeLlmRuntime();
+  await writeSiteDocuments(
+    distDir,
+    beaconToken(options.webAnalytics ?? false),
+    options.server,
+  );
   // After the policy is final: the worker carries its hash.
   const worker = join(distDir, JUPYTER_DIR, "service-worker.js");
   await Deno.writeTextFile(
@@ -433,12 +481,46 @@ export async function buildStaticSite(
 export async function writeSiteDocuments(
   dir: string,
   token: string,
+  server = false,
 ): Promise<void> {
   await injectBeacon(dir, token);
   await Deno.writeTextFile(
     join(dir, "_headers"),
-    await siteHeaders(dir, token),
+    await siteHeaders(dir, token, server),
   );
+}
+
+/** The pages in `dir`, and JupyterLite's settings, as a self-hosted server
+ * serves them (scripts/lib/server_page.ts). Fails on a page that still names
+ * another host. */
+export async function writeServerPages(dir: string): Promise<void> {
+  const jupyter = join(dir, JUPYTER_DIR, "jupyter-lite.json");
+  await Deno.writeTextFile(
+    jupyter,
+    serverJupyterConfig(await Deno.readTextFile(jupyter)),
+  );
+  const scripts = join(dir, JUPYTER_DIR, "build");
+  let trustLinks = 0;
+  for await (const entry of Deno.readDir(scripts)) {
+    if (!entry.name.endsWith(".js")) continue;
+    const path = join(scripts, entry.name);
+    const [script, links] = withoutTrustLink(await Deno.readTextFile(path));
+    if (links > 0) await Deno.writeTextFile(path, script);
+    trustLinks += links;
+  }
+  if (trustLinks !== 1) {
+    throw new Error(
+      `JupyterLite's Trust Notebook link: found ${trustLinks}, not 1`,
+    );
+  }
+  for (const path of await htmlUnder(dir)) {
+    const html = serverHtml(await Deno.readTextFile(path));
+    const hosts = otherHosts(html);
+    if (hosts.length > 0) {
+      throw new Error(`${path} names other hosts: ${hosts.join(" ")}`);
+    }
+    await Deno.writeTextFile(path, html);
+  }
 }
 
 const POLICY_STAMP = /\n\/\/ yurt-policy [0-9a-f]{64}\n$/;
@@ -506,19 +588,25 @@ async function writeLlmRuntime(): Promise<void> {
   }
 }
 
+/** Every HTML file under `dir` (recursively). */
+async function htmlUnder(dir: string): Promise<string[]> {
+  const found: string[] = [];
+  for await (const entry of Deno.readDir(dir)) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory) found.push(...await htmlUnder(path));
+    else if (entry.name.endsWith(".html")) found.push(path);
+  }
+  return found;
+}
+
 /** Hash the inline scripts of every HTML file under `dir` (recursively). */
 async function scriptHashesUnder(dir: string): Promise<string[]> {
   const hashes = new Set<string>();
-  for await (const entry of Deno.readDir(dir)) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory) {
-      for (const hash of await scriptHashesUnder(path)) hashes.add(hash);
-    } else if (entry.name.endsWith(".html")) {
-      for (
-        const hash of await inlineScriptHashes(await Deno.readTextFile(path))
-      ) {
-        hashes.add(hash);
-      }
+  for (const path of await htmlUnder(dir)) {
+    for (
+      const hash of await inlineScriptHashes(await Deno.readTextFile(path))
+    ) {
+      hashes.add(hash);
     }
   }
   return [...hashes].sort();
@@ -529,6 +617,7 @@ async function scriptHashesUnder(dir: string): Promise<string[]> {
 export async function siteHeaders(
   dir = distDir,
   token = "",
+  server = false,
 ): Promise<string> {
   const { "Content-Security-Policy": _csp, ...isolation } = ISOLATION_HEADERS;
   const site = new Set<string>();
@@ -552,6 +641,7 @@ export async function siteHeaders(
     [...site].sort(),
     await scriptHashesUnder(join(dir, JUPYTER_DIR)),
     token !== "",
+    server,
   );
 }
 
@@ -567,8 +657,5 @@ if (import.meta.main) {
     throw new Error("build-static: a preview never counts visitors");
   }
   const server = Deno.args.includes("--server");
-  if (server && (webAnalytics || ghPagesPreview)) {
-    throw new Error("build-static: --server goes with no other flag");
-  }
   await buildStaticSite({ webAnalytics, ghPagesPreview, server });
 }

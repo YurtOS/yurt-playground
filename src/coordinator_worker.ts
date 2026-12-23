@@ -62,8 +62,8 @@ import {
   browserArchiveCache,
   installPackage,
   InstallStalled,
-  PACKAGE_REPO_BY_ID,
   packageRepoId,
+  SERVER_PAGE,
   stalledSandboxWhy,
 } from "./packages.ts";
 import {
@@ -1135,7 +1135,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       // snapshot is what the live index gives now.
       // Nor on a server's page: a layer puts Python in place without asking
       // pkg, whichever entry the server now names.
-      const store = tablet || capturing || PACKAGE_REPO_BY_ID
+      const store = tablet || capturing || SERVER_PAGE
         ? undefined
         : await browserLayerStore();
       try {

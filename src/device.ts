@@ -159,8 +159,10 @@ export type Env = "python" | "go" | "playwright";
 export function chooseEnv(
   platform: Platform,
   asked: string | null,
-  { nativeApp = false, goPinned = true, capturing = false }: {
+  { nativeApp = false, goPinned = true, capturing = false, server = false }: {
     nativeApp?: boolean;
+    /** A self-hosted server's page, which offers no browser bridge. */
+    server?: boolean;
     goPinned?: boolean;
     capturing?: boolean;
   } = {},
@@ -171,6 +173,12 @@ export function chooseEnv(
   // Playwright in the sandbox drives this browser (src/playwright_demo.ts):
   // a desktop browser's, beside Python.
   if (asked.toLowerCase() === "playwright") {
+    if (server) {
+      return {
+        env: "python",
+        note: "Playwright is not offered here: this page sets up Python",
+      };
+    }
     return nativeApp || platform !== "desktop"
       ? {
         env: "python",

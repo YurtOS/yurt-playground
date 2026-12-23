@@ -72,6 +72,7 @@ import {
   tabletPythonRequest,
 } from "./sandbox_snapshot.ts";
 import type { JupyterReply, JupyterStream } from "./jupyter.ts";
+import { SERVER_PAGE } from "./package_repo_url.ts";
 import { capturePackages, isUploadedSnapshotId } from "./snapshot_source.ts";
 import {
   type DesktopInfo,
@@ -137,7 +138,7 @@ function agentSeals(desktop: DesktopInfo | undefined): boolean {
 }
 
 function agentOnlySandbox(desktop: DesktopInfo | undefined): boolean {
-  return agentSeals(desktop) && location.hash === "#agent";
+  return !SERVER_PAGE && agentSeals(desktop) && location.hash === "#agent";
 }
 
 /** Which sandbox this page started: each tab has its own, so going to the other
@@ -896,7 +897,11 @@ function snapshotMode(): "restore" | "capture" | undefined {
   if (value === null || value === "1" || isUploadedSnapshotId(value)) {
     return "restore";
   }
-  if (captureKindOf(value) !== undefined) return "capture";
+  // A server's page ships nothing of Playwright's to capture with.
+  const kind = captureKindOf(value);
+  if (kind !== undefined && !(SERVER_PAGE && kind === "playwright")) {
+    return "capture";
+  }
   return undefined;
 }
 
@@ -1293,6 +1298,7 @@ async function runPage(): Promise<void> {
     goPinned: askedEnv?.toLowerCase() !== "go" ||
       (await fetchSitePins())?.goSnapshot !== undefined,
     capturing: snapshotMode() === "capture",
+    server: SERVER_PAGE,
   });
   env = chosenEnv.env;
   // Whether the site pins Playwright's snapshot: asked now without waiting,
@@ -1407,31 +1413,34 @@ async function runPage(): Promise<void> {
   // Run starts the sandbox the way the Start button does, and only then.
   // With the boot refused there is no sandbox to start, so the pane says
   // so instead of offering a Run that does nothing (#197).
-  void mountAgentPane(byId("agent"), {
-    // The agent never drives a sandbox that can drive this browser.
-    yurt: () => {
-      if (env === "playwright") {
-        throw new Error("the agent is off in the Playwright sandbox");
-      }
-      return (globalThis as unknown as { yurt: Yurt }).yurt;
-    },
-    start: () => document.getElementById("start-sandbox")?.click(),
-    // Playwright's sandbox hides the pane (applyEnv) and its yurt() refuses;
-    // no fixed note, so switching back to Python leaves a working pane.
-    unavailable: refused || captureRefused !== undefined
-      ? "no sandbox"
-      : undefined,
-    // Only the in-tab sandbox seals; `?suspend=0` keeps it running.
-    reload: reloadOnPurpose,
-    resumeRun: () => ownReload,
-    suspend: !agentSeals(desktop)
-      ? undefined
-      : () => suspendSandbox?.() ?? Promise.resolve("no sandbox is running"),
-    // A tablet or a phone: only models outside the tab (OpenRouter).
-    remoteOnly: shellOnly || (desktop === undefined && phone),
-    platform,
-    leave: leaveOnPurpose,
-  });
+  // Not on a self-hosted server's page: every model is on another host.
+  if (!SERVER_PAGE) {
+    void mountAgentPane(byId("agent"), {
+      // The agent never drives a sandbox that can drive this browser.
+      yurt: () => {
+        if (env === "playwright") {
+          throw new Error("the agent is off in the Playwright sandbox");
+        }
+        return (globalThis as unknown as { yurt: Yurt }).yurt;
+      },
+      start: () => document.getElementById("start-sandbox")?.click(),
+      // Playwright's sandbox hides the pane (applyEnv) and its yurt() refuses;
+      // no fixed note, so switching back to Python leaves a working pane.
+      unavailable: refused || captureRefused !== undefined
+        ? "no sandbox"
+        : undefined,
+      // Only the in-tab sandbox seals; `?suspend=0` keeps it running.
+      reload: reloadOnPurpose,
+      resumeRun: () => ownReload,
+      suspend: !agentSeals(desktop)
+        ? undefined
+        : () => suspendSandbox?.() ?? Promise.resolve("no sandbox is running"),
+      // A tablet or a phone: only models outside the tab (OpenRouter).
+      remoteOnly: shellOnly || (desktop === undefined && phone),
+      platform,
+      leave: leaveOnPurpose,
+    });
+  }
   const start = document.getElementById("start");
   let playwrightNote: string | undefined;
   const begin = async () => {
@@ -1497,7 +1506,7 @@ async function runPage(): Promise<void> {
     // Shown only when there is something besides Python to choose:
     // Playwright in a Chromium browser, or Go once the pins name it.
     const chromium = /Chrome\//.test(navigator.userAgent);
-    choice.hidden = !chromium;
+    choice.hidden = !chromium || SERVER_PAGE;
     // Playwright drives a Chromium browser through its extension: no choice
     // in Safari or Firefox.
     const playwright = choice.querySelector<HTMLElement>(

@@ -22,8 +22,9 @@
  * automation session starts with empty storage and downloads every time.
  */
 import { chromium } from "playwright";
-import { extname, join } from "node:path";
+import { join } from "node:path";
 import { buildStaticSite } from "../scripts/build-static.ts";
+import { distHandler } from "./dist_server.ts";
 import { AGENT_MODELS_ROUTE, withPrompts } from "./agent_models_fixture.ts";
 
 const flag = (name: string) => {
@@ -37,67 +38,6 @@ const BROWSERS = flag("browser") ? [flag("browser")!] : ["chrome", "safari"];
 const PORT = 4183;
 const DRIVER_PORT = 4445;
 const TASK = "How many lines does /etc/passwd have?";
-const distDir = new URL("../dist/", import.meta.url).pathname;
-
-/** dist/ with its `_headers` applied: a path rule, then `  Name: value`
- * lines, or `  ! Name` to detach one set by an earlier rule. */
-async function serveDist(): Promise<Deno.HttpServer> {
-  type Rule = { prefix: string; ops: [string, string | null][] };
-  const rules: Rule[] = [];
-  const text = await Deno.readTextFile(join(distDir, "_headers"));
-  for (const line of text.split("\n")) {
-    if (line.trim() === "") continue;
-    if (!line.startsWith(" ")) {
-      rules.push({ prefix: line.replace(/\*$/, ""), ops: [] });
-    } else if (line.trim().startsWith("!")) {
-      rules.at(-1)!.ops.push([line.trim().slice(1).trim(), null]);
-    } else {
-      const [name, ...value] = line.trim().split(":");
-      rules.at(-1)!.ops.push([name, value.join(":").trim()]);
-    }
-  }
-  const types: Record<string, string> = {
-    ".html": "text/html; charset=utf-8",
-    ".js": "text/javascript",
-    ".css": "text/css",
-    ".json": "application/json",
-    ".wasm": "application/wasm",
-    ".svg": "image/svg+xml",
-    ".gz": "application/gzip",
-  };
-  return Deno.serve(
-    { port: PORT, hostname: "127.0.0.1", onListen: () => {} },
-    async (req) => {
-      let path = decodeURIComponent(new URL(req.url).pathname);
-      if (path.endsWith("/")) path += "index.html";
-      const headers = new Headers();
-      for (const rule of rules) {
-        if (!path.startsWith(rule.prefix)) continue;
-        for (const [name, value] of rule.ops) {
-          if (value === null) headers.delete(name);
-          else headers.append(name, value);
-        }
-      }
-      if (path.split("/").includes("..")) {
-        return new Response("not found", { status: 404, headers });
-      }
-      try {
-        const file = await Deno.open(join(distDir, path));
-        if (!(await file.stat()).isFile) {
-          file.close();
-          throw new Error("not a file");
-        }
-        headers.set(
-          "content-type",
-          types[extname(path)] ?? "application/octet-stream",
-        );
-        return new Response(file.readable, { headers });
-      } catch {
-        return new Response("not found", { status: 404, headers });
-      }
-    },
-  );
-}
 
 /** What a scene needs from a browser: navigate, and run an async function
  * body in the page, getting its JSON result back. */
@@ -373,7 +313,10 @@ if (import.meta.main) {
     console.error("building dist/ (deno task build-static)");
     await buildStaticSite();
   }
-  const server = await serveDist();
+  const server = Deno.serve(
+    { port: PORT, hostname: "127.0.0.1", onListen: () => {} },
+    await distHandler(),
+  );
   const url = `http://127.0.0.1:${PORT}/`;
   const reports: Report[] = [];
   try {

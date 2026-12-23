@@ -42,6 +42,7 @@ import {
 } from "./snapshot_pin.ts";
 import type { Pins } from "./pins.ts";
 import { isPackageName } from "./packages.ts";
+import { SERVER_PAGE } from "./package_repo_url.ts";
 
 /** The repository that holds uploaded snapshots. */
 export const SNAPSHOT_REPO = "YurtOS/yurt-playground";
@@ -62,9 +63,10 @@ export const SNAPSHOT_FILE = "sandbox.seal.zip";
 /** A commit sha, the only form `?snapshot=<id>` takes. */
 const ID = /^[0-9a-f]{40}$/;
 
-/** Whether `value` (a `?snapshot=` value) names an uploaded snapshot. */
+/** Whether `value` (a `?snapshot=` value) names an uploaded snapshot. None
+ * does on a server's page: they are on GitHub. */
 export function isUploadedSnapshotId(value: string | null | undefined) {
-  return typeof value === "string" && ID.test(value);
+  return !SERVER_PAGE && typeof value === "string" && ID.test(value);
 }
 
 /** The directory an uploaded snapshot's files are read from. */

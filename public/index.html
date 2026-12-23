@@ -4,13 +4,25 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Yurt: a Linux-compatible kernel in your browser tab</title>
+    <!-- hosted -->
     <meta
       name="description"
       content="A Linux sandbox that runs entirely in your browser tab: a shell, Python and Jupyter on Yurt, an original Linux-compatible kernel compiled to WebAssembly. No server runs your code. Also a native desktop app."
     />
+    <!-- /hosted -->
+    <!-- server
+    <meta
+      name="description"
+      content="A Linux sandbox that runs entirely in your browser tab: a shell, Python and Jupyter on Yurt, an original Linux-compatible kernel compiled to WebAssembly. No server runs your code."
+    />
+    /server -->
+    <!-- hosted -->
     <link rel="canonical" href="https://play.yurtos.com/" />
+    <!-- /hosted -->
     <meta property="og:type" content="website" />
+    <!-- hosted -->
     <meta property="og:url" content="https://play.yurtos.com/" />
+    <!-- /hosted -->
     <meta
       property="og:title"
       content="Yurt: a Linux-compatible kernel in your browser tab"
@@ -19,6 +31,7 @@
       property="og:description"
       content="A shell, Python and Jupyter running entirely in your browser tab, on Yurt, an original Linux-compatible kernel compiled to WebAssembly."
     />
+    <!-- hosted -->
     <meta
       property="og:image"
       content="https://play.yurtos.com/og-image.jpg"
@@ -29,6 +42,7 @@
       property="og:image:alt"
       content="The Yurt playground: a shell and a Python cell running in a browser tab"
     />
+    <!-- /hosted -->
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./xterm.css" />
@@ -796,6 +810,7 @@
             >
               Shell &amp; Python
             </button>
+            <!-- hosted -->
             <button
               type="button"
               data-view-button="agent"
@@ -803,6 +818,8 @@
             >
               Agent
             </button>
+            <!-- /hosted -->
+            <!-- hosted -->
             <button
               type="button"
               data-view-button="install"
@@ -810,6 +827,7 @@
             >
               Install
             </button>
+            <!-- /hosted -->
             <button
               type="button"
               data-view-button="suspend"
@@ -817,6 +835,7 @@
             >
               Suspend
             </button>
+            <!-- hosted -->
             <button
               type="button"
               data-view-button="density"
@@ -824,6 +843,7 @@
             >
               Density
             </button>
+            <!-- /hosted -->
             <button
               type="button"
               data-view-button="proof"
@@ -839,6 +859,7 @@
               About
             </button>
           </nav>
+          <!-- hosted -->
           <nav class="links" aria-label="about this site">
             <a
               href="https://yurtos.github.io/yurt-playground/"
@@ -850,6 +871,7 @@
               data-testid="repo-link"
             >Source</a>
           </nav>
+          <!-- /hosted -->
         </aside>
         <div class="content">
           <p id="another-tab-note" data-testid="another-tab-note" hidden>
@@ -860,23 +882,29 @@
 
           <p id="mobile-note" data-testid="mobile-note" hidden>
             This looks like a tablet, so this page runs the shell and Python,
-            with a snapshot made for tablets, and an agent whose model runs on
-            OpenRouter: a model in the tab needs more memory than a tablet
-            browser gives one tab. Jupyter runs on the Notebook and JupyterLab
-            pages, each in a sandbox of its own. A desktop browser, or the
-            desktop app, runs all of it.
+            with a snapshot made for tablets<!-- hosted -->, and an agent whose
+            model runs on OpenRouter: a model in the tab needs more memory than
+            a tablet browser gives one tab<!-- /hosted -->. Jupyter runs on the
+            Notebook and JupyterLab pages, each in a sandbox of its own. A
+            desktop browser<!-- hosted -->, or the desktop app,<!-- /hosted -->
+            runs all of it.
           </p>
 
           <p id="phone-note" data-testid="phone-note" hidden>
-            This is a phone, so this page runs the shell and Python, with the
-            snapshot made for tablets, and an agent whose model runs on
-            OpenRouter: Jupyter and a model in the tab need more memory than a
-            phone browser gives one tab. For Python, type <code>python3</code>
+            This is a phone, so this page runs the shell and Python, with
+            the<!-- hosted --> snapshot made for tablets, and an agent whose
+            model runs on OpenRouter: Jupyter and a model in the tab need more
+            memory than a phone browser gives one tab.<!-- /hosted -->
+            <!-- server
+            snapshot made for tablets: Jupyter needs more memory than a phone
+            browser gives one tab. /server -->
+            For Python, type <code>python3</code>
             in the terminal. Installing more from
-            <em>Packages</em> may run the tab out of memory. A desktop browser,
-            or the desktop app, runs all of it. To try Jupyter here anyway, with
-            the 1 GiB kernel a tablet gets, add <code>?memory=1g</code> to the
-            URL and open the Notebook or JupyterLab.
+            <em>Packages</em> may run the tab out of memory. A desktop
+            browser<!-- hosted -->, or the desktop app,<!-- /hosted --> runs all
+            of it. To try Jupyter here anyway, with the 1 GiB kernel a tablet
+            gets, add <code>?memory=1g</code> to the URL and open the Notebook
+            or JupyterLab.
           </p>
 
           <p
@@ -926,6 +954,7 @@
                 >
                   Upload
                 </button>
+                <!-- hosted -->
                 <button
                   type="button"
                   id="packages-toggle"
@@ -936,6 +965,17 @@
                   hidden
                   title="Install packages from YurtOS/yurt-packages into this tab's sandbox."
                 >
+                  <!-- /hosted -->
+                  <!-- server <button
+                  type="button"
+                  id="packages-toggle"
+                  data-testid="packages-toggle"
+                  class="bar-action"
+                  aria-expanded="false"
+                  aria-controls="packages"
+                  hidden
+                  title="Install packages into this tab's sandbox."
+                > /server -->
                   Packages
                 </button>
                 <input
@@ -982,6 +1022,7 @@
                   accept=".zip, application/zip"
                   hidden
                 >
+                <!-- hosted -->
                 <button
                   type="button"
                   id="network-toggle"
@@ -991,6 +1032,16 @@
                   hidden
                   title="Let programs in this sandbox reach the internet through Yurt's relay."
                 >
+                  <!-- /hosted -->
+                  <!-- server <button
+                  type="button"
+                  id="network-toggle"
+                  data-testid="network-toggle"
+                  class="bar-action"
+                  aria-pressed="false"
+                  hidden
+                  title="Let programs in this sandbox reach the network."
+                > /server -->
                   Network: off
                 </button>
                 <span id="network-open" data-testid="network-open" hidden
@@ -1013,21 +1064,34 @@
                 >online</span>
               </div>
               <p id="network-note" data-testid="network-note" hidden>
+                <!-- hosted -->
                 Traffic leaves through Yurt's relay, which sees destination
                 names and how much data you send, not its contents (TLS is end
                 to end). Only ports 80, 443 and 9418, to public addresses; never
                 your local network.
+                <!-- /hosted -->
+                <!-- server
+                Traffic leaves through this server, which sees destination names
+                and how much data you send, and can read whatever is not
+                encrypted. Whoever runs it chooses what can be reached.
+                /server -->
               </p>
               <!-- Turnstile's widget, when the relay's check needs the visitor. -->
               <div id="network-human" data-testid="network-human"></div>
               <div id="packages" data-testid="packages" hidden>
                 <p>
                   Install a package from
-                  <a href="https://github.com/YurtOS/yurt-packages"
-                  >YurtOS/yurt-packages</a> into this sandbox: press
+                  <!-- hosted --><a
+                    href="https://github.com/YurtOS/yurt-packages"
+                  >YurtOS/yurt-packages</a><!-- /hosted -->
+                  <!-- server this server /server -->
+                  into this sandbox: press
                   <em>Install</em>, wait for <code>installed</code> below the
-                  list, then run the package's command in the terminal. The
-                  sandbox has no network, so this page downloads the package,
+                  list, then run the package's command in the terminal.
+                  <!-- hosted -->The sandbox has no network, so this page
+                  downloads the package,<!-- /hosted -->
+                  <!-- server This page downloads the package from this server,
+                  whether the sandbox's network is on or off, /server -->
                   and the sandbox's own
                   <code>pkg</code> checks its signature and installs it.
                   <code>sudo pkg install NAME</code> in the terminal does the
@@ -1081,6 +1145,7 @@
                         data-testid="env-go"
                       > Go, its standard library already compiled (no
                       Python)</label>
+                    <!-- hosted -->
                     <label><input
                         type="radio"
                         name="env"
@@ -1096,6 +1161,7 @@
                       >get the extension (zip)</a>: unzip it, then Load unpacked
                       in chrome://extensions (Developer mode)
                     </span>
+                    <!-- /hosted -->
                   </fieldset>
                   <button
                     type="button"
@@ -1113,13 +1179,21 @@
                     >The first visit downloads it once, about 70 MB on a
                       desktop, 55 MB on a tablet or phone; later visits load it
                       from the browser's cache.</span>
-                    <span id="offline-note"
-                    >Programs in the sandbox have no network until you turn it
-                      on (Network, above the terminal), through Yurt's relay;
-                      then <code>pip install</code> and <code>curl</code> work.
+                    <span id="offline-note">Programs in the sandbox have no
+                      network until you turn it on<!-- hosted --> (Network,
+                      above the terminal), through Yurt's relay; then <code>pip
+                        install</code> and
+                      <code>curl</code>
+                      work.<!-- /hosted --><!-- server
+                      (Network, above the terminal), if this server offers it.
+                      Then <code>pip install</code> and <code>curl</code> reach
+                      what this server allows. /server -->
                       <code>sudo pkg install</code>
-                      works either way: this page fetches signed packages for
-                      it.</span>
+                      works either<!-- hosted --> way: this page fetches signed
+                      packages for
+                      it.<!-- /hosted --><!-- server
+                      way, if this server offers packages: this page fetches
+                      them, signed, for it. /server --></span>
                   </p>
                 </div>
                 <div id="failed" data-testid="boot-failed" hidden>
@@ -1141,8 +1215,11 @@
                   <p id="failed-retry">
                     Reload the page to try again. If it keeps failing in a
                     current desktop browser, please
-                    <a href="https://github.com/YurtOS/yurt-playground/issues"
-                    >open an issue</a> with the line above.
+                    <!-- hosted --><a
+                      href="https://github.com/YurtOS/yurt-playground/issues"
+                    >open an issue</a><!-- /hosted -->
+                    <!-- server tell whoever runs this server, /server -->
+                    with the line above.
                   </p>
                 </div>
               </div>
@@ -1176,6 +1253,7 @@
             >
             </section>
 
+            <!-- hosted -->
             <section
               class="strip"
               aria-labelledby="install-title"
@@ -1351,6 +1429,7 @@ yurt stop web web2</pre>
                 </div>
               </div>
             </section>
+            <!-- /hosted -->
 
             <details
               class="strip"
@@ -1410,6 +1489,7 @@ yurt stop web web2</pre>
                     attach a debugger.
                   </p>
                   <p>
+                    <!-- hosted -->
                     In the developer tools' <kbd>Network</kbd> panel, nothing
                     moves while a cell runs. The page's security policy lets it
                     fetch only from this site and a few named sources: the
@@ -1419,6 +1499,15 @@ yurt stop web web2</pre>
                     network: when
                     <code>pkg</code> installs a package, this page fetches files
                     from the package repository for it, and only from there.
+                    <!-- /hosted -->
+                    <!-- server
+                    A cell's code runs in this tab, not on the server. The
+                    page's security policy lets it connect only to this server.
+                    With the sandbox's network off, the developer tools'
+                    <kbd>Network</kbd> panel shows only files the page fetches
+                    from it, such as packages and parts of the image. With it
+                    on, the sandbox's own connections go through there too.
+                    /server -->
                   </p>
                 </article>
                 <article class="check">
@@ -1441,7 +1530,10 @@ yurt stop web web2</pre>
                     Verify downloaded files
                   </button>
                   <div id="verify-results" hidden></div>
+                  <!-- hosted -->
                   <p id="verify-commit"></p>
+                  <!-- /hosted -->
+                  <!-- server <p id="verify-commit" data-plain></p> /server -->
                 </article>
               </div>
             </details>
@@ -1527,6 +1619,7 @@ yurt stop web web2</pre>
                     dropped and the page boots fresh.
                   </p>
                 </article>
+                <!-- hosted -->
                 <article class="check">
                   <h3>Building on it</h3>
                   <p>
@@ -1558,9 +1651,11 @@ yurt stop web web2</pre>
                     >README</a>.
                   </p>
                 </article>
+                <!-- /hosted -->
               </div>
             </details>
 
+            <!-- hosted -->
             <details
               class="strip"
               id="density"
@@ -1639,6 +1734,7 @@ yurt stop web web2</pre>
                 </article>
               </div>
             </details>
+            <!-- /hosted -->
 
             <section
               id="about"
@@ -1664,6 +1760,7 @@ yurt stop web web2</pre>
               data-testid="privacy"
             >
               <h2 id="privacy-title">Privacy</h2>
+              <!-- hosted -->
               <p>
                 The sandbox runs in this tab, and what you do in it stays in
                 this browser unless you choose otherwise. What does leave it,
@@ -1722,7 +1819,41 @@ yurt stop web web2</pre>
                 different: its sandbox runs natively on your machine and has the
                 network.
               </p>
+              <!-- /hosted -->
+              <!-- server
+              <p>
+                The sandbox runs in this tab, and its files live in the tab's
+                memory. The page's security policy lets it connect only to the
+                server you opened it from, which is run by your organization or
+                whoever gave you its address, not by Yurt.
+              </p>
+              <ul>
+                <li>
+                  <strong>This server</strong> sends the page, the sandbox and
+                  the packages you install, and can keep a record of those
+                  requests.
+                </li>
+                <li>
+                  <strong>The sandbox's network</strong>, only when you turn it
+                  on and only if this server offers it: connections go out
+                  through this server. It sees which names are looked up, which
+                  addresses are reached and how much data passes, and can read
+                  whatever is not encrypted. A list of allowed names, if it has
+                  one, narrows what the sandbox can reach. It does not stop a
+                  program that is trying to send data out.
+                </li>
+              </ul>
+              <p>
+                What the page keeps between visits stays in this browser's
+                storage. It includes downloaded packages and snapshot parts;
+                notebooks and settings saved in Notebook and JupyterLab; the
+                sealed sandboxes of the suspend/resume notebook and the snapshot
+                demo; and the key that signs the sandboxes you save. Clearing this site's data in the
+                browser removes all of it.
+              </p>
+              /server -->
             </section>
+            <!-- hosted -->
             <section
               class="strip"
               id="partner"
@@ -1740,9 +1871,11 @@ yurt stop web web2</pre>
                 >Sunny</a> on GitHub.
               </p>
             </section>
+            <!-- /hosted -->
             <footer data-view="about">
               Yurt is an original Linux-compatible kernel compiled to
-              WebAssembly, not Linux itself. Source, issues and releases:
+              WebAssembly, not Linux itself.
+              <!-- hosted -->Source, issues and releases:
               <a href="https://github.com/YurtOS/yurt-playground"
               >github.com/YurtOS/yurt-playground</a>. What changed in each
               release:
@@ -1760,6 +1893,12 @@ yurt stop web web2</pre>
                 href="https://github.com/YurtOS/yurt-playground/releases/tag/gpl-sources-playground-2026.12.23-05b5f56.2"
                 data-testid="footer-third-party"
               >Third-party licenses and source</a>.
+              <!-- /hosted -->
+              <!-- server
+              License: Apache-2.0 (guest SDK: MIT). Source, third-party licenses
+              and their source: github.com/YurtOS/yurt-playground, under
+              Releases.<span id="release-train" hidden></span>
+              /server -->
             </footer>
           </div>
         </div>
