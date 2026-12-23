@@ -17,7 +17,10 @@ export const MAX_LISTED_FILES = 3000;
  * pull request, since the shards that hold them do not run there;
  * `ci_docs_only_test.ts` asserts that every test reading a `.md` file is
  * named here. */
-export const MARKDOWN_TESTS = ["tests/snapshot_table_test.ts"];
+export const MARKDOWN_TESTS = [
+  "tests/server_notices_test.ts",
+  "tests/snapshot_table_test.ts",
+];
 
 /** Markdown outside `public/`. `public/` is the deployed site: a file there
  * ships, so it is never "only docs". */

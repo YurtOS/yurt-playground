@@ -1,0 +1,105 @@
+name: Server image
+
+# The self-hosted server's image, yurtos/yurt-server (server/Dockerfile), of
+# the release train main pins, for linux/amd64 and linux/arm64. It is a step
+# of that train (docs/MAINTAINING.md): after its source release, whose notices
+# go into the image, and its yurtos/yurt image, whose license texts do.
+#
+# Dispatch only. Without `push` it builds the image and runs it
+# (tests/server_image_e2e.ts), and publishes nothing. With it, from main only,
+# in the environment `dockerhub`, the image that passed is tagged with the
+# train's name and `latest`. A train's tag is never replaced. The test runs the
+# amd64 image; the arm64 one differs in its base image alone.
+#
+#   gh workflow run server-image.yml -f push=false
+on:
+  workflow_dispatch:
+    inputs:
+      push:
+        description: "Push yurtos/yurt-server to Docker Hub (main only)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: server-image-${{ inputs.push && 'push' || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  IMAGE: yurtos/yurt-server
+
+jobs:
+  image:
+    name: build, test and (with push) push
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # The Docker Hub token is this environment's, which only main can use.
+    environment: ${{ inputs.push && 'dockerhub' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: playground
+      - name: The train's tag is new
+        id: train
+        working-directory: playground
+        env:
+          PUSH: ${{ inputs.push }}
+        run: |
+          set -euo pipefail
+          train=$(jq -er '.train | strings' artifacts/pins.json)
+          [[ "$train" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "::error::pins.json: unexpected train $train"; exit 1; }
+          echo "train=$train" >> "$GITHUB_OUTPUT"
+          [ "$PUSH" = true ] || exit 0
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::push is for a run of main only, not $GITHUB_REF"; exit 1; }
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/$IMAGE/tags/$train/")
+          case $code in
+            404) ;;
+            200) echo "::error::$IMAGE:$train is on Docker Hub already: the next one comes with the next train"; exit 1 ;;
+            *) echo "::error::Docker Hub answered HTTP $code about $IMAGE:$train"; exit 1 ;;
+          esac
+      - uses: ./playground/.github/actions/site-inputs
+        with:
+          token: ${{ secrets.REPO_READ_TOKEN }}
+        env:
+          YURT_INSTALL_SNAPSHOT: snapshot
+      - name: Build the server's site
+        working-directory: playground
+        env:
+          YURT_KERNEL_ROOT: ../yurtos-kernel
+        run: |
+          set -euo pipefail
+          deno task build-static --server
+          # The site is built without one that is missing or not this train's.
+          test -f dist/snapshot/sandbox.seal.zip.0
+      # One builder for what is tested and what is pushed: the second build
+      # takes every step from the first.
+      - name: Build the image
+        working-directory: playground
+        run: |
+          set -euo pipefail
+          docker buildx create --use --driver docker-container
+          scripts/build-server-image.sh "$IMAGE:test" --platform linux/amd64 --provenance=false --load
+          docker image inspect "$IMAGE:test" --format '{{.Size}} bytes' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Test the image
+        working-directory: playground
+        timeout-minutes: 15
+        run: deno run --allow-all tests/server_image_e2e.ts "$IMAGE:test"
+      - name: Push the image
+        if: inputs.push
+        working-directory: playground
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          TRAIN: ${{ steps.train.outputs.train }}
+        run: |
+          set -euo pipefail
+          [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ] || { echo "::error::the environment dockerhub has no DOCKERHUB_USERNAME and DOCKERHUB_TOKEN"; exit 1; }
+          trap 'docker logout >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+          scripts/build-server-image.sh "$IMAGE:$TRAIN" -t "$IMAGE:latest" \
+            --platform linux/amd64,linux/arm64 --provenance=false --push
+          docker buildx imagetools inspect "$IMAGE:$TRAIN" | tee -a "$GITHUB_STEP_SUMMARY"
