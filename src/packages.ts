@@ -44,9 +44,12 @@ let configuredRepoId: Promise<string | undefined> | undefined;
  * which finds the entry by {@link PACKAGE_REPO_URL}. Read once: a tab keeps
  * the setting it started with. */
 export function packageRepoId(): Promise<string | undefined> {
-  return configuredRepoId ??= PACKAGE_REPO_BY_ID
+  configuredRepoId ??= PACKAGE_REPO_BY_ID
     ? loadPackageRepoId()
     : Promise.resolve(undefined);
+  // A failed read is no setting: the next install asks again.
+  configuredRepoId.catch(() => configuredRepoId = undefined);
+  return configuredRepoId;
 }
 
 /** What `connect-src` must allow for {@link PACKAGE_REPO_URL}: that
@@ -262,7 +265,7 @@ const RELAYED_FROM =
  * Only what the file format needs: a `[[repo]]` header, then `key = value`
  * lines with basic strings (no escapes) or integers. Anything else is refused rather
  * than guessed at. */
-function repoTables(toml: string): TomlRepo[] {
+function repoTables(toml: string, path = TRUSTED_REPOS_PATH): TomlRepo[] {
   const repos: TomlRepo[] = [];
   for (const raw of toml.split("\n")) {
     const line = raw.trim();
@@ -281,7 +284,7 @@ function repoTables(toml: string): TomlRepo[] {
     const current = repos.at(-1);
     if (match === null || current === undefined) {
       throw new Error(
-        `${TRUSTED_REPOS_PATH}: cannot read ${JSON.stringify(line)}`,
+        `${path}: cannot read ${JSON.stringify(line)}`,
       );
     }
     current.lines.push(`${match[1]} = ${match[2]}`);
@@ -308,7 +311,10 @@ export function browserTrustedRepos(
   mirrorUrl: string,
   wanted: string | { id: string } = PACKAGE_REPO_URL,
 ): { toml: string; id: string } {
-  const tables = repoTables(toml);
+  const path = typeof wanted === "string"
+    ? TRUSTED_REPOS_PATH
+    : IMAGE_TRUSTED_REPOS_PATH;
+  const tables = repoTables(toml, path);
   const repo = typeof wanted === "string"
     ? tables.find((table) => isPackageRepo(table, wanted))
     : tableById(tables, wanted.id);
@@ -323,12 +329,12 @@ export function browserTrustedRepos(
   }
   for (const key of ["id", "signing_subject", "signing_issuer"]) {
     if (!repo.values[key]) {
-      throw new Error(`${TRUSTED_REPOS_PATH}: the repo has no ${key}`);
+      throw new Error(`${path}: the repo has no ${key}`);
     }
   }
   // pkg's own rule for an id, which names its cache directory.
   if (!isPackageName(repo.values.id)) {
-    throw new Error(`${TRUSTED_REPOS_PATH}: bad repo id`);
+    throw new Error(`${path}: bad repo id`);
   }
   const lines = repo.lines.map((line) =>
     line.startsWith("url ") ? `url = ${JSON.stringify(mirrorUrl)}` : line
@@ -425,12 +431,29 @@ export function relayTrustedRepos(
     if (!relayTarget || table !== target || !/^url\s*=/.test(line)) {
       return [raw];
     }
-    return [
-      RELAY_NOTE,
-      `# (${repoUrl}), through its relay on the sandbox's loopback.`,
-      `url = ${JSON.stringify(PKG_RELAY_URL)}`,
-    ];
+    return relayedUrl(repoUrl);
   }).join("\n");
+}
+
+/** An entry's `url` at the relay, under the comment that names `repoUrl`,
+ * the repository it stands for. */
+function relayedUrl(repoUrl: string): string[] {
+  return [
+    RELAY_NOTE,
+    `# (${repoUrl}), through its relay on the sandbox's loopback.`,
+    `url = ${JSON.stringify(PKG_RELAY_URL)}`,
+  ];
+}
+
+/** The configuration a server's page leaves `pkg`: the image's entry `id`
+ * alone, at the relay. The comment names the entry's own URL, by which an
+ * ordinary page finds it in a sandbox saved here. */
+export function selectedTrustedRepos(image: string, id: string): string {
+  const { toml } = browserTrustedRepos(image, PKG_RELAY_URL, { id });
+  const own = repoTables(image).find((table) => table.values.id === id)!;
+  return toml.split("\n").flatMap((line) =>
+    line.startsWith("url ") ? relayedUrl(own.values.url) : [line]
+  ).join("\n");
 }
 
 /** `toml` with the tables `restore` picks back at the URL they were relayed

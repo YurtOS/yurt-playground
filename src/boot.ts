@@ -54,11 +54,10 @@ import type { ChunkedLowerBoot } from "./image_chunks.ts";
 import { captureLayer } from "./python_layer.ts";
 import { watchGuestMemoryRefusals } from "./memory_refused.ts";
 import {
-  browserTrustedRepos,
   IMAGE_TRUSTED_REPOS_PATH,
   ownTrustedRepos,
-  PKG_RELAY_URL,
   relayTrustedRepos,
+  selectedTrustedRepos,
   TRUSTED_REPOS_PATH,
   trustsRelay,
 } from "./packages.ts";
@@ -1188,25 +1187,26 @@ async function startPlayground(
 function selectTrustedRepo(
   env: PlaygroundEnv,
   mk: KernelHostInterface,
-  id: string,
+  id: string | Error,
 ): boolean {
   const read = (path: string) =>
     new TextDecoder().decode(readGuestFile(mk, KERNEL_PID, path, 1024 * 1024));
   const write = (path: string, text: string) =>
     writeRamfsFile(mk, path, new TextEncoder().encode(text));
-  try {
-    let image = read(IMAGE_TRUSTED_REPOS_PATH);
-    if (image === "") {
-      image = read(TRUSTED_REPOS_PATH);
-      // Kept as it is first: a file the page cannot read is not lost below.
-      write(IMAGE_TRUSTED_REPOS_PATH, image);
+  // Outside the try: a file that could not be kept must not be emptied.
+  let image = read(IMAGE_TRUSTED_REPOS_PATH);
+  if (image === "") {
+    image = read(TRUSTED_REPOS_PATH);
+    try {
       image = ownTrustedRepos(image);
-      write(IMAGE_TRUSTED_REPOS_PATH, image);
+    } catch {
+      // Kept as it is; the selection below says what is wrong with it.
     }
-    write(
-      TRUSTED_REPOS_PATH,
-      browserTrustedRepos(image, PKG_RELAY_URL, { id }).toml,
-    );
+    write(IMAGE_TRUSTED_REPOS_PATH, image);
+  }
+  try {
+    if (id instanceof Error) throw id;
+    write(TRUSTED_REPOS_PATH, selectedTrustedRepos(image, id));
     return true;
   } catch (error) {
     write(TRUSTED_REPOS_PATH, "");

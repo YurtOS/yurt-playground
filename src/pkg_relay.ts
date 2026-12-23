@@ -49,8 +49,9 @@ export type RelayOptions = {
   /** A tablet's cap per response ({@link TABLET_MAX_BYTES}, #200). */
   tablet: boolean;
   /** On a server's page, the image's entry the relay serves
-   * (src/packages.ts `packageRepoId`). */
-  repoId?: string;
+   * (src/packages.ts `packageRepoId`), or why the server named none: the
+   * sandbox then has no packages. */
+  repoId?: string | Error;
   fetch?: RelayFetch;
   /** Bytes of `path` forwarded so far, of `total` when it is known. */
   onFetch?: (path: string, received: number, total?: number) => void;

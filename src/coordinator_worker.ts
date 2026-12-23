@@ -1092,7 +1092,13 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
     // The terminal's `pkg` fetches through the page (src/pkg_relay.ts);
     // the desktop app's guest has the network itself.
     pkgRelay: kernelPorts === undefined
-      ? { tablet: msg.tablet === true, repoId: await packageRepoId() }
+      ? {
+        tablet: msg.tablet === true,
+        // The sandbox starts either way; its terminal shows the error.
+        repoId: await packageRepoId().catch((error) =>
+          error instanceof Error ? error : new Error(String(error))
+        ),
+      }
       : undefined,
     cdpBridge: kernelPorts === undefined && msg.cdpBridge === true
       ? {

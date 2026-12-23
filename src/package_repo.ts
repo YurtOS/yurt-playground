@@ -79,7 +79,10 @@ export function packageRepoIdOf(config: unknown): string {
 export async function loadPackageRepoId(
   fetchFn: typeof fetch = fetch,
 ): Promise<string> {
-  const response = await fetchFn(siteUrl(`./${PACKAGES_CONFIG_PATH}`));
+  // The boot waits for this: a server that does not answer must not hold it.
+  const response = await fetchFn(siteUrl(`./${PACKAGES_CONFIG_PATH}`), {
+    signal: AbortSignal.timeout(10_000),
+  });
   if (!response.ok) {
     throw new Error(`${PACKAGES_CONFIG_PATH}: HTTP ${response.status}`);
   }
