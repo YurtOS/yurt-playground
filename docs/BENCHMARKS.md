@@ -536,31 +536,46 @@ For the phases, start the daemon with `RUST_LOG=debug` and
 
 How much slower is ordinary CPU-bound Python in Yurt than the same Python run
 natively on the same machine? On seven pure Python workloads, taking native
-CPython's time as 1, `yurt run` takes about **6.5x** as long, the playground
-page in Chromium **4.3x**, and Pyodide in the same Chromium **2.6x** (geometric
-means). So Pyodide runs this Python about 1.6x as fast as the Yurt page.
+CPython's time as 1, the released `yurt run` takes about **6.5x** as long, the
+released playground page in Chromium **4.3x**, and Pyodide in the same Chromium
+**2.6x** (geometric means).
 
-Measured on a Google Cloud `n2-standard-8` rented for this run alone. Each cell
-is the median of five rounds' ratios, each round against its own native run;
-then the time per loop, and the lowest and highest round:
+A Python built with profile-guided optimisation (PGO) is published as a package
+but is not in a release yet. With it installed, `yurt run` takes **5.4x** and
+the page **4.0x**: about 16% and 8% less time. Pyodide still runs this Python
+about 1.5x as fast as the page does with it.
 
-| Workload                                 | Native CPython | `yurt run`                  | Yurt page, Chromium           | Pyodide, Chromium             |
-| ---------------------------------------- | -------------- | --------------------------- | ----------------------------- | ----------------------------- |
-| nbody                                    | 104 ms         | 6.65x (693 ms, 6.57-6.73)   | 4.95x (516 ms, 4.85-5.22)     | 3.30x (344 ms, 3.28-3.40)     |
-| richards                                 | 46.4 ms        | 7.92x (369 ms, 7.84-8.38)   | 4.21x (196 ms, 4.17-4.22)     | 2.01x (93.6 ms, 2.01-2.04)    |
-| fannkuch                                 | 455 ms         | 6.04x (2750 ms, 6.01-6.33)  | 4.26x (1950 ms, 4.18-4.55)    | 2.84x (1290 ms, 2.81-2.94)    |
-| spectral_norm                            | 113 ms         | 7.87x (888 ms, 7.78-7.96)   | 5.29x (597 ms, 5.12-5.37)     | 3.07x (346 ms, 3.06-3.20)     |
-| float                                    | 86.7 ms        | 6.14x (537 ms, 6.09-6.24)   | 4.08x (355 ms, 4.05-4.17)     | 2.63x (229 ms, 2.53-2.67)     |
-| json_loads                               | 0.667 ms       | 4.54x (3.02 ms, 4.43-4.76)  | 3.28x (2.2 ms, 3.25-3.34)     | 1.83x (1.22 ms, 1.81-1.85)    |
-| regex_compile                            | 116 ms         | 6.80x (787 ms, 6.72-6.93)   | 4.35x (500 ms, 4.27-4.40)     | 2.98x (343 ms, 2.94-3.14)     |
-| NumPy `float64` matrix multiply, 256x256 | 0.664 ms       | 51.18x (34 ms, 50.90-51.80) | 30.67x (20.4 ms, 30.45-31.10) | 29.00x (19.2 ms, 28.86-29.23) |
-| NumPy `int64` matrix multiply, 128x128   | 1.46 ms        | 2.64x (3.85 ms, 2.64-2.69)  | 1.48x (2.15 ms, 1.46-1.49)    | 1.20x (1.75 ms, 1.19-1.23)    |
-| **geometric mean of the first seven**    | 1x             | **6.47x**                   | **4.30x**                     | **2.61x**                     |
+Measured on a Google Cloud `n2-standard-8` rented for this run alone, all six
+configurations in the same run. Each cell is the median of five rounds' ratios,
+each round against its own native run; then the time per loop, and the lowest
+and highest round:
+
+| Workload                                 | Native CPython | `yurt run`, released          | `yurt run`, PGO               | Yurt page, released           | Yurt page, PGO                | Pyodide                       |
+| ---------------------------------------- | -------------- | ----------------------------- | ----------------------------- | ----------------------------- | ----------------------------- | ----------------------------- |
+| nbody                                    | 104 ms         | 6.63x (690 ms, 6.51-6.70)     | 5.76x (599 ms, 5.59-6.07)     | 4.61x (479 ms, 4.55-4.72)     | 4.46x (465 ms, 4.37-4.64)     | 3.31x (345 ms, 3.26-3.34)     |
+| richards                                 | 47.1 ms        | 7.95x (376 ms, 7.82-8.42)     | 5.88x (275 ms, 5.67-5.93)     | 4.21x (196 ms, 4.07-4.25)     | 3.96x (186 ms, 3.92-4.03)     | 2.01x (94.3 ms, 1.99-2.07)    |
+| fannkuch                                 | 457 ms         | 6.00x (2760 ms, 6.00-6.31)    | 5.40x (2460 ms, 5.24-5.63)    | 4.28x (1960 ms, 4.17-4.49)    | 3.90x (1780 ms, 3.88-3.94)    | 2.82x (1300 ms, 2.81-2.87)    |
+| spectral_norm                            | 113 ms         | 7.83x (886 ms, 7.82-7.87)     | 5.96x (676 ms, 5.95-6.31)     | 5.26x (593 ms, 5.13-5.52)     | 4.49x (506 ms, 4.41-4.50)     | 3.08x (348 ms, 3.06-3.09)     |
+| float                                    | 86.7 ms        | 6.21x (533 ms, 6.12-6.30)     | 5.37x (459 ms, 5.24-5.46)     | 4.23x (359 ms, 4.08-4.33)     | 4.08x (348 ms, 4.01-4.10)     | 2.60x (225 ms, 2.54-2.74)     |
+| json_loads                               | 0.673 ms       | 4.51x (3.05 ms, 4.45-4.63)    | 4.23x (2.82 ms, 4.16-4.29)    | 3.33x (2.24 ms, 3.25-3.37)    | 2.99x (2 ms, 2.91-3.03)       | 1.88x (1.25 ms, 1.81-1.91)    |
+| regex_compile                            | 116 ms         | 6.82x (791 ms, 6.70-7.02)     | 5.75x (665 ms, 5.64-5.90)     | 4.51x (521 ms, 4.45-4.52)     | 4.11x (479 ms, 4.04-4.19)     | 3.00x (346 ms, 2.94-3.05)     |
+| NumPy `float64` matrix multiply, 256x256 | 0.664 ms       | 51.53x (34.1 ms, 51.29-52.84) | 50.98x (33.4 ms, 50.28-52.04) | 31.42x (20.8 ms, 30.72-32.29) | 31.99x (20.8 ms, 31.29-32.81) | 29.32x (19.3 ms, 28.96-30.15) |
+| NumPy `int64` matrix multiply, 128x128   | 1.47 ms        | 2.66x (3.92 ms, 2.62-2.73)    | 2.21x (3.24 ms, 2.20-2.36)    | 1.60x (2.35 ms, 1.51-1.65)    | 1.57x (2.31 ms, 1.49-1.60)    | 1.20x (1.75 ms, 1.18-1.20)    |
+| **geometric mean of the first seven**    | 1x             | **6.47x**                     | **5.45x**                     | **4.32x**                     | **3.97x**                     | **2.62x**                     |
+
+The same benchmark, run by run (geometric means of the seven, native CPython =
+1; the first two rows are one run):
+
+| Python in Yurt                                    | Train                             | `yurt run` | Yurt page | Pyodide |
+| ------------------------------------------------- | --------------------------------- | ---------- | --------- | ------- |
+| package build `yurt_7`, PGO, installed with `pkg` | `playground-2026.12.23-05b5f56.2` | 5.45x      | 3.97x     | 2.62x   |
+| as released (`yurt_6`)                            | `playground-2026.12.23-05b5f56.2` | 6.47x      | 4.32x     | 2.62x   |
+| as released (`yurt_6`), the first run             | `playground-2026.12.22-d0a5a6b.2` | 6.47x      | 4.30x     | 2.61x   |
 
 Start-up is not in these numbers. They are not comparable with each other:
-opening the page to a shell prompt took 4.2-4.8 s, before Python starts and with
+opening the page to a shell prompt took 4.5-4.8 s, before Python starts and with
 the download from the live site, and Pyodide's `loadPyodide()` alone took
-2.3-2.4 s, its files served locally.
+2.4-2.5 s, its files served locally.
 
 ### What the ratio is made of
 
@@ -571,10 +586,15 @@ take 1.9-2.0x as long as the same module without it: measured separately
 recorded in a repository that is not public. If it holds for these seven
 workloads too, which was not tested, 6.5x leaves very roughly 3.3x for
 everything else: WebAssembly itself, Wasmtime's code generation, and the build.
-**The build** differs too: the native CPython has profile-guided and link-time
-optimisation and Yurt's has neither, so the ratio is not wasm's cost alone. The
-Asyncify figure is not applied to the browser columns, which run on V8. Why the
-page is faster than `yurt run` was not investigated.
+That figure is from before PGO, and was not measured again with it. **The
+build** differs too: the native CPython has profile-guided and link-time
+optimisation, and Yurt's released one has neither, so the ratio is not wasm's
+cost alone. The PGO columns show the gain from the new `python` and `numpy`
+builds together. Most of it is expected to come from PGO, but that was not
+isolated: the new `python` also gives each asyncio task its own decimal context.
+The page gains less than `yurt run`; why was not investigated. The Asyncify
+figure is not applied to the browser columns, which run on V8. Why the page is
+faster than `yurt run` was not investigated.
 
 The `float64` product measures the BLAS library more than Python: native NumPy
 calls OpenBLAS on a CPU with AVX-512, Yurt's NumPy its own small `yurt-blas`,
@@ -583,12 +603,13 @@ uses NumPy's own loops everywhere.
 
 ### Versions and method
 
-| Configuration   | Python | NumPy | Runs on                                                                                           |
-| --------------- | ------ | ----- | ------------------------------------------------------------------------------------------------- |
-| Native CPython  | 3.14.6 | 2.5.0 | `uv`'s build: PGO, LTO, BOLT, tail-calling interpreter; its JIT is built in but off               |
-| `yurt run`      | 3.14.7 | 2.5.0 | train `playground-2026.12.22-d0a5a6b.2`, `playground` image; no PGO or LTO                        |
-| Yurt page       | 3.14.7 | 2.5.0 | the live site, on the same train; Chromium 153.0.8010.12, headless, from Playwright 1.63.0        |
-| Pyodide 314.0.8 | 3.14.2 | 2.4.6 | a worker in a cross-origin isolated page, same Chromium; configured with `--enable-optimizations` |
+| Configuration       | Python | NumPy | Runs on                                                                                                                   |
+| ------------------- | ------ | ----- | ------------------------------------------------------------------------------------------------------------------------- |
+| Native CPython      | 3.14.6 | 2.5.0 | `uv`'s build: PGO, LTO, BOLT, tail-calling interpreter; its JIT is built in but off                                       |
+| `yurt run`          | 3.14.7 | 2.5.0 | train `playground-2026.12.23-05b5f56.2`, `playground` image; no PGO or LTO                                                |
+| Yurt page           | 3.14.7 | 2.5.0 | the live site, on the same train; Chromium 153.0.8010.12, headless, from Playwright 1.63.0                                |
+| The two PGO columns | 3.14.7 | 2.5.0 | the same CLI, image and page, after installing `python` and `numpy` build `yurt_7` from YurtOS/yurt-packages; PGO, no LTO |
+| Pyodide 314.0.8     | 3.14.2 | 2.4.6 | a worker in a cross-origin isolated page, same Chromium; configured with `--enable-optimizations`                         |
 
 - **Machine:** Google Cloud `n2-standard-8`, 8 vCPUs of an Intel Xeon at 2.80
   GHz, 32 GB, Ubuntu 24.04, Linux 7.0; Node 22.23.3 for the harness.
@@ -600,26 +621,28 @@ uses NumPy's own loops everywhere.
   which starts worker processes and so does not run in Pyodide.
 - **Values:** a loop count calibrated to take at least 0.4 s, 3 values thrown
   away, 8 kept, all in one process. The nine workloads share that process,
-  except on the Yurt page, which starts a new `python3` for each. Five rounds,
-  one configuration at a time, each round starting one configuration later.
-  OpenBLAS is limited to one thread.
+  except on the Yurt page, which starts a new `python3` for each. The packages
+  are installed before the first workload, outside the timing. Five rounds, one
+  configuration at a time, each round starting one configuration later. OpenBLAS
+  is limited to one thread.
 - **Answers:** each workload's result is computed once, outside the timing, and
-  compared; the summary fails if one differs between configurations or a round
-  is missing.
+  compared; the summary fails if one differs between configurations, a round is
+  missing, or a configuration's builds change between rounds.
 
 ### Reproduce
 
-The scripts and the raw log are in
+The scripts and the raw logs (`gce-n2-standard-8.jsonl`, the first run, and
+`gce-n2-standard-8-pgo.jsonl`, this one) are in
 [`benchmarks/python-vs-native-2026-12-23/`](benchmarks/python-vs-native-2026-12-23/).
 Everything comes from public downloads. The live page moves to each new train:
 `https://yurt-playground.pages.dev/pins.json` names the one it is on. Use that
 train's CLI and image; if it has no `desktop-<train>` release (a browser-only
 train), the page and `yurt run` cannot be compared on one train. On x86-64
-Ubuntu 24.04 with `curl`, `uv` and Node 22 (with `npm`), about 35 minutes:
+Ubuntu 24.04 with `curl`, `uv` and Node 22 (with `npm`), about an hour:
 
 ```sh
 B=$PWD/docs/benchmarks/python-vs-native-2026-12-23
-U=https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.22-d0a5a6b.2
+U=https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.23-05b5f56.2
 curl -fLO $U/yurt-x86_64-unknown-linux-gnu.deb && sudo apt-get install -y ./yurt-x86_64-unknown-linux-gnu.deb
 curl -fLO $U/playground.yurtimg && yurt pull -t playground ./playground.yurtimg
 uvx pip download --no-deps --no-binary :all: pyperformance==1.14.0 && tar xzf pyperformance-1.14.0.tar.gz
@@ -629,12 +652,15 @@ npm pack pyodide@314.0.8 && tar xzf pyodide-314.0.8.tgz   # unpacks to package/
 npm install --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
 NODE_PATH=$PWD/node_modules BENCH=$PWD/pyperformance-1.14.0/pyperformance/data-files/benchmarks \
   NATIVE=$PWD/native/bin/python YURT_IMAGE=playground PAGE='https://yurt-playground.pages.dev/?start' \
-  PYODIDE=$PWD/package OUT=$PWD/python.jsonl ROUNDS=5 bash $B/scripts/run.sh
-python3 $B/scripts/summarize.py python.jsonl
+  PYODIDE=$PWD/package OUT=$PWD/python.jsonl ROUNDS=5 \
+  CONFIGS='native yurt yurt-set yurt-page yurt-page-set pyodide' \
+  PYTHON_SET='python@3.14.7-yurt_7 numpy@2.5.0-yurt_7' bash $B/scripts/run.sh \
+  && python3 $B/scripts/summarize.py python.jsonl
 ```
 
 To compare another build, point `NATIVE`, `YURT_IMAGE` or `PAGE` at it;
-`CONFIGS` and `WORKLOADS` narrow the run (keep `native` in `CONFIGS`).
+`CONFIGS` and `WORKLOADS` narrow the run (keep `native` in `CONFIGS`), and
+`PYTHON_SET` names the package builds the two `-set` configurations install.
 
 ## Yurt and Unkernel: the same workloads (2026-12-12)
 

@@ -118,11 +118,19 @@ def answer(name):
     raise SystemExit(f"no answer defined for {name}")
 
 
+def sha256(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
 MATMUL = {"matmul_float64": ("float64", 256), "matmul_int64": ("int64", 128)}
 OPTIMISATIONS = ("--enable-optimizations", "--with-lto", "--enable-bolt",
                  "--with-tail-call-interp", "--enable-experimental-jit")
 flags = shlex.split(sysconfig.get_config_var("CONFIG_ARGS") or "")
-info = {"python": sys.version.split(" [")[0], "platform": platform.platform(),
+has_file = os.path.isfile(sys.executable or "")  # not in Pyodide
+info = {"python": sys.version.split(" [")[0],
+        "python3_sha256": sha256(sys.executable) if has_file else None,
+        "platform": platform.platform(),
         "built_with": [f for f in flags if f.startswith(OPTIMISATIONS)]}
 if set(names) & set(MATMUL):
     import numpy
