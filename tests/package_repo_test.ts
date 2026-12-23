@@ -5,17 +5,19 @@
  * the image's own trusted-repos.toml entry, whose signing identity pkg
  * verifies against. Unset, everything stays as it was.
  */
-import { assert, assertEquals, assertThrows } from "@std/assert";
+import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   DEFAULT_PACKAGE_REPO_URL,
+  packageRepoIdOf,
   packageRepoUrl,
   packageSources,
 } from "../src/package_repo.ts";
 import {
   archiveCacheName,
   browserTrustedRepos,
+  ownTrustedRepos,
   PACKAGE_REPO_URL,
   PACKAGE_SOURCES,
   PKG_RELAY_URL,
@@ -279,4 +281,81 @@ Deno.test("package repo: a relayed entry stands for the repository it was relaye
 Deno.test("package repo: another repository's signatures are cached apart", () => {
   assertEquals(archiveCacheName("yurt-packages-v1"), "yurt-packages-v1");
   assert(archiveCacheName("yurt-packages-v1", MINE) !== "yurt-packages-v1");
+});
+
+Deno.test("package repo: on a server's page the image's entry is chosen by id, wherever its URL points", () => {
+  const derived = browserTrustedRepos(BOTH, PKG_RELAY_URL, { id: "corp" });
+  assertEquals(derived.id, "corp");
+  assertEquals(
+    [...derived.toml.matchAll(/^(id|url|signing_subject) = (.*)$/gm)].map((
+      m,
+    ) => m[2]),
+    [
+      '"corp"',
+      `"${PKG_RELAY_URL}"`,
+      '"https://github.com/corp/yurt-repo/.github/workflows/sign.yml@refs/heads/main"',
+    ],
+  );
+  assertEquals(
+    browserTrustedRepos(BOTH, PKG_RELAY_URL, { id: "official" }).id,
+    "official",
+  );
+  // Never another entry for an id the image does not have.
+  assertThrows(
+    () => browserTrustedRepos(BOTH, PKG_RELAY_URL, { id: "other" }),
+    Error,
+    'has no repository "other"',
+  );
+  // Once one entry is picked pkg can no longer see the duplicate it refuses,
+  // whichever id is asked for.
+  const twice = BOTH + BOTH.slice(BOTH.indexOf("[[repo]]", 1));
+  for (const id of ["corp", "official"]) {
+    assertThrows(
+      () => browserTrustedRepos(twice, PKG_RELAY_URL, { id }),
+      Error,
+      'names "corp" twice',
+    );
+  }
+});
+
+Deno.test("package repo: a relayed file gets every entry's own URL back", () => {
+  const spacing = (toml: string) => toml.replace(/ +/g, " ");
+  assertEquals(ownTrustedRepos(BOTH), BOTH);
+  for (const url of [DEFAULT_PACKAGE_REPO_URL, MINE]) {
+    const own = ownTrustedRepos(relayTrustedRepos(BOTH, url)!);
+    assertEquals(
+      spacing(own).replace(/yurt\/"/, 'yurt"'),
+      spacing(BOTH),
+    );
+  }
+});
+
+Deno.test("package repo: the server's setting is one repository id", () => {
+  assertEquals(packageRepoIdOf({ repoId: "corp" }), "corp");
+  for (const bad of [{}, null, { repoId: "" }, { repoId: "../x" }, []]) {
+    assertThrows(() => packageRepoIdOf(bad), Error, "config/packages.json");
+  }
+});
+
+Deno.test("package repo: a server's bundles fetch from the page's own origin", async () => {
+  const imports = await packageRepoImports(env({}), true);
+  const [module] = Object.values(imports);
+  try {
+    const text = await Deno.readTextFile(new URL(module));
+    // Resolved against the bundle's own URL, as src/site_url.ts does.
+    const built = await import(module);
+    assertEquals(
+      built.PACKAGE_REPO_URL,
+      new URL("./packages/", module).href,
+    );
+    assert(built.PACKAGE_REPO_BY_ID === true, text);
+  } finally {
+    await Deno.remove(new URL(module)).catch(() => undefined);
+  }
+  // One or the other: a server's page has no second repository.
+  await assertRejects(
+    () => packageRepoImports(env({ PLAYGROUND_PACKAGE_REPO_URL: MINE }), true),
+    Error,
+    "PLAYGROUND_PACKAGE_REPO_URL",
+  );
 });

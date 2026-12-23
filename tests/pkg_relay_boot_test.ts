@@ -119,6 +119,62 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name:
+    "pkg relay: on a server's page pkg gets one entry, and the image's file is kept",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const upstream = fakeUpstream({});
+    const files = "cd /etc/yurt-pkg; ";
+    const boot = (repoId: string) =>
+      bootAshSession({
+        pkgRelay: { tablet: false, fetch: upstream.fetch, repoId },
+      });
+    const session = await boot("official");
+    if (!session) return;
+    try {
+      const said = clean(
+        await typeCommand(
+          session.term,
+          `${files}grep -c '^.*repo..$' trusted-repos.toml; ` +
+            "grep '^url' trusted-repos.toml; echo image:; " +
+            "grep '^url' trusted-repos.image.toml",
+          30_000,
+        ),
+      );
+      const [selected, image] = said.split("\nimage:");
+      assertStringIncludes(selected, "\n1\n");
+      assertStringIncludes(selected, `url = "${PKG_RELAY_URL}"`);
+      assertStringIncludes(image, "yurt-packages");
+      assert(!image.includes(PKG_RELAY_URL), image);
+    } finally {
+      session.dispose();
+    }
+    // An id the image does not have: said, no entry, and no relay.
+    const without = (await boot("nobody"))!;
+    try {
+      assertStringIncludes(
+        clean(without.term.output()),
+        'has no repository "nobody"',
+      );
+      const said = clean(
+        await typeCommand(
+          without.term,
+          `${files}wc -c < trusted-repos.toml; ` +
+            `wget -q -O - ${PKG_RELAY_URL}index.json || echo refused-$?`,
+          30_000,
+        ),
+      );
+      assertStringIncludes(said, "\n0\n");
+      assertStringIncludes(said, "refused-");
+      assertEquals(upstream.asked, []);
+    } finally {
+      without.dispose();
+    }
+  },
+});
+
 /** MB/s for `command`, which moves `size` bytes and prints its count:
  * the prompt's own round trip is taken off. */
 async function rate(

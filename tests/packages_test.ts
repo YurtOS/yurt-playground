@@ -1100,6 +1100,45 @@ Deno.test("a cached archive that is still the release is used without a download
   assertEquals(log.some((l) => l.startsWith("put")), false);
 });
 
+Deno.test("a server's page installs by the entry's id, never with a cached signature", async () => {
+  // The same archive may carry another signature once the operator points
+  // the id, or its signer, at another repository.
+  const archive = new Uint8Array([4, 5, 6]);
+  const bundle = `${await key(archive)}.bundle`;
+  const { cache, log } = memoryCache({
+    [await key(archive)]: archive,
+    [bundle]: new TextEncoder().encode('"another signer\'s bundle"'),
+  });
+  const { host, runs } = fakeHost(PLAN, INSTALLED);
+  await installPackage("greet", {
+    host,
+    tablet: false,
+    fetcher: await fakeRepo(archive),
+    cache,
+    repoId: "official",
+    progress: () => {},
+  });
+  const staged = (end: string) =>
+    new TextDecoder().decode(
+      runs[1].files.find((f) => f.path.endsWith(end))?.bytes,
+    );
+  assertEquals(staged(".yurtpkg.bundle"), '"archive bundle"');
+  assertEquals(log.includes(`get ${bundle}`), false);
+  assertStringIncludes(staged("trusted-repos.toml"), 'id = "official"');
+  await assertRejects(
+    async () =>
+      installPackage("greet", {
+        host: fakeHost(PLAN, INSTALLED).host,
+        tablet: false,
+        fetcher: await fakeRepo(archive),
+        repoId: "corp",
+        progress: () => {},
+      }),
+    Error,
+    'has no repository "corp"',
+  );
+});
+
 Deno.test("a cached archive that is not the release is dropped and downloaded again", async () => {
   const archive = new Uint8Array([7, 8, 9]);
   const fetcher = await fakeRepo(archive);

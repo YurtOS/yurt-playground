@@ -121,7 +121,7 @@ Deno.test("relayReply refuses other methods, bodies and paths without fetching",
   assertEquals(calls, []);
 });
 
-Deno.test("relayReply fetches a simple GET: no guest header, no credentials, no redirect", async () => {
+Deno.test("relayReply fetches a simple GET: no guest header, no redirect, credentials for its own origin only", async () => {
   const { fetch, calls } = upstream("{}");
   await relayReply(
     get("/packages/zsh.json", [["Authorization", "Bearer x"], [
@@ -135,7 +135,7 @@ Deno.test("relayReply fetches a simple GET: no guest header, no credentials, no 
   assertEquals(url, `${PACKAGE_REPO_URL}packages/zsh.json`);
   assertEquals(init.method, "GET");
   assertEquals(init.redirect, "error");
-  assertEquals(init.credentials, "omit");
+  assertEquals(init.credentials, "same-origin");
   assertEquals(init.headers, undefined);
 });
 
