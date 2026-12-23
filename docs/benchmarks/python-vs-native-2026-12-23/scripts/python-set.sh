@@ -15,5 +15,5 @@ for old in jupyter-kernel pyzmq numpy setuptools python; do
 done
 sudo pkg install "$@"
 for spec in "$@"; do
-  sudo pkg list | grep -q "^${spec%@*} ${spec#*@} " || { echo "$spec is not installed" >&2; exit 1; }
+  sudo pkg list | awk '{ print $1 "@" $2 }' | grep -qxF "$spec" || { echo "$spec is not installed" >&2; exit 1; }
 done

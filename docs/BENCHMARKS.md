@@ -589,11 +589,12 @@ everything else: WebAssembly itself, Wasmtime's code generation, and the build.
 That figure is from before PGO, and was not measured again with it. **The
 build** differs too: the native CPython has profile-guided and link-time
 optimisation, and Yurt's released one has neither, so the ratio is not wasm's
-cost alone. The PGO columns show how much of it was the missing profile (that
-build's one other Python change gives each asyncio task its own decimal
-context). PGO helps the page less than `yurt run`; why was not investigated. The
-Asyncify figure is not applied to the browser columns, which run on V8. Why the
-page is faster than `yurt run` was not investigated.
+cost alone. The PGO columns show the gain from the new `python` and `numpy`
+builds together. Most of it is expected to come from PGO, but that was not
+isolated: the new `python` also gives each asyncio task its own decimal context.
+The page gains less than `yurt run`; why was not investigated. The Asyncify
+figure is not applied to the browser columns, which run on V8. Why the page is
+faster than `yurt run` was not investigated.
 
 The `float64` product measures the BLAS library more than Python: native NumPy
 calls OpenBLAS on a CPU with AVX-512, Yurt's NumPy its own small `yurt-blas`,
@@ -625,8 +626,8 @@ uses NumPy's own loops everywhere.
   configuration at a time, each round starting one configuration later. OpenBLAS
   is limited to one thread.
 - **Answers:** each workload's result is computed once, outside the timing, and
-  compared; the summary fails if one differs between configurations or a round
-  is missing.
+  compared; the summary fails if one differs between configurations, a round is
+  missing, or a configuration's builds change between rounds.
 
 ### Reproduce
 
@@ -653,8 +654,8 @@ NODE_PATH=$PWD/node_modules BENCH=$PWD/pyperformance-1.14.0/pyperformance/data-f
   NATIVE=$PWD/native/bin/python YURT_IMAGE=playground PAGE='https://yurt-playground.pages.dev/?start' \
   PYODIDE=$PWD/package OUT=$PWD/python.jsonl ROUNDS=5 \
   CONFIGS='native yurt yurt-set yurt-page yurt-page-set pyodide' \
-  PYTHON_SET='python@3.14.7-yurt_7 numpy@2.5.0-yurt_7' bash $B/scripts/run.sh
-python3 $B/scripts/summarize.py python.jsonl
+  PYTHON_SET='python@3.14.7-yurt_7 numpy@2.5.0-yurt_7' bash $B/scripts/run.sh \
+  && python3 $B/scripts/summarize.py python.jsonl
 ```
 
 To compare another build, point `NATIVE`, `YURT_IMAGE` or `PAGE` at it;

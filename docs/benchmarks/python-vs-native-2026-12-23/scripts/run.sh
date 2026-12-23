@@ -20,13 +20,14 @@ n=${#configs[@]}
 ((rounds > 0 && n > 0 && ${#work[@]} > 0)) || { echo "nothing to run" >&2; exit 1; }
 [[ ! -e $OUT ]] || { echo "$OUT exists; one log holds one run" >&2; exit 1; }
 list() { printf '"%s"\n' "$@" | paste -sd,; }
-printf '{"plan":{"rounds":%d,"configs":[%s],"workloads":[%s]}}\n' \
-  "$rounds" "$(list "${configs[@]}")" "$(list "${work[@]}")" > "$OUT"
+printf '{"plan":{"rounds":%d,"configs":[%s],"workloads":[%s],"python_set":"%s"}}\n' \
+  "$rounds" "$(list "${configs[@]}")" "$(list "${work[@]}")" "${set_specs[*]}" > "$OUT"
 trap 'yurt rm "$box" > /dev/null 2>&1 || true' EXIT
 
 run_native() { OPENBLAS_NUM_THREADS=1 "$NATIVE" "$here/bench.py" "$BENCH" "${work[@]}"; }
 run_yurt() { # [SPEC...]
   yurt run -d --name "$box" "$YURT_IMAGE" > /dev/null
+  printf '{"cli":"%s"}\n' "$(yurt --version)"
   if (($#)); then
     yurt cp "$here/python-set.sh" "$box:/tmp/python-set.sh" > /dev/null
     yurt exec "$box" sh /tmp/python-set.sh "$@" >&2

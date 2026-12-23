@@ -32,6 +32,8 @@ try {
     viewport: { width: 1280, height: 800 },
   });
   console.log(JSON.stringify({ browser: browser.version() }));
+  const pins = await fetch(new URL("/pins.json", url));
+  console.log(JSON.stringify({ train: (await pins.json()).train }));
   const t0 = performance.now();
   await page.goto(url, { waitUntil: "commit" });
   const rows = () =>
