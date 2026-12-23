@@ -179,6 +179,8 @@ export function handleDistRequest(
     const directory = await directoryRule(filePath, url, isolation);
     if (directory instanceof Response) return directory;
     if (directory !== null) filePath = directory;
+    // Deno opens `file/` as `file`, depending on its permissions.
+    else if (/.\/$/.test(pathname)) return notFound(isolation);
     let file: Deno.FsFile;
     try {
       file = await Deno.open(filePath);
