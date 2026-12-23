@@ -657,12 +657,8 @@ export function createRelay(platform: RelayPlatform): Relay {
     const byClient = clientUsage(client);
     if (
       byToken.open >= limits.socketsPerToken ||
-      byClient.open >= limits.socketsPerClient ||
-      // Where places are counted in all, a connect holds its own until it
-      // settles, against its caller too.
-      (limits.socketsTotal < Infinity &&
-        (byClient.open + byClient.abandoned >= limits.socketsPerClient ||
-          live.size + abandonedTotal >= limits.socketsTotal))
+      byClient.open + byClient.abandoned >= limits.socketsPerClient ||
+      live.size + abandonedTotal >= limits.socketsTotal
     ) {
       return refuse(EAGAIN, "too many connections are open");
     }
@@ -718,6 +714,9 @@ export function createRelay(platform: RelayPlatform): Relay {
       Math.max(0, expires - now()),
     );
     const abandon = (n: number) => {
+      // Where places are counted in all, a connect holds its own until it
+      // settles, against its caller too.
+      if (limits.socketsTotal === Infinity) return;
       byClient.abandoned += n;
       abandonedTotal += n;
     };

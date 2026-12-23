@@ -1716,3 +1716,27 @@ Deno.test("relay: a connection ends by its session's deadline as it is then", as
   await new Promise((r) => setTimeout(r, 450));
   assertEquals(open.closed?.reason, "the token expired");
 });
+
+Deno.test("relay: with a total or without, no caller is remembered for long", async () => {
+  for (const socketsTotal of [Infinity, 100]) {
+    let t = 1_000_000;
+    let settle: (connection: RelayConnection) => void = () => {};
+    const { relay, tcp } = testRelay({
+      now: () => t,
+      limits: { socketsTotal, connectMs: 50 },
+      connect: () => new Promise((resolve) => settle = resolve),
+    });
+    (await tcp(A, 443)).emit("close");
+    const mine = settle;
+    t += 2 * 60 * 60 * 1000;
+    (await tcp(A, 443, undefined, "192.0.2.2")).emit("close");
+    // Only a total has a use for a connect still under way.
+    assertEquals(relay.usage.clients.has(CLIENT), socketsTotal === 100);
+    mine(echoConnection().connection);
+    await tick();
+    t += 60_000;
+    (await tcp(A, 443, undefined, "192.0.2.2")).emit("close");
+    assertEquals(relay.usage.clients.has(CLIENT), false);
+    await new Promise((r) => setTimeout(r, 60)); // the connects' timers
+  }
+});
