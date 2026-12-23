@@ -113,9 +113,10 @@ sandbox's loopback, which fetches the files for `pkg`; the identity stays the
 image's.
 
 If the image has no such entry, installs stop with
-`/etc/yurt-pkg/trusted-repos.toml does not trust <url>`, and the terminal's
-`pkg` has no repository to reach. The page never falls back to Yurt's identity
-for your repository's files, or to Yurt's repository.
+`/etc/yurt-pkg/trusted-repos.toml does not trust <url>` (on your own server:
+`the image has no repository "<id>"`), and the terminal's `pkg` has no
+repository to reach. The page never falls back to Yurt's identity for your
+repository's files, or to Yurt's repository.
 
 ## Limits today
 
