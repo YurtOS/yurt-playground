@@ -167,10 +167,10 @@ One input changes the live page with no deploy, and neither path above rolls it
 back: YurtOS/yurt-packages' main, which the page reads live for every install
 (`PACKAGE_REPO_URL` in `src/packages.ts`): `pkg install`, and the Python the
 page asks the index about. That is on purpose: a published package is available
-at once. A pinned snapshot whose Python set the index no longer offers is
-refused, and the page boots the image and installs instead. Undo it in
-yurt-packages. A rolled-back page reads the index as it is now, not as it was
-when the page was built, so try a `pkg install` on it after a rollback.
+at once. A pinned snapshot is refused once the index no longer offers the
+releases in it (see [Snapshots](#snapshots)). Undo it in yurt-packages. A
+rolled-back page reads the index as it is now, not as it was when the page was
+built, so try a `pkg install` on it after a rollback.
 
 ## Releasing a train
 
@@ -425,12 +425,13 @@ build cache already holding the standard library a small program imports
 (`GO_WARMUP_IMPORTS` in `src/capture_outcome.ts`), and no Python or Jupyter.
 Phones and tablets never get it: `?env=go` there runs the device's own page,
 with a note, and the choice is shown only once the site pins a Go snapshot.
-Whenever its snapshot cannot be had or is refused, the page boots the image as
-before, with a console note; `?snapshot=0` always boots the image. Each snapshot
-records what is in that Linux, which the page shows above the terminal and the
-shell prints when it starts (it is also `/etc/motd`). A repeat visit takes the
-checked parts from the browser's cache (Cache API, keyed by each part's sha256)
-instead of downloading them again. See
+Whenever its snapshot cannot be had or is refused, the home page boots the image
+as before, with a console note, and the Notebook and JupyterLab say that they
+cannot start; `?snapshot=0` always boots the image. Each snapshot records what
+is in that Linux, which the page shows above the terminal and the shell prints
+when it starts (it is also `/etc/motd`). A repeat visit takes the checked parts
+from the browser's cache (Cache API, keyed by each part's sha256) instead of
+downloading them again. See
 [Downloads, memory and boot times](../README.md#downloads-memory-and-boot-times)
 for each one's size and the memory it needs.
 
@@ -486,28 +487,39 @@ the deploy. CI's jupyterlite and sandbox_file scenes fetch the desktop's
 its memory_budget scene the tablet's (`tabletSnapshot`); no PR scene fetches the
 go or playwright snapshot.
 
-A publish in YurtOS/yurt-packages of a package in a snapshot's set needs a
-snapshot re-pin. The page matches each snapshot's `builtFrom.pythonSet` against
-the set the live index offers now. That set is the kind's own packages plus the
-tool packages every snapshot installs (`TOOL_PACKAGES` in `src/snapshot_pin.ts`:
-zsh, make, jq, sqlite, zstd, xz); a dependency pkg adds on its own (pip,
-ncurses, ca-certificates) is not part of it. So:
+The page restores a pinned snapshot while the live index still offers the
+releases it was sealed with. They are the snapshot's `builtFrom.pythonSet`: the
+kind's own packages plus the tool packages every snapshot installs
+(`TOOL_PACKAGES` in `src/snapshot_pin.ts`: zsh, make, jq, sqlite, zstd, xz); a
+dependency pkg adds on its own (pip, ncurses, ca-certificates) is not part of
+it. When the index cannot be read, the page restores the snapshot too. So:
 
-- the desktop's (`snapshot`) goes stale once python, numpy, pyzmq and
-  jupyter-kernel are all published at a new `yurt_N` (a partly published set is
-  never chosen);
-- the tablet's (`tabletSnapshot`) goes stale with a new python;
-- the go and playwright snapshots go stale with a new go or node;
-- all four go stale with a newer release of any tool package.
+- **A newer build needs no re-pin.** Visitors keep the sealed releases, and the
+  next train captures the newer ones.
+- **Re-pin at once when one of those releases is yanked, removed or listed with
+  another archive.** The page then refuses the snapshot. On the home page a
+  desktop boots the image and installs the packages (Go's and Playwright's too);
+  a tablet or phone gets a shell without Python. The Notebook and JupyterLab do
+  not start without the desktop's. In CI a refused tablet snapshot fails
+  `memory_budget` on every PR, and a refused desktop one fails `jupyterlite`,
+  which pull requests leave out.
+- **A security fix does not reach these visitors by itself.** Yank the old
+  release (it counts once yurt-packages has signed a new index) or pin a new
+  snapshot. The Python install a desktop browser keeps after booting the image
+  (`src/python_layer.ts`) follows the same rule; a new snapshot does not replace
+  it, a yank or a new slim image does.
 
-Every visit of a stale kind then boots the image and installs its packages. A
-stale desktop or tablet snapshot also fails CI's `sandbox_file` or
-`memory_budget` scene on every PR; a stale go or playwright snapshot shows only
-on the page. Capture each refused kind again with a new `--tag`
+To re-pin, capture each refused kind again with a new `--tag`
 (`snapshot-<train>-2`, `snapshot-tablet-<train>-2`, `snapshot-go-<train>-2`,
 `snapshot-playwright-<train>-2`; `-3` when `-2` is taken), pin them, and deploy.
-`release-snapshot.ts --check-pin --kind K` says whether a kind's pin still
-matches the index; run it for desktop, tablet, go and playwright.
+
+`release-snapshot.ts --check-pin --kind K` asks a different question, the
+train's: whether the pin is built from these pins and holds the newest set the
+index offers. After a publish it can refuse a pin that the page still restores.
+To see whether the page restores the pins, install the snapshots
+(`YURT_INSTALL_SNAPSHOT=1 scripts/install-pinned-artifacts.sh`) and run
+`deno run -A scripts/verify-snapshots.ts --live --kind K`; it reports
+`not restored from its snapshot` when the page boots the image instead.
 
 Never add `&platform` to a capture URL. The capture kind alone (`capture`,
 `capture-tablet`, `capture-go`, `capture-playwright`) picks what is captured,
