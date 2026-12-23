@@ -1197,7 +1197,10 @@ function selectTrustedRepo(
   try {
     let image = read(IMAGE_TRUSTED_REPOS_PATH);
     if (image === "") {
-      image = ownTrustedRepos(read(TRUSTED_REPOS_PATH));
+      image = read(TRUSTED_REPOS_PATH);
+      // Kept as it is first: a file the page cannot read is not lost below.
+      write(IMAGE_TRUSTED_REPOS_PATH, image);
+      image = ownTrustedRepos(image);
       write(IMAGE_TRUSTED_REPOS_PATH, image);
     }
     write(

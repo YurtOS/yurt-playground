@@ -300,7 +300,7 @@ function repoTables(toml: string): TomlRepo[] {
  * says where the bytes are. An image with no entry for the repository
  * installs nothing from it.
  *
- * On a server's page `repo` is `{ id }`: every address there is the
+ * On a server's page `wanted` is `{ id }`: every address there is the
  * server's, so the entry is found by its id, whatever its URL.
  */
 export function browserTrustedRepos(
