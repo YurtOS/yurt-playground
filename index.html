@@ -135,7 +135,7 @@
   </head>
   <body>
     <main data-testid="releases">
-      <a class="wordmark" href="https://yurt-playground.pages.dev/">Yurt</a>
+      <a class="wordmark" href="https://play.yurtos.com/">Yurt</a>
       <p class="work-with-us"><a href="#partner">Work with us</a></p>
       <article class="pane upcoming" id="upcoming">
         <h1>Upcoming</h1>
@@ -150,7 +150,7 @@
       </article>
       <article class="pane" id="packages">
         <h1>Packages</h1>
-        <p class="date">Updated 2026-12-19 · released independently of trains</p>
+        <p class="date">Updated 2026-12-22 · released independently of trains</p>
         <p>
           Packages come from the signed
           <a href="https://github.com/YurtOS/yurt-packages">YurtOS/yurt-packages</a>
@@ -172,17 +172,19 @@
         <div class="scroll">
           <table>
             <tr><th>Package</th><th>Version</th><th>Download</th><th>Notes</th></tr>
-            <tr><td>python</td><td>3.14.7 (yurt_5)</td><td>15.9 MB</td><td>stdlib with ssl, sqlite3, threads and ctypes</td></tr>
-            <tr><td>numpy</td><td>2.5.0</td><td>4.5 MB</td><td>needs python</td></tr>
-            <tr><td>pyzmq</td><td>26.4.0</td><td>0.09 MB</td><td>needs python</td></tr>
-            <tr><td>jupyter-kernel</td><td>0.0.1</td><td>9.5 MB</td><td>ipykernel for the Notebook and JupyterLab</td></tr>
-            <tr><td>python-seal</td><td>3.14.7</td><td>11.5 MB</td><td>the Python that notebook Suspend/Resume runs</td></tr>
-            <tr><td>python-dev</td><td>3.14.7 (yurt_5)</td><td>20.5 MB</td><td>CPython headers and static <code>libpython3.14.a</code>, for building extensions. yurt_5 (2026-12-19) also installs clang and libffi, so <code>pip install</code> can build C extensions from source; needs python</td></tr>
+            <tr><td>python</td><td>3.14.7 (yurt_6)</td><td>15.9 MB</td><td>stdlib with ssl, sqlite3, threads and ctypes</td></tr>
+            <tr><td>numpy</td><td>2.5.0 (yurt_6)</td><td>4.6 MB</td><td>needs python</td></tr>
+            <tr><td>pyzmq</td><td>26.4.0 (yurt_6)</td><td>0.09 MB</td><td>needs python</td></tr>
+            <tr><td>jupyter-kernel</td><td>0.0.1 (yurt_6)</td><td>8.0 MB</td><td>ipykernel for the Notebook and JupyterLab</td></tr>
+            <tr><td>python-seal</td><td>3.14.7 (yurt_6)</td><td>11.7 MB</td><td>the Python that notebook Suspend/Resume runs</td></tr>
+            <tr><td>python-dev</td><td>3.14.7 (yurt_6)</td><td>20.5 MB</td><td>CPython headers and static <code>libpython3.14.a</code>, for building extensions. yurt_5 (2026-12-19) also installs clang and libffi, so <code>pip install</code> can build C extensions from source; needs python. It installs setuptools too</td></tr>
+            <tr><td>setuptools</td><td>84.2.1</td><td>0.71 MB</td><td>new 2026-12-22 as its own package; python-dev and datasette install it</td></tr>
+            <tr><td>datasette</td><td>0.65.5 (yurt_1)</td><td>3.5 MB</td><td>new 2026-12-22: explore and publish SQLite data in the browser</td></tr>
             <tr><td>libffi</td><td>3.8.0</td><td>0.02 MB</td><td>new 2026-12-19: library and headers; python-dev installs it</td></tr>
-            <tr><td>node</td><td>22.23.3 (yurt_2)</td><td>18.4 MB</td><td>yurt_2 (2026-12-19) is built with Guest SDK 0.0.55; child processes (<code>child_process</code>) work again</td></tr>
+            <tr><td>node</td><td>22.23.3 (yurt_3)</td><td>18.5 MB</td><td>child processes (<code>child_process</code>) work; yurt_3 (2026-12-22) is built with Guest SDK 0.0.57</td></tr>
             <tr><td>gemini-cli</td><td>0.64.0</td><td>17.0 MB</td><td>needs node</td></tr>
-            <tr><td>perl</td><td>5.44.0</td><td>22.3 MB</td><td>with Encode</td></tr>
-            <tr><td>gettext</td><td>1.0.0 (yurt_1)</td><td>7.2 MB</td><td><code>msgfmt</code> and friends</td></tr>
+            <tr><td>perl</td><td>5.44.0 (yurt_2)</td><td>22.3 MB</td><td>with Encode</td></tr>
+            <tr><td>gettext</td><td>1.0.0 (yurt_2)</td><td>7.2 MB</td><td><code>msgfmt</code> and friends</td></tr>
             <tr><td>rtk</td><td>0.50.0</td><td>3.9 MB</td><td></td></tr>
             <tr><td>pkgconf</td><td>3.0.7 (yurt_1)</td><td>0.12 MB</td><td></td></tr>
             <tr><td>make</td><td>4.4.1 (yurt_2)</td><td>0.2 MB</td><td></td></tr>
@@ -192,14 +194,14 @@
             <tr><td>sqlite</td><td>3.53.1 (yurt_3)</td><td>1.62 MB</td><td><code>sqlite3</code> and the library</td></tr>
             <tr><td>xz</td><td>5.8.1 (yurt_1)</td><td>0.29 MB</td><td></td></tr>
             <tr><td>ncurses</td><td>6.5.0</td><td>0.28 MB</td><td>library and headers</td></tr>
-            <tr><td>zsh</td><td>5.9.0 (yurt_4)</td><td>0.79 MB</td><td>needs ncurses. yurt_3 (2026-10-31) no longer dies with "Illegal instruction" on the first key; <code>sudo pkg upgrade</code> picks it up</td></tr>
+            <tr><td>zsh</td><td>5.9.0 (yurt_5)</td><td>0.79 MB</td><td>needs ncurses. yurt_3 (2026-10-31) no longer dies with "Illegal instruction" on the first key; <code>sudo pkg upgrade</code> picks it up</td></tr>
             <tr><td>go</td><td>1.28.0-devel (yurt_6)</td><td>59.9 MB</td><td><code>go build</code> runs inside the sandbox; one thread. yurt_5 (2026-12-10) builds programs that can be checkpointed; yurt_6 (2026-12-19) starts other programs on kernel 0.0.27. A first <code>go build</code> in the browser compiles the standard library (about 13 minutes); the Go page starts from a snapshot that has it already</td></tr>
-            <tr><td>clang</td><td>23.1.7 (yurt_0)</td><td>54.8 MB</td><td>new 2026-10-31: C and C++ compiler and linker with the sandbox's headers and libraries (<code>cc hello.c -o hello</code>); works in the browser. Use <code>llvm-ar</code> for static libraries</td></tr>
-            <tr><td>flang</td><td>23.1.3 (yurt_2)</td><td>54.7 MB</td><td>Fortran compiler (<code>flang hello.f90 -o hello</code>). yurt_2 (2026-12-19) is built with Guest SDK 0.0.55</td></tr>
+            <tr><td>clang</td><td>23.1.7 (yurt_1)</td><td>55.2 MB</td><td>new 2026-10-31: C and C++ compiler and linker with the sandbox's headers and libraries (<code>cc hello.c -o hello</code>); works in the browser. Use <code>llvm-ar</code> for static libraries</td></tr>
+            <tr><td>flang</td><td>23.1.3 (yurt_3)</td><td>55.8 MB</td><td>Fortran compiler (<code>flang hello.f90 -o hello</code>). yurt_3 (2026-12-22) uses the libraries of Guest SDK 0.0.58</td></tr>
             <tr><td>gh</td><td>2.102.0 (yurt_4)</td><td>15.8 MB</td><td>needs git and ca-certificates (ca-certificates is in the base image). yurt_1 (2026-10-31) runs in the browser too</td></tr>
             <tr><td>openssl</td><td>3.5.8</td><td>2.97 MB</td><td>new 2026-10-31: static <code>libssl.a</code>/<code>libcrypto.a</code> and headers, for building with clang (Python and curl already have it built in); replaces the unusable 4.0.0, which is yanked</td></tr>
             <tr><td>zlib</td><td>1.3.1</td><td>0.07 MB</td><td>library and headers</td></tr>
-            <tr><td>yurtos-x86</td><td>0.1.0</td><td>4.0 MB</td><td>new 2026-10-31: runs x86-64 Linux programs by emulating the CPU (<code>yurtos-x86 hello</code>, <code>yurtos-x86 busybox uname -a</code>); includes an x86-64 BusyBox and its source</td></tr>
+            <tr><td>yurtos-x86</td><td>0.1.0 (yurt_3)</td><td>4.1 MB</td><td>new 2026-10-31: runs x86-64 Linux programs by emulating the CPU (<code>yurtos-x86 hello</code>, <code>yurtos-x86 busybox uname -a</code>); includes an x86-64 BusyBox and its source. yurt_3 (2026-12-22): x86-64 programs start by their path</td></tr>
           </table>
         </div>
         <p>
@@ -207,6 +209,49 @@
           built together: numpy and pyzmq are compiled into the interpreter.
           Install them together, at the same build.
         </p>
+      </article>
+      <article class="pane" id="playground-2026.12.22-d0a5a6b.2">
+        <h1>playground-2026.12.22-d0a5a6b.2</h1>
+        <p class="date">2026-12-23 · browser and desktop · kernel 0.0.31, build d0a5a6b</p>
+        <p class="summary">Python wheels for popular packages with native code are in the image, x86-64 programs start by name, and <code>yurt</code> can share a host directory with a sandbox. Checkpoints and saved sandboxes from earlier releases do not load here.</p>
+        <h2>Highlights</h2>
+        <ul>
+          <li>
+            <strong>More Python wheels in the full image.</strong> The image that the desktop app and <code>yurt</code> run carries prebuilt wheels for cryptography, pydantic-core, jiter, rpds-py, watchfiles, msgpack, cffi, MarkupSafe and regex. <code>pip</code> prefers them, so installing these, or a package that needs them, takes no compiler.
+          </li>
+          <li>
+            <strong>x86-64 programs start by name.</strong> After <code>sudo pkg install yurtos-x86</code> (yurt_3), an x86-64 Linux program runs when you type its path, for every user and after a restart. Known problem: a checkpoint of a sandbox that has this package installed cannot be restored yet.
+          </li>
+          <li>
+            <strong>C programs that use <code>setjmp</code>.</strong> <code>setjmp</code> and <code>longjmp</code> now compile to WebAssembly exceptions, and the kernel no longer has the call that older builds used. A C or C++ program that uses them and was built with Guest SDK 0.0.56 or older has to be rebuilt. Our packages are: busybox, gettext, perl, zsh, node, python, clang and flang.
+          </li>
+          <li>
+            <strong>Images saved with <code>yurt commit</code></strong> open in the browser.
+          </li>
+          <li>
+            <strong>Kernel 0.0.31.</strong> Many small fixes that bring files, clocks, signals, futexes and sockets closer to Linux. A program that dies of an uncaught C++ exception now ends with SIGABRT, as on Linux.
+          </li>
+          <li>
+            <strong>Saved sandboxes.</strong> A file saved with <em>Save sandbox</em> loads only in the release that saved it, so files from earlier releases do not load here.
+          </li>
+          <li>
+            New snapshots for desktop (66.6 MB), tablet and phone (50.2 MB), Go (103.7 MB) and Playwright (50.4 MB).
+          </li>
+        </ul>
+        <h2>Desktop app and <code>yurt</code> command line</h2>
+        <ul>
+          <li><strong>Checkpoints from earlier releases do not restore.</strong> The checkpoint format changed, and <code>yurt restore</code> refuses an older file and says so. Take the checkpoint again with this release.</li>
+          <li><strong>Share a host directory:</strong> <code>yurt run -v /host/dir:/dir</code> mounts it in the sandbox, for reading and writing. <code>:idmap=user</code> shows its files as owned by that sandbox user.</li>
+          <li><strong>Long output.</strong> <code>yurt exec</code> passes a command's output on as it is written, with no 16 MiB limit. Through the SDK's buffered calls, a command that prints more than 16 MiB keeps running, and its result is marked as truncated; before, it was killed.</li>
+          <li><strong>Sandboxes started with <code>--init</code>:</strong> up to 32 MiB of an init program's unread output is kept for <code>yurt logs</code> before the program has to wait for a reader; <code>--log-mode ring</code> drops the oldest output instead, so it never waits.</li>
+          <li>The desktop app and <code>yurt</code> run kernel 0.0.31 and this release's image.</li>
+        </ul>
+        <h2>Known problems</h2>
+        <ul>
+          <li>A program compiled inside the sandbox that starts a thread with <code>pthread_create</code> hangs. Programs built with the Guest SDK outside are not affected.</li>
+          <li>C++ code compiled inside the sandbox needs <code>-fwasm-exceptions</code> to catch exceptions; without it, the program aborts when it throws.</li>
+          <li>In the browser, Ctrl-C does not stop a Python program that is busy computing; reload the page to get the terminal back.</li>
+        </ul>
       </article>
       <article class="pane" id="playground-2026.12.19-8fe11f7">
         <h1>playground-2026.12.19-8fe11f7</h1>
