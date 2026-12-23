@@ -14,15 +14,13 @@ Deno.test("server notices: they name the image's Deno and the page's packages", 
   const [name, version] = bases[0].match(/^[^@]*-([\d.]+)/)!;
   assertStringIncludes(notices, `\`${name}\``);
   assertStringIncludes(notices, `**Deno ${version}**`);
-  const { imports } = JSON.parse(await read("deno.json"));
-  // Not in the server's page: the tests' browser and the local agent.
-  const { playwright: _, "@litert-lm/core": __, ...page } = imports;
-  let named = 0;
-  for (const target of Object.values<string>(page)) {
-    const [, name, version] = target.match(/^npm:(.+)@([^@]+)$/) ?? [];
-    if (name === undefined) continue;
+  // What the page's scripts are bundled with; the local agent's library is
+  // not in the server's page.
+  const bundled = [
+    ...(await read("scripts/serve.ts")).matchAll(/"npm:(.+)@([\d.]+)"/g),
+  ].filter(([, name]) => name !== "@litert-lm/core");
+  assertEquals(bundled.length, 4);
+  for (const [, name, version] of bundled) {
     assertStringIncludes(notices, `\`${name}\` ${version} `);
-    named++;
   }
-  assertEquals(named, 4);
 });

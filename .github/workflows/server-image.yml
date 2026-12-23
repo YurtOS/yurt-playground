@@ -8,7 +8,8 @@ name: Server image
 # Dispatch only. `build` makes one archive with both platforms' images, `test`
 # runs that on a machine of each (tests/server_image_e2e.ts), and with `push`,
 # from main only, `push` copies the same archive to Docker Hub, tagged with the
-# train's name and `latest`. A train's tag is never replaced. Only `push` can
+# train's name and `latest`. A train's tag is never replaced, and only main's
+# train is pushed. Only `push` can
 # read the Docker Hub token, and it runs nothing that the other jobs installed.
 #
 #   gh workflow run server-image.yml -f push=false
@@ -37,29 +38,30 @@ jobs:
     timeout-minutes: 45
     outputs:
       train: ${{ steps.train.outputs.train }}
+      sha256: ${{ steps.image.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           path: playground
-      - name: The train's tag is new
+      # The Dockerfile takes the list of sources from this release. The sources
+      # it names must be there too: the image holds what they compiled to.
+      - name: The train's source release is complete
         id: train
         working-directory: playground
         env:
-          PUSH: ${{ inputs.push }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           train=$(jq -er '.train | strings' artifacts/pins.json)
           [[ "$train" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "::error::pins.json: unexpected train $train"; exit 1; }
           echo "train=$train" >> "$GITHUB_OUTPUT"
-          [ "$PUSH" = true ] || exit 0
-          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::push is for a run of main only, not $GITHUB_REF"; exit 1; }
-          code=$(curl -sS -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/$IMAGE/tags/$train/")
-          case $code in
-            404) ;;
-            200) echo "::error::$IMAGE:$train is on Docker Hub already: the next one comes with the next train"; exit 1 ;;
-            *) echo "::error::Docker Hub answered HTTP $code about $IMAGE:$train"; exit 1 ;;
-          esac
+          release=gpl-sources-$train
+          gh release download "$release" -p THIRD_PARTY_SOURCES.md -D "$RUNNER_TEMP"
+          grep -oE '[a-z0-9.-]+-yurt-source\.tar\.gz' "$RUNNER_TEMP/THIRD_PARTY_SOURCES.md" | sort -u > "$RUNNER_TEMP/named"
+          gh release view "$release" --json assets -q '.assets[].name' | sort > "$RUNNER_TEMP/held"
+          missing=$(comm -23 "$RUNNER_TEMP/named" "$RUNNER_TEMP/held")
+          [ -z "$missing" ] || { echo "::error::$release lacks" $missing; exit 1; }
       - uses: ./playground/.github/actions/site-inputs
         with:
           token: ${{ secrets.REPO_READ_TOKEN }}
@@ -75,13 +77,15 @@ jobs:
           # The site is built without one that is missing or not this train's.
           test -f dist/snapshot/sandbox.seal.zip.0
       - name: Build the image
+        id: image
         working-directory: playground
         run: |
           set -euo pipefail
           docker buildx create --use --driver docker-container
           scripts/build-server-image.sh "$IMAGE" --platform linux/amd64,linux/arm64 \
             --provenance=false --output "type=oci,dest=$RUNNER_TEMP/image.tar"
-          ls -l "$RUNNER_TEMP/image.tar"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/image.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          du -h "$RUNNER_TEMP/image.tar" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image
@@ -110,8 +114,11 @@ jobs:
           name: image
           path: ${{ runner.temp }}
       - name: Load this machine's image
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
           set -euo pipefail
+          echo "$SHA256  $RUNNER_TEMP/image.tar" | sha256sum -c
           skopeo copy "oci-archive:$RUNNER_TEMP/image.tar" docker-daemon:yurt-server:test
           docker image inspect yurt-server:test --format '{{.Architecture}}: {{.Size}} bytes' | tee -a "$GITHUB_STEP_SUMMARY"
       # Chrome has no build for Linux on arm64.
@@ -135,6 +142,24 @@ jobs:
         with:
           name: image
           path: ${{ runner.temp }}
+      # Asked here, not when the run started: it may have waited since.
+      - name: The train is still main's, and its tag is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+          TRAIN: ${{ needs.build.outputs.train }}
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::push is for a run of main only, not $GITHUB_REF"; exit 1; }
+          echo "$SHA256  $RUNNER_TEMP/image.tar" | sha256sum -c
+          newest=$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/artifacts/pins.json?ref=main" | jq -er .train)
+          [ "$TRAIN" = "$newest" ] || { echo "::error::main is at $newest, not $TRAIN"; exit 1; }
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/$IMAGE/tags/$TRAIN/")
+          case $code in
+            404) ;;
+            200) echo "::error::$IMAGE:$TRAIN is on Docker Hub already: the next one comes with the next train"; exit 1 ;;
+            *) echo "::error::Docker Hub answered HTTP $code about $IMAGE:$TRAIN"; exit 1 ;;
+          esac
       - name: Push the image
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -142,13 +167,12 @@ jobs:
           TRAIN: ${{ needs.build.outputs.train }}
         run: |
           set -euo pipefail
-          # The tag was new, and the train main's, when the run was started.
-          [ "$GITHUB_RUN_ATTEMPT" = 1 ] || { echo "::error::start a new run instead of running this one again"; exit 1; }
           [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ] || { echo "::error::the environment dockerhub has no DOCKERHUB_USERNAME and DOCKERHUB_TOKEN"; exit 1; }
           trap 'skopeo logout docker.io >/dev/null 2>&1 || true' EXIT
           printf '%s' "$DOCKERHUB_TOKEN" | skopeo login -u "$DOCKERHUB_USERNAME" --password-stdin docker.io
-          # The train's tag last: without it a new run may try again.
+          # The train's tag last: without it another run may try again.
           for tag in latest "$TRAIN"; do
-            skopeo copy --all "oci-archive:$RUNNER_TEMP/image.tar" "docker://docker.io/$IMAGE:$tag"
+            skopeo copy --all --preserve-digests "oci-archive:$RUNNER_TEMP/image.tar" "docker://docker.io/$IMAGE:$tag"
           done
-          echo "pushed $IMAGE:$TRAIN: $(skopeo inspect --format '{{.Digest}}' "docker://docker.io/$IMAGE:$TRAIN")" | tee -a "$GITHUB_STEP_SUMMARY"
+          digest=$(skopeo inspect --format '{{.Digest}}' "docker://docker.io/$IMAGE:$TRAIN")
+          echo "pushed $IMAGE:$TRAIN, $digest" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -204,7 +204,8 @@ and 4; the others are by hand, and nothing checks them yet:
    files for the train's `yurt-cli-<train>` release
    (`docker/yurt/THIRD_PARTY_NOTICES.md` and
    `docker/yurt/aot/THIRD_PARTY_NOTICES.md`; the build refuses a release they do
-   not name) and merge that. Then, with the owner's OK, run
+   not name) and merge that. A `--browser-only` train has no CLI release and
+   skips this step. Then, with the owner's OK, run
    `gh workflow run docker-base-image.yml -R YurtOS/yurt-sandbox --ref main -f cli_release=yurt-cli-<train> -f push=true`.
 6. Publish the Docker Hub image `yurtos/yurt-server`, the self-hosted server.
    Its notices come from the release of step 3 and its license texts from the
@@ -214,8 +215,9 @@ and 4; the others are by hand, and nothing checks them yet:
    `gh workflow run server-image.yml --ref main -f push=true` after the merge of
    step 4: it builds main's page with the train's pins, runs the image in a
    browser on both architectures and tags it `<train>` and `latest`. A tag is
-   never replaced, so a fix waits for the next train. Start a new run after a
-   failed one. A `--browser-only` train publishes it too. The push uses the
+   never replaced, so a fix waits for the next train. If a push fails, run it
+   again; refused because the tag is there, check by hand that `latest` has the
+   same digest. A `--browser-only` train publishes it too. The push uses the
    environment `dockerhub` of this repository, limited to main, which holds
    `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`; keep them out of the repository's
    own secrets, because it is public.

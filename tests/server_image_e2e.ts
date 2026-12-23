@@ -144,7 +144,7 @@ async function check(image: string, data: string): Promise<void> {
     const other = await curl("other.corp.test");
     expect(
       "and no other on the same network",
-      !other.includes("you asked"),
+      other.includes("Could not resolve host"),
       other,
     );
   } finally {
@@ -162,6 +162,13 @@ async function check(image: string, data: string): Promise<void> {
       "eval",
       `console.log(await Deno.readTextFile("${join(DOCS, file)}"))`,
     );
+  const user = await docker(
+    ..."run --rm --entrypoint deno".split(" "),
+    image,
+    "eval",
+    "console.log(Deno.uid())",
+  );
+  expect("it runs as an ordinary user", user === "65532", user);
   const { train } = JSON.parse(await Deno.readTextFile("artifacts/pins.json"));
   const sources = await read("THIRD_PARTY_SOURCES.md");
   expect(
