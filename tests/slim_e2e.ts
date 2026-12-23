@@ -60,7 +60,8 @@ async function phoneInstallsNoPython(
     // The index and its per-package metadata only: no package.
     if (
       url.startsWith(PACKAGE_REPO_URL) &&
-      !/\/index\.json(\.bundle)?$|\/packages\/[^/]+\.json$/.test(url)
+      !/\/index\.json(\.bundle)?$|\/packages\/(by-hash\/)?[^/]+\.json$/
+        .test(url)
     ) {
       fetched.push(url);
     }

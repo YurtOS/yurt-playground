@@ -44,7 +44,7 @@ function pin(
     builtFrom: {
       kernelSha256: "d".repeat(64),
       kernelRev: "r",
-      sealVersion: 4,
+      sealVersion: 5,
       bootSetup: 2,
       imageSha256: IMAGE,
       pythonSealSha256: pythonSet === null ? null : "f".repeat(64),

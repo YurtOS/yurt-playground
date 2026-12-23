@@ -27,7 +27,7 @@ function image(memoryBytes: number): SandboxSealImage {
   const kernelMemory = new Uint8Array(memoryBytes);
   for (let i = 0; i < memoryBytes; i += 4093) kernelMemory[i] = i % 251;
   return {
-    version: 4,
+    version: 5,
     kernelToken: 0xfedcba9876543210n,
     kernelMemory,
     processes: [],
@@ -55,14 +55,14 @@ function image(memoryBytes: number): SandboxSealImage {
 const BUILT: BuiltFrom = {
   kernelSha256: "ab".repeat(32),
   kernelRev: "3d32068f59dcbbffd1aa7a9482e6b5e6f75472b1",
-  sealVersion: 4,
+  sealVersion: 5,
   bootSetup: BOOT_SETUP,
   imageSha256: "cd".repeat(32),
   pythonSealSha256: "ef".repeat(32),
   pythonSet: "cd/python@3.14.7-yurt_0:0123456789abcdef",
 };
 
-/** A version 4 seal's own manifest fields, as the encoder writes them:
+/** A version 5 seal's own manifest fields, as the encoder writes them:
  * for raw manifests that test the snapshot's other fields. */
 const SEAL_JSON = {
   version: SEAL_VERSION,
@@ -194,7 +194,7 @@ Deno.test("a manifest without a 32-byte kernelBuildDigest, or with bytes that ar
   }
 });
 
-Deno.test("a version 4 seal of the wrong shape is refused before its memory is read", async () => {
+Deno.test("a version 5 seal of the wrong shape is refused before its memory is read", async () => {
   const bad: [string, unknown, string][] = [
     ["kernelToken", 1, "names no kernelToken"],
     ["monotonicNs", undefined, "names no monotonicNs"],
@@ -273,7 +273,7 @@ Deno.test("a seal whose kernel build or version is not the one its builtFrom nam
   );
   // A builtFrom that names another seal version than the seal's own, under
   // an expectation that asks for it.
-  const other = { ...BUILT, sealVersion: 5 };
+  const other = { ...BUILT, sealVersion: 6 };
   await assertRejects(
     async () =>
       await decodeSandboxSnapshot(
@@ -281,7 +281,7 @@ Deno.test("a seal whose kernel build or version is not the one its builtFrom nam
         other,
       ),
     SnapshotMismatch,
-    "sandbox snapshot's seal is version 4, and its builtFrom names sealVersion 5",
+    "sandbox snapshot's seal is version 5, and its builtFrom names sealVersion 6",
   );
 });
 
@@ -308,7 +308,7 @@ Deno.test("a sandbox snapshot built from anything else is refused, by name", asy
     pythonSet: "cd/python@3.14.8-yurt_0:fedcba9876543210",
     kernelSha256: "00".repeat(32),
     kernelRev: "0000000",
-    sealVersion: 5,
+    sealVersion: 6,
     bootSetup: BOOT_SETUP + 1,
     imageSha256: "00".repeat(32),
     pythonSealSha256: "00".repeat(32),
@@ -1293,7 +1293,7 @@ Deno.test("the part cache keeps every pinned kind's parts, and a malformed entry
     builtFrom: {
       kernelSha256: "ab".repeat(32),
       kernelRev: "3d32068f59dcbbffd1aa7a9482e6b5e6f75472b1",
-      sealVersion: 4,
+      sealVersion: 5,
       bootSetup: BOOT_SETUP,
       imageSha256: "cd".repeat(32),
       pythonSealSha256: null,
