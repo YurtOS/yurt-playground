@@ -162,13 +162,15 @@ function showNotice(doc: Document, notice: SessionNotice): void {
   box.style.cssText = "position: fixed; top: 12px; left: 50%; " +
     "transform: translateX(-50%); z-index: 10001; box-sizing: border-box; " +
     "max-width: min(640px, calc(100vw - 24px)); padding: 8px 12px; " +
-    "border-radius: 6px; background: #1f2430; color: #e6e1d7; " +
+    "border: 1px solid #e6e1d7; border-radius: 6px; " +
+    "background: #1f2430; color: #e6e1d7; " +
     "font: 14px/1.5 system-ui, sans-serif";
   const a = doc.createElement("a");
   a.href = siteUrl(href);
   a.target = "_blank";
   a.textContent = link;
-  a.style.color = "inherit";
+  // The notebook pages' own styles take both away.
+  a.style.cssText = "color: inherit; text-decoration: underline";
   box.append(`${text} `, a);
   doc.body.append(box);
 }
