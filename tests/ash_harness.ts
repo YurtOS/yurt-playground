@@ -138,6 +138,8 @@ export type AshSessionOptions = {
   pkgRelay?: RelayOptions;
   /** The image to boot; the full one when absent. */
   imagePath?: string;
+  /** A sandbox {@link AshSession.seal} returned, to start from. */
+  saved?: Awaited<ReturnType<AshSession["seal"]>>;
 };
 
 export async function bootAshSession(
@@ -159,6 +161,13 @@ export async function bootAshSession(
     linuxRemark: (remark) => remarks.push(remark),
     pkgRelay: options.pkgRelay,
     imagePath: options.imagePath,
+    savedSession: options.saved === undefined ? undefined : async () => ({
+      image: options.saved!,
+      pty: 0,
+      sealedAt: 0,
+      kernelSha256: (await loadPins(join(repoRoot, "artifacts/pins.json")))
+        .kernelWasm.sha256 as string,
+    }),
   });
   await waitFor(
     () => /[$#]/.test(term.output()) || term.output().length > 0,

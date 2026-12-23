@@ -175,6 +175,56 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name:
+    "pkg relay: a saved sandbox takes the entry the server names now, or none",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const pkgRelay = { tablet: false, fetch: fakeUpstream({}).fetch };
+    // Saved by a page that is no server's: the entry is at that page's relay.
+    const first = await bootAshSession({ pkgRelay });
+    if (!first) return;
+    await typeCommand(
+      first.term,
+      'printf \'\\n[[repo]]\\nid = "corp"\\nurl = "https://corp.example/"\\n' +
+        'signing_subject = "s"\\nsigning_issuer = "i"\\n\' | ' +
+        "sudo tee -a /etc/yurt-pkg/trusted-repos.toml >/dev/null",
+      30_000,
+    );
+    let saved = await first.seal();
+    first.dispose();
+    for (
+      const [repoId, entry] of [["corp", 1], ["nobody", 0], [
+        "official",
+        1,
+      ]] as const
+    ) {
+      const session = (await bootAshSession({
+        pkgRelay: { ...pkgRelay, repoId },
+        saved,
+      }))!;
+      try {
+        const said = clean(
+          await typeCommand(
+            session.term,
+            "cd /etc/yurt-pkg; cat trusted-repos.toml; echo image:; cat trusted-repos.image.toml",
+            30_000,
+          ),
+        );
+        const [selected, image] = said.split("\nimage:");
+        assertEquals(selected.split(`id = "${repoId}"`).length - 1, entry);
+        assertEquals(selected.split("[[repo]]").length - 1, entry, selected);
+        assertEquals(image.split("[[repo]]").length - 1, 2, image);
+        assert(!image.includes(PKG_RELAY_URL), image);
+        saved = await session.seal();
+      } finally {
+        session.dispose();
+      }
+    }
+  },
+});
+
 /** MB/s for `command`, which moves `size` bytes and prints its count:
  * the prompt's own round trip is taken off. */
 async function rate(
