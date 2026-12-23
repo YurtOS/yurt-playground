@@ -104,14 +104,15 @@ before: the same configuration and the same Content Security Policy.
 
 ## What happens on an install
 
-The page finds the image's `trusted-repos.toml` entry for the configured URL,
-fetches the files it needs from the repository, and hands them to the guest's
-`pkg` with that entry's identity. `pkg` verifies the index and every archive
-before it installs anything. In the terminal, the page points that entry at its
-relay on the sandbox's loopback, which fetches the files for `pkg`; the identity
-stays the image's.
+The page finds the image's `trusted-repos.toml` entry for the configured URL (on
+your own server: the entry with the configured `id`), fetches the files it needs
+from the repository, and hands them to the guest's `pkg` with that entry's
+identity. `pkg` verifies the index and every archive before it installs
+anything. In the terminal, the page points that entry at its relay on the
+sandbox's loopback, which fetches the files for `pkg`; the identity stays the
+image's.
 
-If the image has no entry for the URL, installs stop with
+If the image has no such entry, installs stop with
 `/etc/yurt-pkg/trusted-repos.toml does not trust <url>`, and the terminal's
 `pkg` has no repository to reach. The page never falls back to Yurt's identity
 for your repository's files, or to Yurt's repository.

@@ -5,6 +5,10 @@ the sandbox's image, packages and, if you want it, a way out to the network. The
 sandbox runs in the user's browser tab. Users install nothing, and the page
 itself contacts no host but yours.
 
+You can let sandboxes reach a list of names on the network. That narrows what
+they can reach; it is no barrier to an agent that is trying to send data out
+([The network](#the-network)).
+
 ```text
 browser                                your machine
 ┌─────────────────────┐    HTTPS     ┌─ yurtos/yurt-server ─────────┐
@@ -37,7 +41,7 @@ docker run -d --name yurt-server -p 127.0.0.1:8080:8080 \
 
 Open <http://localhost:8080>, type the code from the file `code`, and start a
 sandbox. `docker logs yurt-server` shows the record, or, when the server did not
-start, the one line that says why.
+start, the one line that says why. `docker rm -f yurt-server` removes it again.
 
 ## Run it for others
 
@@ -50,7 +54,8 @@ The server runs as user 65532, which must be able to read the files you give it,
 and nobody else needs to. With `cert.pem` and `key.pem` in this directory:
 
 ```sh
-(umask 077 && docker run --rm yurtos/yurt-server:<release> new-code > code)
+RELEASE='playground-<date>-<revision>'
+(umask 077 && docker run --rm yurtos/yurt-server:$RELEASE new-code > code)
 cat code
 sudo chown 65532 code key.pem && sudo chmod 400 code key.pem
 docker run -d --name yurt-server --restart unless-stopped -p 443:8080 \
@@ -62,16 +67,16 @@ docker run -d --name yurt-server --restart unless-stopped -p 443:8080 \
   -e YURT_ACCESS_CODE_FILE=/run/yurt/code \
   -e YURT_TLS_CERT=/run/yurt/cert.pem \
   -e YURT_TLS_KEY=/run/yurt/key.pem \
-  yurtos/yurt-server:<release>
+  yurtos/yurt-server:$RELEASE
 ```
 
 `cert.pem` holds the certificate and any intermediate ones after it.
 
 **To change something:**
 
-- **A file's content** (a renewed certificate, a new code, a new image): replace
-  the file, give it the owner and mode above again, and run
-  `docker restart yurt-server`.
+- **A file's content** (a renewed certificate, a new code, a new image): make
+  the new file under another name, give it the owner and mode above, move it
+  over the old one, and run `docker restart yurt-server`.
 - **A setting, a mount or the release:** `docker rm -f yurt-server`, then the
   `docker run` command with the change. A restart alone keeps the old settings.
 
@@ -106,27 +111,34 @@ server {
 }
 ```
 
-The record then shows the proxy's address for every sign-in. The limits are not
-affected: they belong to a session, not to an address. The server sends no
-`Strict-Transport-Security`; if you want it, set it at the proxy.
+A tab's short-lived relay tokens are in the addresses it asks for, so nginx
+writes them to its access log. They work only with that user's cookie; to keep
+them out all the same, add `access_log off;`: the server has a record of its
+own.
+
+A connection of a sandbox ends after 5 minutes without data and after 20 at
+most, whatever the proxy allows. The record then shows the proxy's address for
+every sign-in. The limits are not affected: they belong to a session, not to an
+address. The server sends no `Strict-Transport-Security`; if you want it, set it
+at the proxy.
 
 ## Settings
 
 Environment variables. An unknown `YURT_` variable, a bad value or two settings
 that contradict each other stop the start.
 
-| Variable                        | Meaning                                                                                                 | When unset                                  |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `YURT_ORIGIN`                   | The address users open, such as `https://yurt.example.com`. `http` only for `localhost` or `127.0.0.1`. | does not start                              |
-| `YURT_ACCESS_CODE_FILE`         | A file with the access code. `new-code` makes one; it has at least 32 characters.                       | does not start without the next             |
-| `YURT_ACCESS=open`              | No code: everyone who can reach the server may use it.                                                  |                                             |
-| `YURT_TLS_CERT`, `YURT_TLS_KEY` | Files with the certificate and its key, in PEM. The server then speaks HTTPS.                           | HTTP                                        |
-| `YURT_PACKAGES=yurt`            | Pass package requests on to Yurt's public repository.                                                   | packages only from `/data/packages`         |
-| `YURT_PACKAGES_REPO_ID`         | The `id` of the image's trust entry the packages are checked against.                                   | `official`, Yurt's                          |
-| `YURT_RELAY_ALLOW`              | The names sandboxes may reach. See "The network".                                                       | no network                                  |
-| `YURT_RELAY_PORTS`              | The TCP ports they may reach, comma-separated.                                                          | `80,443,9418`                               |
-| `YURT_RELAY_PRIVATE_NETS`       | Private IPv4 networks they may reach, comma-separated, such as `10.20.0.0/16`.                          | public addresses only                       |
-| `YURT_RELAY_PRIVATE_NAMES`      | Those of the allowed names that may be in these networks.                                               | needed with networks, unless all is allowed |
+| Variable                        | Meaning                                                                                                                 | When unset                                  |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `YURT_ORIGIN`                   | The address users open, such as `https://yurt.example.com`, without a path. `http` only for `localhost` or `127.0.0.1`. | does not start                              |
+| `YURT_ACCESS_CODE_FILE`         | A file with the access code. `new-code` makes one: 32 to 1,024 ASCII characters, no spaces.                             | does not start without the next             |
+| `YURT_ACCESS=open`              | No code: everyone who can reach the server may use it.                                                                  |                                             |
+| `YURT_TLS_CERT`, `YURT_TLS_KEY` | Files with the certificate and its key, in PEM. The server then speaks HTTPS.                                           | HTTP                                        |
+| `YURT_PACKAGES=yurt`            | Pass package requests on to Yurt's public repository.                                                                   | packages only from `/data/packages`         |
+| `YURT_PACKAGES_REPO_ID`         | The `id` of the image's trust entry the packages are checked against.                                                   | `official`, Yurt's                          |
+| `YURT_RELAY_ALLOW`              | The names sandboxes may reach. Narrows the way out, does not close it: see "The network".                               | no network                                  |
+| `YURT_RELAY_PORTS`              | The TCP ports they may reach, comma-separated.                                                                          | `80,443,9418`                               |
+| `YURT_RELAY_PRIVATE_NETS`       | Private IPv4 networks they may reach, comma-separated, such as `10.20.0.0/16`.                                          | public addresses only                       |
+| `YURT_RELAY_PRIVATE_NAMES`      | Those of the allowed names that may be in these networks.                                                               | needed with networks, unless all is allowed |
 
 | Mount                 | What it is                                |
 | --------------------- | ----------------------------------------- |
@@ -142,13 +154,12 @@ the user signs out, or the server restarts. Only the sign-in page, `/healthz`
 and one public script (`/worker_bootstrap.js`) answer without a session.
 
 - **One code for everyone.** The record knows sessions, not people. To shut one
-  person out, make a new code, give it to the others and restart. To make one
-  once the old file has another owner:
-  `docker run --rm yurtos/yurt-server:<release> new-code | sudo tee code > /dev/null`.
+  person out, make a new code, as in "To change something" above, and give it to
+  the others.
 - **`YURT_ACCESS=open`** is for a server behind your own sign-in proxy, or on a
   network where everyone may use it. Make sure that nobody can go around the
-  proxy to the container's port. The record still has no names. Keeping the code
-  as well is safer.
+  proxy to the container's port. The record still has no names. Safer is to
+  leave this setting out and keep the code, behind the proxy too.
 - **Anyone who gets in can use up the relay for the others:** it serves at most
   1,000 sessions and 1,000 connections at a time.
 - **The server is trusted by its users.** It supplies the page, the kernel and
@@ -167,11 +178,12 @@ on GitHub when a sandbox asks for it. The browser still talks only to your
 server.
 
 **Your own copy** needs no internet once it is made. All of Yurt's packages are
-about 2 GB:
+about 2 GB. Leave out `YURT_PACKAGES=yurt`: with both, the server does not
+start.
 
 ```sh
 git clone --depth 1 https://github.com/YurtOS/yurt-packages.git packages
-docker run ... -v "$PWD/packages:/data/packages:ro" ... yurtos/yurt-server:<release>
+docker run ... -v "$PWD/packages:/data/packages:ro" ... yurtos/yurt-server:$RELEASE
 ```
 
 Keep it fresh with `git -C packages pull`; that needs no restart. An index says
@@ -194,8 +206,15 @@ them.
 
 Mount a `.yurtimg` file at `/data/image.yurtimg`.
 [Build your own service](BUILD_YOUR_OWN.md) shows how to make one from a sandbox
-with `yurt commit`, which prints where the file is. Two things differ from
-Yurt's image:
+with `yurt commit`, which prints where the file is. If Yurt runs in a container,
+as it does there, copy the file out before you remove that container:
+
+```sh
+docker cp doc-yurt:/var/lib/yurt/.yurt/images/py-server.yurtimg image.yurtimg
+docker run ... -v "$PWD/image.yurtimg:/data/image.yurtimg:ro" ... yurtos/yurt-server:$RELEASE
+```
+
+Two things differ from Yurt's image:
 
 - It starts more slowly, because Yurt's starts from a saved snapshot.
 - The full-page Notebook and JupyterLab need that snapshot, so they are not
@@ -263,16 +282,16 @@ holds content, the code, a cookie or a token.
 | `lookup`                     | session, name, whether it was allowed                                                                    |
 | `connection`                 | session, address, port, the listed names that led to it, bytes each way, how long, or why it was refused |
 | `package file`               | session, path, status and size                                                                           |
-| `not recorded`               | how many more events of one kind there were in a minute                                                  |
+| `not recorded`               | how many more events a session, or all refused sign-ins, had in a minute than are written                |
 
 It shows what left through your server. It does not show what happened inside a
 sandbox: that is in the user's browser, which the user controls.
 
 Refused events, and sign-ins with `YURT_ACCESS=open`, are written at most 30
-times a minute for each session or kind, then only counted. With `open` anyone
-can start many sessions, so do not take the record there as complete, and limit
-its size in your log system. (Docker's own log grows without a limit unless you
-set one: `--log-opt max-size=50m --log-opt max-file=5`.)
+times a minute for each session, all kinds together, then only counted. With
+`open` anyone can start many sessions, so do not take the record there as
+complete, and limit its size in your log system. (Docker's own log grows without
+a limit unless you set one: `--log-opt max-size=50m --log-opt max-file=5`.)
 
 ## Limits today
 
