@@ -1,4 +1,5 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
+import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { createAccess, SESSION_MS } from "../server/access.ts";
 import {
@@ -144,14 +145,21 @@ Deno.test("server settings: each supported set-up starts", async () => {
     assertEquals(local.code?.length, 32, "without the file's last newline");
     assertEquals([local.tls, local.image], [undefined, undefined]);
     // Other blocks before the ones that count, as some tools write them.
+    const rsa = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs1", format: "pem" },
+    }).privateKey;
     const both = await file("both", `${tls.key}${tls.cert}`);
     const combined = await read({
       YURT_ORIGIN: ORIGIN,
       YURT_ACCESS: "open",
       YURT_TLS_CERT: both,
-      YURT_TLS_KEY: await file("last", `${tls.cert}${tls.key}`),
+      YURT_TLS_KEY: await file("last", `${tls.cert}${tls.key}${rsa}`),
     });
     assertEquals(combined.tls?.cert, `${tls.key}${tls.cert}`, "whole");
+    // Alone, or Deno could pick another key of the file's.
+    assertEquals(combined.tls?.key, tls.key.trim());
     const image = await file("image.yurtimg", "an image");
     assertEquals(
       await read({
@@ -163,7 +171,7 @@ Deno.test("server settings: each supported set-up starts", async () => {
       {
         origin: new URL(ORIGIN),
         code: undefined,
-        tls,
+        tls: { ...tls, key: tls.key.trim() },
         image,
       },
     );

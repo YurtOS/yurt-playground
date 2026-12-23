@@ -130,11 +130,15 @@ async function certificate(
     throw new SettingsError("YURT_TLS_CERT and YURT_TLS_KEY go together");
   }
   const cert = await readFile("YURT_TLS_CERT", certFile);
-  const key = await readFile("YURT_TLS_KEY", keyFile);
+  // The one key that is checked: from several, Deno picks by their format.
+  const key = pemBlock(
+    await readFile("YURT_TLS_KEY", keyFile),
+    "[A-Z ]*PRIVATE KEY",
+  );
   let pair = false;
   try {
     pair = new X509Certificate(pemBlock(cert, "CERTIFICATE"))
-      .checkPrivateKey(createPrivateKey(pemBlock(key, "[A-Z ]*PRIVATE KEY")));
+      .checkPrivateKey(createPrivateKey(key));
   } catch {
     // One of them is something else.
   }
