@@ -1191,8 +1191,13 @@ async function startPlayground(
 const readGuestText = (mk: KernelHostInterface, path: string) =>
   new TextDecoder().decode(vfsReadWhole(mk, path));
 
+/** A trust file was cut short and stayed so: no sandbox starts on it, and
+ * none is saved with it. */
+class TrustFileCut extends Error {}
+
 /** Writes a trust file whole. When it cannot be (a full disk), throws with
- * the file as it was, not cut short to some of its entries. */
+ * the file as it was, not cut short to some of its entries; when it cannot
+ * be put back either, {@link TrustFileCut}. */
 function writeGuestText(
   mk: KernelHostInterface,
   path: string,
@@ -1207,7 +1212,16 @@ function writeGuestText(
   } catch {
     // Said below, once what was written is gone.
   }
-  write(before);
+  let whole = false;
+  try {
+    write(before);
+    whole = readGuestText(mk, path) === before;
+  } catch {
+    // Not put back.
+  }
+  if (!whole) {
+    throw new TrustFileCut(`${path} was cut short and could not be put back`);
+  }
   throw new Error(`cannot write ${path}`);
 }
 
@@ -1216,7 +1230,8 @@ function writeGuestText(
  * own repository's. Whether `pkg` now reaches the repository through it;
  * `undefined` when there is no entry to give it, or the files could not be
  * read or written, which the terminal says: the relay then stays off, and
- * the sandbox starts all the same. */
+ * the sandbox starts all the same. Throws only {@link TrustFileCut}, which
+ * stops the boot. */
 export async function choosePackageEntry(
   term: { write(text: string): void },
   mk: KernelHostInterface,
@@ -1233,6 +1248,7 @@ export async function choosePackageEntry(
     selectTrustedRepo(mk, id);
     return true;
   } catch (error) {
+    if (error instanceof TrustFileCut) throw error;
     const why = error instanceof Error ? error.message : String(error);
     term.write(`No packages: ${why}.\r\n`);
     return undefined;

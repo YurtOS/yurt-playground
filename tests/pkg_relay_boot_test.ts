@@ -4,7 +4,12 @@
  * the repository through it. Booting needs the pinned artifacts; without
  * them each test skips, as boot_test.ts's do.
  */
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import { join } from "node:path";
 import { bootAshSession, repoRoot, typeCommand } from "./ash_harness.ts";
 import { choosePackageEntry } from "../src/boot.ts";
@@ -427,6 +432,9 @@ Deno.test("pkg relay: a trust file written short is not kept, and the whole one 
     room = both.length;
     assertEquals(await choose(), undefined);
     assertEquals(files.get(TRUSTED_REPOS_PATH), both);
+    // Nor room to put it back: no sandbox starts on what is left of it.
+    room = official.length;
+    await assertRejects(() => choose(), Error, "could not be put back");
   }
 });
 

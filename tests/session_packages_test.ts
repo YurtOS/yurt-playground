@@ -23,8 +23,14 @@ function fakeSession(
   const lines: string[] = [];
   let stdout = "";
   let stderr = "";
-  const process = (line: string): Promise<SpawnedProcess> => {
+  const process = (
+    line: string,
+    io?: { maxOutputBytes?: number },
+  ): Promise<SpawnedProcess> => {
     lines.push(line);
+    // As the real one: at most one byte past the limit.
+    const capped = (text: string) =>
+      enc.encode(text).subarray(0, (io?.maxOutputBytes ?? Infinity) + 1);
     if (lines.length > 1) {
       return Promise.resolve({
         pid: lines.length,
@@ -50,8 +56,8 @@ function fakeSession(
     return Promise.resolve({
       pid: 1,
       exited,
-      takeStdout: () => enc.encode(stdout),
-      takeStderr: () => enc.encode(stderr),
+      takeStdout: () => capped(stdout),
+      takeStderr: () => capped(stderr),
       peek: () => ({ stdout: enc.encode(stdout), stderr: enc.encode(stderr) }),
     });
   };
