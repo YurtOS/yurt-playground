@@ -30,7 +30,7 @@ import {
   type SpawnedProcess,
   type Spawner,
 } from "./executions.ts";
-import { ISOLATION_HEADERS } from "./serve.ts";
+import { ISOLATION_HEADERS } from "./site_files.ts";
 
 /** The most a `/api/fs/content` PUT may carry, and a GET may return. */
 export const FS_CONTENT_LIMIT = 64 * 1024 * 1024;

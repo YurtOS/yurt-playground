@@ -25,7 +25,8 @@ import { ensureBundle } from "../scripts/serve.ts";
 import { DEMO_TEXT_PATH } from "../src/agent.ts";
 import type { AgentModelsConfig } from "../src/agent_models_config.ts";
 import { AGENT_MODELS_ROUTE, withPrompts } from "./agent_models_fixture.ts";
-import { ISOLATION_HEADERS, startPlaygroundServer } from "../src/serve.ts";
+import { startPlaygroundServer } from "../src/serve.ts";
+import { ISOLATION_HEADERS } from "../src/site_files.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 

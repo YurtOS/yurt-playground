@@ -9,11 +9,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureBundle } from "./serve.ts";
 import {
-  ISOLATION_HEADERS,
   LITERT_WASM_DIR,
   offeredModelIds,
   XTERM_CSS_PATH,
 } from "../src/serve.ts";
+import { ISOLATION_HEADERS } from "../src/site_files.ts";
 import { headersFile, inlineScriptHashes } from "../src/csp.ts";
 import {
   imagePartRange,

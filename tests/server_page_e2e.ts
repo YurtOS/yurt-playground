@@ -17,7 +17,7 @@ import { buildStaticSite } from "../scripts/build-static.ts";
 import { PACKAGES_CONFIG_PATH } from "../src/package_repo.ts";
 import { PKG_RELAY_URL } from "../src/packages.ts";
 import { LAYER_CACHE } from "../src/python_layer.ts";
-import { ISOLATION_HEADERS } from "../src/serve.ts";
+import { ISOLATION_HEADERS } from "../src/site_files.ts";
 import { distHandler } from "./dist_server.ts";
 
 const dist = new URL("../dist/", import.meta.url);

@@ -5,13 +5,13 @@ import {
   allowedHostsFor,
   allowedOriginsFor,
   createLauncherBoundary,
-  handleDistRequest,
   LAUNCH_CODE_MS,
   launcherPageUrl,
   launcherVersion,
   parseLauncherArgs,
   startDesktopServer,
 } from "../src/desktop.ts";
+import { handleDistRequest } from "../src/site_files.ts";
 import { desktopInfo, desktopToken, nativeLaunchHooks } from "../src/native.ts";
 import { inlineScriptHashes } from "../src/csp.ts";
 
