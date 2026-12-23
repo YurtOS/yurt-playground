@@ -57,7 +57,9 @@ What you can use today.
   browser tab `sudo pkg install NAME` works in the terminal, since the page
   fetches the package repository's files for `pkg`, and the _Packages_ panel
   installs them too; the sandbox's own `pkg` checks every signature first. A new
-  Python set reaches the page with no train
+  Python set reaches, with no train, the pages that install it; a restored
+  snapshot or a kept install stays in use while the repository still offers its
+  releases
   ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068),
   [2026.10.27](https://yurtos.github.io/yurt-playground/#playground-2026.10.27-3d32068)).
 - **Go, `gh` and clang in a desktop browser (`gh` on a tablet too).** The `go`

@@ -23,6 +23,7 @@ YurtOS/yurt-packages (copy its `tools/` and `.github/workflows/release.yml`):
 index.json                       the package list, schema 1
 index.json.bundle                its Sigstore signature
 packages/<name>.json             each package's releases: url, sha256, size
+packages/by-hash/<sha256>.json   a copy of it under its sha256: what index.json names
 artifacts/<name>/<version>/<name>-<version>-<build>.yurtpkg
 artifacts/<name>/<version>/<name>-<version>-<build>.yurtpkg.bundle
 ```
