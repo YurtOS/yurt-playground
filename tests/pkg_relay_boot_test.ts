@@ -225,6 +225,51 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name:
+    "pkg relay: a server's page with no usable entry says why and keeps the image's file",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const pkgRelay = { tablet: false, fetch: fakeUpstream({}).fetch };
+    const first = await bootAshSession();
+    if (!first) return;
+    await typeCommand(
+      first.term,
+      "echo 'enabled = true' | sudo tee -a /etc/yurt-pkg/trusted-repos.toml >/dev/null",
+      30_000,
+    );
+    const saved = await first.seal();
+    first.dispose();
+    const cases = [
+      ["official", "cannot read"],
+      [new Error("the server did not say"), "the server did not say"],
+    ] as const;
+    for (const [repoId, why] of cases) {
+      const session = (await bootAshSession({
+        pkgRelay: { ...pkgRelay, repoId },
+        saved,
+      }))!;
+      try {
+        assertStringIncludes(clean(session.term.output()), "No packages: ");
+        assertStringIncludes(clean(session.term.output()), why);
+        const said = clean(
+          await typeCommand(
+            session.term,
+            "cd /etc/yurt-pkg; wc -c < trusted-repos.toml; cat trusted-repos.image.toml",
+            30_000,
+          ),
+        );
+        assertStringIncludes(said, "\n0\n");
+        assertStringIncludes(said, "[[repo]]");
+        assertStringIncludes(said, "\nenabled = true");
+      } finally {
+        session.dispose();
+      }
+    }
+  },
+});
+
 /** MB/s for `command`, which moves `size` bytes and prints its count:
  * the prompt's own round trip is taken off. */
 async function rate(

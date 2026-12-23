@@ -22,6 +22,7 @@ import {
   PACKAGE_SOURCES,
   PKG_RELAY_URL,
   relayTrustedRepos,
+  selectedTrustedRepos,
   trustsRelay,
 } from "../src/packages.ts";
 import { packageRepoImports } from "../scripts/serve.ts";
@@ -357,5 +358,18 @@ Deno.test("package repo: a server's bundles fetch from the page's own origin", a
     () => packageRepoImports(env({ PLAYGROUND_PACKAGE_REPO_URL: MINE }), true),
     Error,
     "PLAYGROUND_PACKAGE_REPO_URL",
+  );
+});
+
+Deno.test("package repo: an ordinary page finds its entry in a sandbox saved on a server's page", () => {
+  const selected = selectedTrustedRepos(BOTH, "official");
+  assert(trustsRelay(selected));
+  assertEquals(browserTrustedRepos(selected, "file:///x/").id, "official");
+  // Another repository's entry is still not Yurt's.
+  assert(!trustsRelay(selectedTrustedRepos(BOTH, "corp")));
+  assertThrows(
+    () => selectedTrustedRepos(`${BOTH}enabled = true\n`, "corp"),
+    Error,
+    "trusted-repos.image.toml: cannot read",
   );
 });

@@ -353,7 +353,7 @@ export type LayerStore = {
   drop(): Promise<void>;
 };
 
-const LAYER_CACHE = "yurt-python-layer-v3";
+export const LAYER_CACHE = "yurt-python-layer-v3";
 /** Deleted unread: v1 may hold another set's files, v2 lack a package's. */
 const OLD_CACHES = ["yurt-python-layer-v1", "yurt-python-layer-v2"];
 const LAYER_URL = "https://yurt-python-layer.invalid/layer.tar.gz";

@@ -13,6 +13,7 @@ import {
   type Catalog,
   type Fetcher,
   fetchWithProgress,
+  IMAGE_TRUSTED_REPOS_PATH,
   INSTALL_RUN_CEILING_MS,
   INSTALL_STALL_MS,
   installPackage,
@@ -1110,6 +1111,12 @@ Deno.test("a server's page installs by the entry's id, never with a cached signa
     [bundle]: new TextEncoder().encode('"another signer\'s bundle"'),
   });
   const { host, runs } = fakeHost(PLAN, INSTALLED);
+  // The image's own file, not the one the boot left pkg.
+  const readFile = host.readFile;
+  host.readFile = (path) =>
+    path === IMAGE_TRUSTED_REPOS_PATH
+      ? readFile(path)
+      : Promise.resolve(new Uint8Array());
   await installPackage("greet", {
     host,
     tablet: false,
