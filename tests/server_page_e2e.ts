@@ -286,7 +286,8 @@ async function visit(browser: Browser, repoId?: string, image?: string) {
         response.url() === `${origin}/session` && response.ok()
       );
       await curl("a.example");
-      await told;
+      // Read by the page, which then tells the coordinator.
+      await (await told).finished();
       sessions.restarted = await curl("a.example");
       sessions.restartedNotice = String(await notice.count());
       (await serving).stop();

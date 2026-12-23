@@ -9,9 +9,11 @@
  * be the session's end therefore only raises a doubt, and the server's answer
  * to `GET /session` (server/server.ts) decides.
  *
- * Every page that runs a sandbox calls {@link watchServerSession}, and the
- * coordinator, which fetches for as long as it runs, {@link
- * tellSessionDoubts}. On a page no server serves both do nothing.
+ * A server's page asks from the moment it loads: a sandbox may start much
+ * later, and what it runs is of that page's version. Every page that runs one
+ * calls {@link watchServerSession}, and the coordinator, which fetches for as
+ * long as it runs, {@link tellSessionDoubts}. On a page no server serves
+ * nothing here does anything.
  */
 import { SERVER_PAGE } from "./package_repo_url.ts";
 import { siteUrl } from "./site_url.ts";
@@ -30,7 +32,7 @@ export type ServerSession = { id: string; settings: string };
 export type SessionAnswer = ServerSession | "over" | undefined;
 export type SessionNotice = "over" | "settings" | undefined;
 
-async function askServer(plain: typeof fetch = fetch): Promise<SessionAnswer> {
+async function askServer(plain: typeof fetch): Promise<SessionAnswer> {
   const response = await plain(siteUrl("./session"), {
     cache: "no-store",
     signal: AbortSignal.timeout(ANSWER_MS),
@@ -38,12 +40,6 @@ async function askServer(plain: typeof fetch = fetch): Promise<SessionAnswer> {
   if (response.status === 401) return "over";
   return response.ok ? await response.json() : undefined;
 }
-
-/** The answer when the page was loaded: a sandbox may start much later, and
- * what it runs is of this page's version. */
-let loaded = SERVER_PAGE && "document" in globalThis
-  ? askServer().catch(() => undefined)
-  : undefined;
 
 /** Follow the page's session: returns what to call on a doubt. */
 export function followSession({ ask, changed, show, later }: {
@@ -54,7 +50,7 @@ export function followSession({ ask, changed, show, later }: {
   later(run: () => void): void;
 }): () => void {
   let first: ServerSession | undefined;
-  let current: string | undefined;
+  let current: ServerSession | undefined;
   let over = false;
   let unanswered = false;
   let asking = false;
@@ -70,8 +66,10 @@ export function followSession({ ask, changed, show, later }: {
       return;
     }
     first ??= answer;
-    if (answer.id !== current) changed();
-    current = answer.id;
+    if (answer.id !== current?.id) changed();
+    // A notice someone hid was about the settings of then.
+    if (answer.settings !== current?.settings) show(undefined);
+    current = answer;
     over = false;
     // The page read its settings once, when it started.
     show(answer.settings === first.settings ? undefined : "settings");
@@ -118,16 +116,19 @@ export function tellSessionDoubts(
 /** Add a sandbox to the page's watch. */
 type Watch = (worker: Worker, changed: () => void) => void;
 
+/** One watch a page: JupyterLab's two kernels are two bundles. */
+const page = globalThis as { yurtServerSession?: Watch };
+if (SERVER_PAGE && "document" in globalThis) {
+  page.yurtServerSession ??= startWatch();
+}
+
 /** In a page whose sandbox runs in `worker`; `changed` drops what the page
  * itself keeps of the old session. */
 export function watchServerSession(
   worker: Worker,
   changed: () => void = () => {},
 ): void {
-  if (!SERVER_PAGE) return;
-  // One watch a page: JupyterLab's two kernels are two bundles.
-  const page = globalThis as { yurtServerSession?: Watch };
-  (page.yurtServerSession ??= startWatch())(worker, changed);
+  page.yurtServerSession?.(worker, changed);
 }
 
 function startWatch(): Watch {
@@ -136,24 +137,19 @@ function startWatch(): Watch {
   const plain = watchFetch(() => doubt());
   let timer: ReturnType<typeof setTimeout> | undefined;
   doubt = followSession({
-    ask() {
-      const answer = loaded ?? askServer(plain);
-      loaded = undefined;
-      return answer;
-    },
+    ask: () => askServer(plain),
     changed() {
       for (const [worker, changed] of sandboxes) {
         changed();
         worker.postMessage({ type: SESSION_CHANGED });
       }
     },
-    show: (notice) => showNotice(document, notice),
+    show: showNotice,
     later(run) {
       clearTimeout(timer);
       timer = setTimeout(run, RETRY_MS);
     },
   });
-  doubt(); // That was the answer of then.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") doubt();
   });
@@ -162,6 +158,7 @@ function startWatch(): Watch {
     worker.addEventListener("message", ({ data }) => {
       if (data?.type === DOUBT) doubt();
     });
+    doubt(); // The last answer may be old.
   };
 }
 
@@ -180,14 +177,14 @@ const NOTICES = {
   },
 };
 
-function showNotice(doc: Document, notice: SessionNotice): void {
+function showNotice(notice: SessionNotice): void {
   const id = "server-session";
-  const shown = doc.getElementById(id);
+  const shown = document.getElementById(id);
   if (shown?.dataset.notice === notice) return;
   shown?.remove();
   if (notice === undefined) return;
   const { text, link, href } = NOTICES[notice];
-  const box = doc.createElement("div");
+  const box = document.createElement("div");
   box.id = id;
   box.dataset.testid = id;
   box.dataset.notice = notice;
@@ -199,20 +196,20 @@ function showNotice(doc: Document, notice: SessionNotice): void {
     "border: 1px solid #e6e1d7; border-radius: 6px; " +
     "background: #1f2430; color: #e6e1d7; " +
     "font: 14px/1.5 system-ui, sans-serif";
-  const a = doc.createElement("a");
+  const a = document.createElement("a");
   a.href = siteUrl(href);
   a.target = "_blank";
   a.textContent = link;
   // The notebook pages' own styles take both away.
   a.style.cssText = "color: inherit; text-decoration: underline";
-  const close = doc.createElement("button");
+  const close = document.createElement("button");
   close.type = "button";
   close.textContent = "Hide";
   close.style.cssText = "margin-left: 12px; font: inherit; color: inherit; " +
     "background: none; border: 1px solid #5c6370; border-radius: 4px; " +
     "cursor: pointer";
   close.onclick = () => box.hidden = true;
-  doc.body.append(box);
+  document.body.append(box);
   // A screen reader says what changes in a box that is there.
   setTimeout(() => box.append(`${text} `, a, close), 100);
 }

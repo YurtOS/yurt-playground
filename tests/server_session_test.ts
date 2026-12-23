@@ -14,7 +14,7 @@ function page() {
   const waiting: ((answer: SessionAnswer | Error) => void)[] = [];
   const retries: (() => void)[] = [];
   let changes = 0;
-  let notice: SessionNotice;
+  const shown: SessionNotice[] = [];
   const doubt = followSession({
     ask: () =>
       new Promise((resolve, reject) =>
@@ -23,18 +23,19 @@ function page() {
         )
       ),
     changed: () => changes++,
-    show: (next) => notice = next,
+    show: (next) => shown.push(next),
     later: (run) => retries.push(run),
   });
   return {
     doubt,
     retries,
+    shown,
     asked: () => waiting.length,
     say: async (answer: SessionAnswer | Error) => {
       waiting.shift()!(answer);
       await tick();
     },
-    state: () => [changes, notice],
+    state: () => [changes, shown.at(-1)],
   };
 }
 
@@ -82,11 +83,19 @@ Deno.test("server session: its end is shown until someone signs in again", async
 });
 
 Deno.test("server session: other settings are shown, whoever is signed in", async () => {
-  const { doubt, say, state } = page();
+  const { doubt, say, state, shown } = page();
   await say({ id: "a", settings: "1" });
   doubt();
   await say({ id: "b", settings: "2" });
   assertEquals(state(), [2, "settings"]);
+  // Shown afresh for others only: someone may have hidden it.
+  shown.length = 0;
+  doubt();
+  await say({ id: "b", settings: "2" });
+  assertEquals(shown, ["settings"]);
+  doubt();
+  await say({ id: "b", settings: "3" });
+  assertEquals(shown, ["settings", undefined, "settings"]);
   doubt();
   await say({ id: "c", settings: "1" });
   assertEquals(state(), [3, undefined]);
@@ -104,6 +113,81 @@ Deno.test("server session: one question at a time, and one more for later doubts
   assertEquals(asked(), 1);
   await say("over");
   assertEquals([asked(), state()], [0, [2, "over"]]);
+});
+
+Deno.test("server session: a server's page has one watch, from its load on", async () => {
+  // As the build makes them: two bundles, each with its own copy.
+  const source = (await Deno.readTextFile(
+    new URL("../src/server_session.ts", import.meta.url),
+  )).replace(/^import .*package_repo_url.*$/m, "const SERVER_PAGE = true;")
+    .replace(
+      '"./site_url.ts"',
+      JSON.stringify(import.meta.resolve("../src/site_url.ts")),
+    );
+  const dir = await Deno.makeTempDir();
+  const page = globalThis as unknown as Record<string, unknown>;
+  const { fetch } = globalThis;
+  const { timeout } = AbortSignal;
+  const asked: ((response: Response) => void)[] = [];
+  const signals: unknown[] = [];
+  const limits: number[] = [];
+  const seen: (() => void)[] = [];
+  const say = async (id: string) => {
+    asked.shift()!(Response.json({ id, settings: "1" }));
+    await tick();
+  };
+  page.document = {
+    visibilityState: "visible",
+    addEventListener: (_: string, run: () => void) => seen.push(run),
+    getElementById: () => null,
+  };
+  AbortSignal.timeout = (ms) => {
+    limits.push(ms);
+    return new AbortController().signal;
+  };
+  globalThis.fetch = (_, init) => {
+    signals.push((init as { signal?: unknown } | undefined)?.signal);
+    return new Promise((resolve) => asked.push(resolve));
+  };
+  try {
+    const bundle = async (name: string) => {
+      await Deno.writeTextFile(`${dir}/${name}.ts`, source);
+      return await import(`file://${dir}/${name}.ts`) as {
+        watchServerSession(worker: unknown, changed: () => void): void;
+      };
+    };
+    const [one, two] = [await bundle("one"), await bundle("two")];
+    // With no sandbox yet.
+    assertEquals([asked.length, seen.length, limits], [1, 1, [10_000]]);
+    assertEquals(signals[0] instanceof AbortSignal, true);
+    await say("a");
+    seen[0]();
+    assertEquals(asked.length, 1);
+    await say("a");
+    const told: string[] = [];
+    for (const [name, { watchServerSession }] of Object.entries({ one, two })) {
+      watchServerSession(
+        {
+          addEventListener() {},
+          postMessage: ({ type }: { type: string }) =>
+            told.push(`${name} ${type}`),
+        },
+        () => told.push(name),
+      );
+    }
+    assertEquals([asked.length, told], [1, []]);
+    await say("b");
+    const both = ["one", "one session-changed", "two", "two session-changed"];
+    assertEquals([asked.length, told], [1, both]);
+    await say("b");
+    assertEquals([asked.length, told], [0, both]);
+  } finally {
+    globalThis.fetch = fetch;
+    AbortSignal.timeout = timeout;
+    delete page.document;
+    delete page.yurtServerSession;
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("server session: the relay client keeps nothing of the one before", async () => {
@@ -156,19 +240,33 @@ Deno.test("server session: the relay client keeps nothing of the one before", as
   assertEquals(await relay.resolve("a.example"), ["192.0.2.2"]);
   relay.forget();
   assertEquals(relay.cachedNames, 0);
+  // An answer whose text comes in after the session.
+  relay.token();
+  tokens[3]("slow");
+  const slow = relay.resolve("c.example");
+  await tick();
+  const body = new TransformStream<Uint8Array, Uint8Array>();
+  names.shift()!(new Response(body.readable));
+  await tick();
+  relay.forget();
+  const writer = body.writable.getWriter();
+  writer.write(new TextEncoder().encode('{"addresses":["192.0.2.3"]}'));
+  writer.close();
+  await assertRejects(() => slow, Error, "the session changed");
+  assertEquals(relay.cachedNames, 0);
   // A refusal of the old token leaves the new one.
   relay.token();
-  tokens[3]("third");
+  tokens[4]("third");
   const refused = relay.resolve("b.example");
   await tick();
   relay.forget();
   relay.token();
-  tokens[4]("fourth");
+  tokens[5]("fourth");
   await tick();
   names.shift()!(new Response(null, { status: 401 }));
   await assertRejects(() => refused, Error, "the session changed");
   await relay.token();
-  assertEquals([asked.at(-1), tokens.length], ["third", 5]);
+  assertEquals([asked.at(-1), tokens.length], ["third", 6]);
 });
 
 Deno.test("server session: the page gives no one the token of the one before", async () => {
