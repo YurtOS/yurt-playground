@@ -308,11 +308,10 @@ export type SnapshotProbe = {
 export const PROBED_IMPORTS = ["numpy", "zmq"];
 
 /** The most an up-to-date `go build` may take in a restored page. It only
- * reads the build cache, so it should be fast. On 2026-12-23 the live page took
- * 11.2 to 11.5 s in headless Chromium (0.25 s in the native command line). The
- * value is provisional: set it from measurements on the release runner once the
- * fixed kernel is pinned (#508). */
-export const GO_REBUILD_LIMIT_SECONDS = 5;
+ * reads the build cache, so it should be fast: 3.9 to 4.1 s on the GitHub
+ * runner (13 samples, one run, 2026-12-23) and 1.9 s on an Apple Silicon Mac,
+ * where it took 11 to 15 s before the fix (#508). */
+export const GO_REBUILD_LIMIT_SECONDS = 10;
 
 /** Every way `probe` differs from what its kind should do. */
 export function verifySnapshotProbe(
@@ -492,12 +491,6 @@ async function probeKind(
           console.log(
             `${kind}: an up-to-date go build took ${goRebuildSeconds} s (limit ${GO_REBUILD_LIMIT_SECONDS} s)`,
           );
-          // TEMPORARY (#513): more samples for the limit; reverted.
-          for (let i = 0; i < 12; i++) {
-            const from = Date.now();
-            await exec("cd /tmp && go build -o /tmp/go-probe go-probe.go 2>&1");
-            console.log(`sample ${i}: ${(Date.now() - from) / 1000} s`);
-          }
         } else {
           goRebuildError = `a second go build exited ${rebuild.code}: ${
             rebuild.stdout.slice(-300)

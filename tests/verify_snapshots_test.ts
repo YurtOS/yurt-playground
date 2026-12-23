@@ -380,7 +380,7 @@ Deno.test("a live probe of Go's snapshot refuses a slow up-to-date build", () =>
   assertEquals(verifySnapshotProbe(probe), []);
   // What the live page took on 2026-12-23.
   assertEquals(verifySnapshotProbe({ ...probe, goRebuildSeconds: 11.2 }), [
-    "go: an up-to-date go build took 11.2 s, the limit is 5 s",
+    `go: an up-to-date go build took 11.2 s, the limit is ${GO_REBUILD_LIMIT_SECONDS} s`,
   ]);
   assertEquals(
     verifySnapshotProbe({
