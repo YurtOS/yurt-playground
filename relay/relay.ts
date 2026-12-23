@@ -214,6 +214,8 @@ type Live = {
 
 type Usage = {
   open: number;
+  /** Connects still under way whose page has left. */
+  abandoned: number;
   bytes: number;
   queued: number;
   unacked: number;
@@ -414,8 +416,8 @@ export function createRelay(platform: RelayPlatform): Relay {
   let unackedTotal = 0;
   /** Every open connection, for the isolate-wide budgets' evictions. */
   const live = new Set<Live>();
-  /** Connects still under way whose page has left. */
-  let abandoned = 0;
+  /** Every caller's {@link Usage.abandoned}. */
+  let abandonedTotal = 0;
   const callers = new Map<string, Caller>();
   const forgetCallers = () => {
     const t = now();
@@ -546,7 +548,8 @@ export function createRelay(platform: RelayPlatform): Relay {
     for (const map of [tokens, clients]) {
       for (const [key, use] of map) {
         if (
-          use.open === 0 && use.queued === 0 && use.unacked === 0 &&
+          use.open === 0 && use.abandoned === 0 && use.queued === 0 &&
+          use.unacked === 0 &&
           use.until <= t
         ) {
           map.delete(key);
@@ -558,7 +561,14 @@ export function createRelay(platform: RelayPlatform): Relay {
   const tokenUsage = (id: string, expires: number) => {
     let use = tokens.get(id);
     if (use === undefined) {
-      use = { open: 0, bytes: 0, queued: 0, unacked: 0, until: expires };
+      use = {
+        open: 0,
+        abandoned: 0,
+        bytes: 0,
+        queued: 0,
+        unacked: 0,
+        until: expires,
+      };
       tokens.set(id, use);
     }
     return use;
@@ -569,6 +579,7 @@ export function createRelay(platform: RelayPlatform): Relay {
     if (use === undefined) {
       use = {
         open: 0,
+        abandoned: 0,
         bytes: 0,
         queued: 0,
         unacked: 0,
@@ -647,7 +658,11 @@ export function createRelay(platform: RelayPlatform): Relay {
     if (
       byToken.open >= limits.socketsPerToken ||
       byClient.open >= limits.socketsPerClient ||
-      live.size + abandoned >= limits.socketsTotal
+      // Where places are counted in all, a connect holds its own until it
+      // settles, against its caller too.
+      (limits.socketsTotal < Infinity &&
+        (byClient.open + byClient.abandoned >= limits.socketsPerClient ||
+          live.size + abandonedTotal >= limits.socketsTotal))
     ) {
       return refuse(EAGAIN, "too many connections are open");
     }
@@ -702,6 +717,10 @@ export function createRelay(platform: RelayPlatform): Relay {
       () => end(CLOSE_ERRNO_BASE + EACCES, "the token expired"),
       Math.max(0, expires - now()),
     );
+    const abandon = (n: number) => {
+      byClient.abandoned += n;
+      abandonedTotal += n;
+    };
     const unqueue = (n: number) => {
       queued -= n;
       byClient.queued -= n;
@@ -711,7 +730,7 @@ export function createRelay(platform: RelayPlatform): Relay {
       if (ended) return;
       ended = true;
       live.delete(self);
-      if (connecting) abandoned++;
+      if (connecting) abandon(1);
       clearTimeout(idle);
       clearTimeout(expiry);
       clearTimeout(stall);
@@ -905,7 +924,7 @@ export function createRelay(platform: RelayPlatform): Relay {
     const dial = platform.connect(host, port);
     const settled = () => {
       connecting = false;
-      if (ended) abandoned--;
+      if (ended) abandon(-1);
     };
     dial.then(settled, settled);
     Promise.race([dial, timeout]).then(

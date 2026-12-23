@@ -1308,7 +1308,8 @@ Deno.test("relay: nothing of a session outlasts its deadline", async () => {
   let t = start;
   const { get, tcp, token } = testRelay({
     now: () => t,
-    deadlines: { "session-1": start + 50 },
+    // Whole milliseconds are what a token can hold.
+    deadlines: { "session-1": start + 50.5 },
   });
   const answer = await (await get("/token?turnstile=human", {}, "session-1"))
     .json();
@@ -1318,7 +1319,7 @@ Deno.test("relay: nothing of a session outlasts its deadline", async () => {
   assertEquals(open.closed, undefined);
   await new Promise((r) => setTimeout(r, 80));
   assertEquals(open.closed?.reason, "the token expired");
-  t = start + 50;
+  t = start + 51;
   assertEquals(
     (await get("/token?turnstile=human", {}, "session-1")).status,
     401,
@@ -1646,4 +1647,33 @@ Deno.test("relay: bytes are told of by their direction", async () => {
     events.map((e) => e.type === "connection" && [e.up, e.down]),
     [[3, 7]],
   );
+});
+
+Deno.test("relay: pages that leave mid-connect use up their caller's places, not everyone's", async () => {
+  const { tcp, connects } = testRelay({
+    limits: { socketsTotal: 100, connectMs: 50 },
+    connect: () => new Promise(() => {}),
+  });
+  for (let i = 0; i < 100; i++) (await tcp(A, 443)).emit("close");
+  assertEquals(connects.length, 32);
+  const other = await tcp(A, 443, undefined, "192.0.2.2");
+  assertEquals([connects.length, other.closed], [33, undefined]);
+  other.emit("close");
+  await new Promise((r) => setTimeout(r, 60)); // the connects' timers
+});
+
+Deno.test("relay: a socket that cannot be told of its connection ends it", async () => {
+  const peer = echoConnection();
+  const { relay, tcp, sockets } = testRelay({
+    connect: () => {
+      sockets.at(-1)!.send = () => {
+        throw new Error("already closed");
+      };
+      return Promise.resolve(peer.connection);
+    },
+  });
+  await tcp(A, 443);
+  await tick();
+  assert(peer.isClosed());
+  assertEquals(relay.usage.clients.get(CLIENT)?.open, 0);
 });
