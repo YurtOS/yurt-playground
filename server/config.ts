@@ -112,10 +112,10 @@ async function accessCode(
   const code = (await readFile("YURT_ACCESS_CODE_FILE", file)).trim();
   if (
     code.length < CODE_LENGTH || code.length > MAX_CODE_LENGTH ||
-    /\s/.test(code)
+    !/^[!-~]+$/.test(code)
   ) {
     throw new SettingsError(
-      `YURT_ACCESS_CODE_FILE does not hold one code of ${CODE_LENGTH} to ${MAX_CODE_LENGTH} characters; new-code makes one`,
+      `YURT_ACCESS_CODE_FILE does not hold one code of ${CODE_LENGTH} to ${MAX_CODE_LENGTH} ASCII characters; new-code makes one`,
     );
   }
   return code;
@@ -133,7 +133,8 @@ async function certificate(
   const key = await readFile("YURT_TLS_KEY", keyFile);
   let pair = false;
   try {
-    pair = new X509Certificate(cert).checkPrivateKey(createPrivateKey(key));
+    pair = new X509Certificate(pemBlock(cert, "CERTIFICATE"))
+      .checkPrivateKey(createPrivateKey(pemBlock(key, "[A-Z ]*PRIVATE KEY")));
   } catch {
     // One of them is something else.
   }
@@ -143,6 +144,14 @@ async function certificate(
     );
   }
   return { cert, key };
+}
+
+/** The first block in `pem` whose label matches: a file may hold others, such
+ * as a chain or a key's parameters. */
+function pemBlock(pem: string, label: string): string {
+  return pem.match(
+    new RegExp(`-----BEGIN (${label})-----[^]*?-----END \\1-----`),
+  )?.[0] ?? "";
 }
 
 /** The file that the setting `name` names. A failure does not quote `path`:

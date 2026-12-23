@@ -143,6 +143,15 @@ Deno.test("server settings: each supported set-up starts", async () => {
     assertEquals(local.origin.host, "localhost:8080");
     assertEquals(local.code?.length, 32, "without the file's last newline");
     assertEquals([local.tls, local.image], [undefined, undefined]);
+    // Other blocks before the ones that count, as some tools write them.
+    const both = await file("both", `${tls.key}${tls.cert}`);
+    const combined = await read({
+      YURT_ORIGIN: ORIGIN,
+      YURT_ACCESS: "open",
+      YURT_TLS_CERT: both,
+      YURT_TLS_KEY: await file("last", `${tls.cert}${tls.key}`),
+    });
+    assertEquals(combined.tls?.cert, `${tls.key}${tls.cert}`, "whole");
     const image = await file("image.yurtimg", "an image");
     assertEquals(
       await read({
@@ -169,6 +178,8 @@ Deno.test("server settings: whatever is wrong stops the start and is named", asy
     const long = join(dir, "long");
     const two = join(dir, "two");
     await Deno.writeTextFile(long, "x".repeat(1025));
+    const euros = join(dir, "euros");
+    await Deno.writeTextFile(euros, "€".repeat(1024));
     await Deno.writeTextFile(good, CODE);
     await Deno.writeTextFile(short, CODE.slice(1));
     await Deno.writeTextFile(two, `${CODE}\n${CODE}`);
@@ -188,9 +199,10 @@ Deno.test("server settings: whatever is wrong stops the start and is named", asy
       }],
       ["do not go together", { YURT_ACCESS: "open" }],
       ['only be "open"', { YURT_ACCESS: "closed" }],
-      ["32 to 1024 characters", { YURT_ACCESS_CODE_FILE: short }],
-      ["32 to 1024 characters", { YURT_ACCESS_CODE_FILE: long }],
+      ["32 to 1024 ASCII characters", { YURT_ACCESS_CODE_FILE: short }],
+      ["32 to 1024 ASCII characters", { YURT_ACCESS_CODE_FILE: long }],
       ["one code", { YURT_ACCESS_CODE_FILE: two }],
+      ["one code", { YURT_ACCESS_CODE_FILE: euros }],
       ["YURT_ACCESS_CODE_FILE names no file", {
         YURT_ACCESS_CODE_FILE: join(dir, "none"),
       }],
@@ -581,10 +593,25 @@ Deno.test("server: an own image is served as the site's would be, and what goes 
     for (const path of ["/pins%2Ejson", "/%70ins.json"]) {
       assertEquals((await b.json(path)).image.sha256, sha256, path);
     }
-    for (const path of ["/.//pins.json", "/%2E%2Fpins.json", "/%"]) {
+    for (
+      const path of [
+        "/.//pins.json",
+        "/%2E%2Fpins.json",
+        "/pins.json%2F%2E",
+        "/%",
+      ]
+    ) {
       assertEquals((await b.ask(path)).status, 404, path);
     }
     assertEquals((await b.visit("/jupyter%2Flab/index.html")).status, 404);
+    const cookie = await own.signIn();
+    const tag = (await own.ask("/page.js", { headers: { cookie } })).headers
+      .get("etag")!;
+    const known = await own.visit("/jupyter/lab/index.html", {
+      cookie,
+      "if-none-match": tag,
+    });
+    assertEquals(known.status, 404, "though the browser has the site's");
     // The stock image's own files and pages, with it and without.
     assertEquals((await a.json("/pins.json")).train, "t");
     const lab = [

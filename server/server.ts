@@ -167,7 +167,7 @@ export async function createServer(
 function decoded(pathname: string): string | undefined {
   try {
     const path = decodeURIComponent(pathname);
-    return /\/\.?\//.test(path) ? undefined : path;
+    return /\/\.?\/|\/\.$/.test(path) ? undefined : path;
   } catch {
     return undefined;
   }
