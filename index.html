@@ -210,6 +210,44 @@
           Install them together, at the same build.
         </p>
       </article>
+      <article class="pane" id="playground-2026.12.23-05b5f56.2">
+        <h1>playground-2026.12.23-05b5f56.2</h1>
+        <p class="date">2026-12-23 · browser and desktop · kernel 0.0.32, build 05b5f56</p>
+        <p class="summary">Go is much faster in the browser. On Linux, <code>yurt</code> now confines every sandbox process, and for that it needs Linux 6.2 or newer: check that before you upgrade.</p>
+        <h2>Highlights</h2>
+        <ul>
+          <li>
+            <strong>Go in the tab.</strong> Running a small program again with <code>go run</code> takes about 2 s, where it took 12 to 17 s. The first <code>go run</code> after you choose Go takes about 4 s. (Measured in headless Chromium on an Apple Silicon Mac.) The page compared every read-only file that a program had mapped into memory at each system call; now it does so only after the file, or the program's copy of it, may have changed.
+          </li>
+          <li>
+            <strong>Kernel 0.0.32.</strong> Fixes that bring stopping and resuming programs, <code>exec</code>, terminals and <code>/proc</code> closer to Linux.
+          </li>
+          <li>
+            <strong>Installing packages with <code>?snapshot=0</code></strong> works again; it failed with a permission error.
+          </li>
+          <li>
+            <strong>Saved sandboxes.</strong> A file saved with <em>Save sandbox</em> loads only in the release that saved it, so files from earlier releases do not load here.
+          </li>
+          <li>
+            New snapshots for desktop (66.6 MB), tablet and phone (50.2 MB), Go (103.7 MB) and Playwright (50.4 MB), with the same packages as before. The browser downloads one again on the first visit.
+          </li>
+        </ul>
+        <h2>Desktop app and <code>yurt</code> command line</h2>
+        <ul>
+          <li><strong><code>yurt</code> on Linux needs Linux 6.2 or newer, with Landlock</strong> (<code>uname -r</code> shows the version). Ubuntu 24.04 and Debian 13 have it. Ubuntu 22.04's standard kernel and Debian 12's are too old: there <code>yurt</code> does not start and says why. <code>YURT_UNCONFINED_RUNTIMES=1 yurt daemon start</code> runs it without the protection below. The desktop app and macOS do not need it.</li>
+          <li><strong>Each sandbox process is confined on Linux.</strong> It can touch only its own directory, its image, the directories you bind with <code>-v</code>, the shared caches and the system's libraries and settings, and it cannot start or signal other processes. Code that breaks out of a sandbox still has your network access. Yurt is not yet a supported security boundary for hostile programs.</li>
+          <li><strong>Image builds and restores.</strong> An image build keeps the settings of the image it starts from, and a restored sandbox gets its <code>/proc</code> directories back.</li>
+          <li>The images are those of playground-2026.12.22-d0a5a6b.2, so images you made with that release keep working.</li>
+          <li><strong>Checkpoints from earlier releases do not restore,</strong> those of playground-2026.12.22-d0a5a6b.2 included, because the checkpoint format changed again. Take the checkpoint again with this release. The error is <code>not a yurtsnap envelope: UnsupportedVersion</code>.</li>
+        </ul>
+        <h2>Known problems</h2>
+        <ul>
+          <li>In the <code>yurt</code> command line, the first run of <code>clang</code> or Go compiles it for your machine and prints nothing meanwhile. On a cloud server with 4 virtual CPUs that took about 10 minutes for clang and 4 for Go; later runs take a second or two.</li>
+          <li>In the browser, a program that writes into a read-only shared file mapping is not stopped, as Linux would do with SIGSEGV. It now keeps seeing its own write, which never reaches the file, until the file changes; before, the next system call undid it.</li>
+          <li>Starting a process takes 15 to 19 ms in the browser, so scripts that start many small programs are slower there than on your machine.</li>
+          <li>The known problems of playground-2026.12.22-d0a5a6b.2, listed below, still apply.</li>
+        </ul>
+      </article>
       <article class="pane" id="playground-2026.12.22-d0a5a6b.2">
         <h1>playground-2026.12.22-d0a5a6b.2</h1>
         <p class="date">2026-12-23 · browser and desktop · kernel 0.0.31, build d0a5a6b</p>
