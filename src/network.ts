@@ -88,9 +88,8 @@ export class RelayClient {
         const fetched = this.now();
         try {
           const { token, ttl } = await this.fetchToken();
-          if (session === this.#names) {
-            this.#token = { token, fetched, lifeMs: ttl * 1000 };
-          }
+          this.#checkSession(session);
+          this.#token = { token, fetched, lifeMs: ttl * 1000 };
           return token;
         } finally {
           if (session === this.#names) this.#fetching = undefined;
@@ -120,13 +119,18 @@ export class RelayClient {
     this.#token = undefined;
   }
 
-  /** Keep nothing the relay said so far, or is about to say: it was said to
-   * a session that is over (src/server_session.ts). */
+  /** Keep nothing the relay said so far, and pass on nothing it is about to
+   * say: it is said to a session that is over (src/server_session.ts). */
   forget(): void {
     this.dropToken();
     this.#fetching = undefined;
     this.#names = new Map();
     this.#asking = new Map();
+  }
+
+  /** Throws when `names` is no longer the session's map. */
+  #checkSession(names: unknown): void {
+    if (names !== this.#names) throw new Error("the session changed");
   }
 
   /** `name`'s public IPv4 addresses, cached for {@link DNS_TTL_S}. */
@@ -148,13 +152,16 @@ export class RelayClient {
 
   async #ask(key: string): Promise<string[]> {
     const names = this.#names;
-    const query = (token: string) =>
-      this.fetchFn(
+    const query = async (token: string) => {
+      const response = await this.fetchFn(
         `${this.origin}/dns?name=${encodeURIComponent(key)}&token=${
           encodeURIComponent(token)
         }`,
         { credentials: "same-origin" },
       );
+      this.#checkSession(names);
+      return response;
+    };
     let response = await query(await this.token());
     if (response.status === 401) {
       // Expired under us: one more try with a fresh token.
@@ -173,7 +180,8 @@ export class RelayClient {
     const { addresses } = refused
       ? { addresses: [] }
       : await response.json() as { addresses: string[] };
-    if (names === this.#names) this.#remember(key, addresses);
+    this.#checkSession(names);
+    this.#remember(key, addresses);
     return addresses;
   }
 

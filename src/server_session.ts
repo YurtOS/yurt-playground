@@ -20,14 +20,30 @@ import { siteUrl } from "./site_url.ts";
 const DOUBT = "session-doubt";
 /** Page to worker: the session is over, or another one took its place. */
 export const SESSION_CHANGED = "session-changed";
-/** How often a tab whose session is over looks for the next one. */
+/** How soon a tab asks again when its session is over, or it got no answer. */
 const RETRY_MS = 5_000;
+const ANSWER_MS = 10_000;
 
 /** Whose session it is, and which settings the server runs with. */
 export type ServerSession = { id: string; settings: string };
 /** `undefined`: it did not say. */
 export type SessionAnswer = ServerSession | "over" | undefined;
 export type SessionNotice = "over" | "settings" | undefined;
+
+async function askServer(plain: typeof fetch = fetch): Promise<SessionAnswer> {
+  const response = await plain(siteUrl("./session"), {
+    cache: "no-store",
+    signal: AbortSignal.timeout(ANSWER_MS),
+  });
+  if (response.status === 401) return "over";
+  return response.ok ? await response.json() : undefined;
+}
+
+/** The answer when the page was loaded: a sandbox may start much later, and
+ * what it runs is of this page's version. */
+let loaded = SERVER_PAGE && "document" in globalThis
+  ? askServer().catch(() => undefined)
+  : undefined;
 
 /** Follow the page's session: returns what to call on a doubt. */
 export function followSession({ ask, changed, show, later }: {
@@ -40,10 +56,12 @@ export function followSession({ ask, changed, show, later }: {
   let first: ServerSession | undefined;
   let current: string | undefined;
   let over = false;
+  let unanswered = false;
   let asking = false;
   let again = false;
 
   const take = (answer: SessionAnswer) => {
+    unanswered = answer === undefined;
     if (answer === undefined) return;
     if (answer === "over") {
       if (!over) changed();
@@ -52,7 +70,7 @@ export function followSession({ ask, changed, show, later }: {
       return;
     }
     first ??= answer;
-    if (current !== undefined && answer.id !== current) changed();
+    if (answer.id !== current) changed();
     current = answer.id;
     over = false;
     // The page read its settings once, when it started.
@@ -68,7 +86,7 @@ export function followSession({ ask, changed, show, later }: {
       take(await ask().catch(() => undefined));
     }
     asking = false;
-    if (over) later(doubt);
+    if (over || unanswered) later(doubt);
   };
   void doubt();
   return () => void doubt();
@@ -97,6 +115,9 @@ export function tellSessionDoubts(
   return doubt;
 }
 
+/** Add a sandbox to the page's watch. */
+type Watch = (worker: Worker, changed: () => void) => void;
+
 /** In a page whose sandbox runs in `worker`; `changed` drops what the page
  * itself keeps of the old session. */
 export function watchServerSession(
@@ -104,18 +125,27 @@ export function watchServerSession(
   changed: () => void = () => {},
 ): void {
   if (!SERVER_PAGE) return;
+  // One watch a page: JupyterLab's two kernels are two bundles.
+  const page = globalThis as { yurtServerSession?: Watch };
+  (page.yurtServerSession ??= startWatch())(worker, changed);
+}
+
+function startWatch(): Watch {
+  const sandboxes: [Worker, () => void][] = [];
   let doubt = () => {};
   const plain = watchFetch(() => doubt());
   let timer: ReturnType<typeof setTimeout> | undefined;
   doubt = followSession({
-    async ask() {
-      const response = await plain(siteUrl("./session"), { cache: "no-store" });
-      if (response.status === 401) return "over";
-      return response.ok ? await response.json() : undefined;
+    ask() {
+      const answer = loaded ?? askServer(plain);
+      loaded = undefined;
+      return answer;
     },
     changed() {
-      changed();
-      worker.postMessage({ type: SESSION_CHANGED });
+      for (const [worker, changed] of sandboxes) {
+        changed();
+        worker.postMessage({ type: SESSION_CHANGED });
+      }
     },
     show: (notice) => showNotice(document, notice),
     later(run) {
@@ -123,18 +153,22 @@ export function watchServerSession(
       timer = setTimeout(run, RETRY_MS);
     },
   });
-  worker.addEventListener("message", ({ data }) => {
-    if (data?.type === DOUBT) doubt();
-  });
+  doubt(); // That was the answer of then.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") doubt();
   });
+  return (worker, changed) => {
+    sandboxes.push([worker, changed]);
+    worker.addEventListener("message", ({ data }) => {
+      if (data?.type === DOUBT) doubt();
+    });
+  };
 }
 
 const NOTICES = {
   over: {
-    text: "You are signed out. The sandbox in this tab goes on without " +
-      "packages or network.",
+    text: "You are signed out. A sandbox that runs in this tab goes on " +
+      "without packages or network.",
     link: "Sign in again in a new tab",
     href: "./signin",
   },
@@ -171,6 +205,14 @@ function showNotice(doc: Document, notice: SessionNotice): void {
   a.textContent = link;
   // The notebook pages' own styles take both away.
   a.style.cssText = "color: inherit; text-decoration: underline";
-  box.append(`${text} `, a);
+  const close = doc.createElement("button");
+  close.type = "button";
+  close.textContent = "Hide";
+  close.style.cssText = "margin-left: 12px; font: inherit; color: inherit; " +
+    "background: none; border: 1px solid #5c6370; border-radius: 4px; " +
+    "cursor: pointer";
+  close.onclick = () => box.hidden = true;
   doc.body.append(box);
+  // A screen reader says what changes in a box that is there.
+  setTimeout(() => box.append(`${text} `, a, close), 100);
 }

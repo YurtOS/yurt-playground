@@ -269,7 +269,7 @@ async function visit(browser: Browser, repoId?: string, image?: string) {
     if (repoId === "official") {
       const notice = page.getByTestId("server-session");
       const says = async (kind: string) => {
-        await page.locator(`[data-notice=${kind}]`).waitFor();
+        await page.locator(`[data-notice=${kind}] a`).waitFor();
         return await notice.textContent();
       };
       sessions.out = await says("over");
@@ -282,12 +282,21 @@ async function visit(browser: Browser, repoId?: string, image?: string) {
       (await serving).stop();
       serving = start("80");
       await signIn(away);
+      const told = page.waitForResponse((response) =>
+        response.url() === `${origin}/session` && response.ok()
+      );
       await curl("a.example");
+      await told;
       sessions.restarted = await curl("a.example");
       sessions.restartedNotice = String(await notice.count());
       (await serving).stop();
       serving = start("80,81");
-      await curl("a.example");
+      // The coordinator's own request, and no connection.
+      await page.evaluate(() =>
+        (globalThis as unknown as {
+          yurt: { exec(cmd: string): Promise<unknown> };
+        }).yurt.exec("sudo pkg update; true")
+      );
       sessions.over = await says("over");
       await signIn(away);
       sessions.settings = await says("settings");
