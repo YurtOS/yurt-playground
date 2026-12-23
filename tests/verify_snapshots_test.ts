@@ -380,6 +380,14 @@ Deno.test("a live probe of Go's snapshot refuses a slow up-to-date build", () =>
   assertEquals(verifySnapshotProbe({ ...probe, goRebuildSeconds: 11.2 }), [
     "go: an up-to-date go build took 11.2 s, the limit is 5 s",
   ]);
+  assertEquals(
+    verifySnapshotProbe({
+      ...probe,
+      goRebuildSeconds: null,
+      goRebuildError: "a second go build exited 2: boom",
+    }),
+    ["go: a second go build exited 2: boom"],
+  );
 });
 
 Deno.test("compiledPackages reads the packages go build -x compiled", () => {

@@ -291,6 +291,8 @@ export type SnapshotProbe = {
   /** The seconds of the same build again, with nothing left to compile;
    * null when go is absent or a build failed. */
   goRebuildSeconds: number | null;
+  /** Why the second build failed, when it did. */
+  goRebuildError?: string;
   /** Each probed module: whether it imported. */
   imports: Record<string, boolean>;
   notebook: boolean;
@@ -302,10 +304,10 @@ export type SnapshotProbe = {
 export const PROBED_IMPORTS = ["numpy", "zmq"];
 
 /** The most an up-to-date `go build` may take in a restored page. It only
- * reads the build cache, so a slow one is the browser's system calls, not
- * the compiler. Measured on an arm64 Mac in headless Chromium: 11.2 to
- * 11.5 s with the slow file mappings this limit is for, 1.7 to 1.8 s
- * without. */
+ * reads the build cache, so it should be fast. On 2026-12-23 the live page took
+ * 11.2 to 11.5 s in headless Chromium (0.25 s in the native command line). The
+ * value is provisional: set it from measurements on the release runner once the
+ * fixed kernel is pinned (#508). */
 export const GO_REBUILD_LIMIT_SECONDS = 5;
 
 /** Every way `probe` differs from what its kind should do. */
@@ -346,6 +348,9 @@ export function verifySnapshotProbe(
         probe.goCompiled.join(", ")
       } (the build cache is cold)`,
     );
+  }
+  if (probe.goRebuildError !== undefined) {
+    problems.push(`${kind}: ${probe.goRebuildError}`);
   }
   if (
     expected.go && probe.goRebuildSeconds !== null &&
@@ -454,6 +459,7 @@ async function probeKind(
     let goCompiled: string[] | null = null;
     let goBuildSeconds: number | null = null;
     let goRebuildSeconds: number | null = null;
+    let goRebuildError: string | undefined;
     if (go) {
       await page.evaluate(
         (text) =>
@@ -483,11 +489,9 @@ async function probeKind(
             `${kind}: an up-to-date go build took ${goRebuildSeconds} s (limit ${GO_REBUILD_LIMIT_SECONDS} s)`,
           );
         } else {
-          goCompiled.push(
-            `(a second go build exited ${rebuild.code}: ${
-              rebuild.stdout.slice(-300)
-            })`,
-          );
+          goRebuildError = `a second go build exited ${rebuild.code}: ${
+            rebuild.stdout.slice(-300)
+          }`;
         }
       }
     }
@@ -530,6 +534,7 @@ async function probeKind(
       goCompiled,
       goBuildSeconds,
       goRebuildSeconds,
+      goRebuildError,
       imports,
       notebook,
       memTotalKiB: memTotal === undefined ? null : Number(memTotal),
