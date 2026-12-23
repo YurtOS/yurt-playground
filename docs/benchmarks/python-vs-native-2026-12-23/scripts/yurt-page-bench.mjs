@@ -3,6 +3,7 @@
 // Runs bench.py in the Yurt playground page in Playwright's Chromium, the way
 // a person would: type the files in at the shell prompt, run python3, read the
 // JSON lines back from the terminal. Prints them.
+// With PYTHON_SET in the environment, installs those packages first.
 // Usage: node yurt-page-bench.mjs PAGE_URL BENCHMARKS_DIR WORKLOAD...
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -10,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
+const pythonSet = process.env.PYTHON_SET ?? "";
 const [url, benchDir, ...names] = process.argv.slice(2);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dirs = names.filter((n) => !n.startsWith("matmul")).map((n) => `bm_${n}`);
@@ -19,6 +21,7 @@ const payload = execFileSync("tar", [
   "-C",
   here,
   "bench.py",
+  "python-set.sh",
   ...(dirs.length ? ["-C", path.resolve(benchDir), ...dirs] : []),
 ], { maxBuffer: 1 << 26 }).toString("base64");
 
@@ -66,7 +69,18 @@ try {
   await type(
     `python3 -c 'import tarfile; tarfile.open("b.txz").extractall(".", filter="data")'; clear; echo files:$(ls | wc -l)`,
   );
-  await until((r) => r.includes(`files:${dirs.length + 2}`), 60000, "files");
+  await until((r) => r.includes(`files:${dirs.length + 3}`), 60000, "files");
+  if (pythonSet) {
+    await type(
+      `clear; sh python-set.sh ${pythonSet} > set.log 2>&1; echo set:$?; tail -5 set.log`,
+    );
+    const now = await until(
+      (r) => r.some((l) => /^set:\d+$/.test(l)),
+      600000,
+      "Python set",
+    );
+    if (!now.includes("set:0")) throw new Error(now.join("\n"));
+  }
   // One workload per command: its JSON comes back in short base64 rows.
   for (const name of names) {
     await type(
