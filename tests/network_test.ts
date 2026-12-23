@@ -829,6 +829,49 @@ Deno.test("relay tcp: a relay that sends past the cap is cut", async () => {
   assertEquals(tcp.recv(handle, new Uint8Array(1), 0), -104);
 });
 
+Deno.test("dns: a name the relay does not allow is no name, and is asked for once", async () => {
+  let asked = 0;
+  const client = new RelayClient(
+    "https://relay.example",
+    () => Promise.resolve({ token: "t", ttl: 3600 }),
+    () => {
+      asked++;
+      return Promise.resolve(
+        Response.json({ error: "not an allowed name" }, { status: 403 }),
+      );
+    },
+  );
+  for (let i = 0; i < 3; i++) {
+    assertEquals(await client.resolve("blocked.example"), []);
+  }
+  assertEquals(asked, 1);
+});
+
+Deno.test("dns: another refusal is a fault, not an answer", async () => {
+  // A proxy's own 403, and the relay's about the page's origin.
+  for (
+    const body of ["<h1>Forbidden</h1>", "origin not allowed\n", '{"error":1}']
+  ) {
+    let asked = 0;
+    const client = new RelayClient(
+      "https://relay.example",
+      () => Promise.resolve({ token: "t", ttl: 3600 }),
+      () => {
+        asked++;
+        return Promise.resolve(new Response(body, { status: 403 }));
+      },
+    );
+    for (let i = 0; i < 2; i++) {
+      await assertRejects(
+        () => client.resolve("a.example"),
+        Error,
+        "relay dns: 403",
+      );
+    }
+    assertEquals(asked, 2, "not remembered");
+  }
+});
+
 Deno.test("relay client: the name cache stays bounded", async () => {
   const client = new RelayClient(
     "https://relay.example",

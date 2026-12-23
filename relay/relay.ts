@@ -25,6 +25,12 @@
  * isolate on Workers); exact counts across isolates would need a Durable
  * Object.
  *
+ * With a list of names ({@link Reach.names}) `/dns` answers only for those,
+ * and `/tcp` connects only to an address one of them answered this caller
+ * with in the last {@link Limits.addressMs}. That narrows what a tab reaches;
+ * it does not stop a program that is trying to send data out: many sites
+ * share an address, and the relay does not see which one is asked for.
+ *
  * The relay sees which names are resolved, which addresses are reached
  * and how many bytes pass; TLS stays end to end between the guest and the
  * server, so it never sees content. No UDP.
@@ -93,6 +99,13 @@ export type Limits = {
   downstreamTotal: number;
   /** Bytes between two `seq` frames. */
   seqEvery: number;
+  /** Callers holding a token or addresses, and open connections, in all. */
+  callersTotal: number;
+  socketsTotal: number;
+  /** With a list of names: an address may be connected to for this long
+   * after the last answer with it, at most this many per caller. */
+  addressMs: number;
+  addressesPerClient: number;
 };
 
 export const DEFAULT_LIMITS: Limits = {
@@ -115,7 +128,32 @@ export const DEFAULT_LIMITS: Limits = {
   downstreamPerClient: 16 * 1024 * 1024,
   downstreamTotal: 32 * 1024 * 1024,
   seqEvery: 256 * 1024,
+  callersTotal: Infinity,
+  socketsTotal: Infinity,
+  addressMs: 60 * 60 * 1000,
+  addressesPerClient: 1024,
 };
+
+/** What an operator's record is made of. `client` is the caller as counted;
+ * `name` and `address` are what it asked for, cut to a name's length. */
+export type RelayEvent =
+  | { type: "lookup"; client: string; name: string; allowed: boolean }
+  | {
+    type: "connection";
+    client: string;
+    address: string;
+    port: number;
+    /** The listed names that answered with the address: the latest 8. */
+    names: string[];
+    /** Refused by the relay's own rules; no connection was tried. */
+    refused: boolean;
+    /** Why it was refused or ended; "" for an ordinary end. */
+    result: string;
+    /** Bytes from the page, and to it. */
+    up: number;
+    down: number;
+    durationMs: number;
+  };
 
 export type RelayPlatform = {
   /** The HMAC secret tokens are signed with: 32 characters at least. */
@@ -141,6 +179,9 @@ export type RelayPlatform = {
   humanCheck?: "none";
   /** What tabs may reach; {@link PUBLIC_REACH} when unset. */
   reach?: Reach;
+  /** Told of every lookup within the limit on questions, and of every
+   * connection when it is over. */
+  onEvent?(event: RelayEvent): void;
   limits?: Partial<Limits>;
   now?: () => number;
 };
@@ -156,6 +197,10 @@ export const CLOSE_ERRNO_BASE = 4000;
 const MIN_SECRET_LENGTH = 32;
 /** Bookkeeping of the past is swept at most this often. */
 const PRUNE_EVERY_MS = 30_000;
+/** A name is no longer, so neither is what an event quotes. */
+const MAX_NAME = 253;
+/** Names remembered per address, the latest. */
+const NAMES_PER_ADDRESS = 8;
 
 /** An open connection, as the isolate-wide budgets see it. */
 type Live = {
@@ -169,6 +214,8 @@ type Live = {
 
 type Usage = {
   open: number;
+  /** Connects still under way whose connection has ended. */
+  abandoned: number;
   bytes: number;
   queued: number;
   unacked: number;
@@ -177,10 +224,27 @@ type Usage = {
   until: number;
 };
 
+/** A caller that has had a token: when the relay may forget it, and with a
+ * list of names, the addresses it may connect to, oldest answer first. */
+type Caller = {
+  until: number;
+  addresses: Map<string, { names: string[]; at: number }>;
+};
+
 export type Relay = {
   /** Serve `request` from `client`, the caller's address as the platform
-   * saw it; a request without one is refused. */
-  handle(request: Request, client: string | undefined): Promise<Response>;
+   * saw it, or a session's name; a request without one is refused. No token
+   * or connection of the caller's lasts past `deadline()`, asked again after
+   * each wait: 0 once its session has ended early. An open connection keeps
+   * the end it opened with: `endSession` closes it sooner. */
+  handle(
+    request: Request,
+    client: string | undefined,
+    deadline?: () => number,
+  ): Promise<Response>;
+  /** Close `client`'s connections and forget its addresses. Its `deadline`
+   * is 0 from before this on: the platform knows which sessions ended. */
+  endSession(client: string): void;
   /** Live usage per token id and per caller, for tests. */
   usage: { tokens: Map<string, Usage>; clients: Map<string, Usage> };
 };
@@ -352,6 +416,15 @@ export function createRelay(platform: RelayPlatform): Relay {
   let unackedTotal = 0;
   /** Every open connection, for the isolate-wide budgets' evictions. */
   const live = new Set<Live>();
+  /** Every caller's {@link Usage.abandoned}. */
+  let abandonedTotal = 0;
+  const callers = new Map<string, Caller>();
+  const forgetCallers = () => {
+    const t = now();
+    for (const [key, caller] of callers) {
+      if (caller.until <= t) callers.delete(key);
+    }
+  };
   const mayIssue = windowCounter(limits.tokensPerMinute, 60_000, now);
   const mayAsk = windowCounter(limits.dnsPerMinute, 60_000, now);
   const mayClientAsk = windowCounter(
@@ -368,17 +441,17 @@ export function createRelay(platform: RelayPlatform): Relay {
     amount: (c: Live) => number,
     since: (c: Live) => number,
   ): boolean => {
-    const callers = new Map<string, { total: number; oldest: number }>();
+    const holders = new Map<string, { total: number; oldest: number }>();
     for (const c of among) {
       const a = amount(c);
       if (a <= 0) continue;
-      const entry = callers.get(c.client) ?? { total: 0, oldest: Infinity };
+      const entry = holders.get(c.client) ?? { total: 0, oldest: Infinity };
       entry.total += a;
       entry.oldest = Math.min(entry.oldest, since(c));
-      callers.set(c.client, entry);
+      holders.set(c.client, entry);
     }
     let pick: { client: string; total: number; oldest: number } | undefined;
-    for (const [client, e] of callers) {
+    for (const [client, e] of holders) {
       if (
         pick === undefined || e.total > pick.total ||
         (e.total === pick.total && e.oldest < pick.oldest)
@@ -426,15 +499,57 @@ export function createRelay(platform: RelayPlatform): Relay {
       (c) => c.ackedAt(),
     );
 
+  /** Whether `client` is, or now becomes, a caller known until `until`:
+   * not when the relay is full. */
+  const admit = (client: string, until: number): boolean => {
+    // Neither counted nor given addresses: nothing to know it for.
+    if (limits.callersTotal === Infinity && reach.names === undefined) {
+      return true;
+    }
+    const known = callers.get(client);
+    if (known !== undefined) {
+      known.until = Math.max(known.until, until);
+      return true;
+    }
+    if (callers.size >= limits.callersTotal) forgetCallers();
+    if (callers.size >= limits.callersTotal) return false;
+    callers.set(client, { until, addresses: new Map() });
+    return true;
+  };
+  /** What `caller` may connect to `ip` by, unless its last answer is too
+   * long ago. */
+  const fresh = (caller: Caller | undefined, ip: string) => {
+    const known = caller?.addresses.get(ip);
+    return known !== undefined && now() - known.at < limits.addressMs
+      ? known
+      : undefined;
+  };
+  /** `name` answered `caller` with `ip`: it may connect there. */
+  const remember = (caller: Caller, name: string, ip: string) => {
+    const names = fresh(caller, ip)?.names ?? [];
+    // Set anew, last: the oldest answer is the first to go.
+    caller.addresses.delete(ip);
+    caller.addresses.set(ip, {
+      names: [...names.filter((n) => n !== name), name]
+        .slice(-NAMES_PER_ADDRESS),
+      at: now(),
+    });
+    if (caller.addresses.size > limits.addressesPerClient) {
+      caller.addresses.delete(caller.addresses.keys().next().value!);
+    }
+  };
+
   let pruned = now();
   const prune = () => {
     const t = now();
     if (t - pruned < PRUNE_EVERY_MS) return;
     pruned = t;
+    forgetCallers();
     for (const map of [tokens, clients]) {
       for (const [key, use] of map) {
         if (
-          use.open === 0 && use.queued === 0 && use.unacked === 0 &&
+          use.open === 0 && use.abandoned === 0 && use.queued === 0 &&
+          use.unacked === 0 &&
           use.until <= t
         ) {
           map.delete(key);
@@ -446,7 +561,14 @@ export function createRelay(platform: RelayPlatform): Relay {
   const tokenUsage = (id: string, expires: number) => {
     let use = tokens.get(id);
     if (use === undefined) {
-      use = { open: 0, bytes: 0, queued: 0, unacked: 0, until: expires };
+      use = {
+        open: 0,
+        abandoned: 0,
+        bytes: 0,
+        queued: 0,
+        unacked: 0,
+        until: expires,
+      };
       tokens.set(id, use);
     }
     return use;
@@ -457,6 +579,7 @@ export function createRelay(platform: RelayPlatform): Relay {
     if (use === undefined) {
       use = {
         open: 0,
+        abandoned: 0,
         bytes: 0,
         queued: 0,
         unacked: 0,
@@ -469,6 +592,16 @@ export function createRelay(platform: RelayPlatform): Relay {
       use.until = t + limits.clientWindowMs;
     }
     return use;
+  };
+
+  /** A record that cannot be written must not stop the relay's own work:
+   * connections still to be closed. */
+  const tell = (event: RelayEvent) => {
+    try {
+      platform.onEvent?.(event);
+    } catch (error) {
+      console.error("relay: an event was not recorded:", error);
+    }
   };
 
   const cors = (origin: string): Record<string, string> => ({
@@ -491,7 +624,22 @@ export function createRelay(platform: RelayPlatform): Relay {
     const host = url.searchParams.get("host") ?? "";
     const port = Number(url.searchParams.get("port"));
     const { socket, response } = platform.upgrade(request);
+    const names = reach.names === undefined
+      ? []
+      : fresh(callers.get(client), host)?.names;
     const refuse = (errno: number, why: string) => {
+      tell({
+        type: "connection",
+        client,
+        address: host.slice(0, MAX_NAME),
+        port: port || 0,
+        names: names ?? [],
+        refused: true,
+        result: why,
+        up: 0,
+        down: 0,
+        durationMs: 0,
+      });
       socket.close(CLOSE_ERRNO_BASE + errno, why);
       return response;
     };
@@ -499,14 +647,18 @@ export function createRelay(platform: RelayPlatform): Relay {
       return refuse(EACCES, `port ${port} is not allowed`);
     }
     if (!isIpv4(host) || !reach.address(host)) {
-      return refuse(EACCES, `${host} is not an allowed IPv4 address`);
+      return refuse(EACCES, "not an allowed IPv4 address");
+    }
+    if (names === undefined) {
+      return refuse(EACCES, `no allowed name answered with ${host}`);
     }
     prune();
     const byToken = tokenUsage(token.id, token.expires);
     const byClient = clientUsage(client);
     if (
       byToken.open >= limits.socketsPerToken ||
-      byClient.open >= limits.socketsPerClient
+      byClient.open + byClient.abandoned >= limits.socketsPerClient ||
+      live.size + abandonedTotal >= limits.socketsTotal
     ) {
       return refuse(EAGAIN, "too many connections are open");
     }
@@ -518,7 +670,7 @@ export function createRelay(platform: RelayPlatform): Relay {
     }
     byToken.open++;
     byClient.open++;
-    pipe(socket, host, port, [byToken, byClient], token.expires, client);
+    pipe(socket, host, port, [byToken, byClient], token.expires, client, names);
     return response;
   };
 
@@ -529,9 +681,13 @@ export function createRelay(platform: RelayPlatform): Relay {
     uses: [Usage, Usage],
     expires: number,
     client: string,
+    names: string[],
   ) => {
+    const opened = now();
+    let received = 0;
     const [byToken, byClient] = uses;
     let connection: RelayConnection | undefined;
+    let connecting = true;
     let writer: WritableStreamDefaultWriter<Uint8Array> | undefined;
     let writes = Promise.resolve();
     /** Bytes from the page not yet taken by the server. */
@@ -557,6 +713,13 @@ export function createRelay(platform: RelayPlatform): Relay {
       () => end(CLOSE_ERRNO_BASE + EACCES, "the token expired"),
       Math.max(0, expires - now()),
     );
+    const abandon = (n: number) => {
+      // Where places are counted in all, a connect holds its own until it
+      // settles, against its caller too.
+      if (limits.socketsTotal === Infinity) return;
+      byClient.abandoned += n;
+      abandonedTotal += n;
+    };
     const unqueue = (n: number) => {
       queued -= n;
       byClient.queued -= n;
@@ -566,6 +729,7 @@ export function createRelay(platform: RelayPlatform): Relay {
       if (ended) return;
       ended = true;
       live.delete(self);
+      if (connecting) abandon(1);
       clearTimeout(idle);
       clearTimeout(expiry);
       clearTimeout(stall);
@@ -585,6 +749,18 @@ export function createRelay(platform: RelayPlatform): Relay {
       } catch {
         // Already closed.
       }
+      tell({
+        type: "connection",
+        client,
+        address: host,
+        port,
+        names,
+        refused: false,
+        result: why,
+        up: received,
+        down: sent,
+        durationMs: now() - opened,
+      });
     };
     const alive = () => {
       clearTimeout(idle);
@@ -660,7 +836,10 @@ export function createRelay(platform: RelayPlatform): Relay {
       if (unackedTotal > limits.downstreamTotal) evictUnacked();
     };
     socket.addEventListener("close", () => end());
-    socket.addEventListener("error", () => end());
+    socket.addEventListener(
+      "error",
+      () => end(1000, "the page's connection failed"),
+    );
     socket.addEventListener("message", (event) => {
       if (ended) return;
       if (typeof event.data === "string") {
@@ -672,6 +851,7 @@ export function createRelay(platform: RelayPlatform): Relay {
         return;
       }
       const bytes = new Uint8Array(event.data);
+      received += bytes.byteLength;
       if (!count(bytes.byteLength)) return;
       if (queued === 0) writingSince = now();
       queued += bytes.byteLength;
@@ -740,21 +920,31 @@ export function createRelay(platform: RelayPlatform): Relay {
         limits.connectMs,
       );
     });
-    const connecting = platform.connect(host, port);
-    Promise.race([connecting, timeout]).then(
-      async (opened) => {
+    // A throw is a failed connect too.
+    const dial = (async () => await platform.connect(host, port))();
+    const settled = () => {
+      connecting = false;
+      if (ended) abandon(-1);
+    };
+    dial.then(settled, settled);
+    Promise.race([dial, timeout]).then(
+      async (up) => {
         clearTimeout(timer);
+        // The timer that ends it may be about to run.
+        if (expires <= now()) {
+          end(CLOSE_ERRNO_BASE + EACCES, "the token expired");
+        }
         if (ended) {
           // The page left while the connection was being made.
-          opened.close();
+          up.close();
           return;
         }
-        connection = opened;
-        writer = opened.writable.getWriter();
-        socket.send("ok");
-        alive();
+        connection = up;
         try {
-          for await (const chunk of opened.readable) {
+          writer = up.writable.getWriter();
+          socket.send("ok");
+          alive();
+          for await (const chunk of up.readable) {
             if (ended || !count(chunk.byteLength)) break;
             alive();
             sendDown(chunk);
@@ -768,7 +958,7 @@ export function createRelay(platform: RelayPlatform): Relay {
       (error) => {
         clearTimeout(timer);
         // A connection that comes up after its timeout is closed then.
-        connecting.then((late) => late.close(), () => {});
+        dial.then((late) => late.close(), () => {});
         const timedOut = error instanceof Error &&
           error.message === "timed out";
         end(
@@ -782,6 +972,7 @@ export function createRelay(platform: RelayPlatform): Relay {
   const handle = async (
     request: Request,
     address: string | undefined,
+    deadline = () => Infinity,
   ): Promise<Response> => {
     const url = new URL(request.url);
     const origin = request.headers.get("Origin") ?? "";
@@ -795,6 +986,10 @@ export function createRelay(platform: RelayPlatform): Relay {
       });
     }
     const client = clientKey(address);
+    const over = () =>
+      deadline() <= now()
+        ? json(origin, { error: "the session is over" }, 401)
+        : undefined;
     if (request.method !== "GET") {
       return new Response("GET only\n", { status: 405, headers: cors(origin) });
     }
@@ -810,12 +1005,27 @@ export function createRelay(platform: RelayPlatform): Relay {
           return json(origin, { error: "the Turnstile check failed" }, 403);
         }
       }
+      const refused = over();
+      if (refused !== undefined) return refused;
+      prune();
+      const t = now();
+      const end = Math.floor(deadline());
+      const ttlMs = Math.min(limits.tokenTtlMs, end - t);
+      // Without a deadline, for as long as an address could last that its
+      // token asks for.
+      const until = end === Infinity
+        ? t + limits.tokenTtlMs +
+          (reach.names === undefined ? 0 : limits.addressMs)
+        : end;
+      if (!admit(client, until)) {
+        return json(origin, { error: "the relay is full" }, 503);
+      }
       // Bound to the exact address; counted by the caller's key.
       // `ttl`, not only `expires`: the page judges freshness by its own
       // clock, which may be off.
       return json(origin, {
-        ...await issueToken(platform.secret, address, now(), limits.tokenTtlMs),
-        ttl: limits.tokenTtlMs / 1000,
+        ...await issueToken(platform.secret, address, t, ttlMs),
+        ttl: ttlMs / 1000,
       });
     }
     const token = await verifyToken(
@@ -827,24 +1037,49 @@ export function createRelay(platform: RelayPlatform): Relay {
     if (token === undefined) {
       return json(origin, { error: "no valid token" }, 401);
     }
+    const refused = over();
+    if (refused !== undefined) return refused;
     if (url.pathname === "/dns") {
       if (!mayAsk(token.id) || !mayClientAsk(client)) {
         return json(origin, { error: "too many questions" }, 429);
       }
       const name = (url.searchParams.get("name") ?? "").toLowerCase();
-      if (!isHostname(name)) {
-        return json(origin, { error: "not a host name" }, 400);
-      }
+      const asked = isHostname(name);
+      const allowed = asked && (reach.names?.allows(name) ?? true);
+      tell({
+        type: "lookup",
+        client,
+        name: name.slice(0, MAX_NAME),
+        allowed,
+      });
+      if (!asked) return json(origin, { error: "not a host name" }, 400);
+      // Before the lookup, which could itself carry data out. The page knows
+      // this answer by its words (src/network.ts).
+      if (!allowed) return json(origin, { error: "not an allowed name" }, 403);
       let addresses: string[];
       try {
         addresses = await platform.resolve(name);
       } catch {
         return json(origin, { error: "resolution failed" }, 502);
       }
+      const refused = over();
+      if (refused !== undefined) return refused;
       // Only what a connect would be let through to.
-      return json(origin, {
-        addresses: addresses.filter((ip) => isIpv4(ip) && reach.address(ip)),
-      });
+      addresses = addresses.filter((ip) =>
+        isIpv4(ip) && reach.address(ip) &&
+        (reach.names?.answer(name, ip) ?? true)
+      );
+      if (reach.names !== undefined) {
+        // Gone when the session ended meanwhile.
+        const caller = callers.get(client);
+        if (caller === undefined) {
+          return json(origin, { error: "no valid token" }, 401);
+        }
+        for (const ip of addresses) {
+          remember(caller, name.replace(/\.$/, ""), ip);
+        }
+      }
+      return json(origin, { addresses });
     }
     if (url.pathname === "/tcp") {
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
@@ -853,10 +1088,21 @@ export function createRelay(platform: RelayPlatform): Relay {
           headers: cors(origin),
         });
       }
-      return tcp(request, url, token, client);
+      const expires = Math.min(token.expires, deadline());
+      return tcp(request, url, { ...token, expires }, client);
     }
     return new Response("not found\n", { status: 404, headers: cors(origin) });
   };
 
-  return { handle, usage: { tokens, clients } };
+  const endSession = (session: string) => {
+    const client = clientKey(session);
+    callers.delete(client);
+    for (const c of [...live]) {
+      if (c.client === client) {
+        c.end(CLOSE_ERRNO_BASE + EACCES, "the session is over");
+      }
+    }
+  };
+
+  return { handle, endSession, usage: { tokens, clients } };
 }

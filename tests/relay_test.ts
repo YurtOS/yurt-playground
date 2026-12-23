@@ -14,6 +14,7 @@ import {
   createRelay,
   type Limits,
   type RelayConnection,
+  type RelayEvent,
   type RelayWebSocket,
   siteverify,
   TURNSTILE_TEST_SECRETS,
@@ -152,6 +153,10 @@ class FakeSocket implements RelayWebSocket {
     this.sent.push(data);
   }
   close(code?: number, reason?: string) {
+    // As a real one, where nobody catches it.
+    if (new TextEncoder().encode(reason).length > 123) {
+      throw new SyntaxError("the close reason is too long");
+    }
     this.closed ??= { code, reason };
   }
   addEventListener(type: string, listener: (event: { data: unknown }) => void) {
@@ -202,6 +207,9 @@ function testRelay(
     verifyHuman?: (response: string) => Promise<boolean>;
     humanCheck?: "none";
     reach?: Reach;
+    onEvent?: (event: RelayEvent) => void;
+    /** When a caller's session ends. */
+    deadlines?: Record<string, number>;
   } = {},
 ) {
   const sockets: FakeSocket[] = [];
@@ -214,6 +222,7 @@ function testRelay(
     now: options.now,
     humanCheck: options.humanCheck,
     reach: options.reach,
+    onEvent: options.onEvent,
     // The page's Turnstile answer is "human" in these tests.
     verifyHuman: options.humanCheck === "none"
       ? undefined
@@ -241,6 +250,7 @@ function testRelay(
         headers: { Origin: ORIGIN, ...headers },
       }),
       client,
+      () => options.deadlines?.[client ?? ""] ?? Infinity,
     );
   const token = async (client = CLIENT) =>
     (await (await get("/token?turnstile=human", {}, client)).json()).token;
@@ -1101,4 +1111,632 @@ Deno.test("relay: the Worker refuses to serve without its rate limiting binding"
     })
       ?.includes("RELAY_ORIGINS"),
   );
+});
+
+/** A relay that may reach `allow`, whose names answer as `dns` says. */
+function listedRelay(
+  dns: Record<string, string[]>,
+  allow: string,
+  options: Parameters<typeof testRelay>[0] & {
+    nets?: string;
+    privateNames?: string;
+  } = {},
+) {
+  const looked: string[] = [];
+  const events: RelayEvent[] = [];
+  const relay = testRelay({
+    reach: reachOf(undefined, options.nets, allow, options.privateNames),
+    resolve: (name) => {
+      looked.push(name);
+      return Promise.resolve(dns[name] ?? []);
+    },
+    onEvent: (event) => events.push(event),
+    ...options,
+  });
+  const ask = async (name: string, client = CLIENT, token?: string) => {
+    const t = encodeURIComponent(token ?? await relay.token(client));
+    const response = await relay.get(
+      `/dns?name=${name}&token=${t}`,
+      {},
+      client,
+    );
+    const body = await response.json();
+    return response.ok ? body.addresses : `${response.status} ${body.error}`;
+  };
+  /** Whether a connection opens; it is closed again. */
+  const opens = async (host: string, client = CLIENT, port = 443) => {
+    const socket = await relay.tcp(host, port, undefined, client);
+    await tick();
+    const open = socket.sent[0] === "ok";
+    if (!open) assertEquals(socket.closed?.code, 4013);
+    socket.emit("close");
+    await tick();
+    return open;
+  };
+  return { ...relay, looked, events, ask, opens };
+}
+
+const A = "151.101.0.223";
+const B = "140.82.112.3";
+
+Deno.test("relay names: a listed name's address is reached, and nothing else", async () => {
+  const { ask, opens, looked, connects } = listedRelay(
+    {
+      "registry.example.org": [A],
+      "a.b.example.com": [B],
+      "evil.example.com": ["127.0.0.1", "169.254.169.254", "168.63.129.16"],
+      "inside.example.com": ["10.20.3.4"],
+      "other.test": ["8.8.8.8"],
+    },
+    "registry.example.org, *.Example.com",
+  );
+  assertEquals(await opens(A), false, "before any lookup");
+  assertEquals(await ask("Registry.example.org"), [A]);
+  assertEquals(await ask("a.b.example.com"), [B]);
+  assertEquals([await opens(A), await opens(B)], [true, true]);
+  assertEquals(await opens(A, CLIENT, 22), false, "a port not listed");
+  assertEquals(await opens("8.8.8.8"), false, "never looked up");
+  assertEquals(await opens(A, "session-2"), false, "another caller's");
+  looked.length = 0;
+  for (
+    const name of [
+      "other.test",
+      "example.com",
+      "evilexample.com",
+      "a.registry.example.org",
+      "registry.example.org.evil.test",
+    ]
+  ) {
+    assertEquals(await ask(name), "403 not an allowed name", name);
+  }
+  assertEquals(looked, [], "a refused name is not looked up");
+  for (const name of ["evil.example.com", "inside.example.com"]) {
+    assertEquals(await ask(name), [], name);
+  }
+  assertEquals(await opens("127.0.0.1"), false);
+  assertEquals(await opens("10.20.3.4"), false);
+  assertEquals(connects, [`${A}:443`, `${B}:443`]);
+});
+
+Deno.test("relay names: only a private name may answer with a private address", async () => {
+  const dns = {
+    "git.corp.example": ["10.20.3.4", "10.21.0.1"],
+    "www.corp.example": ["10.20.3.4", A],
+  };
+  const { ask, opens } = listedRelay(dns, "*.corp.example", {
+    nets: "10.20.0.0/16",
+    privateNames: "git.corp.example",
+  });
+  assertEquals(await ask("www.corp.example"), [A]);
+  assertEquals(await opens("10.20.3.4"), false);
+  assertEquals(await ask("git.corp.example"), ["10.20.3.4"]);
+  assertEquals(await opens("10.20.3.4"), true);
+  // `*` is the reach without a list: no lookup, public and listed networks.
+  const all = listedRelay(dns, "*", { nets: "10.20.0.0/16" });
+  assertEquals([await all.opens(A), await all.opens("10.20.3.4")], [
+    true,
+    true,
+  ]);
+  assertEquals(await all.opens("10.21.0.1"), false);
+  assertEquals(await all.ask("www.corp.example"), ["10.20.3.4", A]);
+});
+
+Deno.test("relay names: lists that are malformed or do not fit together are refused", () => {
+  for (
+    const bad of ["", "localhost", "*.", "a*.com", "a.example,", "*,a.example"]
+      .concat("a.example.", "10.0.0.1", "*.0.0.1", "https://a.example")
+  ) {
+    assertThrows(
+      () => reachOf(undefined, undefined, bad),
+      Error,
+      "not a name",
+      bad,
+    );
+  }
+  const nets = "10.0.0.0/8";
+  const refused = (why: string, ...args: (string | undefined)[]) =>
+    assertThrows(() => reachOf(undefined, ...args as [string]), Error, why);
+  refused("without private names", nets, "a.example");
+  refused("without private networks", undefined, "a.example", "a.example");
+  refused("and a list", nets, undefined, "a.example");
+  refused("not an allowed one", nets, "a.example", "b.example");
+  refused("not an allowed one", nets, "a.x.example", "*.x.example");
+  reachOf(undefined, nets, "*.x.example", "*.y.x.example, a.x.example");
+  reachOf(undefined, nets, "*");
+});
+
+Deno.test("relay names: an address lasts an hour from its last answer, across tokens", async () => {
+  let t = 1_000_000;
+  const hour = 60 * 60 * 1000;
+  const { ask, opens } = listedRelay({ "a.example": [A] }, "a.example", {
+    now: () => t,
+  });
+  await ask("a.example");
+  t += hour - 1;
+  // A new token each time, and no new lookup.
+  assertEquals(await opens(A), true);
+  t += 1;
+  assertEquals(await opens(A), false);
+  await ask("a.example");
+  t += hour / 2;
+  await ask("a.example");
+  t += hour - 1;
+  assertEquals(await opens(A), true, "the later answer counts");
+  // A caller that comes back is remembered for longer: its first token was
+  // good for 20 minutes, and an address for an hour.
+  await ask("a.example", "session-2");
+  t += hour * 7 / 6;
+  await ask("a.example", "session-2");
+  t += hour / 3;
+  assertEquals(await opens(A, "session-2"), true);
+});
+
+Deno.test("relay names: at most the latest 8 names are kept for an address", async () => {
+  const names = Array.from({ length: 10 }, (_, i) => `n${i}.example`);
+  const { ask, opens, events } = listedRelay(
+    Object.fromEntries(names.map((name) => [name, [A]])),
+    "*.example",
+  );
+  for (const name of names) await ask(name);
+  events.length = 0;
+  await opens(A);
+  assertEquals(
+    events.map((e) => e.type === "connection" && e.names),
+    [names.slice(2)],
+  );
+});
+
+Deno.test("relay names: past the most addresses the oldest answer goes first", async () => {
+  const dns: Record<string, string[]> = {
+    "all.example": Array.from(
+      { length: 1024 },
+      (_, i) => `8.8.${i >> 8}.${i & 255}`,
+    ),
+    "first.example": ["8.8.0.0"],
+    "one.example": [A],
+  };
+  const { ask, opens } = listedRelay(dns, "*.example");
+  await ask("all.example");
+  await ask("first.example"); // answered again: no longer the oldest
+  await ask("one.example");
+  assertEquals([await opens("8.8.0.0"), await opens(A)], [true, true]);
+  assertEquals([await opens("8.8.0.1"), await opens("8.8.0.2")], [false, true]);
+});
+
+Deno.test("relay: nothing of a session outlasts its deadline", async () => {
+  const start = Date.now();
+  let t = start;
+  const { get, tcp, token } = testRelay({
+    now: () => t,
+    // Whole milliseconds are what a token can hold.
+    deadlines: { "session-1": start + 50.5 },
+  });
+  const answer = await (await get("/token?turnstile=human", {}, "session-1"))
+    .json();
+  assertEquals([answer.expires, answer.ttl], [start + 50, 0.05]);
+  const open = await tcp(A, 443, answer.token, "session-1");
+  await tick();
+  assertEquals(open.closed, undefined);
+  await new Promise((r) => setTimeout(r, 80));
+  assertEquals(open.closed?.reason, "the token expired");
+  t = start + 51;
+  assertEquals(
+    (await get("/token?turnstile=human", {}, "session-1")).status,
+    401,
+  );
+  assert(await token("session-2"));
+});
+
+Deno.test("relay: an ended session loses its connections, addresses and token", async () => {
+  const t = 1_000_000;
+  let answerLate: (ips: string[]) => void = () => {};
+  const deadlines: Record<string, number> = {
+    "session-1": 2_000_000,
+    "session-2": 2_000_000,
+  };
+  const { relay, get, tcp, token, sockets } = testRelay({
+    now: () => t,
+    reach: reachOf(undefined, undefined, "a.example,late.example"),
+    resolve: (name) =>
+      name === "a.example"
+        ? Promise.resolve([A])
+        : new Promise((resolve) => answerLate = resolve),
+    deadlines,
+  });
+  const tokens = {
+    one: encodeURIComponent(await token("session-1")),
+    two: encodeURIComponent(await token("session-2")),
+  };
+  const dns = (name: string, t: string, client: string) =>
+    get(`/dns?name=${name}&token=${t}`, {}, client);
+  await dns("a.example", tokens.one, "session-1");
+  await dns("a.example", tokens.two, "session-2");
+  const mine = await tcp(A, 443, undefined, "session-1");
+  const other = await tcp(A, 443, undefined, "session-2");
+  await tick();
+  const asking = dns("late.example", tokens.one, "session-1");
+  await tick();
+  deadlines["session-1"] = 0;
+  relay.endSession("session-1");
+  assertEquals(mine.closed?.reason, "the session is over");
+  assertEquals(other.closed, undefined);
+  answerLate([B]);
+  assertEquals((await asking).status, 401, "an answer that came too late");
+  const before = sockets.length;
+  for (
+    const path of [
+      "/token?turnstile=human",
+      `/dns?name=a.example&token=${tokens.one}`,
+      `/tcp?host=${A}&port=443&token=${tokens.one}`,
+    ]
+  ) {
+    const headers = { Upgrade: "websocket" };
+    assertEquals((await get(path, headers, "session-1")).status, 401, path);
+  }
+  assertEquals(sockets.length, before);
+  other.emit("close");
+  await tick();
+});
+
+Deno.test("relay: a full relay takes no new caller, and one that ends frees its place", async () => {
+  let t = 1_000_000;
+  const { relay, get, token } = testRelay({
+    now: () => t,
+    limits: { callersTotal: 2 },
+    deadlines: { "session-1": 1_001_000, "session-2": 3_000_000 },
+  });
+  const status = async (client: string) =>
+    (await get("/token?turnstile=human", {}, client)).status;
+  await token("session-1");
+  await token("session-2");
+  assertEquals(await status("session-3"), 503);
+  assertEquals(await status("session-1"), 200, "the known ones go on");
+  t = 1_001_000; // session-1 is over
+  assertEquals(await status("session-3"), 200);
+  assertEquals(await status("session-4"), 503);
+  relay.endSession("session-2");
+  assertEquals(await status("session-4"), 200);
+});
+
+Deno.test("relay: connections are capped in all, and each end frees one", async () => {
+  let fail = false;
+  const { tcp } = testRelay({
+    limits: { socketsTotal: 2 },
+    connect: () =>
+      fail
+        ? Promise.reject(new Error("refused"))
+        : Promise.resolve(echoConnection().connection),
+  });
+  const one = await tcp(A, 443, undefined, "192.0.2.1");
+  const two = await tcp(A, 443, undefined, "192.0.2.2");
+  await tick();
+  assertEquals((await tcp(A, 443, undefined, "192.0.2.3")).closed?.code, 4011);
+  one.emit("close");
+  two.emit("close");
+  await tick();
+  fail = true;
+  for (let i = 0; i < 3; i++) {
+    const failed = await tcp(A, 443, undefined, "192.0.2.3");
+    await tick();
+    assertEquals(failed.closed?.code, 4111);
+  }
+  fail = false;
+  const again = [
+    await tcp(A, 443, undefined, "192.0.2.1"),
+    await tcp(A, 443, undefined, "192.0.2.2"),
+  ];
+  await tick();
+  assertEquals(again.map((s) => s.sent[0]), ["ok", "ok"]);
+  for (const socket of again) socket.emit("close");
+  await tick();
+});
+
+Deno.test("relay: every lookup and connection is told of once, with what it was", async () => {
+  let t = 1_000_000;
+  const { ask, tcp, events } = listedRelay(
+    { "a.example.": [A], "b.example": [A] },
+    "*.example",
+    { now: () => t },
+  );
+  await ask("a.example.");
+  await ask("b.example");
+  await ask("b.example"); // named once, however often it is asked
+  await ask("no.test");
+  await ask("x".repeat(400));
+  assertEquals(events.splice(0), [
+    { type: "lookup", client: CLIENT, name: "a.example.", allowed: true },
+    { type: "lookup", client: CLIENT, name: "b.example", allowed: true },
+    { type: "lookup", client: CLIENT, name: "b.example", allowed: true },
+    { type: "lookup", client: CLIENT, name: "no.test", allowed: false },
+    { type: "lookup", client: CLIENT, name: "x".repeat(253), allowed: false },
+  ]);
+  const open = await tcp(A, 443);
+  await tick();
+  open.emit("message", new Uint8Array([1, 2, 3]).buffer);
+  await tick();
+  assertEquals(events, [], "an open connection is not over");
+  t += 1500;
+  open.emit("close");
+  open.emit("close");
+  await tcp("8.8.8.8", 443);
+  await tcp("x".repeat(300), NaN);
+  const base = { type: "connection" as const, client: CLIENT, port: 443 };
+  assertEquals(events, [
+    {
+      ...base,
+      address: A,
+      names: ["a.example", "b.example"],
+      refused: false,
+      result: "",
+      up: 3,
+      down: 3,
+      durationMs: 1500,
+    },
+    {
+      ...base,
+      address: "8.8.8.8",
+      names: [],
+      refused: true,
+      result: "no allowed name answered with 8.8.8.8",
+      up: 0,
+      down: 0,
+      durationMs: 0,
+    },
+    {
+      ...base,
+      address: "x".repeat(253),
+      port: 0,
+      names: [],
+      refused: true,
+      result: "port NaN is not allowed",
+      up: 0,
+      down: 0,
+      durationMs: 0,
+    },
+  ]);
+});
+
+Deno.test("relay: a refusal of any length closes the socket", async () => {
+  const { tcp } = testRelay();
+  const refused = await tcp("x".repeat(5000), 443);
+  assertEquals(refused.closed?.code, 4013);
+});
+
+Deno.test("relay: an address is ended by the key it is counted by", async () => {
+  const { relay, tcp } = testRelay();
+  const open = await tcp(A, 443, undefined, "2a00:1:2:3::9");
+  await tick();
+  relay.endSession("2a00:1:2:3::1");
+  assertEquals(open.closed?.reason, "the session is over");
+});
+
+Deno.test("relay: a page that leaves mid-connect holds its place until the connect settles", async () => {
+  const settle: ((connection: RelayConnection) => void)[] = [];
+  const { tcp } = testRelay({
+    limits: { socketsTotal: 1 },
+    connect: () => new Promise((resolve) => settle.push(resolve)),
+  });
+  const left = await tcp(A, 443, undefined, "192.0.2.1");
+  left.emit("close");
+  assertEquals((await tcp(A, 443, undefined, "192.0.2.2")).closed?.code, 4011);
+  const late = echoConnection();
+  settle[0](late.connection);
+  await tick();
+  assert(late.isClosed());
+  const next = await tcp(A, 443, undefined, "192.0.2.2");
+  settle[1](echoConnection().connection);
+  await tick();
+  assertEquals(next.sent[0], "ok");
+  next.emit("close");
+});
+
+Deno.test("relay: a record that cannot be written stops nothing", async () => {
+  const { relay, tcp } = testRelay({
+    onEvent: () => {
+      throw new Error("no space left on the disk");
+    },
+  });
+  const open = [await tcp(A, 443), await tcp(A, 443)];
+  await tick();
+  assertEquals((await tcp("10.0.0.1", 443)).closed?.code, 4013);
+  relay.endSession(CLIENT);
+  assertEquals(
+    open.map((s) => s.closed?.reason),
+    ["the session is over", "the session is over"],
+  );
+  assertEquals(relay.usage.clients.get(CLIENT)?.open, 0);
+});
+
+Deno.test("relay: a socket that fails is told of as that", async () => {
+  const events: RelayEvent[] = [];
+  const { tcp } = testRelay({ onEvent: (event) => events.push(event) });
+  const open = await tcp(A, 443);
+  await tick();
+  open.emit("error");
+  open.emit("close");
+  assertEquals(
+    events.map((e) => e.type === "connection" && e.result),
+    ["the page's connection failed"],
+  );
+});
+
+Deno.test("relay names: a name that answered too long ago is not told of", async () => {
+  let t = 1_000_000;
+  const { ask, opens, events } = listedRelay(
+    { "a.example": [A], "b.example": [A] },
+    "*.example",
+    { now: () => t },
+  );
+  await ask("a.example");
+  t += 60 * 60 * 1000;
+  await ask("b.example");
+  events.length = 0;
+  await opens(A);
+  assertEquals(
+    events.map((e) => e.type === "connection" && e.names),
+    [["b.example"]],
+  );
+});
+
+Deno.test("relay: without a list, a caller's place is free when its token expires", async () => {
+  let t = 1_000_000;
+  const { get, token } = testRelay({
+    now: () => t,
+    limits: { callersTotal: 1 },
+  });
+  await token("192.0.2.1");
+  t += 20 * 60 * 1000 - 1;
+  const status = async () =>
+    (await get("/token?turnstile=human", {}, "192.0.2.2")).status;
+  assertEquals(await status(), 503);
+  t += 1;
+  assertEquals(await status(), 200);
+});
+
+Deno.test("relay: an answer that comes after the session is not given", async () => {
+  let answer: ((ips: string[]) => void) | undefined;
+  const deadlines = { "session-1": 2_000_000 };
+  const { get, token } = testRelay({
+    now: () => 1_000_000,
+    resolve: () => new Promise((resolve) => answer = resolve),
+    deadlines,
+  });
+  const t = encodeURIComponent(await token("session-1"));
+  const asking = get(`/dns?name=a.example&token=${t}`, {}, "session-1");
+  while (answer === undefined) await tick();
+  deadlines["session-1"] = 0;
+  answer([A]);
+  assertEquals((await asking).status, 401);
+});
+
+Deno.test("relay: a connect that comes up when its token is over is not used", async () => {
+  let t = 1_000_000;
+  let up: (connection: RelayConnection) => void = () => {};
+  const { tcp } = testRelay({
+    now: () => t,
+    connect: () => new Promise((resolve) => up = resolve),
+  });
+  const socket = await tcp(A, 443);
+  t += 20 * 60 * 1000;
+  const late = echoConnection();
+  up(late.connection);
+  await tick();
+  assertEquals(socket.sent, []);
+  assertEquals(socket.closed?.reason, "the token expired");
+  assert(late.isClosed());
+});
+
+Deno.test("relay: bytes are told of by their direction", async () => {
+  const events: RelayEvent[] = [];
+  const peer: RelayConnection = {
+    readable: new ReadableStream({
+      start: (controller) => controller.enqueue(new Uint8Array(7)),
+    }),
+    writable: new WritableStream(),
+    close: () => {},
+  };
+  const { tcp } = testRelay({
+    onEvent: (event) => events.push(event),
+    connect: () => Promise.resolve(peer),
+  });
+  const open = await tcp(A, 443);
+  await tick();
+  open.emit("message", new Uint8Array(3).buffer);
+  open.emit("close");
+  assertEquals(
+    events.map((e) => e.type === "connection" && [e.up, e.down]),
+    [[3, 7]],
+  );
+});
+
+Deno.test("relay: pages that leave mid-connect use up their caller's places, not everyone's", async () => {
+  const { tcp, connects } = testRelay({
+    limits: { socketsTotal: 100, connectMs: 50 },
+    connect: () => new Promise(() => {}),
+  });
+  for (let i = 0; i < 100; i++) (await tcp(A, 443)).emit("close");
+  assertEquals(connects.length, 32);
+  const other = await tcp(A, 443, undefined, "192.0.2.2");
+  assertEquals([connects.length, other.closed], [33, undefined]);
+  other.emit("close");
+  // Without a total, as on the public relay, only open ones count.
+  const open = testRelay({
+    limits: { connectMs: 50 },
+    connect: () => new Promise(() => {}),
+  });
+  for (let i = 0; i < 40; i++) (await open.tcp(A, 443)).emit("close");
+  assertEquals(open.connects.length, 40);
+  await new Promise((r) => setTimeout(r, 60)); // the connects' timers
+});
+
+Deno.test("relay: a socket that cannot be told of its connection ends it", async () => {
+  const peer = echoConnection();
+  const { relay, tcp, sockets } = testRelay({
+    connect: () => {
+      sockets.at(-1)!.send = () => {
+        throw new Error("already closed");
+      };
+      return Promise.resolve(peer.connection);
+    },
+  });
+  await tcp(A, 443);
+  await tick();
+  assert(peer.isClosed());
+  assertEquals(relay.usage.clients.get(CLIENT)?.open, 0);
+});
+
+Deno.test("relay: a connect that throws frees its place", async () => {
+  let fail = true;
+  const { tcp } = testRelay({
+    limits: { socketsTotal: 1 },
+    connect: () => {
+      if (fail) throw new Error("no such network");
+      return Promise.resolve(echoConnection().connection);
+    },
+  });
+  const failed = await tcp(A, 443);
+  await tick();
+  assertEquals(failed.closed?.code, 4111);
+  fail = false;
+  const next = await tcp(A, 443);
+  await tick();
+  assertEquals(next.sent[0], "ok");
+  next.emit("close");
+});
+
+Deno.test("relay: a connection ends by its session's deadline as it is then", async () => {
+  const start = Date.now();
+  const deadlines = { "session-1": start + 60_000 };
+  const { tcp, token } = testRelay({ deadlines });
+  const t = await token("session-1");
+  deadlines["session-1"] = Date.now() + 400;
+  const open = await tcp(A, 443, t, "session-1");
+  await tick();
+  assertEquals(open.closed, undefined);
+  await new Promise((r) => setTimeout(r, 450));
+  assertEquals(open.closed?.reason, "the token expired");
+});
+
+Deno.test("relay: with a total or without, no caller is remembered for long", async () => {
+  for (const socketsTotal of [Infinity, 100]) {
+    let t = 1_000_000;
+    let settle: (connection: RelayConnection) => void = () => {};
+    const { relay, tcp } = testRelay({
+      now: () => t,
+      limits: { socketsTotal, connectMs: 50 },
+      connect: () => new Promise((resolve) => settle = resolve),
+    });
+    (await tcp(A, 443)).emit("close");
+    const mine = settle;
+    t += 2 * 60 * 60 * 1000;
+    (await tcp(A, 443, undefined, "192.0.2.2")).emit("close");
+    // Only a total has a use for a connect still under way.
+    assertEquals(relay.usage.clients.has(CLIENT), socketsTotal === 100);
+    mine(echoConnection().connection);
+    await tick();
+    t += 60_000;
+    (await tcp(A, 443, undefined, "192.0.2.2")).emit("close");
+    assertEquals(relay.usage.clients.has(CLIENT), false);
+    await new Promise((r) => setTimeout(r, 60)); // the connects' timers
+  }
 });
