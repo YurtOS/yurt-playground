@@ -309,18 +309,6 @@ go-8082
 go-8083
 ```
 
-**Note (2026-12-20): a restore may be refused after `go build`.** Building Go in
-the container can make the daemon overestimate the memory each sandbox needs; a
-later restore, such as the third copy here, is then refused with an error that
-says `host is full (memory)`. Not every run hits it. This is a known defect,
-being fixed. Restarting the container resets the estimate, and its images and
-checkpoints stay:
-
-```sh
-docker restart doc-yurt
-until yurt daemon status >/dev/null 2>&1; do sleep 1; done
-```
-
 ## 4. A Rust service
 
 Rust programs are built on your machine with the `yurtos/yurt-sdk` image and its
