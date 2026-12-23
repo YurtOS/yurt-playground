@@ -42,7 +42,10 @@ async function certificate(dir: string, certName: string, keyName: string) {
 }
 
 /** A built site, as small as one can be. */
-async function site(dir: string): Promise<string> {
+async function site(
+  dir: string,
+  others: Record<string, string> = {},
+): Promise<string> {
   const dist = join(dir, "dist");
   const files: Record<string, string> = {
     "index.html": "<script>1</script>home",
@@ -69,6 +72,7 @@ async function site(dir: string): Promise<string> {
       snapshot: {},
       keptImageChunks: [],
     }),
+    ...others,
   };
   for (const [path, text] of Object.entries(files)) {
     await Deno.mkdir(join(dist, path, ".."), { recursive: true });
@@ -89,11 +93,12 @@ async function testServer(
   dir: string,
   settings: Partial<Settings> = {},
   now?: () => number,
+  others?: Record<string, string>,
 ) {
   const origin = new URL(settings.origin ?? ORIGIN);
   const handle = await createServer(
     { origin, code: CODE, ...settings },
-    await site(dir),
+    await site(dir, others),
     now,
   );
   const ask = (path: string, { method, headers, body }: Ask = {}) =>
@@ -161,7 +166,9 @@ Deno.test("server settings: whatever is wrong stops the start and is named", asy
   await withDir(async (dir) => {
     const good = join(dir, "good");
     const short = join(dir, "short");
+    const long = join(dir, "long");
     const two = join(dir, "two");
+    await Deno.writeTextFile(long, "x".repeat(1025));
     await Deno.writeTextFile(good, CODE);
     await Deno.writeTextFile(short, CODE.slice(1));
     await Deno.writeTextFile(two, `${CODE}\n${CODE}`);
@@ -181,7 +188,8 @@ Deno.test("server settings: whatever is wrong stops the start and is named", asy
       }],
       ["do not go together", { YURT_ACCESS: "open" }],
       ['only be "open"', { YURT_ACCESS: "closed" }],
-      ["32 characters or more", { YURT_ACCESS_CODE_FILE: short }],
+      ["32 to 1024 characters", { YURT_ACCESS_CODE_FILE: short }],
+      ["32 to 1024 characters", { YURT_ACCESS_CODE_FILE: long }],
       ["one code", { YURT_ACCESS_CODE_FILE: two }],
       ["YURT_ACCESS_CODE_FILE names no file", {
         YURT_ACCESS_CODE_FILE: join(dir, "none"),
@@ -224,6 +232,9 @@ Deno.test("server settings: whatever is wrong stops the start and is named", asy
       assert(!error.message.includes(CODE.slice(1)), "quotes the code");
       assert(!error.message.includes("\n"), "is one line");
     }
+    await Deno.writeTextFile(join(dir, "image.yurtimg"), "");
+    await assertRejects(() => read({}), SettingsError, "is empty");
+    await Deno.remove(join(dir, "image.yurtimg"));
     await Deno.mkdir(join(dir, "image.yurtimg"));
     await assertRejects(() => read({}), SettingsError, "is not a file");
   });
@@ -345,7 +356,7 @@ Deno.test("server: the code signs in, once per session, and goes back where it w
     const long = await send("/signin", { code: CODE, x: "x".repeat(9000) });
     assertEquals(long.status, 413);
     const post = await ask("/page.js", { method: "POST", headers: { cookie } });
-    assertEquals(post.status, 405);
+    assertEquals([post.status, post.headers.get("allow")], [405, "GET, HEAD"]);
   });
 });
 
@@ -458,6 +469,71 @@ Deno.test("server: every page keeps to this server and is isolated", async () =>
     // Whatever the files say, the server says whether it has a relay.
     const network = await ask("/config/network.json", { headers: { cookie } });
     assertEquals((await network.json()).relay, null);
+  });
+});
+
+Deno.test("server: a file the browser has is not sent again, until a restart", async () => {
+  await withDir(async (dir) => {
+    const { ask, signIn } = await testServer(dir);
+    const cookie = await signIn();
+    const get = (path: string, tag?: string) =>
+      ask(path, {
+        headers: { cookie, ...(tag ? { "if-none-match": tag } : {}) },
+      });
+    for (const path of ["/", "/page.js", "/pins.json"]) {
+      const first = await get(path);
+      const tag = first.headers.get("etag")!;
+      await first.text();
+      // A proxy that compresses marks the tag as weak.
+      for (const known of [tag, `W/${tag}`]) {
+        const again = await get(path, known);
+        assertEquals([again.status, await again.text()], [304, ""], path);
+        // The browser keeps the page's own policy, with its scripts' hashes.
+        assertEquals(again.headers.get("content-security-policy"), null);
+        assertEquals(again.headers.get("cache-control"), "private, no-cache");
+      }
+      const other = await get(path, '"another"');
+      assertEquals(other.status, 200);
+      await other.text();
+      assertEquals(
+        (await ask(path, { headers: { "if-none-match": tag } })).status,
+        401,
+        "not without a session",
+      );
+      const restarted = await testServer(dir);
+      const after = await restarted.ask(path, {
+        headers: { cookie: await restarted.signIn(), "if-none-match": tag },
+      });
+      assertEquals(after.status, 200);
+      await after.text();
+    }
+    for (const path of ["/session", "/signout", "/none"]) {
+      const response = await get(path);
+      assertEquals(response.headers.get("etag"), null, path);
+      await response.text();
+    }
+  });
+});
+
+Deno.test("server: a page can tell whose session and which settings it has", async () => {
+  await withDir(async (dir) => {
+    const about = async (server: Awaited<ReturnType<typeof testServer>>) => {
+      const cookie = await server.signIn();
+      const { id, settings } =
+        await (await server.ask("/session", { headers: { cookie } })).json();
+      assert(cookie.includes(`=${id}.`), cookie);
+      return settings;
+    };
+    const images = ["one", "two"].map((name) => join(dir, name));
+    for (const path of images) await Deno.writeTextFile(path, path);
+    const stock = await about(await testServer(dir));
+    const own = await about(await testServer(dir, { image: images[0] }));
+    const other = await about(await testServer(dir, { image: images[1] }));
+    assertEquals(new Set([stock, own, other]).size, 3);
+    assertEquals(await about(await testServer(dir)), stock, "after a restart");
+    // Another train.
+    const later = await testServer(dir, {}, undefined, { "pins.json": "{}" });
+    assert(await about(later) !== stock);
   });
 });
 

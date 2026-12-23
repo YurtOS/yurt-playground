@@ -34,11 +34,14 @@ export async function createServer(
     ? undefined
     : await ownImage(settings.image, distDir, headers);
   const network = { relay: null, turnstileSiteKey: null };
+  /** Every file's `ETag`: none changes while the server runs. */
+  const version = `"${crypto.randomUUID()}"`;
   /** What a page reads once, when it starts: another value, and it runs on
    * old settings. */
   const settingsId = (await sha256Hex(
     new TextEncoder().encode(JSON.stringify([
       await Deno.readTextFile(`${distDir}/integrity.json`),
+      await Deno.readTextFile(`${distDir}/pins.json`),
       network,
       image?.sha256,
     ])),
@@ -92,7 +95,9 @@ export async function createServer(
         : text("not this server's page", 403);
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
-      return text("GET only", 405);
+      const refused = text("GET only", 405);
+      refused.headers.set("Allow", "GET, HEAD");
+      return refused;
     }
     if (path === "/session") {
       return Response.json({ id: session.id, settings: settingsId }, {
@@ -102,14 +107,19 @@ export async function createServer(
     if (path === `/${NETWORK_CONFIG_PATH}`) {
       return Response.json(network, { headers });
     }
-    if (image !== undefined) {
-      if (path.startsWith(JUPYTER_PREFIX) && isVisit(request)) {
-        return noJupyterPage();
-      }
-      const own = image.handle(path);
-      if (own !== undefined) return await own;
+    if (
+      image !== undefined && path.startsWith(JUPYTER_PREFIX) && isVisit(request)
+    ) {
+      return noJupyterPage();
     }
-    return await files(request);
+    if (request.headers.get("if-none-match")?.includes(version)) {
+      // No other header: the browser keeps those it has, a page's own policy
+      // among them.
+      return new Response(null, { status: 304, headers: { ETag: version } });
+    }
+    const response = await (image?.handle(path) ?? files(request));
+    if (response.status === 200) response.headers.set("ETag", version);
+    return response;
   };
 
   /** Whether `host` is the origin's, with or without its scheme's port. */

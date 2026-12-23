@@ -213,7 +213,7 @@ async function visit(browser: Browser, config: unknown, image?: string) {
       status: (await fetch("/session")).status,
       ran: (await (globalThis as unknown as {
         yurt: { exec(cmd: string): Promise<{ stdout: string }> };
-      }).yurt.exec("for i in 1 2 3 4 5 6; do sleep 1 & done; wait; echo ran"))
+      }).yurt.exec("for i in 1 2 3 4 5 6; do sleep 1 & done; wait && uname -s"))
         .stdout,
     }));
     return {
@@ -279,7 +279,7 @@ if (import.meta.main) {
     );
     expect(
       "after signing out the server answers nothing, and the sandbox runs on",
-      named.signedOut.status === 401 && named.signedOut.ran === "ran\n",
+      named.signedOut.status === 401 && named.signedOut.ran === "Linux\n",
       named.signedOut,
     );
     expect("no other host is asked", named.others.length === 0, named.others);
@@ -320,7 +320,7 @@ if (import.meta.main) {
     );
     expect(
       "an own image: what the browser downloaded is what the server names",
-      /^(\d+) of \1 files match/.test(own.checks ?? ""),
+      /^([1-9]\d*) of \1 files match/.test(own.checks ?? ""),
       own.checks,
     );
 

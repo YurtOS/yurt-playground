@@ -37,7 +37,8 @@ export function createAccess(
   const attributes = `; Path=/; HttpOnly; SameSite=Lax${
     secure ? "; Secure" : ""
   }`;
-  /** Ids signed out, and when each would have ended by itself. */
+  /** Ids signed out, and when each would have ended by itself. No limit: to
+   * forget one would let its cookie back in, and each is about 100 bytes. */
   const signedOut = new Map<string, number>();
 
   const mac = (text: string) => createHmac("sha256", key).update(text).digest();

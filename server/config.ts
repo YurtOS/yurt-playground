@@ -30,6 +30,8 @@ const KNOWN = [
 ];
 /** 128 random bits, written in hex ({@link newCode}). */
 const CODE_LENGTH = 32;
+/** What fits the sign-in form with room to spare. */
+const MAX_CODE_LENGTH = 1024;
 /** The hosts a browser runs the page on without HTTPS. */
 const LOCAL = ["localhost", "127.0.0.1"];
 
@@ -108,9 +110,12 @@ async function accessCode(
     );
   }
   const code = (await readFile("YURT_ACCESS_CODE_FILE", file)).trim();
-  if (code.length < CODE_LENGTH || /\s/.test(code)) {
+  if (
+    code.length < CODE_LENGTH || code.length > MAX_CODE_LENGTH ||
+    /\s/.test(code)
+  ) {
     throw new SettingsError(
-      `YURT_ACCESS_CODE_FILE does not hold one code of ${CODE_LENGTH} characters or more; new-code makes one`,
+      `YURT_ACCESS_CODE_FILE does not hold one code of ${CODE_LENGTH} to ${MAX_CODE_LENGTH} characters; new-code makes one`,
     );
   }
   return code;
@@ -157,12 +162,15 @@ async function readFile(name: string, path: string): Promise<string> {
 /** Whether the operator mounted a file at `path`. One that is there and
  * cannot be read is an error, not an absence. */
 async function isMounted(path: string): Promise<boolean> {
+  let stat: Deno.FileInfo;
   try {
     using file = await Deno.open(path);
-    if ((await file.stat()).isFile) return true;
+    stat = await file.stat();
   } catch (error) {
     if (error instanceof Deno.errors.NotFound) return false;
     throw new SettingsError(`${path} cannot be read`);
   }
-  throw new SettingsError(`${path} is not a file`);
+  if (!stat.isFile) throw new SettingsError(`${path} is not a file`);
+  if (stat.size === 0) throw new SettingsError(`${path} is empty`);
+  return true;
 }
