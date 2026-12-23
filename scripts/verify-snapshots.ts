@@ -492,6 +492,12 @@ async function probeKind(
           console.log(
             `${kind}: an up-to-date go build took ${goRebuildSeconds} s (limit ${GO_REBUILD_LIMIT_SECONDS} s)`,
           );
+          // TEMPORARY (#513): more samples for the limit; reverted.
+          for (let i = 0; i < 12; i++) {
+            const from = Date.now();
+            await exec("cd /tmp && go build -o /tmp/go-probe go-probe.go 2>&1");
+            console.log(`sample ${i}: ${(Date.now() - from) / 1000} s`);
+          }
         } else {
           goRebuildError = `a second go build exited ${rebuild.code}: ${
             rebuild.stdout.slice(-300)
