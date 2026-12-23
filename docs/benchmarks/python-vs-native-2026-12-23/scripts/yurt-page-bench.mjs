@@ -32,10 +32,17 @@ try {
     viewport: { width: 1280, height: 800 },
   });
   console.log(JSON.stringify({ browser: browser.version() }));
-  const pins = await fetch(new URL("/pins.json", url));
-  console.log(JSON.stringify({ train: (await pins.json()).train }));
+  // The train this page load is on, from the pins.json the page itself reads.
+  const pins = page.waitForResponse(
+    (r) => new URL(r.url()).pathname.endsWith("/pins.json"),
+    { timeout: 180000 },
+  ).then(async (r) => {
+    const train = r.ok() && (await r.json()).train;
+    if (!train) throw new Error(`no train in ${r.url()} (${r.status()})`);
+    console.log(JSON.stringify({ train }));
+  });
   const t0 = performance.now();
-  await page.goto(url, { waitUntil: "commit" });
+  await Promise.all([pins, page.goto(url, { waitUntil: "commit" })]);
   const rows = () =>
     page.evaluate(() =>
       [...document.querySelectorAll(".xterm-rows > div")].map((r) =>

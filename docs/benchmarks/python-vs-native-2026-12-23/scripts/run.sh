@@ -26,8 +26,10 @@ trap 'yurt rm "$box" > /dev/null 2>&1 || true' EXIT
 
 run_native() { OPENBLAS_NUM_THREADS=1 "$NATIVE" "$here/bench.py" "$BENCH" "${work[@]}"; }
 run_yurt() { # [SPEC...]
+  local cli
+  cli=$(yurt --version)
   yurt run -d --name "$box" "$YURT_IMAGE" > /dev/null
-  printf '{"cli":"%s"}\n' "$(yurt --version)"
+  printf '{"cli":"%s"}\n' "$cli"
   if (($#)); then
     yurt cp "$here/python-set.sh" "$box:/tmp/python-set.sh" > /dev/null
     yurt exec "$box" sh /tmp/python-set.sh "$@" >&2
