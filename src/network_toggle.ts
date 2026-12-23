@@ -18,9 +18,13 @@ import {
   TURNSTILE_ACTION,
   TURNSTILE_ORIGIN,
 } from "./network_config.ts";
+import { SERVER_PAGE } from "./package_repo_url.ts";
 import { siteUrl } from "./site_url.ts";
 
 const WANTED_KEY = "yurt-network-on";
+
+/** Whose relay it is: on a self-hosted server's page, the server's own. */
+const RELAY_NAME = SERVER_PAGE ? "this server" : "Yurt relay";
 
 /** The configured network, or `undefined`: no network for the tab. */
 export async function loadNetwork(
@@ -225,7 +229,9 @@ export function wireNetworkToggle(
   const render = (count: number) => {
     toggle.hidden = false;
     toggle.setAttribute("aria-pressed", String(on));
-    toggle.textContent = on ? "Network: on (via Yurt relay)" : "Network: off";
+    toggle.textContent = on
+      ? `Network: on (via ${RELAY_NAME})`
+      : "Network: off";
     note.hidden = !on;
     open.hidden = !on;
     open.textContent = `${count} open`;
@@ -314,7 +320,8 @@ export function mountNotebookNetwork(doc: Document): {
   const toggle = button(
     "network-toggle",
     "Network: off",
-    "Let programs in this notebook's sandbox reach the internet through Yurt's relay.",
+    "Let programs in this notebook's sandbox reach the " +
+      (SERVER_PAGE ? "network." : "internet through Yurt's relay."),
   );
   toggle.setAttribute("aria-pressed", "false");
   const open = doc.createElement("span");
@@ -330,10 +337,15 @@ export function mountNotebookNetwork(doc: Document): {
   note.dataset.testid = "network-note";
   note.hidden = true;
   note.style.cssText = "margin: 0; flex-basis: 100%";
-  note.textContent = "Traffic leaves through Yurt's relay, which sees " +
-    "destination names and how much data you send, not its contents (TLS " +
-    "is end to end). Only ports 80, 443 and 9418, to public addresses; " +
-    "never your local network.";
+  // As public/index.html's `network-note` says it.
+  note.textContent = SERVER_PAGE
+    ? "Traffic leaves through this server, which sees destination names and " +
+      "how much data you send, and can read whatever is not encrypted. " +
+      "Whoever runs it chooses what can be reached."
+    : "Traffic leaves through Yurt's relay, which sees " +
+      "destination names and how much data you send, not its contents (TLS " +
+      "is end to end). Only ports 80, 443 and 9418, to public addresses; " +
+      "never your local network.";
   const human = doc.createElement("div");
   human.dataset.testid = "network-human";
   panel.append(toggle, open, cut, note, human);

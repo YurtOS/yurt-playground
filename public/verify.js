@@ -138,11 +138,17 @@ async function verify() {
       cache: "no-store",
     })).json();
     if (manifest.commit) {
-      const link = document.createElement("a");
-      link.href =
-        `https://github.com/YurtOS/yurt-playground/commit/${manifest.commit}`;
-      link.textContent = manifest.commit.slice(0, 12);
-      commitLine.append("Built from commit ", link, ".");
+      const commit = manifest.commit.slice(0, 12);
+      if (commitLine.dataset.plain === undefined) {
+        const link = document.createElement("a");
+        link.href =
+          `https://github.com/YurtOS/yurt-playground/commit/${manifest.commit}`;
+        link.textContent = commit;
+        commitLine.append("Built from commit ", link, ".");
+      } else {
+        // A self-hosted server's page links to no other site.
+        commitLine.textContent = `Built from commit ${commit}.`;
+      }
     } else {
       commitLine.textContent = "Local build; no commit recorded.";
     }

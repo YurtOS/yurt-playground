@@ -5,22 +5,22 @@
  * in the sandbox. A server that cannot say which entry leaves a page that
  * works and installs nothing.
  *
- * Run: `deno run --allow-all tests/server_page_e2e.ts`; needs the kernel
- * checkout and the pinned artifacts, like playground_e2e.ts. The stub
+ * Run: `deno run --allow-all tests/server_page_e2e.ts`; needs what the
+ * static build needs, builds the server's site into dist/ and serves that,
+ * under its own `_headers`. The stub
  * repository is empty, so nothing is downloaded; what `pkg` verifies is
  * tests/pkg_relay_boot_test.ts's.
  */
-import type { Browser } from "playwright";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import type { Browser, Page } from "playwright";
 import { launchBrowser } from "../scripts/browser.ts";
-import { ensureBundle } from "../scripts/serve.ts";
+import { buildStaticSite } from "../scripts/build-static.ts";
 import { PACKAGES_CONFIG_PATH } from "../src/package_repo.ts";
 import { PKG_RELAY_URL } from "../src/packages.ts";
 import { LAYER_CACHE } from "../src/python_layer.ts";
-import { handlePlaygroundRequest, ISOLATION_HEADERS } from "../src/serve.ts";
+import { ISOLATION_HEADERS } from "../src/serve.ts";
+import { distHandler } from "./dist_server.ts";
 
-const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+const dist = new URL("../dist/", import.meta.url);
 const BOOT_MS = 180_000;
 
 function expect(what: string, ok: boolean, got: unknown): void {
@@ -28,15 +28,29 @@ function expect(what: string, ok: boolean, got: unknown): void {
   console.log(`ok: ${what}`);
 }
 
+/** JupyterLite's pages the home page links to, and all their Help menus may
+ * offer: none of it leaves the server. */
+const JUPYTER_PAGES = [
+  "lab/index.html",
+  "notebooks/index.html?path=welcome.ipynb",
+];
+const JUPYTER_HELP = [
+  "Licenses",
+  "Show Contextual Help",
+  "Show Keyboard Shortcuts…",
+  "Clear Browser Data",
+];
+
 /** A sandbox on a server that answers {@link PACKAGES_CONFIG_PATH} with
  * `config` (404 when undefined): what its terminal shows, `pkg`'s
  * configuration, what was asked of `/packages/`, the other hosts the page
  * asked, and the browser's caches. */
 async function visit(browser: Browser, config: unknown) {
+  const site = await distHandler();
   const packages: string[] = [];
   const server = Deno.serve(
     { port: 0, hostname: "127.0.0.1", onListen: () => {} },
-    (request) => {
+    async (request) => {
       const { pathname } = new URL(request.url);
       const missing = new Response("not found", {
         status: 404,
@@ -51,7 +65,7 @@ async function visit(browser: Browser, config: unknown) {
         packages.push(pathname);
         return missing;
       }
-      return handlePlaygroundRequest(request);
+      return await site(request);
     },
   );
   const origin = `http://127.0.0.1:${server.addr.port}`;
@@ -59,13 +73,31 @@ async function visit(browser: Browser, config: unknown) {
   try {
     const page = await context.newPage();
     const others: string[] = [];
-    page.on("request", (request) => {
-      const url = request.url();
-      if (/^https?:/.test(url) && !url.startsWith(`${origin}/`)) {
-        others.push(url);
-      }
+    const watch = (page: Page) =>
+      page.on("request", (request) => {
+        const url = request.url();
+        if (/^https?:/.test(url) && !url.startsWith(`${origin}/`)) {
+          others.push(url);
+        }
+      });
+    watch(page);
+    // What the page asks its sandbox for.
+    await page.addInitScript(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (
+        this: Worker,
+        // deno-lint-ignore no-explicit-any
+        ...args: [any, any?]
+      ) {
+        if (args[0]?.type === "start" && "noJupyter" in args[0]) {
+          (globalThis as unknown as { noJupyter: boolean }).noJupyter =
+            args[0].noJupyter;
+        }
+        return post.apply(this, args);
+      };
     });
-    await page.goto(`${origin}/?start&snapshot=0`, {
+    // #agent: the address of a section a server's page does not have.
+    await page.goto(`${origin}/?start&snapshot=0#agent`, {
       waitUntil: "domcontentloaded",
     });
     const rows = "#term .xterm-rows > div";
@@ -91,9 +123,80 @@ async function visit(browser: Browser, config: unknown) {
         { timeoutMs: 60_000 },
       )
     );
+    const noJupyter = await page.evaluate(() =>
+      (globalThis as unknown as { noJupyter?: boolean }).noJupyter
+    );
     const [selected, image] = exec.stdout.split("image:\n");
     const caches = await page.evaluate(() => globalThis.caches.keys());
-    return { origin, terminal, selected, image, packages, others, caches };
+    // Every section the page offers, and what the checks add to it.
+    const views: string[] = [];
+    for (const button of await page.locator("[data-view-button]").all()) {
+      if (!await button.isVisible()) continue;
+      views.push(await button.getAttribute("data-view-button") ?? "");
+      await button.click();
+    }
+    await page.locator('[data-view-button="proof"]').click();
+    await page.locator("#verify-files").click();
+    await page.waitForFunction(() =>
+      document.getElementById("verify-commit")?.textContent !== ""
+    );
+    const commit = await page.locator("#verify-commit").textContent();
+    const links = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLAnchorElement>("a[href]")]
+        .map((a) => a.href).filter((href) => !href.startsWith(location.origin))
+    );
+    // The full Jupyter pages' Help menus, whose items open what they name,
+    // and what else in them led elsewhere: a file by its address, and the
+    // Trust Notebook dialog's link.
+    const help: string[] = [];
+    const file: string[] = [];
+    let trust = { text: "", links: -1 };
+    for (const path of config === undefined ? [] : JUPYTER_PAGES) {
+      const lab = await context.newPage();
+      watch(lab);
+      await lab.goto(`${origin}/jupyter/${path}`);
+      await lab.locator(".lm-MenuBar-item", { hasText: "Help" }).click();
+      // Last, and from a plugin that loads late.
+      await lab.locator(".lm-Menu-itemLabel", { hasText: "Clear Browser Data" })
+        .waitFor();
+      help.push(
+        ...(await lab.locator(".lm-Menu-itemLabel").allInnerTexts())
+          .filter((label) => label !== ""),
+      );
+      await lab.keyboard.press("Escape");
+      await lab.locator(".lm-MenuBar-item", { hasText: "File" }).click();
+      const labels = lab.locator(".lm-Menu-itemLabel");
+      await labels.filter({ hasText: "Trust Notebook" }).or(
+        labels.filter({ hasText: "Open from Path" }),
+      ).first().waitFor();
+      file.push(...await labels.allInnerTexts());
+      if (path.startsWith("notebooks/")) {
+        await labels.filter({ hasText: "Trust Notebook" }).click();
+        const dialog = lab.locator(".jp-Dialog-content");
+        await dialog.waitFor();
+        trust = {
+          text: await dialog.innerText(),
+          links: await dialog.locator("a[href]").count(),
+        };
+      }
+      await lab.close();
+    }
+    return {
+      origin,
+      terminal,
+      selected,
+      image,
+      packages,
+      others,
+      caches,
+      views,
+      commit,
+      links,
+      help,
+      file,
+      trust,
+      noJupyter,
+    };
   } finally {
     await context.close();
     await server.shutdown();
@@ -101,12 +204,12 @@ async function visit(browser: Browser, config: unknown) {
 }
 
 if (import.meta.main) {
-  await ensureBundle(
-    Deno.env.get("YURT_KERNEL_ROOT") ?? join(repoRoot, "../yurtos-kernel"),
-    true,
-  );
-  const browser = await launchBrowser();
+  // Names a commit, which Yurt's own page links to on GitHub.
+  Deno.env.set("GITHUB_SHA", "0123456789abcdef");
+  let browser: Browser | undefined;
   try {
+    await buildStaticSite({ server: true });
+    browser = await launchBrowser();
     const named = await visit(browser, { repoId: "official" });
     expect(
       "pkg has the named entry alone",
@@ -121,7 +224,41 @@ if (import.meta.main) {
       ) && named.packages.includes("/packages/index.json"),
       [named.image, named.packages],
     );
+    expect(
+      "the page offers its shell, and nothing that needs another host",
+      named.views.join() === "shell,suspend,proof,about",
+      named.views,
+    );
+    expect(
+      "#agent starts the shell's sandbox, with its Jupyter",
+      named.noJupyter === false,
+      named.noJupyter,
+    );
+    expect(
+      "a check's result names the commit",
+      named.commit === "Built from commit 0123456789ab.",
+      named.commit,
+    );
     expect("no other host is asked", named.others.length === 0, named.others);
+    expect("no other host is linked", named.links.length === 0, named.links);
+    expect(
+      "Notebook's and JupyterLab's Help menus open nothing elsewhere",
+      named.help.length > 0 &&
+        named.help.every((label) => JUPYTER_HELP.includes(label)),
+      named.help,
+    );
+    expect(
+      "JupyterLab offers no file from another address",
+      named.file.includes("Open from Path…") &&
+        !named.file.some((label) => label.includes("URL")),
+      named.file,
+    );
+    expect(
+      "the Trust Notebook dialog links nowhere",
+      named.trust.text.includes("the Jupyter security documentation") &&
+        named.trust.links === 0,
+      named.trust,
+    );
     expect(
       "no stored Python layer is read or kept",
       !named.caches.includes(LAYER_CACHE),
@@ -143,6 +280,8 @@ if (import.meta.main) {
       );
     }
   } finally {
-    await browser.close();
+    await browser?.close();
+    // Other scripts take dist/ for the hosted site.
+    await Deno.remove(dist, { recursive: true }).catch(() => {});
   }
 }

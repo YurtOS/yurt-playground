@@ -107,6 +107,11 @@ Kernel primitives stay in `yurtos-kernel`. Image composition stays in
   all; an ordinary page that opens the sandbox puts them back. The id only picks
   among identities the image already trusts; an unknown or repeated one installs
   nothing.
+- A self-hosted server's page contacts and links to no host but its own: its
+  policy names no other origin (`src/csp.ts`), and what needs one (the agent,
+  the Playwright demo, uploaded snapshots, outside links) is not in its build.
+  Text for hosted sites only goes between `<!-- hosted -->` marks in the HTML
+  (`scripts/lib/server_page.ts`).
 - The Notebook/Lab interface is JupyterLite's frontend and server shim with one
   kernel, `yurt`, relaying to the guest `ipykernel`. JupyterLite's own kernels
   (Pyodide, xeus) never ship: the kernel is not replaced, only fronted.

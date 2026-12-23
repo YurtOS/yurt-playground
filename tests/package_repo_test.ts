@@ -371,7 +371,7 @@ Deno.test("package repo: a server's bundles fetch from the page's own origin", a
       built.PACKAGE_REPO_URL,
       new URL("./packages/", module).href,
     );
-    assert(built.PACKAGE_REPO_BY_ID === true, text);
+    assert(built.SERVER_PAGE === true, text);
   } finally {
     await Deno.remove(new URL(module)).catch(() => undefined);
   }

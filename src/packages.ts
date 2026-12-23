@@ -30,22 +30,22 @@ import {
   loadPackageRepoId,
   packageSources,
 } from "./package_repo.ts";
-import { PACKAGE_REPO_BY_ID, PACKAGE_REPO_URL } from "./package_repo_url.ts";
+import { PACKAGE_REPO_URL, SERVER_PAGE } from "./package_repo_url.ts";
 
 /** Where the page fetches the repository from: YurtOS/yurt-packages on
  * GitHub's raw file host, the build's `PLAYGROUND_PACKAGE_REPO_URL`, or
  * `/packages/` on a server's own origin
  * (src/package_repo.ts). */
-export { PACKAGE_REPO_BY_ID, PACKAGE_REPO_URL };
+export { PACKAGE_REPO_URL, SERVER_PAGE };
 
 let configuredRepoId: Promise<string | undefined> | undefined;
 
-/** On a server's page ({@link PACKAGE_REPO_BY_ID}), the id of the image's
+/** On a server's page ({@link SERVER_PAGE}), the id of the image's
  * trust entry its packages are checked against; `undefined` on any other,
  * which finds the entry by {@link PACKAGE_REPO_URL}. Read once by the page
  * and by each worker that installs. */
 export function packageRepoId(): Promise<string | undefined> {
-  configuredRepoId ??= PACKAGE_REPO_BY_ID
+  configuredRepoId ??= SERVER_PAGE
     ? loadPackageRepoId()
     : Promise.resolve(undefined);
   // A failed read is no setting: the next install asks again.
@@ -549,6 +549,9 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
+/** Where a bigger install works, when the page has it to offer. */
+const DESKTOP_APP = SERVER_PAGE ? "" : " or the desktop app";
+
 /** Why an install of `bytes` is refused on this device, if it is. */
 export function sizeRefusal(
   bytes: number,
@@ -559,11 +562,12 @@ export function sizeRefusal(
       formatBytes(bytes)
     } is more than a tablet or phone tab has memory for ` +
       `(the limit here is ${formatBytes(TABLET_MAX_BYTES)}); ` +
-      "use a desktop browser or the desktop app";
+      `use a desktop browser${DESKTOP_APP}`;
   }
   if (bytes > INSTALL_MAX_BYTES) {
     return `${formatBytes(bytes)} is more than one tab installs ` +
-      `(the limit is ${formatBytes(INSTALL_MAX_BYTES)}); use the desktop app`;
+      `(the limit is ${formatBytes(INSTALL_MAX_BYTES)})` +
+      (SERVER_PAGE ? "" : "; use the desktop app");
   }
   return undefined;
 }

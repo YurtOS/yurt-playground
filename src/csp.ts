@@ -27,6 +27,9 @@
  * plus the inline bootstraps JupyterLite emits in its index pages, allowed
  * by hash; the WebAssembly kernel needs `'wasm-unsafe-eval'`. Styles allow
  * inline because JupyterLab sets them everywhere.
+ *
+ * The page a self-hosted server serves has none of these exceptions: its own
+ * origin only (`server`).
  */
 
 import {
@@ -95,6 +98,10 @@ export type CspOptions = {
   /** No model, downloaded or local, and no uploaded snapshot: `connect-src` is the
    * origin, the packages repository's path and the network relay only. */
   sameOriginOnly?: boolean;
+  /** The page a self-hosted server serves (`build-static.ts --server`): the
+   * page's own origin only, for everything. Its packages and its relay are
+   * there too. */
+  server?: boolean;
   /** The deployed site's Cloudflare Web Analytics beacon
    * (src/web_analytics.ts): its script and its report endpoint. */
   webAnalytics?: boolean;
@@ -109,7 +116,15 @@ export type CspOptions = {
   configured?: Network | null;
 };
 
-export function contentSecurityPolicy(options: CspOptions = {}): string {
+export function contentSecurityPolicy(asked: CspOptions = {}): string {
+  const options: CspOptions = asked.server
+    ? {
+      ...asked,
+      sameOriginOnly: true,
+      webAnalytics: false,
+      networkRelay: null,
+    }
+    : asked;
   const script = [
     "'self'",
     "'wasm-unsafe-eval'",
@@ -133,7 +148,7 @@ export function contentSecurityPolicy(options: CspOptions = {}): string {
       ...(options.sameOriginOnly ? [] : MODEL_ORIGINS),
       // The agent's remote models (src/openrouter.ts).
       ...(options.sameOriginOnly ? [] : ["https://openrouter.ai"]),
-      ...PACKAGE_SOURCES,
+      ...(options.server ? [] : PACKAGE_SOURCES),
       ...(options.sameOriginOnly ? [] : [SNAPSHOT_SOURCE, SNAPSHOT_REFS_API]),
       ...(options.webAnalytics ? [BEACON_REPORT_ORIGIN] : []),
       ...(relay === undefined ? [] : relaySources(relay)),
@@ -224,6 +239,7 @@ export function headersFile(
   siteScriptHashes: string[],
   jupyterScriptHashes: string[],
   webAnalytics = false,
+  server = false,
 ): string {
   const lines = ["/*"];
   for (const [name, value] of Object.entries(isolation)) {
@@ -231,7 +247,11 @@ export function headersFile(
   }
   lines.push(
     `  Content-Security-Policy: ${
-      contentSecurityPolicy({ scriptHashes: siteScriptHashes, webAnalytics })
+      contentSecurityPolicy({
+        scriptHashes: siteScriptHashes,
+        webAnalytics,
+        server,
+      })
     }`,
   );
   lines.push(`${JUPYTER_PREFIX}*`);
@@ -242,6 +262,7 @@ export function headersFile(
         scriptHashes: jupyterScriptHashes,
         allowEval: true,
         sameOriginOnly: true,
+        server,
       })
     }`,
   );

@@ -9,6 +9,8 @@ import { packageRepoUrl } from "./package_repo.ts";
 
 export const PACKAGE_REPO_URL: string = packageRepoUrl();
 
-/** Whether this is a server's build: the packages are on the page's own
- * origin, and the image's entry is chosen by id (src/package_repo.ts). */
-export const PACKAGE_REPO_BY_ID: boolean = false;
+/** Whether this is the page a self-hosted server serves (`build-static.ts
+ * --server`): the packages are on its own origin, the image's entry is chosen
+ * by id (src/package_repo.ts), and nothing that needs another host is offered
+ * (src/csp.ts, scripts/lib/server_page.ts). */
+export const SERVER_PAGE: boolean = false;

@@ -30,6 +30,68 @@ Deno.test("static build emits isolated playground deployment", async () => {
   }
 });
 
+Deno.test("a self-hosted server's build ships nothing that needs another host", async () => {
+  const repoRoot = new URL("..", import.meta.url);
+  const has = (path: string) =>
+    Deno.stat(new URL(path, repoRoot)).then(() => true, () => false);
+  if (!await has("artifacts/playground.yurtimg")) {
+    if (Deno.env.get("PLAYGROUND_REQUIRE_ARTIFACTS") === "1") {
+      throw new Error("pinned artifacts are required but missing");
+    }
+    console.log("SKIP: pinned artifacts not present");
+    return;
+  }
+  // Before the hosted build below, which leaves dist/ as other scripts expect.
+  const { buildStaticSite, stampedServiceWorker } = await import(
+    "../scripts/build-static.ts"
+  );
+  await buildStaticSite({ server: true });
+  const dist = (path: string) => Deno.readTextFile(new URL(path, distUrl));
+  const distUrl = new URL("dist/", repoRoot);
+  assertEquals(/https?:/.test(await dist("_headers")), false);
+  assertEquals(JSON.parse(await dist("config/network.json")).relay, null);
+  // The worker of an earlier build gives way: its bytes carry the policy.
+  assertEquals(
+    await dist("jupyter/service-worker.js"),
+    await stampedServiceWorker(
+      await Deno.readTextFile(
+        new URL("public/jupyter/service-worker.js", repoRoot),
+      ),
+      await dist("_headers"),
+    ),
+  );
+  assertStringIncludes(
+    await dist("jupyter/jupyter-lite.json"),
+    "@jupyterlab/help-extension:resources",
+  );
+  assertStringIncludes(
+    await dist("index.html"),
+    "<strong>This server</strong>",
+  );
+  for (
+    const file of [
+      "llm",
+      "llm_worker.bundle.js",
+      "og-image.jpg",
+      "config/agent-models.json",
+      "playwright-core.tgz",
+      "yurt-browser-bridge.zip",
+    ]
+  ) {
+    assertEquals(await has(`dist/${file}`), false, file);
+  }
+  for (
+    const file of [
+      "integrity.json",
+      "boot.bundle.js",
+      "pins.json",
+      "snapshot-bridge.js",
+    ]
+  ) {
+    assertEquals(await has(`dist/${file}`), true, file);
+  }
+});
+
 Deno.test("static build writes every file the pages need", async () => {
   // The script used to copy public/xterm.css, which never existed: the dev
   // server maps /xterm.css to the npm package. Exercise the build itself so a
