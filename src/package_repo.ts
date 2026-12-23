@@ -4,7 +4,8 @@
  * (docs/SELF_HOSTED_PACKAGES.md). The URL only says where the bytes are. What the
  * sandbox trusts is the image's own: its `pkg` verifies every index and
  * archive against the signing identity of the image's trusted-repos.toml
- * entry for this URL (src/packages.ts `browserTrustedRepos`), so a page
+ * entry for this URL (src/packages.ts `browserTrustedRepos`; on a server's
+ * page, for the id the server names, `packageRepoId`), so a page
  * pointed at another repository installs nothing the image does not trust.
  *
  * The browser has no environment: the build compiles the configured URL
@@ -80,11 +81,17 @@ export async function loadPackageRepoId(
   fetchFn: typeof fetch = fetch,
 ): Promise<string> {
   // The boot waits for this: a server that does not answer must not hold it.
-  const response = await fetchFn(siteUrl(`./${PACKAGES_CONFIG_PATH}`), {
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) {
-    throw new Error(`${PACKAGES_CONFIG_PATH}: HTTP ${response.status}`);
+  const signal = AbortSignal.timeout(10_000);
+  let config: unknown;
+  try {
+    const response = await fetchFn(siteUrl(`./${PACKAGES_CONFIG_PATH}`), {
+      signal,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    config = await response.json();
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    throw new Error(`${PACKAGES_CONFIG_PATH}: ${why}`);
   }
-  return packageRepoIdOf(await response.json());
+  return packageRepoIdOf(config);
 }

@@ -41,8 +41,8 @@ let configuredRepoId: Promise<string | undefined> | undefined;
 
 /** On a server's page ({@link PACKAGE_REPO_BY_ID}), the id of the image's
  * trust entry its packages are checked against; `undefined` on any other,
- * which finds the entry by {@link PACKAGE_REPO_URL}. Read once: a tab keeps
- * the setting it started with. */
+ * which finds the entry by {@link PACKAGE_REPO_URL}. Read once by the page
+ * and by each worker that installs. */
 export function packageRepoId(): Promise<string | undefined> {
   configuredRepoId ??= PACKAGE_REPO_BY_ID
     ? loadPackageRepoId()
@@ -431,29 +431,12 @@ export function relayTrustedRepos(
     if (!relayTarget || table !== target || !/^url\s*=/.test(line)) {
       return [raw];
     }
-    return relayedUrl(repoUrl);
+    return [
+      RELAY_NOTE,
+      `# (${repoUrl}), through its relay on the sandbox's loopback.`,
+      `url = ${JSON.stringify(PKG_RELAY_URL)}`,
+    ];
   }).join("\n");
-}
-
-/** An entry's `url` at the relay, under the comment that names `repoUrl`,
- * the repository it stands for. */
-function relayedUrl(repoUrl: string): string[] {
-  return [
-    RELAY_NOTE,
-    `# (${repoUrl}), through its relay on the sandbox's loopback.`,
-    `url = ${JSON.stringify(PKG_RELAY_URL)}`,
-  ];
-}
-
-/** The configuration a server's page leaves `pkg`: the image's entry `id`
- * alone, at the relay. The comment names the entry's own URL, by which an
- * ordinary page finds it in a sandbox saved here. */
-export function selectedTrustedRepos(image: string, id: string): string {
-  const { toml } = browserTrustedRepos(image, PKG_RELAY_URL, { id });
-  const own = repoTables(image).find((table) => table.values.id === id)!;
-  return toml.split("\n").flatMap((line) =>
-    line.startsWith("url ") ? relayedUrl(own.values.url) : [line]
-  ).join("\n");
 }
 
 /** `toml` with the tables `restore` picks back at the URL they were relayed
@@ -1715,7 +1698,6 @@ async function installWatched(
   const used: string[] = [];
   for (const release of releases) {
     const key = `sha256:${release.sha256.toLowerCase()}.bundle`;
-    used.push(key);
     // Not on a server's page: its operator can point one id at another
     // repository or signer, and the same archive then has another signature.
     const bundles = repoId === undefined ? cache : undefined;
@@ -1727,8 +1709,11 @@ async function installWatched(
       );
       await bundles?.put(key, bundle);
     }
-    // A signature is only known good once pkg has verified it.
-    fromCache.push(key);
+    if (bundles !== undefined) {
+      used.push(key);
+      // A signature is only known good once pkg has verified it.
+      fromCache.push(key);
+    }
     archives.set(`${release.url}.bundle`, bundle);
   }
   const staged = [...archives.values()].reduce((s, b) => s + b.byteLength, 0) +
