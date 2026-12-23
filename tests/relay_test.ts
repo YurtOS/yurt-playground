@@ -1262,12 +1262,13 @@ Deno.test("relay names: an address lasts an hour from its last answer, across to
   await ask("a.example");
   t += hour - 1;
   assertEquals(await opens(A), true, "the later answer counts");
-  // A caller that keeps coming back is not forgotten between answers.
-  for (let i = 0; i < 6; i++) {
-    t += hour / 2;
-    await ask("a.example");
-  }
-  assertEquals(await opens(A), true);
+  // A caller that comes back is remembered for longer: its first token was
+  // good for 20 minutes, and an address for an hour.
+  await ask("a.example", "session-2");
+  t += hour * 7 / 6;
+  await ask("a.example", "session-2");
+  t += hour / 3;
+  assertEquals(await opens(A, "session-2"), true);
 });
 
 Deno.test("relay names: at most the latest 8 names are kept for an address", async () => {
