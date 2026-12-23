@@ -498,13 +498,17 @@ it. When the index cannot be read, the page restores the snapshot too. So:
   next train captures the newer ones.
 - **Re-pin at once when one of those releases is yanked, removed or listed with
   another archive.** The page then refuses the snapshot (table below).
-- **A security fix does not reach these visitors by itself.** Pin a new snapshot
-  for those who restore one. The Python install a desktop browser keeps after
-  booting the image (`src/python_layer.ts`) follows the same rule: it goes with
-  a yank, not with a new snapshot. A yank counts once yurt-packages has
-  published the new index. If the desktop's snapshot holds that release, the
-  Notebook and JupyterLab then do not start until the re-pin is deployed, so
-  re-pin first if you can.
+- **A security fix does not reach these visitors by itself: re-pin, then yank.**
+  Re-pin once the fix is in the newest complete set, the one a capture takes.
+  For the desktop's, python, numpy, pyzmq and jupyter-kernel must all be
+  published at the same new `yurt_N`; until then a capture seals the old ones
+  again, without a warning. The tablet's python, Go's go, Playwright's node and
+  each tool package count alone. Then yank the old release: the Python install a
+  desktop browser keeps after booting the image (`src/python_layer.ts`) goes
+  with a yank, not with a new snapshot. Yanking earlier can leave no complete
+  set to capture or install, and if the desktop's snapshot holds that release,
+  the Notebook and JupyterLab do not start after the yank until the re-pin is
+  deployed. A yank counts once yurt-packages has published the new index.
 
 | Where                                     | After its snapshot is refused                                                    |
 | ----------------------------------------- | -------------------------------------------------------------------------------- |
