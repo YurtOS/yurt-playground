@@ -540,7 +540,11 @@ export async function siteHeaders(
     }
   }
   return headersFile(
-    isolation,
+    {
+      ...isolation,
+      // Only here: the dev server and the desktop app serve plain http.
+      "Strict-Transport-Security": "max-age=31536000",
+    },
     [...site].sort(),
     await scriptHashesUnder(join(dir, JUPYTER_DIR)),
     token !== "",
