@@ -16,14 +16,14 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
 async function serve(): Promise<void> {
   const settings = await readSettings(Deno.env.toObject());
   const log = createLog();
-  const handler = await createServer(
+  const { handle, stop } = await createServer(
     settings,
     new URL("../dist", import.meta.url).pathname,
     { log },
   );
   Deno.serve(
     { port: PORT, hostname: "0.0.0.0", ...settings.tls, onListen: () => {} },
-    (request, { remoteAddr }) => handler(request, remoteAddr.hostname),
+    (request, { remoteAddr }) => handle(request, remoteAddr.hostname),
   );
   setInterval(() => log.flush(), MINUTE_MS);
   const dir = settings.packages?.from?.dir;
@@ -40,7 +40,7 @@ async function serve(): Promise<void> {
   // A container's first process gets no default action for these.
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     Deno.addSignalListener(signal, () => {
-      log.flush(true);
+      stop();
       Deno.exit(0);
     });
   }

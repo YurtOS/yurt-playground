@@ -76,7 +76,7 @@ export async function readSettings(
     if (!KNOWN.includes(name)) {
       throw new SettingsError(`${name} is not a setting`);
     }
-    if (value === "") throw new SettingsError(`${name} is empty`);
+    if (value.trim() === "") throw new SettingsError(`${name} is empty`);
   }
   const origin = originOf(env.YURT_ORIGIN);
   const code = await accessCode(env.YURT_ACCESS, env.YURT_ACCESS_CODE_FILE);
@@ -147,7 +147,8 @@ function relay(env: Record<string, string>): Relay | undefined {
     const reach = reachOf(ports, privateNets, allow, privateNames);
     return { reach, allow, privateNets, privateNames };
   } catch (error) {
-    throw new SettingsError(`YURT_RELAY_: ${(error as Error).message}`);
+    const why = (error as Error).message.replace(/\s+/g, " ");
+    throw new SettingsError(`YURT_RELAY_: ${why}`);
   }
 }
 

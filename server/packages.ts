@@ -21,8 +21,8 @@ const GRACE_MS = 30 * 24 * 60 * 60 * 1000;
  * path starts with a dot. */
 const NAME = "[A-Za-z0-9][A-Za-z0-9._+~-]*";
 const FILE = new RegExp(
-  `^(index\\.json|packages/(by-hash/)?${NAME}\\.json|` +
-    `artifacts/${NAME}/${NAME}/${NAME}\\.yurtpkg)(\\.bundle)?$`,
+  `^(index\\.json(\\.bundle)?|packages/(${NAME}|by-hash/[0-9a-f]{64})\\.json|` +
+    `artifacts/${NAME}/${NAME}/${NAME}\\.yurtpkg(\\.bundle)?)$`,
 );
 
 /** A repository in a directory, or `undefined` for Yurt's. */
@@ -58,13 +58,20 @@ export async function packageFile(
 
 type Found = { body: ReadableStream<Uint8Array>; size: number };
 
+/** Where `path` in `dir` really is; throws when that is nowhere, or outside
+ * it: a link in a copied repository must not lead to the code or the key. */
+async function within(dir: string, path: string): Promise<string> {
+  const real = await Deno.realPath(join(dir, path));
+  if (!real.startsWith(`${await Deno.realPath(dir)}${sep}`)) {
+    throw new Error(`${path} leads out of ${dir}`);
+  }
+  return real;
+}
+
 async function mounted(dir: string, path: string): Promise<Found | number> {
   let file: Deno.FsFile;
   try {
-    const real = await Deno.realPath(join(dir, path));
-    // A link in a copied repository must not lead to the code or the key.
-    if (!real.startsWith(`${await Deno.realPath(dir)}${sep}`)) return 404;
-    file = await Deno.open(real);
+    file = await Deno.open(await within(dir, path));
   } catch {
     return 404;
   }
@@ -100,7 +107,7 @@ async function passedOn(
   if (response.status === 200 && response.body !== null && size <= most) {
     return { body: response.body, size };
   }
-  await response.body?.cancel();
+  await response.body?.cancel().catch(() => {});
   return response.status === 404 ? 404 : 502;
 }
 
@@ -109,7 +116,9 @@ async function passedOn(
 export async function indexDates(
   dir: string,
 ): Promise<{ expires: Date; refused: Date }> {
-  const index = JSON.parse(await Deno.readTextFile(join(dir, "index.json")));
+  const index = JSON.parse(
+    await Deno.readTextFile(await within(dir, "index.json")),
+  );
   const expires = Date.parse(index.expires_at);
   if (Number.isNaN(expires)) throw new Error("no expires_at");
   return { expires: new Date(expires), refused: new Date(expires + GRACE_MS) };

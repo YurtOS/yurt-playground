@@ -46,13 +46,20 @@ export type ServerOptions = {
   network?: Partial<RelayPlatform>;
 };
 
-/** The server on `distDir`: what it answers to a request from `address`. */
+export type Server = {
+  /** The answer to a request from `address`. */
+  handle(request: Request, address?: string): Promise<Response>;
+  /** Close the relay's connections and finish the record. */
+  stop(): void;
+};
+
+/** The server on `distDir`. */
 export async function createServer(
   settings: Settings,
   distDir: string,
   { log = createLog(), now = Date.now, fetch, network: over }: ServerOptions =
     {},
-): Promise<(request: Request, address?: string) => Promise<Response>> {
+): Promise<Server> {
   const { origin } = settings;
   const headers = isolationHeaders(true);
   const access = createAccess({ origin, code: settings.code, now });
@@ -110,7 +117,9 @@ export async function createServer(
 
   const start = (path: string | null, address?: string) => {
     const { id, cookie } = access.signIn();
-    log.write("sign-in", { session: id, address });
+    const fields = { session: id, address };
+    if (settings.code !== undefined) log.write("sign-in", fields);
+    else log.limited("sign-in", "sign-in", fields);
     return goTo(path, cookie);
   };
 
@@ -130,7 +139,7 @@ export async function createServer(
       if (access.isCode((form.get("code") ?? "").trim())) {
         return start(to, address);
       }
-      log.refused("sign-in", "refused sign-in", { address });
+      log.limited("refused sign-in", "refused sign-in", { address });
       return signInPage(to, true);
     }
     const to = url.searchParams.get("return");
@@ -154,7 +163,7 @@ export async function createServer(
       size: Number(response.headers.get("content-length") ?? 0),
     };
     if (response.ok) log.write("package file", fields);
-    else log.refused(id, "package file", fields);
+    else log.limited(id, "package file", fields);
     return response;
   };
 
@@ -250,7 +259,12 @@ export async function createServer(
     },
   });
 
-  return async (request, address) => {
+  const stop = () => {
+    relay?.stop();
+    log.flush(true);
+  };
+
+  const handle: Server["handle"] = async (request, address) => {
     // Without an address: its `Host` is no host name.
     const url = URL.canParse(request.url) ? new URL(request.url) : undefined;
     if (url?.pathname === "/healthz") return text("ok", 200);
@@ -283,6 +297,7 @@ export async function createServer(
     }
     return response;
   };
+  return { handle, stop };
 }
 
 /** What the page is told of the relay: that it is here, and what it lets
@@ -304,7 +319,7 @@ function recordRelay(log: Log, event: RelayEvent): void {
   const { type, client, ...fields } = event;
   const session = client.slice(CALLER.length);
   const refused = event.type === "lookup" ? !event.allowed : event.refused;
-  if (refused) log.refused(session, type, { session, ...fields });
+  if (refused) log.limited(session, type, { session, ...fields });
   else log.write(type, { session, ...fields });
 }
 

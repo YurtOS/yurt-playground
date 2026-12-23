@@ -70,7 +70,7 @@ async function visit(browser: Browser, repoId?: string, image?: string) {
         return missing;
       }
       if (pathname.startsWith("/packages/")) packages.push(pathname);
-      return await site(request);
+      return await site.handle(request);
     },
   );
   const web = Deno.serve(

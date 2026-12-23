@@ -4,15 +4,15 @@
  * access code.
  */
 
-/** Refused events written per source and minute; the rest are counted. */
-export const REFUSED_PER_MINUTE = 30;
+/** Limited events written per source and minute; the rest are counted. */
+export const LIMITED_PER_MINUTE = 30;
 const MINUTE_MS = 60_000;
 
 export type Log = {
   write(event: string, fields?: Record<string, unknown>): void;
-  /** The same, for what was refused: whoever sends it can send a great deal,
-   * so `source` (a session, or everyone without one) gets only so many. */
-  refused(
+  /** The same, for what was refused and what needs no session: it can be a
+   * flood, so `source` (a session, or a kind of event) gets only so many. */
+  limited(
     source: string,
     event: string,
     fields?: Record<string, unknown>,
@@ -26,29 +26,33 @@ export function createLog(
   now: () => number = Date.now,
 ): Log {
   const sources = new Map<string, { since: number; count: number }>();
-  const write: Log["write"] = (event, fields = {}) =>
-    line(JSON.stringify({
-      time: new Date(now()).toISOString(),
-      event,
-      ...fields,
-    }));
-  const flush = (all = false) => {
-    for (const [source, { since, count }] of sources) {
-      if (!all && now() - since < MINUTE_MS) continue;
-      sources.delete(source);
-      if (count > REFUSED_PER_MINUTE) {
-        write("more refused", { source, count: count - REFUSED_PER_MINUTE });
-      }
+  const write: Log["write"] = (event, fields = {}) => {
+    const time = new Date(now()).toISOString();
+    try {
+      line(JSON.stringify({ time, event, ...fields }));
+    } catch {
+      // Nowhere to say so; the server goes on, and stops when it is told to.
+    }
+  };
+  /** Forget `source` if its minute is over, or in any case. */
+  const end = (source: string, anyway = false) => {
+    const { since, count } = sources.get(source) ?? { since: 0, count: 0 };
+    if (!anyway && now() - since < MINUTE_MS) return;
+    sources.delete(source);
+    if (count > LIMITED_PER_MINUTE) {
+      write("not recorded", { source, count: count - LIMITED_PER_MINUTE });
     }
   };
   return {
     write,
-    refused(source, event, fields) {
-      flush();
+    limited(source, event, fields) {
+      end(source);
       const minute = sources.get(source) ?? { since: now(), count: 0 };
       sources.set(source, minute);
-      if (++minute.count <= REFUSED_PER_MINUTE) write(event, fields);
+      if (++minute.count <= LIMITED_PER_MINUTE) write(event, fields);
     },
-    flush,
+    flush(all) {
+      for (const source of [...sources.keys()]) end(source, all);
+    },
   };
 }

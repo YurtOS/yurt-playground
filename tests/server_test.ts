@@ -8,7 +8,7 @@ import {
   type Settings,
   SettingsError,
 } from "../server/config.ts";
-import { createLog, REFUSED_PER_MINUTE } from "../server/log.ts";
+import { createLog, LIMITED_PER_MINUTE } from "../server/log.ts";
 import {
   createServer,
   recordIndex,
@@ -105,7 +105,7 @@ async function testServer(
 ) {
   const origin = new URL(settings.origin ?? ORIGIN);
   const lines: string[] = [];
-  const handle = await createServer(
+  const { handle, stop } = await createServer(
     { origin, code: CODE, packagesRepoId: "official", ...settings },
     await site(dir, others),
     { now, log: createLog((line) => lines.push(line), now), ...options },
@@ -136,7 +136,7 @@ async function testServer(
       assert(!Number.isNaN(Date.parse(time)), line);
       return event;
     });
-  return { ask, visit, send, signIn, record, handle };
+  return { ask, visit, send, signIn, record, handle, stop };
 }
 
 /** What the browser sends back of `response`'s cookie. */
@@ -279,6 +279,10 @@ Deno.test("server settings: whatever is wrong stops the start and is named", asy
           "do not hold a certificate and its key",
           { YURT_TLS_CERT: join(dir, cert), YURT_TLS_KEY: join(dir, key) },
         ]),
+      ["YURT_RELAY_PRIVATE_NETS is empty", {
+        YURT_RELAY_ALLOW: "*",
+        YURT_RELAY_PRIVATE_NETS: " ",
+      }],
       ["YURT_PASSWORD is not a setting", { YURT_PASSWORD: "x" }],
       ['YURT_PACKAGES can only be "yurt"', { YURT_PACKAGES: "https://a" }],
       ["YURT_PACKAGES_REPO_ID is not", { YURT_PACKAGES_REPO_ID: "../a" }],
@@ -288,6 +292,7 @@ Deno.test("server settings: whatever is wrong stops the start and is named", asy
       }],
       ["YURT_RELAY_ALLOW is not set", { YURT_RELAY_PRIVATE_NAMES: "a.b" }],
       ["not a name or *.suffix: a b", { YURT_RELAY_ALLOW: "a.example,a b" }],
+      ["not a name or *.suffix: a b", { YURT_RELAY_ALLOW: "a\nb" }],
       ["not a port: 0", { YURT_RELAY_ALLOW: "*", YURT_RELAY_PORTS: "443,0" }],
       ["not an IPv4 network", {
         YURT_RELAY_ALLOW: "*",
@@ -335,6 +340,12 @@ Deno.test("server settings: whatever is wrong stops the start and is named", asy
       }
       await assertRejects(() => read({}), SettingsError, "holds no index.json");
     }
+    // Its index leads elsewhere, where no request for it is followed.
+    const index = join(dir, "packages/index.json");
+    await Deno.writeTextFile(join(dir, "index"), '{"expires_at":"2026-12-30"}');
+    await Deno.remove(index);
+    await Deno.symlink(join(dir, "index"), index);
+    await assertRejects(() => read({}), SettingsError, "holds no index.json");
     await assertRejects(
       () => read({ YURT_PACKAGES: "yurt" }),
       SettingsError,
@@ -756,11 +767,11 @@ Deno.test("server: a request without an address is refused", async () => {
     );
     const { port } = server.addr;
     const origin = new URL(`http://127.0.0.1:${port}`);
-    handle = await createServer(
+    ({ handle } = await createServer(
       { origin, code: CODE, packagesRepoId: "official" },
       await site(dir),
       { log: createLog(() => {}) },
-    );
+    ));
     using conn = await Deno.connect({ hostname: "127.0.0.1", port });
     await conn.write(
       new TextEncoder().encode(
@@ -785,11 +796,11 @@ Deno.test("server: over https, as a browser asks it", async () => {
       onListen: () => {},
     }, (request) => handle(request));
     const origin = new URL(`https://localhost:${server.addr.port}`);
-    handle = await createServer(
+    ({ handle } = await createServer(
       { origin, code: CODE, packagesRepoId: "official" },
       await site(dir),
       { log: createLog(() => {}) },
-    );
+    ));
     // HTTP/2, which names the host outside the headers, and HTTP/1.1.
     for (const http2 of [true, false]) {
       using client = Deno.createHttpClient({ caCerts: [cert], http2 });
@@ -820,12 +831,14 @@ Deno.test("server: packages from a mounted copy, and nothing else that is there"
       "index.json": '{"expires_at":"2026-12-01T00:00:00Z"}',
       "index.json.bundle": "signature",
       "packages/zlib.json": "zlib",
-      "packages/by-hash/ab12.json": "by hash",
+      [`packages/by-hash/${"ab12".repeat(16)}.json`]: "by hash",
       "artifacts/a/1.2+b~3/a-1.2+b~3-1.yurtpkg": "archive",
       "artifacts/a/1.2+b~3/a-1.2+b~3-1.yurtpkg.bundle": "its signature",
       ".git/config": "a token",
-      "README.md": "text",
+      "notes.txt": "text",
       "packages/.hidden.json": "hidden",
+      "packages/zlib.json.bundle": "not signed alone",
+      "packages/by-hash/zlib.json": "a copy",
     };
     for (const [path, text] of Object.entries(files)) {
       await Deno.mkdir(join(repo, path, ".."), { recursive: true });
@@ -861,12 +874,15 @@ Deno.test("server: packages from a mounted copy, and nothing else that is there"
         },
       ]);
     }
+    let refused = 0;
     for (
       const path of [
         ".git/config",
-        "README.md",
+        "notes.txt",
         "packages/.hidden.json",
         "packages/code.json",
+        "packages/zlib.json.bundle",
+        "packages/by-hash/zlib.json",
         "packages/dir.json",
         "packages/none.json",
         "packages/a/b.json",
@@ -875,11 +891,22 @@ Deno.test("server: packages from a mounted copy, and nothing else that is there"
       ]
     ) {
       const response = await get(`/packages/${path}`);
+      refused++;
       assertEquals(response.status, 404, path);
       await response.text();
       const [{ status, path: recorded }] = own.record();
       assertEquals([status, recorded], [404, path.slice(0, 512)]);
     }
+    for (let i = 0; i < LIMITED_PER_MINUTE; i++) {
+      await (await get("/packages/packages/none.json")).body?.cancel();
+    }
+    assertEquals(own.record().length, LIMITED_PER_MINUTE - refused);
+    const second = await own.signIn();
+    own.record();
+    const theirs = await own.ask("/packages/packages/none.json", {
+      headers: { cookie: second },
+    });
+    assertEquals([theirs.status, own.record().length], [404, 1]);
     assertEquals((await own.ask("/packages/index.json")).status, 401);
     const empty = await none.ask("/packages/index.json", {
       headers: { cookie: await none.signIn() },
@@ -897,8 +924,8 @@ Deno.test("server: packages from a mounted copy, and nothing else that is there"
     );
     await recordIndex(log, repo, true);
     assertEquals(lines.length, 2, "not of one that has not expired");
-    const { expires, refused } = JSON.parse(lines[0]);
-    assertEquals([expires, refused], [
+    const index = JSON.parse(lines[0]);
+    assertEquals([index.expires, index.refused], [
       "2026-12-01T00:00:00.000Z",
       "2026-12-31T00:00:00.000Z",
     ]);
@@ -908,7 +935,7 @@ Deno.test("server: packages from a mounted copy, and nothing else that is there"
 Deno.test("server: Yurt's packages, passed on", async () => {
   await withDir(async (dir) => {
     const asked: [string, RequestInit | undefined][] = [];
-    let answer = () => new Response("x");
+    let answer: () => Response | Promise<Response> = () => new Response("x");
     const { ask, signIn } = await testServer(
       dir,
       { packages: { from: undefined } },
@@ -922,8 +949,10 @@ Deno.test("server: Yurt's packages, passed on", async () => {
       },
     );
     const cookie = await signIn();
+    let size: string | null;
     const get = async (path: string) => {
       const response = await ask(`/packages/${path}`, { headers: { cookie } });
+      size = response.headers.get("content-length");
       return [response.status, await response.text()];
     };
     const sized = (size: number | string, status = 200) => () =>
@@ -934,6 +963,7 @@ Deno.test("server: Yurt's packages, passed on", async () => {
     const archive = "artifacts/a/1/a-1-1.yurtpkg";
     answer = sized(5);
     assertEquals(await get(archive), [200, "bytes"]);
+    assertEquals(size!, "5");
     const [[url, init]] = asked.splice(0);
     assertEquals(
       url,
@@ -943,7 +973,7 @@ Deno.test("server: Yurt's packages, passed on", async () => {
     assertEquals(new Headers(init?.headers).get("accept-encoding"), "identity");
     for (
       const path of [
-        "README.md",
+        "notes.txt",
         "packages/..%5C.json",
         "../other/index.json",
         `packages/${"a".repeat(600)}.json`,
@@ -962,12 +992,35 @@ Deno.test("server: Yurt's packages, passed on", async () => {
     assertEquals((await get(archive))[0], 502, "without its length");
     answer = sized(5, 404);
     assertEquals((await get(archive))[0], 404);
+    answer = () => {
+      const failed = new ReadableStream({ start: (c) => c.error("reset") });
+      return new Response(failed, { status: 404 });
+    };
+    assertEquals((await get(archive))[0], 404, "though its body failed");
     answer = sized(5, 429);
     assertEquals((await get(archive))[0], 502);
     answer = () => {
       throw new TypeError("a redirect");
     };
     assertEquals((await get(archive))[0], 502);
+    // An upstream that never answers; its 30 seconds pass at once.
+    const { setTimeout } = globalThis;
+    globalThis.setTimeout = ((run: () => void, ms: number) =>
+      setTimeout(run, ms === 30_000 ? 0 : ms)) as typeof setTimeout;
+    try {
+      let late: AbortSignal | null | undefined;
+      answer = () => {
+        late = asked.at(-1)![1]?.signal;
+        return new Promise<Response>((_, reject) =>
+          late!.addEventListener("abort", () =>
+            reject(late!.reason))
+        );
+      };
+      assertEquals((await get(archive))[0], 502);
+      assert(late!.aborted);
+    } finally {
+      globalThis.setTimeout = setTimeout;
+    }
   });
 });
 
@@ -982,10 +1035,11 @@ async function relayServer(
     /** The answer to `/tcp`: "ok" and what came back, or why it closed. */
     connect(query: string, headers: Record<string, string>): Promise<Socket>;
     record(): Record<string, unknown>[];
+    stop(): void;
   }) => Promise<void>,
   options: ServerOptions = {},
 ) {
-  let handle: Awaited<ReturnType<typeof createServer>> = () =>
+  let handle: Awaited<ReturnType<typeof createServer>>["handle"] = () =>
     Promise.resolve(new Response());
   const server = Deno.serve(
     { port: 0, hostname: "127.0.0.1", onListen: () => {} },
@@ -1013,6 +1067,7 @@ async function relayServer(
         return socket;
       },
       record: made.record,
+      stop: made.stop,
     });
   } finally {
     for (const socket of open) await socket.close();
@@ -1027,6 +1082,14 @@ class Socket {
   readonly closed: Promise<void>;
   said = "";
   code = 0;
+  /** Its close, which must come soon. */
+  async ended(): Promise<void> {
+    let timer = 0;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("still open")), 5000);
+    });
+    await Promise.race([this.closed, late]).finally(() => clearTimeout(timer));
+  }
   constructor(url: string, headers: Record<string, string>) {
     // Deno's own second argument, which the DOM's types do not have.
     const options = { headers } as unknown as string[];
@@ -1149,10 +1212,10 @@ Deno.test("server: a relay for whoever is signed in, from the server's own pages
       assertEquals(record().map(({ event, allowed }) => [event, allowed]), [
         ["lookup", false],
       ]);
-      for (let i = 0; i < REFUSED_PER_MINUTE + 5; i++) {
+      for (let i = 0; i < LIMITED_PER_MINUTE + 5; i++) {
         await (await dns("b.example")).body?.cancel();
       }
-      assertEquals(record().length, REFUSED_PER_MINUTE - 1);
+      assertEquals(record().length, LIMITED_PER_MINUTE - 1);
       const query = `host=93.184.216.34&port=443&token=${token}`;
       const ws = { cookie, origin };
       assert((await connect(query, ws)).code >= 4000, "not looked up yet");
@@ -1180,7 +1243,7 @@ Deno.test("server: a relay for whoever is signed in, from the server's own pages
       });
       assertEquals(out.status, 200);
       await out.body?.cancel();
-      await socket.closed;
+      await socket.ended();
       assertEquals(socket.code, 4013);
       assertEquals(await status("/token", page), 401);
       const [lookup, connection, ...rest] = record();
@@ -1204,6 +1267,35 @@ Deno.test("server: a relay for whoever is signed in, from the server's own pages
         up: 5,
         down: 5,
       });
+    }, { network: ECHO });
+  });
+});
+
+Deno.test("server: a stop records what was open", async () => {
+  await withDir(async (dir) => {
+    const { relay } = await readSettings({
+      YURT_ORIGIN: ORIGIN,
+      YURT_ACCESS: "open",
+      YURT_RELAY_ALLOW: "*",
+    }, dir);
+    await relayServer(dir, { relay }, async (server) => {
+      const cookie = await server.signIn();
+      const page = { cookie, "sec-fetch-site": "same-origin" };
+      const { token } = await (await server.ask("/token", page)).json();
+      const socket = await server.connect(
+        `host=93.184.216.34&port=443&token=${token}`,
+        { cookie, origin: server.origin },
+      );
+      assertEquals(socket.said, "ok");
+      server.record();
+      server.stop();
+      const [{ event, address, result }] = server.record();
+      assertEquals([event, address, result], [
+        "connection",
+        "93.184.216.34",
+        "the server stopped",
+      ]);
+      await socket.ended();
     }, { network: ECHO });
   });
 });
@@ -1259,6 +1351,31 @@ Deno.test("server: the relay lasts no longer than a session, and takes only so m
   });
 });
 
+Deno.test("server: a record that cannot be written stops nothing", async () => {
+  await withDir(async (dir) => {
+    const log = createLog(() => {
+      throw new Error("no space left on the disk");
+    });
+    const { signIn, stop } = await testServer(dir, {}, undefined, {}, { log });
+    assert(await signIn());
+    stop();
+  });
+});
+
+Deno.test("server: open to all, a flood of sign-ins is counted", async () => {
+  await withDir(async (dir) => {
+    const server = await testServer(dir, { code: undefined });
+    server.record();
+    for (let i = 0; i < LIMITED_PER_MINUTE + 5; i++) {
+      await server.visit("/signin");
+    }
+    assertEquals(server.record().length, LIMITED_PER_MINUTE);
+    server.stop();
+    const [{ event, count }] = server.record();
+    assertEquals([event, count], ["not recorded", 5]);
+  });
+});
+
 Deno.test("server: wrong codes are recorded, and a flood of them is counted", async () => {
   await withDir(async (dir) => {
     let t = Date.now();
@@ -1268,21 +1385,21 @@ Deno.test("server: wrong codes are recorded, and a flood of them is counted", as
     lines.length = 0;
     const wrong = async (code: string) =>
       (await send("/signin", { code })).body?.cancel();
-    for (let i = 0; i < REFUSED_PER_MINUTE + 7; i++) await wrong(`wrong ${i}`);
-    assertEquals(lines.length, REFUSED_PER_MINUTE);
+    for (let i = 0; i < LIMITED_PER_MINUTE + 7; i++) await wrong(`wrong ${i}`);
+    assertEquals(lines.length, LIMITED_PER_MINUTE);
     assert(!lines.join().includes("wrong 1"), "never what was typed");
     const { event, address } = JSON.parse(lines[0]);
     assertEquals([event, address], ["refused sign-in", "192.0.2.7"]);
     log.flush();
-    assertEquals(lines.length, REFUSED_PER_MINUTE, "the minute is not over");
+    assertEquals(lines.length, LIMITED_PER_MINUTE, "the minute is not over");
     t += 60_000;
     await wrong("later");
-    const [counted, next] = lines.slice(REFUSED_PER_MINUTE).map((line) =>
+    const [counted, next] = lines.slice(LIMITED_PER_MINUTE).map((line) =>
       JSON.parse(line)
     );
     assertEquals([counted.event, counted.source, counted.count], [
-      "more refused",
-      "sign-in",
+      "not recorded",
+      "refused sign-in",
       7,
     ]);
     assertEquals(next.event, "refused sign-in");
