@@ -42,6 +42,7 @@ Deno.test("relay policy: public unicast only, as the runtime's egress guard", ()
       "10.1.2.3",
       "127.0.0.1",
       "100.64.0.1",
+      "168.63.129.16", // Azure's platform address
       "169.254.169.254",
       "172.16.0.1",
       "192.0.0.8",
@@ -65,6 +66,7 @@ Deno.test("relay policy: public unicast only, as the runtime's egress guard", ()
       "2001:db8::1",
       "::ffff:10.0.0.1",
       "::ffff:127.0.0.1",
+      "::ffff:168.63.129.16",
       "2002:0a00:0001::1", // 6to4 of 10.0.0.1
       "2001:0:0:0:0:0:f5ff:fffe", // Teredo of 10.0.0.1
       "010.0.0.1", // not canonical
@@ -975,14 +977,21 @@ Deno.test("relay reach: unset keeps the public default; a malformed list is refu
   assert(net("192.168.1.77") && net("10.255.0.1"));
   assert(!net("192.168.2.1") && !net("fc00::1") && !net("nope"));
   // Whatever is listed, never this network, loopback, link-local
-  // (metadata) or multicast and above.
-  const all = inNets("0.0.0.0/0, 127.0.0.0/8, 169.254.0.0/16");
+  // (metadata), Azure's platform address or multicast and above.
+  const all = inNets(
+    "0.0.0.0/0, 127.0.0.0/8, 168.63.129.16/32, 169.254.0.0/16",
+  );
   assert(all("203.0.113.9") && all("10.0.0.1"));
+  // Only that one address: its neighbours stay reachable.
+  for (const ip of ["168.63.129.15", "168.63.129.17"]) {
+    assert(isPublicAddress(ip) && all(ip), ip);
+  }
   for (
     const ip of [
       "0.0.0.0",
       "0.1.2.3",
       "127.0.0.1",
+      "168.63.129.16",
       "169.254.169.254",
       "224.0.0.1",
       "255.255.255.255",
