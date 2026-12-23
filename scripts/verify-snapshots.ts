@@ -484,7 +484,7 @@ async function probeKind(
       if (build.code === 0) {
         const again = Date.now();
         const rebuild = await exec(
-          "cd /tmp && go build -o /tmp/go-probe go-probe.go 2>&1",
+          "sleep 10; cd /tmp && go build -o /tmp/go-probe go-probe.go 2>&1",
         );
         if (rebuild.code === 0) {
           goRebuildSeconds = Math.round((Date.now() - again) / 100) / 10;
