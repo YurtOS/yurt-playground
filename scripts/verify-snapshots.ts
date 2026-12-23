@@ -39,6 +39,10 @@
  *            (which must end within GO_REBUILD_LIMIT_SECONDS). Prints one
  *            JSON line per kind
  *   --kind   only this kind, for --live
+ *
+ * scripts/release-snapshot.ts makes the same checks on each capture before
+ * it publishes it (verifyCapturedSnapshot), all but restorePeakMiB, which is
+ * measured later.
  */
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -304,11 +308,10 @@ export type SnapshotProbe = {
 export const PROBED_IMPORTS = ["numpy", "zmq"];
 
 /** The most an up-to-date `go build` may take in a restored page. It only
- * reads the build cache, so it should be fast. On 2026-12-23 the live page took
- * 11.2 to 11.5 s in headless Chromium (0.25 s in the native command line). The
- * value is provisional: set it from measurements on the release runner once the
- * fixed kernel is pinned (#508). */
-export const GO_REBUILD_LIMIT_SECONDS = 5;
+ * reads the build cache, so it should be fast: 3.9 to 4.1 s on the GitHub
+ * runner (13 samples, one run, 2026-12-23) and 1.9 s on an Apple Silicon Mac,
+ * where it took 11 to 15 s before the fix (#508). */
+export const GO_REBUILD_LIMIT_SECONDS = 10;
 
 /** Every way `probe` differs from what its kind should do. */
 export function verifySnapshotProbe(
@@ -520,12 +523,13 @@ async function probeKind(
     const meminfo = (await exec("cat /proc/meminfo")).stdout;
     const df = (await exec("df -k")).stdout.trim();
     const line = logs.find((text) => /bytes of kernel memory/.test(text));
+    const refusal = logs.find((text) => /booting the image instead/.test(text));
+    if (refusal !== undefined) console.error(`${kind}: ${refusal}`);
     const bytes = line?.match(/(\d+) bytes of kernel memory/)?.[1];
     const memTotal = meminfo.match(/MemTotal:\s+(\d+)/)?.[1];
     return {
       kind,
-      restored: line !== undefined &&
-        !logs.some((text) => /booting the image instead/.test(text)),
+      restored: line !== undefined && refusal === undefined,
       restoredBytes: bytes === undefined ? null : Number(bytes),
       processes: ps.stdout.trim().split("\n").slice(1).map((row) => row.trim()),
       python,
@@ -542,6 +546,50 @@ async function probeKind(
     };
   } finally {
     await browser.close();
+  }
+}
+
+/** Checks a snapshot just captured (its file at its place in
+ * public/snapshot/), before it is published or pinned, and throws an error
+ * with every problem found: its `pin` entry
+ * (verifySnapshotPins) and what a page that pins it restores
+ * (verifySnapshotProbe). `pins` is artifacts/pins.json, which does not name
+ * it yet; the page must be bundled (scripts/serve.ts ensureBundle).
+ * scripts/release-snapshot.ts runs it, so the release workflow does. A
+ * restorePeakMiB is not asked for: scripts/measure-boot.ts measures it on
+ * the pinned snapshot, later. */
+export async function verifyCapturedSnapshot(
+  kind: SnapshotKind,
+  pin: SnapshotPin,
+  pins: Record<string, unknown>,
+  probe: typeof probeKind = probeKind,
+): Promise<void> {
+  // Only this kind's entry: another may be of an older train or shape.
+  const withPin = { ...pins };
+  for (const name of SNAPSHOT_KIND_NAMES) {
+    delete withPin[SNAPSHOT_KINDS[name].pinKey];
+  }
+  withPin[SNAPSHOT_KINDS[kind].pinKey] = pin;
+  const { kernelRootIsStore } = await import("./lib/snapshot_file.ts");
+  const problems = verifySnapshotPins(withPin, {
+    complete: false,
+    rootStore: kernelRootIsStore(pins),
+  });
+  const { servePageWithPins } = await import("./serve.ts");
+  const server = servePageWithPins(withPin);
+  try {
+    const shown = await probe(kind, `http://127.0.0.1:${server.addr.port}`);
+    console.log(JSON.stringify(shown));
+    problems.push(...verifySnapshotProbe(shown, pin));
+  } finally {
+    await server.shutdown();
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `the ${kind} snapshot failed its checks; this run did not publish or pin it (if ${pin.release} is already published, every run reuses it: delete that release and its tag by hand if it is bad):\n${
+        problems.join("\n")
+      }`,
+    );
   }
 }
 

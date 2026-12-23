@@ -5,7 +5,10 @@ name: Release snapshots
 # (yurt-playground#405): each leg runs scripts/release-snapshot.ts, which
 # boots the page in Playwright's Chromium against the dev server, lets it
 # install its package set and seal the sandbox, checks the file decodes in
-# full and was built from the pins, and writes its pin entry with --pins-out.
+# full and was built from the pins, restores it in Chromium and checks what it
+# holds and does (scripts/verify-snapshots.ts, #513), and only then releases it
+# and writes its pin entry with --pins-out. A failed check fails the leg: no
+# release and no entry for that kind, and no `snapshot-pins` for the train.
 # The last job merges the four entries into one `snapshot-pins` artifact
 # (`{"snapshot": ..., "tabletSnapshot": ..., ...}`: `jq -s add` of the legs'
 # files, ready to merge into artifacts/pins.json).
@@ -141,12 +144,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pins"
           args=(--kind "$KIND" --pins-out "$RUNNER_TEMP/pins/$KIND.json")
           # Without publish nothing is created: the script still captures,
-          # decodes and checks the file against the pins.
+          # decodes and checks the file against the pins, and restores it.
           [ "$PUBLISH" = true ] || args+=(--dry-run)
           started=$(date +%s)
           deno run -A scripts/release-snapshot.ts "${args[@]}"
           echo "seconds=$(( $(date +%s) - started ))" >> "$GITHUB_OUTPUT"
-      # The script already decoded the file and checked its identity; this
+      # The script already decoded, restored and checked the file; this
       # ties the uploaded zip to the pin entry it wrote.
       - name: The zip is the one the pin entry names
         id: zip
