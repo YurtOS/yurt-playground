@@ -21,9 +21,9 @@ own.
   prompt in about 2 s and Jupyter ready in about 4.5 s on a desktop (measured in
   Chromium; WebKit, Safari's engine, takes about 7 s to Jupyter; see
   [Benchmarks](docs/BENCHMARKS.md)).
-- **First visit.** A desktop browser downloads a 143.1 MB snapshot with Python
-  and Jupyter once, plus the kernel (11.7 MB as a file). A tablet or phone
-  downloads an 84.1 MB snapshot with Python on the home page, plus the kernel. A
+- **First visit.** A desktop browser downloads a 66.6 MB snapshot with Python
+  and Jupyter once, plus the kernel (3 MB compressed). A tablet or phone
+  downloads a 50.2 MB snapshot with Python on the home page, plus the kernel. A
   repeat visit takes them from the browser's cache.
 - **Phones and tablets boot too**: both get the shell and Python. On a tablet
   the Notebook and JupyterLab run too, each restoring the desktop's snapshot in
@@ -383,16 +383,16 @@ the list. To serve packages of your own, see
 <!-- snapshot-table:start (scripts/snapshot-table.ts) -->
 <!-- deno-fmt-ignore-start -->
 
-Train `playground-2026.12.19-8fe11f7`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
+Train `playground-2026.12.22-d0a5a6b.2`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
 
 The desktop's holds the Python set and starts the Notebook, the tablet's, which a phone's home page restores too (a tablet's Notebook and JupyterLab restore the desktop's), the interpreter alone; Go's, which a desktop browser restores when Go is chosen, holds the go package and its standard library already compiled, and no Python. A snapshot is sealed with no process in it, so nothing runs or is imported until a restore starts the shell (and, on a desktop, Jupyter). `deno run -A scripts/verify-snapshots.ts [--files] [--live]` checks each against its kind.
 
 | Kind | Restored by | Release | Download | Kernel memory | RAM to restore (peak) | This Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g` | `snapshot-playground-2026.12.19-8fe11f7` | 66.5 MB in 4 parts | 357.1 MiB | ? | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 9 more packages (pkg list); also curl |
-| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.19-8fe11f7` | 50.2 MB in 3 parts | 165.1 MiB | ? | BusyBox shell, Python 3.14.7, 9 more packages (pkg list); also curl; no Jupyter |
-| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.19-8fe11f7` | 103.7 MB in 5 parts | 476.6 MiB | ? | BusyBox shell, Go 1.28.0-devel, 8 more packages (pkg list); also curl; no Python, no Jupyter |
-| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.19-8fe11f7` | 50.3 MB in 3 parts | 182.1 MiB | ? | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g` | `snapshot-playground-2026.12.22-d0a5a6b.2` | 66.6 MB in 4 parts | 358.1 MiB | ? | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 9 more packages (pkg list); also curl |
+| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.22-d0a5a6b.2` | 50.2 MB in 3 parts | 164.7 MiB | ? | BusyBox shell, Python 3.14.7, 9 more packages (pkg list); also curl; no Jupyter |
+| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.22-d0a5a6b.2` | 103.7 MB in 5 parts | 476.8 MiB | ? | BusyBox shell, Go 1.28.0-devel, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.22-d0a5a6b.2` | 50.4 MB in 3 parts | 181.3 MiB | ? | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
 
 <!-- deno-fmt-ignore-end -->
 <!-- snapshot-table:end -->

@@ -227,7 +227,17 @@ Deno.test("each boot makes its own live answers (coordinator_worker's begin)", a
     ),
     true,
   );
-  assertEquals(worker.includes("liveKey: () => live.layerKey(),"), true);
+  // The stored install's key goes into the question, and a new install is
+  // kept under the releases its own index read resolved to.
+  assertEquals(
+    worker.includes("liveKey: (stored) => live.layerKey(stored),"),
+    true,
+  );
+  assertEquals(
+    /install: async \(between\) => \{[^]*?resolved: \(releases\) => \{\s*if \(python\.image === undefined\) return;\s*key = layerKey\(python\.image, \[\.\.\.releases\]\);[^]*?between\.after\(\);\s*return key;/
+      .test(worker),
+    true,
+  );
 });
 
 Deno.test("a boot with no install's question drops its read when it is over", async () => {

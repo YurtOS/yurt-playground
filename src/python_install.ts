@@ -182,7 +182,7 @@ export async function liveLayerKey(
   load: (signal: AbortSignal) => Promise<Catalog> = defaultCatalogLoad,
   /** What pins the set to a build: the python the image ships. */
   installed?: readonly InstalledRelease[],
-  /** A snapshot's sealed key: answered as it is while the index still
+  /** A snapshot's or a layer's key: answered as it is while the index still
    * offers every release it names -- unyanked, the same archive -- as one
    * complete set; else the newest set, as without it. */
   sealed?: string,
@@ -281,7 +281,7 @@ export function liveAnswers(
   load: (signal: AbortSignal) => Promise<Catalog> = defaultCatalogLoad,
 ): {
   pythonSet: (sealed?: string | null) => Promise<string | null | undefined>;
-  layerKey: () => Promise<string | undefined>;
+  layerKey: (stored?: string) => Promise<string | undefined>;
   /** The boot is over: drop its read; a later question reads again. */
   finish: () => void;
 } {
@@ -295,7 +295,7 @@ export function liveAnswers(
   };
   return {
     pythonSet: (sealed) => livePythonSet(request, undefined, once, sealed),
-    layerKey: async () => {
+    layerKey: async (stored) => {
       if (request?.image === undefined) return undefined;
       try {
         return await liveLayerKey(
@@ -304,6 +304,7 @@ export function liveAnswers(
           undefined,
           once,
           request.installed,
+          stored,
         );
       } finally {
         finish();
