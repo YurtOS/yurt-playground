@@ -29,8 +29,10 @@ async function serve(): Promise<void> {
         }`,
       ),
   }, handler);
-  // As a container's first process it gets no default action for this.
-  Deno.addSignalListener("SIGTERM", () => Deno.exit(0));
+  // A container's first process gets no default action for these.
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    Deno.addSignalListener(signal, () => Deno.exit(0));
+  }
 }
 
 try {

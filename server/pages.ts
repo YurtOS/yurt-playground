@@ -1,3 +1,5 @@
+import { isolationHeaders } from "../src/site_files.ts";
+
 /** The few pages the server itself shows: signing in and out, and what is not
  * there with the operator's own image. No script, and a policy of their own:
  * the site's forbids forms. */
@@ -37,6 +39,7 @@ ${body}
     {
       status,
       headers: {
+        ...isolationHeaders(true),
         "Content-Type": "text/html; charset=utf-8",
         "Content-Security-Policy": PAGE_POLICY,
         "Cache-Control": "no-store",

@@ -112,18 +112,26 @@ export async function createServer(
     return await files(request);
   };
 
+  /** Whether `host` is the origin's, with or without its scheme's port. */
+  const isOurs = (host: string) => {
+    const address = `${origin.protocol}//${host}`;
+    return URL.canParse(address) && new URL(address).host === origin.host;
+  };
+
   return async (request) => {
-    const url = new URL(request.url);
-    const path = url.pathname;
-    if (path === "/healthz") return text("ok", 200);
+    // Without an address: its `Host` is no host name.
+    const url = URL.canParse(request.url) ? new URL(request.url) : undefined;
+    if (url?.pathname === "/healthz") return text("ok", 200);
     // Another name for this address: a hostile page's, which would read this
     // server through its visitor's browser.
     if (
-      url.host !== origin.host ||
-      (request.headers.get("host") ?? origin.host).toLowerCase() !== origin.host
+      url === undefined || !isOurs(url.host) ||
+      !isOurs(request.headers.get("host") ?? url.host)
     ) {
       return text(`this server is ${origin.origin}`, 421);
     }
+    const path = decoded(url.pathname);
+    if (path === undefined) return text("not found", 404);
     // Public code, which a running sandbox loads to start a process, with or
     // without a session.
     if (path === "/worker_bootstrap.js") return await files(request);
@@ -133,9 +141,8 @@ export async function createServer(
     else if (session !== undefined) {
       response = await signedIn(request, path, session);
     } else if (isVisit(request)) {
-      response = goTo(
-        `/signin?return=${encodeURIComponent(path + url.search)}`,
-      );
+      const to = encodeURIComponent(url.pathname + url.search);
+      response = goTo(`/signin?return=${to}`);
     } else response = text("sign in first", 401);
     // No cache between here and the browser may hand it to someone else.
     if (!response.headers.has("Cache-Control")) {
@@ -143,6 +150,17 @@ export async function createServer(
     }
     return response;
   };
+}
+
+/** `pathname` as the routes and the files are named; undefined for one that
+ * spells its way around a route (`//pins.json`). */
+function decoded(pathname: string): string | undefined {
+  try {
+    const path = decodeURIComponent(pathname);
+    return /\/\.?\//.test(path) ? undefined : path;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Someone opening a page, not a page's own request. */

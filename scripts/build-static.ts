@@ -401,7 +401,10 @@ export async function buildStaticSite(
       `browserImage.chunkIndex is pinned but ${SLIM_IMAGE_NAME} is not here`,
     );
   }
-  await publishImageChunks(artifactsDir, distDir, pins0);
+  // Not on a server: a chunk refused because the user's session is over would
+  // be a disk error in the sandbox.
+  if (options.server) await dropImageChunkPins(join(distDir, "pins.json"));
+  else await publishImageChunks(artifactsDir, distDir, pins0);
   // The notebook kernel's CPython, built into public/ (51 MB): the same.
   // Absent, the `yurt-snapshot` kernel says so at boot; the rest of the
   // site does not need it.
@@ -474,6 +477,15 @@ export async function buildStaticSite(
     ),
   );
   if (options.ghPagesPreview) await writeGhPagesPreview(distDir);
+}
+
+/** The pins without the slim image's chunks: the page reads it whole. */
+async function dropImageChunkPins(path: string): Promise<void> {
+  const { keptImageChunks: _, ...pins } = JSON.parse(
+    await Deno.readTextFile(path),
+  );
+  delete pins.browserImage?.chunkIndex;
+  await Deno.writeTextFile(path, JSON.stringify(pins, null, 2) + "\n");
 }
 
 /** The last step of the build: the beacon in the pages that carry it and

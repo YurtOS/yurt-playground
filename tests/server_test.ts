@@ -24,6 +24,23 @@ async function withDir(run: (dir: string) => Promise<void>): Promise<void> {
   }
 }
 
+/** A certificate for localhost and its key, in `dir` under those names. */
+async function certificate(dir: string, certName: string, keyName: string) {
+  const made = await new Deno.Command("openssl", {
+    args: "req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes "
+      .concat("-days 1 -subj /CN=localhost -addext basicConstraints=CA:FALSE ")
+      .concat("-addext subjectAltName=DNS:localhost ")
+      .concat(`-keyout ${keyName} -out ${certName}`).split(" "),
+    cwd: dir,
+    stderr: "null",
+  }).output();
+  assert(made.success, "openssl made no certificate");
+  const [cert, key] = await Promise.all(
+    [certName, keyName].map((name) => Deno.readTextFile(join(dir, name))),
+  );
+  return { cert, key };
+}
+
 /** A built site, as small as one can be. */
 async function site(dir: string): Promise<string> {
   const dist = join(dir, "dist");
@@ -111,8 +128,7 @@ Deno.test("server settings: each supported set-up starts", async () => {
       return join(dir, name);
     };
     const code = await file("code", `${newCode()}\n`);
-    const cert = await file("cert", "a certificate");
-    const key = await file("key", "a key");
+    const tls = await certificate(dir, "cert", "key");
     const read = (env: Record<string, string>) =>
       readSettings({ PATH: "/bin", ...env }, dir);
     const local = await read({
@@ -127,13 +143,13 @@ Deno.test("server settings: each supported set-up starts", async () => {
       await read({
         YURT_ORIGIN: `${ORIGIN}/`,
         YURT_ACCESS: "open",
-        YURT_TLS_CERT: cert,
-        YURT_TLS_KEY: key,
+        YURT_TLS_CERT: join(dir, "cert"),
+        YURT_TLS_KEY: join(dir, "key"),
       }),
       {
         origin: new URL(ORIGIN),
         code: undefined,
-        tls: { cert: "a certificate", key: "a key" },
+        tls,
         image,
       },
     );
@@ -149,6 +165,8 @@ Deno.test("server settings: whatever is wrong stops the start and is named", asy
     await Deno.writeTextFile(good, CODE);
     await Deno.writeTextFile(short, CODE.slice(1));
     await Deno.writeTextFile(two, `${CODE}\n${CODE}`);
+    await certificate(dir, "cert", "key");
+    await certificate(dir, "cert2", "key2");
     const base = { YURT_ORIGIN: ORIGIN, YURT_ACCESS_CODE_FILE: good };
     const cases: [string, Record<string, string | undefined>][] = [
       ["YURT_ORIGIN is not set", { YURT_ORIGIN: undefined }],
@@ -165,18 +183,30 @@ Deno.test("server settings: whatever is wrong stops the start and is named", asy
       ['only be "open"', { YURT_ACCESS: "closed" }],
       ["32 characters or more", { YURT_ACCESS_CODE_FILE: short }],
       ["one code", { YURT_ACCESS_CODE_FILE: two }],
-      ["cannot read", { YURT_ACCESS_CODE_FILE: join(dir, "none") }],
+      ["YURT_ACCESS_CODE_FILE names no file", {
+        YURT_ACCESS_CODE_FILE: join(dir, "none"),
+      }],
+      // The secret itself, in place of its file's name.
+      ["YURT_ACCESS_CODE_FILE names no file", { YURT_ACCESS_CODE_FILE: CODE }],
+      ["YURT_ACCESS_CODE_FILE names a file that cannot be read", {
+        YURT_ACCESS_CODE_FILE: dir,
+      }],
       ["go together", { YURT_TLS_CERT: good }],
       ["go together", { YURT_TLS_KEY: good }],
-      ["YURT_TLS_KEY: cannot read", {
+      ["YURT_TLS_KEY names no file", {
         YURT_TLS_CERT: good,
-        YURT_TLS_KEY: join(dir, "none"),
+        YURT_TLS_KEY: `-----BEGIN PRIVATE KEY-----\n${CODE}`,
       }],
       ["YURT_ORIGIN is http", {
         YURT_ORIGIN: "http://localhost",
-        YURT_TLS_CERT: good,
-        YURT_TLS_KEY: good,
+        YURT_TLS_CERT: join(dir, "cert"),
+        YURT_TLS_KEY: join(dir, "key"),
       }],
+      ...[["cert", "key2"], ["key", "cert"], ["good", "key"], ["cert", "good"]]
+        .map(([cert, key]): [string, Record<string, string>] => [
+          "do not hold a certificate and its key",
+          { YURT_TLS_CERT: join(dir, cert), YURT_TLS_KEY: join(dir, key) },
+        ]),
       ["YURT_PASSWORD is not a setting", { YURT_PASSWORD: "x" }],
     ];
     const read = (env: Record<string, string | undefined>) =>
@@ -214,7 +244,6 @@ Deno.test("server: three public routes, and a session for all the others", async
       "/config/network.json",
       "/jupyter/lab/index.html",
       "/nothing/here",
-      "/%77orker_bootstrap.js",
     ];
     for (const path of open) {
       const response = await ask(path);
@@ -390,6 +419,11 @@ Deno.test("server: only its own name is answered", async () => {
         assertEquals(response.status, 421, `${url} for ${host}`);
       }
     }
+    const plain = await ask("/worker_bootstrap.js", {
+      headers: { host: "yurt.example.com:443" },
+    });
+    assertEquals(plain.status, 200, "with its scheme's own port");
+    await plain.body?.cancel();
     const health = await ask("/healthz", { headers: { host: "10.0.0.1" } });
     assertEquals(health.status, 200);
   });
@@ -400,14 +434,24 @@ Deno.test("server: every page keeps to this server and is isolated", async () =>
     const { ask, signIn } = await testServer(dir);
     const cookie = await signIn();
     for (
-      const path of ["/", "/page.js", "/jupyter/lab/", "/none", "/session"]
+      const path of [
+        "/",
+        "/page.js",
+        "/jupyter/lab/",
+        "/none",
+        "/session",
+        "/signout",
+        "/signin?return=//",
+      ]
     ) {
       const response = await ask(path, { headers: { cookie } });
       const { headers } = response;
       assertEquals(headers.get("cross-origin-opener-policy"), "same-origin");
       assertEquals(headers.get("cross-origin-embedder-policy"), "require-corp");
       const policy = headers.get("content-security-policy")!;
-      assertEquals(cspSources(policy, "connect-src"), ["'self'"], path);
+      if (path !== "/signout") {
+        assertEquals(cspSources(policy, "connect-src"), ["'self'"], path);
+      }
       assert(!/https?:/.test(policy), path);
       await response.body?.cancel();
     }
@@ -457,6 +501,14 @@ Deno.test("server: an own image is served as the site's would be, and what goes 
     );
     const past = await b.ask("/playground.yurtimg.2");
     assertEquals(past.status, 404);
+    // However the path is spelled, never the site's own image's.
+    for (const path of ["/pins%2Ejson", "/%70ins.json"]) {
+      assertEquals((await b.json(path)).image.sha256, sha256, path);
+    }
+    for (const path of ["/.//pins.json", "/%2E%2Fpins.json", "/%"]) {
+      assertEquals((await b.ask(path)).status, 404, path);
+    }
+    assertEquals((await b.visit("/jupyter%2Flab/index.html")).status, 404);
     // The stock image's own files and pages, with it and without.
     assertEquals((await a.json("/pins.json")).train, "t");
     const lab = [
@@ -473,22 +525,31 @@ Deno.test("server: an own image is served as the site's would be, and what goes 
   });
 });
 
+Deno.test("server: a request without an address is refused", async () => {
+  await withDir(async (dir) => {
+    let handle = (_: Request) => Promise.resolve(new Response());
+    const server = Deno.serve(
+      { port: 0, hostname: "127.0.0.1", onListen: () => {} },
+      (request) => handle(request),
+    );
+    const { port } = server.addr;
+    const origin = new URL(`http://127.0.0.1:${port}`);
+    handle = await createServer({ origin, code: CODE }, await site(dir));
+    using conn = await Deno.connect({ hostname: "127.0.0.1", port });
+    await conn.write(
+      new TextEncoder().encode(
+        "GET / HTTP/1.1\r\nHost: a b\r\nConnection: close\r\n\r\n",
+      ),
+    );
+    const answer = await new Response(conn.readable).text();
+    assert(answer.startsWith("HTTP/1.1 421"), answer.slice(0, 200));
+    await server.shutdown();
+  });
+});
+
 Deno.test("server: over https, as a browser asks it", async () => {
   await withDir(async (dir) => {
-    const made = await new Deno.Command("openssl", {
-      args: "req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes "
-        .concat(
-          "-days 1 -subj /CN=localhost -addext basicConstraints=CA:FALSE -addext ",
-        )
-        .concat("subjectAltName=DNS:localhost -keyout key -out cert")
-        .split(" "),
-      cwd: dir,
-      stderr: "null",
-    }).output();
-    assert(made.success, "openssl made no certificate");
-    const [cert, key] = await Promise.all(
-      ["cert", "key"].map((name) => Deno.readTextFile(join(dir, name))),
-    );
+    const { cert, key } = await certificate(dir, "cert", "key");
     let handle = (_: Request) => Promise.resolve(new Response());
     const server = Deno.serve({
       port: 0,

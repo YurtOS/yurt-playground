@@ -3,6 +3,7 @@
  * once, at start. A setting that is unknown, malformed or does not go with
  * another stops the start with one line that says why.
  */
+import { createPrivateKey, X509Certificate } from "node:crypto";
 import { join } from "node:path";
 
 export type Settings = {
@@ -52,21 +53,15 @@ export async function readSettings(
   }
   const origin = originOf(env.YURT_ORIGIN);
   const code = await accessCode(env.YURT_ACCESS, env.YURT_ACCESS_CODE_FILE);
-  const { YURT_TLS_CERT: cert, YURT_TLS_KEY: key } = env;
-  if ((cert === undefined) !== (key === undefined)) {
-    throw new SettingsError("YURT_TLS_CERT and YURT_TLS_KEY go together");
-  }
-  if (cert !== undefined && origin.protocol !== "https:") {
+  const tls = await certificate(env.YURT_TLS_CERT, env.YURT_TLS_KEY);
+  if (tls !== undefined && origin.protocol !== "https:") {
     throw new SettingsError("YURT_TLS_CERT is set, but YURT_ORIGIN is http");
   }
   const image = join(data, "image.yurtimg");
   return {
     origin,
     code,
-    tls: cert === undefined ? undefined : {
-      cert: await readFile("YURT_TLS_CERT", cert),
-      key: await readFile("YURT_TLS_KEY", key),
-    },
+    tls,
     image: await isMounted(image) ? image : undefined,
   };
 }
@@ -121,11 +116,41 @@ async function accessCode(
   return code;
 }
 
+async function certificate(
+  certFile: string | undefined,
+  keyFile: string | undefined,
+): Promise<Settings["tls"]> {
+  if (certFile === undefined && keyFile === undefined) return undefined;
+  if (certFile === undefined || keyFile === undefined) {
+    throw new SettingsError("YURT_TLS_CERT and YURT_TLS_KEY go together");
+  }
+  const cert = await readFile("YURT_TLS_CERT", certFile);
+  const key = await readFile("YURT_TLS_KEY", keyFile);
+  let pair = false;
+  try {
+    pair = new X509Certificate(cert).checkPrivateKey(createPrivateKey(key));
+  } catch {
+    // One of them is something else.
+  }
+  if (!pair) {
+    throw new SettingsError(
+      "YURT_TLS_CERT and YURT_TLS_KEY do not hold a certificate and its key, in PEM",
+    );
+  }
+  return { cert, key };
+}
+
+/** The file that the setting `name` names. A failure does not quote `path`:
+ * it may be the secret itself, put where its file's name belongs. */
 async function readFile(name: string, path: string): Promise<string> {
   try {
     return await Deno.readTextFile(path);
   } catch (error) {
-    throw new SettingsError(`${name}: cannot read ${path}: ${reason(error)}`);
+    throw new SettingsError(
+      error instanceof Deno.errors.NotFound
+        ? `${name} names no file`
+        : `${name} names a file that cannot be read`,
+    );
   }
 }
 
@@ -137,11 +162,7 @@ async function isMounted(path: string): Promise<boolean> {
     if ((await file.stat()).isFile) return true;
   } catch (error) {
     if (error instanceof Deno.errors.NotFound) return false;
-    throw new SettingsError(`cannot read ${path}: ${reason(error)}`);
+    throw new SettingsError(`${path} cannot be read`);
   }
   throw new SettingsError(`${path} is not a file`);
-}
-
-function reason(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
