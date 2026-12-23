@@ -178,7 +178,7 @@ function status(text: string): void {
 function imageBytes(image: SandboxSealImage): number {
   return image.kernelMemory.byteLength +
     image.processes.reduce(
-      (sum, process) => sum + process.snapshot.memoryBytes.byteLength,
+      (sum, process) => sum + process.memory.byteLength,
       0,
     );
 }
