@@ -1130,7 +1130,7 @@ Deno.test("a server's page installs by the entry's id, never with a cached signa
       runs[1].files.find((f) => f.path.endsWith(end))?.bytes,
     );
   assertEquals(staged(".yurtpkg.bundle"), '"archive bundle"');
-  assertEquals(log.includes(`get ${bundle}`), false);
+  assertEquals(log.filter((line) => line.endsWith(bundle)), []);
   assertStringIncludes(staged("trusted-repos.toml"), 'id = "official"');
   await assertRejects(
     async () =>

@@ -129,7 +129,11 @@ Deno.test({
     const files = "cd /etc/yurt-pkg; ";
     const boot = (repoId: string) =>
       bootAshSession({
-        pkgRelay: { tablet: false, fetch: upstream.fetch, repoId },
+        pkgRelay: {
+          tablet: false,
+          fetch: upstream.fetch,
+          repoId: () => Promise.resolve(repoId),
+        },
       });
     const session = await boot("official");
     if (!session) return;
@@ -162,12 +166,12 @@ Deno.test({
         await typeCommand(
           without.term,
           `${files}wc -c < trusted-repos.toml; ` +
-            `wget -q -O - ${PKG_RELAY_URL}index.json || echo refused-$?`,
+            `wget -q -O - ${PKG_RELAY_URL}index.json || echo refused-$((6 * 7))`,
           30_000,
         ),
       );
       assertStringIncludes(said, "\n0\n");
-      assertStringIncludes(said, "refused-");
+      assertStringIncludes(said, "refused-42");
       assertEquals(upstream.asked, []);
     } finally {
       without.dispose();
@@ -201,7 +205,7 @@ Deno.test({
       ]] as const
     ) {
       const session = (await bootAshSession({
-        pkgRelay: { ...pkgRelay, repoId },
+        pkgRelay: { ...pkgRelay, repoId: () => Promise.resolve(repoId) },
         saved,
       }))!;
       try {
@@ -221,6 +225,62 @@ Deno.test({
       } finally {
         session.dispose();
       }
+      // Opened by an ordinary page: both entries, Yurt's at its relay.
+      const ordinary = (await bootAshSession({ pkgRelay, saved }))!;
+      try {
+        const said = clean(
+          await typeCommand(
+            ordinary.term,
+            "cd /etc/yurt-pkg; cat trusted-repos.toml; echo image:; wc -c < trusted-repos.image.toml",
+            30_000,
+          ),
+        );
+        const [toml, image] = said.split("\nimage:");
+        assertEquals(toml.split("[[repo]]").length - 1, 2, toml);
+        assertEquals(toml.split(`url = "${PKG_RELAY_URL}"`).length - 1, 1);
+        assertStringIncludes(toml, 'url = "https://corp.example/"');
+        assertStringIncludes(image, "\n0\n");
+      } finally {
+        ordinary.dispose();
+      }
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "pkg relay: a server's page that cannot keep the image's file changes nothing",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const pkgRelay = { tablet: false, fetch: fakeUpstream({}).fetch };
+    const first = await bootAshSession();
+    if (!first) return;
+    await typeCommand(
+      first.term,
+      "sudo mkdir /etc/yurt-pkg/trusted-repos.image.toml; echo mine > ~/file",
+      30_000,
+    );
+    const saved = await first.seal();
+    first.dispose();
+    const session = (await bootAshSession({
+      pkgRelay: { ...pkgRelay, repoId: () => Promise.resolve("official") },
+      saved,
+    }))!;
+    try {
+      assertStringIncludes(clean(session.term.output()), "No packages: ");
+      const said = clean(
+        await typeCommand(
+          session.term,
+          "cat ~/file /etc/yurt-pkg/trusted-repos.toml",
+          30_000,
+        ),
+      );
+      assertStringIncludes(said, "\nmine\n");
+      assertStringIncludes(said, "[[repo]]");
+      assert(!said.includes(PKG_RELAY_URL), said);
+    } finally {
+      session.dispose();
     }
   },
 });
@@ -242,8 +302,11 @@ Deno.test({
     const saved = await first.seal();
     first.dispose();
     const cases = [
-      ["official", "cannot read"],
-      [new Error("the server did not say"), "the server did not say"],
+      [() => Promise.resolve("official"), "cannot read"],
+      [
+        () => Promise.reject(new Error("the server did not say")),
+        "the server did not say",
+      ],
     ] as const;
     for (const [repoId, why] of cases) {
       const session = (await bootAshSession({

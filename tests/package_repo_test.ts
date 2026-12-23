@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   DEFAULT_PACKAGE_REPO_URL,
+  loadPackageRepoId,
   packageRepoIdOf,
   packageRepoUrl,
   packageSources,
@@ -335,6 +336,28 @@ Deno.test("package repo: the server's setting is one repository id", () => {
   assertEquals(packageRepoIdOf({ repoId: "corp" }), "corp");
   for (const bad of [{}, null, { repoId: "" }, { repoId: "../x" }, []]) {
     assertThrows(() => packageRepoIdOf(bad), Error, "config/packages.json");
+  }
+});
+
+Deno.test("package repo: a setting that cannot be read names its file", async () => {
+  let signal: AbortSignal | null | undefined;
+  const answers: Array<() => Promise<Response>> = [
+    () => Promise.resolve(new Response("<!DOCTYPE html>sign in")),
+    () => Promise.resolve(new Response("", { status: 404 })),
+    () => Promise.reject(new TypeError("no answer")),
+  ];
+  for (const answer of answers) {
+    await assertRejects(
+      () =>
+        loadPackageRepoId((_url, init) => {
+          signal = init?.signal;
+          return answer();
+        }),
+      Error,
+      "config/packages.json: ",
+    );
+    // The boot waits for the answer, so not for ever.
+    assert(signal instanceof AbortSignal);
   }
 });
 
