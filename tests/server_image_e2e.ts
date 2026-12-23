@@ -147,6 +147,15 @@ async function check(image: string, data: string): Promise<void> {
       other.includes("Could not resolve host"),
       other,
     );
+    const record = (await docker("logs", NAME)).split("\n")
+      .map((line) => JSON.parse(line));
+    expect(
+      "because its name is not listed",
+      record.some(({ event, name, allowed }) =>
+        event === "lookup" && name === "other.corp.test" && allowed === false
+      ),
+      record,
+    );
   } finally {
     await browser.close();
   }

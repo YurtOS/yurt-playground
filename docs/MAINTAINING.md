@@ -217,10 +217,15 @@ and 4; the others are by hand, and nothing checks them yet:
    browser on both architectures and tags it `<train>` and `latest`. A tag is
    never replaced, so a fix waits for the next train. If a push fails, run it
    again; refused because the tag is there, check by hand that `latest` has the
-   same digest. A `--browser-only` train publishes it too. The push uses the
-   environment `dockerhub` of this repository, limited to main, which holds
-   `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`; keep them out of the repository's
-   own secrets, because it is public.
+   same digest. A `--browser-only` train publishes it too.
+
+   Two settings are the owner's, once. The environment `dockerhub` of this
+   repository, limited to main, holds `DOCKERHUB_USERNAME` and
+   `DOCKERHUB_TOKEN`; keep them out of the repository's own secrets, because it
+   is public. And Docker Hub's immutable tags in `yurtos/yurt-server`, for those
+   that start with `playground-`: the workflow looks before it pushes, but only
+   Docker Hub can rule out that someone else replaces a tag. `latest` stays
+   movable.
 7. When there is a new guest SDK or Yurt Rust release, update `yurtos/yurt-sdk`
    too: pin it in `docker/yurt-sdk/PINS`, then run `sdk-image.yml` with
    `push=true`.

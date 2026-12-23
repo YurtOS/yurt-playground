@@ -58,9 +58,13 @@ jobs:
           echo "train=$train" >> "$GITHUB_OUTPUT"
           release=gpl-sources-$train
           gh release download "$release" -p THIRD_PARTY_SOURCES.md -D "$RUNNER_TEMP"
-          grep -oE '[a-z0-9.-]+-yurt-source\.tar\.gz' "$RUNNER_TEMP/THIRD_PARTY_SOURCES.md" | sort -u > "$RUNNER_TEMP/named"
+          { grep -oE '[A-Za-z0-9._+-]+-yurt-source\.tar\.gz' "$RUNNER_TEMP/THIRD_PARTY_SOURCES.md" | sort -u || true; } > "$RUNNER_TEMP/named"
           gh release view "$release" --json assets -q '.assets[].name' | sort > "$RUNNER_TEMP/held"
           missing=$(comm -23 "$RUNNER_TEMP/named" "$RUNNER_TEMP/held")
+          # The copyleft programs that are always in the sandbox's image.
+          for part in busybox make libzmq spidermonkey-firefox; do
+            grep -q "^$part-[0-9]" "$RUNNER_TEMP/named" || missing="$missing $part"
+          done
           [ -z "$missing" ] || { echo "::error::$release lacks" $missing; exit 1; }
       - uses: ./playground/.github/actions/site-inputs
         with:
