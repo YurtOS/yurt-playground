@@ -605,8 +605,9 @@ Deno.test("server: an own image is served as the site's would be, and what goes 
     }
     assertEquals((await b.visit("/jupyter%2Flab/index.html")).status, 404);
     const cookie = await own.signIn();
-    const tag = (await own.ask("/page.js", { headers: { cookie } })).headers
-      .get("etag")!;
+    const page = await own.ask("/page.js", { headers: { cookie } });
+    await page.body?.cancel();
+    const tag = page.headers.get("etag")!;
     const known = await own.visit("/jupyter/lab/index.html", {
       cookie,
       "if-none-match": tag,
