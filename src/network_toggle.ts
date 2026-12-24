@@ -157,6 +157,11 @@ async function fetchRelayToken(
 
 let pendingToken: (() => Promise<{ token: string; ttl: number }>) | undefined;
 
+/** Give no one the token under way: it is a session's that is over. */
+export function forgetRelayToken(): void {
+  pendingToken = undefined;
+}
+
 /** {@link fetchRelayToken}, one at a time: asked again while a check is in
  * flight, the page answers with that check's token, not a second widget. */
 export function relayToken(

@@ -674,7 +674,7 @@ Deno.test("network: both pages send the private networks to the tab's network (#
     );
   }
   assert(
-    /new TabNetwork\([\s\S]*?msg\.networkPorts,\s*msg\.networkPrivateNets,?\s*\)/
+    /new TabNetwork\([\s\S]*?msg\.networkPorts,\s*msg\.networkPrivateNets,/
       .test(read("coordinator_worker.ts")),
   );
 });

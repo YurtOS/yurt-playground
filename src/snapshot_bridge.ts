@@ -24,6 +24,7 @@ import type {
   NotebookKernelFromWorker,
   SnapshotState,
 } from "./notebook_kernel_worker.ts";
+import { watchServerSession } from "./server_session.ts";
 import { siteUrl } from "./site_url.ts";
 
 export type { SnapshotState };
@@ -68,6 +69,7 @@ export function startSnapshotKernel(
   if (bridge !== undefined) return bridge;
   refuseOnPhone(document);
   const worker = new Worker(workerUrl);
+  watchServerSession(worker);
   attachGuestWorkerFactory(worker);
   const messageListeners = new Set<
     (message: JupyterMessage, channel: JupyterChannel) => void

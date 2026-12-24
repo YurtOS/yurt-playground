@@ -32,11 +32,13 @@ import type {
   JupyterChannel,
   JupyterRequestChannel,
 } from "./jupyter_transport.ts";
+import { watchServerSession } from "./server_session.ts";
 import { siteUrl } from "./site_url.ts";
 import type { NetworkStatus } from "./network.ts";
 import type { Network } from "./network_config.ts";
 import {
   answerTokenRequest,
+  forgetRelayToken,
   loadNetwork,
   mountNotebookNetwork,
   type NetworkControls,
@@ -85,6 +87,7 @@ export function startPlaygroundKernel(
   if (bridge !== undefined) return bridge;
   refuseOnPhone(document);
   const worker = new Worker(coordinatorUrl);
+  watchServerSession(worker, forgetRelayToken);
   attachGuestWorkerFactory(worker);
   const messageListeners = new Set<
     (message: JupyterMessage, channel: JupyterChannel) => void
