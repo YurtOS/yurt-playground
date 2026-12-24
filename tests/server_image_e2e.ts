@@ -31,6 +31,9 @@ async function run(command: string, ...args: string[]): Promise<string> {
 }
 const docker = (...args: string[]) => run("docker", ...args);
 
+/** What the page said, for a check that fails. */
+const said: string[] = [];
+
 async function check(image: string, data: string): Promise<void> {
   await run(
     ..."openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost"
@@ -85,6 +88,13 @@ async function check(image: string, data: string): Promise<void> {
   try {
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     const page = await context.newPage();
+    page.on("console", (message) => said.push(message.text()));
+    page.on("pageerror", (error) => said.push(String(error)));
+    page.on(
+      "requestfailed",
+      (request) =>
+        said.push(`${request.url()}: ${request.failure()?.errorText}`),
+    );
     for (let tries = 0;; tries++) {
       try {
         await page.goto(origin);
@@ -156,6 +166,10 @@ async function check(image: string, data: string): Promise<void> {
       ),
       record,
     );
+  } catch (error) {
+    const page = browser.contexts()[0]?.pages()[0];
+    said.push(await page?.locator("body").innerText().catch(String) ?? "");
+    throw error;
   } finally {
     await browser.close();
   }
@@ -202,7 +216,10 @@ if (import.meta.main) {
     await check(image, data);
     failed = false;
   } finally {
-    if (failed) console.log(await docker("logs", NAME).catch(String));
+    if (failed) {
+      console.log(said.join("\n"));
+      console.log(await docker("logs", NAME).catch(String));
+    }
     for (const name of [NAME, `${NAME}-web`]) {
       await docker("rm", "-f", name).catch(() => {});
     }
