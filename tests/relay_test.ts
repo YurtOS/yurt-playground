@@ -1740,3 +1740,146 @@ Deno.test("relay: with a total or without, no caller is remembered for long", as
     await new Promise((r) => setTimeout(r, 60)); // the connects' timers
   }
 });
+
+Deno.test("relay log: a connection is told of before it is tried, and when it is over", async () => {
+  const events: RelayEvent[] = [];
+  let toldFirst = false;
+  const { get, token, sockets } = testRelay({
+    now: () => 1_000_000,
+    resolve: () => Promise.resolve([A]),
+    onEvent: (event) => events.push(event),
+    connect: () => {
+      toldFirst = events.at(-1)?.type === "connecting";
+      return Promise.resolve(echoConnection().connection);
+    },
+  });
+  const t = await token();
+  const of = `token=${encodeURIComponent(t)}`;
+  await get(`/dns?name=a.example&request=look-1&${of}`);
+  await get(`/tcp?host=${A}&port=443&request=conn_2&${of}`, {
+    Upgrade: "websocket",
+  });
+  await tick();
+  sockets[0].emit("close");
+  assert(toldFirst);
+  const [id] = t.split(".");
+  assertEquals(
+    events.map((e) => [e.type, e.token, e.request]),
+    [
+      ["lookup", id, "look-1"],
+      ["connecting", id, "conn_2"],
+      ["connection", id, "conn_2"],
+    ],
+  );
+  assertEquals(events[1], {
+    type: "connecting",
+    client: CLIENT,
+    token: id,
+    request: "conn_2",
+    address: A,
+    port: 443,
+    names: [],
+  });
+});
+
+Deno.test("relay log: a refused connection is told of once, and only a page's own id is quoted", async () => {
+  const events: RelayEvent[] = [];
+  const { get, token } = testRelay({ onEvent: (event) => events.push(event) });
+  const t = encodeURIComponent(await token());
+  for (const request of ["x".repeat(65), "a%0Ab", "%7B%7D", ""]) {
+    await get(`/tcp?host=10.0.0.1&port=443&request=${request}&token=${t}`, {
+      Upgrade: "websocket",
+    });
+  }
+  await get(`/tcp?host=10.0.0.1&port=443&token=${t}`, {
+    Upgrade: "websocket",
+  });
+  assertEquals(
+    events.map((e) => [e.type, e.request]),
+    Array(5).fill(["connection", ""]),
+  );
+});
+
+/** Run relay/deno.ts as its operator does, with `env`, until `use` is done. */
+async function runRelay(
+  env: Record<string, string>,
+  use: (url: string) => Promise<void>,
+): Promise<{ lines: string[]; errors: string; code: number }> {
+  const child = new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "--no-check",
+      "--allow-net",
+      "--allow-env",
+      new URL("../relay/deno.ts", import.meta.url).pathname,
+      "0",
+    ],
+    env: {
+      RELAY_SECRET: SECRET,
+      RELAY_ORIGINS: ORIGIN,
+      RELAY_HUMAN_CHECK: "none",
+      ...env,
+    },
+    stdout: "piped",
+    stderr: "piped",
+  }).spawn();
+  const errors = new Response(child.stderr).text();
+  let out = "";
+  for await (const text of child.stdout.pipeThrough(new TextDecoderStream())) {
+    const waiting = !out.includes("\n");
+    out += text;
+    if (waiting && out.includes("\n")) {
+      const url = /http:\/\/[^:]+:\d+/.exec(out)?.[0];
+      assert(url !== undefined, out);
+      use(url).finally(() => child.kill());
+    }
+  }
+  const { code } = await child.status;
+  return { lines: out.trim().split("\n"), errors: await errors, code };
+}
+
+/** One refused lookup and one refused connection. */
+async function askAndConnect(url: string) {
+  const { token } = await (await fetch(`${url}/token`, {
+    headers: { Origin: ORIGIN },
+  })).json();
+  const of = `token=${encodeURIComponent(token)}`;
+  await (await fetch(`${url}/dns?name=localhost&request=look-1&${of}`, {
+    headers: { Origin: ORIGIN },
+  })).body?.cancel();
+  const socket = new WebSocket(
+    `${url.replace("http", "ws")}/tcp?host=10.0.0.1&port=443&${of}`,
+    { headers: { Origin: ORIGIN } },
+  );
+  await new Promise((resolve) => socket.addEventListener("close", resolve));
+}
+
+Deno.test("relay log: RELAY_LOG=1 prints a line of JSON for each event", async () => {
+  const { lines } = await runRelay({ RELAY_LOG: "1" }, askAndConnect);
+  const [lookup, connection, ...more] = lines.slice(1).map((l) =>
+    JSON.parse(l)
+  );
+  assertEquals(more, []);
+  assert(Math.abs(Date.parse(lookup.time) - Date.now()) < 60_000);
+  assertEquals(
+    [lookup.event, lookup.name, lookup.allowed, lookup.request],
+    ["lookup", "localhost", false, "look-1"],
+  );
+  assertEquals(
+    [connection.event, connection.address, connection.refused],
+    ["connection", "10.0.0.1", true],
+  );
+  assertEquals(connection.token, lookup.token);
+  assert(/^[A-Za-z0-9_-]{16}$/.test(lookup.token), "the id, not the token");
+});
+
+Deno.test("relay log: without RELAY_LOG nothing is printed, and another value is refused", async () => {
+  const { lines } = await runRelay({}, askAndConnect);
+  assertEquals(lines.length, 1);
+  const { code, errors } = await runRelay(
+    { RELAY_LOG: "yes" },
+    () => Promise.resolve(),
+  );
+  assertEquals(code, 2);
+  assert(errors.includes("RELAY_LOG"), errors);
+});
