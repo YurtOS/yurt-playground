@@ -1156,6 +1156,10 @@ function listedRelay(
   return { ...relay, looked, events, ask, opens };
 }
 
+/** The events of connections that are over. */
+const over = (events: RelayEvent[]) =>
+  events.filter((e) => e.type === "connection");
+
 const A = "151.101.0.223";
 const B = "140.82.112.3";
 
@@ -1281,7 +1285,7 @@ Deno.test("relay names: at most the latest 8 names are kept for an address", asy
   events.length = 0;
   await opens(A);
   assertEquals(
-    events.map((e) => e.type === "connection" && e.names),
+    over(events).map((e) => e.names),
     [names.slice(2)],
   );
 });
@@ -1438,34 +1442,46 @@ Deno.test("relay: every lookup and connection is told of once, with what it was"
     "*.example",
     { now: () => t },
   );
+  /** The events so far, each with its token's id. */
+  const told = () =>
+    events.splice(0).map(({ token, ...event }) => {
+      assertEquals(token.length, 16);
+      return event;
+    });
   await ask("a.example.");
   await ask("b.example");
   await ask("b.example"); // named once, however often it is asked
   await ask("no.test");
   await ask("x".repeat(400));
-  assertEquals(events.splice(0), [
-    { type: "lookup", client: CLIENT, name: "a.example.", allowed: true },
-    { type: "lookup", client: CLIENT, name: "b.example", allowed: true },
-    { type: "lookup", client: CLIENT, name: "b.example", allowed: true },
-    { type: "lookup", client: CLIENT, name: "no.test", allowed: false },
-    { type: "lookup", client: CLIENT, name: "x".repeat(253), allowed: false },
+  const who = { client: CLIENT, request: "" };
+  assertEquals(told(), [
+    { type: "lookup", ...who, name: "a.example.", allowed: true },
+    { type: "lookup", ...who, name: "b.example", allowed: true },
+    { type: "lookup", ...who, name: "b.example", allowed: true },
+    { type: "lookup", ...who, name: "no.test", allowed: false },
+    { type: "lookup", ...who, name: "x".repeat(253), allowed: false },
   ]);
   const open = await tcp(A, 443);
   await tick();
   open.emit("message", new Uint8Array([1, 2, 3]).buffer);
   await tick();
-  assertEquals(events, [], "an open connection is not over");
+  const names = ["a.example", "b.example"];
+  assertEquals(
+    told(),
+    [{ type: "connecting", ...who, address: A, port: 443, names }],
+    "an open connection is not over",
+  );
   t += 1500;
   open.emit("close");
   open.emit("close");
   await tcp("8.8.8.8", 443);
   await tcp("x".repeat(300), NaN);
-  const base = { type: "connection" as const, client: CLIENT, port: 443 };
-  assertEquals(events, [
+  const base = { type: "connection" as const, ...who, port: 443 };
+  assertEquals(told(), [
     {
       ...base,
       address: A,
-      names: ["a.example", "b.example"],
+      names,
       refused: false,
       result: "",
       up: 3,
@@ -1555,7 +1571,7 @@ Deno.test("relay: a socket that fails is told of as that", async () => {
   open.emit("error");
   open.emit("close");
   assertEquals(
-    events.map((e) => e.type === "connection" && e.result),
+    over(events).map((e) => e.result),
     ["the page's connection failed"],
   );
 });
@@ -1573,7 +1589,7 @@ Deno.test("relay names: a name that answered too long ago is not told of", async
   events.length = 0;
   await opens(A);
   assertEquals(
-    events.map((e) => e.type === "connection" && e.names),
+    over(events).map((e) => e.names),
     [["b.example"]],
   );
 });
@@ -1644,7 +1660,7 @@ Deno.test("relay: bytes are told of by their direction", async () => {
   open.emit("message", new Uint8Array(3).buffer);
   open.emit("close");
   assertEquals(
-    events.map((e) => e.type === "connection" && [e.up, e.down]),
+    over(events).map((e) => [e.up, e.down]),
     [[3, 7]],
   );
 });
@@ -1849,7 +1865,8 @@ async function askAndConnect(url: string) {
   })).body?.cancel();
   const socket = new WebSocket(
     `${url.replace("http", "ws")}/tcp?host=10.0.0.1&port=443&${of}`,
-    { headers: { Origin: ORIGIN } },
+    // Deno's own option, which the DOM's types lack.
+    { headers: { Origin: ORIGIN } } as unknown as string[],
   );
   await new Promise((resolve) => socket.addEventListener("close", resolve));
 }

@@ -44,6 +44,7 @@ the relay behind your TLS proxy.
 | `RELAY_PORTS`        | The TCP ports tabs may reach, comma-separated. Replaces the default list.                                                 | `80,443,9418`                          |
 | `RELAY_PRIVATE_NETS` | IPv4 networks tabs may reach besides public addresses, comma-separated (`10.20.0.0/16`). See "Reaching private networks". | none                                   |
 | `RELAY_HOSTNAME`     | The address the relay listens on.                                                                                         | `127.0.0.1`                            |
+| `RELAY_LOG`          | `1`: print what tabs reached. See "The log".                                                                              | no log                                 |
 
 The port is the program's argument (`8788` above).
 
@@ -72,6 +73,33 @@ a relay on the open internet.
 The other limits stay: tokens are bound to the caller's address and last 20
 minutes, and connections, bytes and name lookups are capped per token and per
 caller (`docs/MAINTAINING.md`, "The network relay").
+
+## The log
+
+With `RELAY_LOG=1` the relay prints one line of JSON on its standard output for
+each of these, besides its first line. Keep and delete them with your own log
+tools; the relay stores nothing.
+
+| `event`      | When                                                     | Its own fields                                                                                |
+| ------------ | -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `lookup`     | A tab asks for a name's address                          | `name`, `allowed`                                                                             |
+| `connecting` | Just before the relay connects                           | `address`, `port`, `names`                                                                    |
+| `connection` | A connection is over, failed or was refused by the relay | those, and `refused`, `result`, `durationMs`, and the bytes sent (`up`) and received (`down`) |
+
+Every line also has `time`, `client` (the caller's address; for IPv6 its /64
+network), `token` (the id of its token, which is no use as a token) and
+`request`: what the page calls this request in its own log, or empty. The page
+chooses that text, so use it to match the two logs, not as proof.
+
+- `up` counts what the relay took from the tab. When a connection ends early,
+  the server may have received less.
+- A `connecting` line with no `connection` line after it means that the relay
+  stopped, or that the connection is still open.
+- There is no content in it, and no name for a connection unless the relay has a
+  list of names: match the address with the lookups before it.
+- Questions over the limit and requests without a valid token are not printed.
+- It says which visitor went where. Tell your visitors that you keep it. Yurt's
+  own relay keeps no such log.
 
 ## Reaching private networks
 
