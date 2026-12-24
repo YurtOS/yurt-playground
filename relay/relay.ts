@@ -25,8 +25,8 @@
  * isolate on Workers); exact counts across isolates would need a Durable
  * Object.
  *
- * `/dns` and `/tcp` may carry `request=`, the page's own name for the request, which the
- * operator's record quotes ({@link RelayEvent}).
+ * `/dns` and `/tcp` may carry `request=`, the page's own name for the
+ * request, which the operator's record quotes ({@link RelayEvent}).
  *
  * With a list of names ({@link Reach.names}) `/dns` answers only for those,
  * and `/tcp` connects only to an address one of them answered this caller
@@ -656,7 +656,7 @@ export function createRelay(platform: RelayPlatform): Relay {
         type: "connection",
         ...who,
         address: host.slice(0, MAX_NAME),
-        port: port || 0,
+        port: Number.isFinite(port) ? port : 0,
         names: names ?? [],
         refused: true,
         result: why,
@@ -860,7 +860,11 @@ export function createRelay(platform: RelayPlatform): Relay {
       }
       if (unackedTotal > limits.downstreamTotal) evictUnacked();
     };
-    socket.addEventListener("close", () => end());
+    socket.addEventListener(
+      "close",
+      () =>
+        end(1000, connecting ? "the page left before it was connected" : ""),
+    );
     socket.addEventListener(
       "error",
       () => end(1000, "the page's connection failed"),

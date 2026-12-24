@@ -1816,6 +1816,21 @@ Deno.test("relay log: a refused connection is told of once, and only a page's ow
   );
 });
 
+Deno.test("relay log: a page that leaves before its connection is up is told of as that", async () => {
+  const events: RelayEvent[] = [];
+  const { tcp } = testRelay({
+    onEvent: (event) => events.push(event),
+    limits: { connectMs: 10 },
+    connect: () => new Promise(() => {}),
+  });
+  (await tcp(A, 443)).emit("close");
+  assertEquals(
+    over(events).map((e) => [e.refused, e.result]),
+    [[false, "the page left before it was connected"]],
+  );
+  await new Promise((r) => setTimeout(r, 20)); // the connect's timer
+});
+
 /** Run relay/deno.ts as its operator does, with `env`, until `use` is done. */
 async function runRelay(
   env: Record<string, string>,
@@ -1834,6 +1849,7 @@ async function runRelay(
       RELAY_SECRET: SECRET,
       RELAY_ORIGINS: ORIGIN,
       RELAY_HUMAN_CHECK: "none",
+      RELAY_LOG: "",
       ...env,
     },
     stdout: "piped",
@@ -1864,7 +1880,7 @@ async function askAndConnect(url: string) {
     headers: { Origin: ORIGIN },
   })).body?.cancel();
   const socket = new WebSocket(
-    `${url.replace("http", "ws")}/tcp?host=10.0.0.1&port=443&${of}`,
+    `${url.replace("http", "ws")}/tcp?host=%C2%9B31m%E2%80%A8&port=1e999&${of}`,
     // Deno's own option, which the DOM's types lack.
     { headers: { Origin: ORIGIN } } as unknown as string[],
   );
@@ -1873,6 +1889,8 @@ async function askAndConnect(url: string) {
 
 Deno.test("relay log: RELAY_LOG=1 prints a line of JSON for each event", async () => {
   const { lines } = await runRelay({ RELAY_LOG: "1" }, askAndConnect);
+  // A tab's own text reaches no terminal as a command.
+  assert(/^[ -~]*$/.test(lines.join("")), "printable ASCII");
   const [lookup, connection, ...more] = lines.slice(1).map((l) =>
     JSON.parse(l)
   );
@@ -1883,8 +1901,13 @@ Deno.test("relay log: RELAY_LOG=1 prints a line of JSON for each event", async (
     ["lookup", "localhost", false, "look-1"],
   );
   assertEquals(
-    [connection.event, connection.address, connection.refused],
-    ["connection", "10.0.0.1", true],
+    [
+      connection.event,
+      connection.address,
+      connection.port,
+      connection.refused,
+    ],
+    ["connection", "\u009b31m\u2028", 0, true],
   );
   assertEquals(connection.token, lookup.token);
   assert(/^[A-Za-z0-9_-]{16}$/.test(lookup.token), "the id, not the token");

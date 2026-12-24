@@ -158,10 +158,15 @@ export function startDenoRelay(options: DenoRelayOptions) {
   };
 }
 
-/** One line of JSON on stdout. */
+/** One line of JSON on stdout. A tab chose some of its text, so nothing in it
+ * may move a terminal's cursor or end a line. */
 function printEvent({ type, ...fields }: RelayEvent): void {
   const time = new Date().toISOString();
-  console.log(JSON.stringify({ time, event: type, ...fields }));
+  const line = JSON.stringify({ time, event: type, ...fields });
+  console.log(line.replace(
+    /[^ -~]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  ));
 }
 
 if (import.meta.main) {
