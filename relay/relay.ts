@@ -245,6 +245,8 @@ export type Relay = {
   /** Close `client`'s connections and forget its addresses. Its `deadline`
    * is 0 from before this on: the platform knows which sessions ended. */
   endSession(client: string): void;
+  /** Close every connection: the platform is stopping. */
+  stop(): void;
   /** Live usage per token id and per caller, for tests. */
   usage: { tokens: Map<string, Usage>; clients: Map<string, Usage> };
 };
@@ -1104,5 +1106,11 @@ export function createRelay(platform: RelayPlatform): Relay {
     }
   };
 
-  return { handle, endSession, usage: { tokens, clients } };
+  const stop = () => {
+    for (const c of [...live]) {
+      c.end(CLOSE_ERRNO_BASE + ECONNRESET, "the server stopped");
+    }
+  };
+
+  return { handle, endSession, stop, usage: { tokens, clients } };
 }
