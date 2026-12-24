@@ -85,6 +85,12 @@ async function check(image: string, data: string): Promise<void> {
     image,
   );
 
+  // Linux checks the IPv6 addresses of Docker's new interfaces for a second or
+  // two. The browser drops its downloads (ERR_NETWORK_CHANGED) when one is
+  // ready, so it starts after that.
+  while (await run("ip", "-6", "addr", "show", "tentative") !== "") {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
   const browser = await launchBrowser({ args: ["--no-proxy-server"] });
   try {
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
