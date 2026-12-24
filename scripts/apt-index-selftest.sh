@@ -21,6 +21,7 @@ for arch in amd64 arm64; do
   printf 'Package: yurt-selftest\nVersion: 1\nArchitecture: %s\nMaintainer: t <t@example.com>\nDescription: t\n' "$arch" > "$t/pkg/DEBIAN/control"
   dpkg-deb --root-owner-group -b "$t/pkg" "$t/release/yurt-$arch.deb" >/dev/null
 done
+cp "$t/release/yurt-amd64.deb" "$t/release/Yurt-Playground-amd64.deb"
 index() { APT_PUBLIC_KEY_FILE=$t/right.asc APT_SIGNING_KEY=$1 "$here/apt-index.sh" "$t/release"; }
 refused() { if index "$1" >/dev/null 2>&1; then echo "FAIL: $2 was accepted"; exit 1; fi; echo "ok: $2 is refused"; }
 refused "" "no key"
@@ -28,6 +29,7 @@ refused "nonsense" "a key that is not one"
 refused "$(cat "$t/wrong.sec")" "another key"
 index "$(cat "$t/right.sec")"
 if grep -rlq 'PRIVATE KEY' "$t/release"; then echo "FAIL: the private key is in the release"; exit 1; fi
+if grep -q Yurt-Playground "$t/release/Packages"; then echo "FAIL: the app is in the index"; exit 1; fi
 
 mkdir -p "$t/state/lists/partial" "$t/cache/archives/partial"
 echo "deb [signed-by=$t/release/yurt-archive-keyring.asc] file:$t/release ./" > "$t/sources.list"

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # apt-index.sh DIR — make DIR, the files of a desktop release, an apt source:
-# Packages (every .deb in DIR), Release and InRelease, signed, beside them.
+# Packages (the yurt-*.deb command line) and InRelease, signed, beside them.
+# Not the app, Yurt-Playground-*.deb: its version never changes, so apt would
+# not see a new one.
 # The release is then what this line in sources.list.d names:
 #
 #   deb [signed-by=/usr/share/keyrings/yurt-archive-keyring.asc] https://github.com/YurtOS/yurt-playground/releases/latest/download/ ./
@@ -27,8 +29,11 @@ got=$(gpg --batch --list-secret-keys --with-colons | fingerprint)
 
 cd "$dir"
 rm -f Packages Release InRelease
-apt-ftparchive packages . > Packages
-for deb in *.deb; do
+for deb in yurt-*.deb; do
+  [ -e "$deb" ] || fail "no yurt-*.deb in $dir"
+  apt-ftparchive packages "./$deb"
+done > Packages
+for deb in yurt-*.deb; do
   grep -qxF "Filename: ./$deb" Packages || fail "$deb is not in Packages"
 done
 # Written outside DIR first: Release lists the files it finds there.
