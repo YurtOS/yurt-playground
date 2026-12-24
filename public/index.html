@@ -1368,12 +1368,10 @@ yurt-playground</pre>
                     directory and an interactive terminal; <code>commit</code>
                     turns a sandbox you set up into an image to run again, and
                     <code>restore</code> starts a copy of a running sandbox from
-                    its checkpoint, carrying on where it was.
-                    <a
-                      href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-aarch64-apple-darwin.tar.gz"
-                    >Download for Apple Silicon</a>, then:
+                    its checkpoint, carrying on where it was. Install it with
+                    <a href="https://brew.sh/">Homebrew</a>, on Apple Silicon:
                   </p>
-                  <pre>tar -xf yurt-aarch64-apple-darwin.tar.gz &amp;&amp; sudo yurt/install.sh
+                  <pre>brew install yurtos/tap/yurt
 yurt pull playground                       # the image (about 90 MB), no account needed
 yurt run -it playground                    # a shell in the sandbox
 yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000
@@ -1387,6 +1385,13 @@ yurt stop web web2</pre>
                   <p>
                     Everything the command needs is in the package; the daemon
                     starts itself. <code>yurt --help</code> lists the verbs.
+                    Without Homebrew,
+                    <a
+                      href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-aarch64-apple-darwin.tar.gz"
+                    >download the archive</a>
+                    and run
+                    <code>tar -xf yurt-aarch64-apple-darwin.tar.gz &amp;&amp;
+                      sudo yurt/install.sh</code>.
                     <a
                       href="https://github.com/YurtOS/yurt-playground/blob/main/docs/BUILD_YOUR_OWN.md"
                     >Build your own service</a>
@@ -1408,19 +1413,17 @@ yurt stop web web2</pre>
                     directory and an interactive terminal; <code>commit</code>
                     turns a sandbox you set up into an image to run again, and
                     <code>restore</code> starts a copy of a running sandbox from
-                    its checkpoint, carrying on where it was. Download the
-                    package for
-                    <a
-                      href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-x86_64-unknown-linux-gnu.deb"
-                    >x86_64</a>
-                    or
-                    <a
-                      href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-aarch64-unknown-linux-gnu.deb"
-                    >arm64</a>
-                    (Debian or Ubuntu with Linux 6.2 or newer, such as Ubuntu
-                    24.04), then:
+                    its checkpoint, carrying on where it was. Install it with
+                    apt, on Debian or Ubuntu with Linux 6.2 or newer, such as
+                    Ubuntu 24.04 (the lines up to <code>sudo tee</code> add the
+                    signing key and the package source, once):
                   </p>
-                  <pre>sudo apt install ./yurt-*.deb
+                  <pre>U=https://github.com/YurtOS/yurt-playground/releases/latest/download
+K=/usr/share/keyrings/yurt-archive-keyring.asc
+sudo curl -fsSLo $K $U/yurt-archive-keyring.asc
+echo "deb [signed-by=$K] $U/ ./" |
+  sudo tee /etc/apt/sources.list.d/yurt.list
+sudo apt update &amp;&amp; sudo apt install yurt
 yurt pull playground                       # the image (about 90 MB), no account needed
 yurt run -it playground                    # a shell in the sandbox
 yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000
@@ -1434,6 +1437,15 @@ yurt stop web web2</pre>
                   <p>
                     Everything the command needs is in the package; the daemon
                     starts itself. <code>yurt --help</code> lists the verbs.
+                    Without the package source, download the package for
+                    <a
+                      href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-x86_64-unknown-linux-gnu.deb"
+                    >x86_64</a>
+                    or
+                    <a
+                      href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-aarch64-unknown-linux-gnu.deb"
+                    >arm64</a>
+                    and run <code>sudo apt install ./yurt-*.deb</code>.
                     <a
                       href="https://github.com/YurtOS/yurt-playground/blob/main/docs/BUILD_YOUR_OWN.md"
                     >Build your own service</a>

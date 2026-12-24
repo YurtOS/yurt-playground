@@ -294,15 +294,43 @@ WebSockets on the launcher's own origin.
 ## Run it on your machine: the `yurt` command line
 
 The home page also offers the `yurt` command line for macOS and Linux, which
-runs the same image from a shell the way you would use `docker`: download it
-from the
-[latest release](https://github.com/YurtOS/yurt-playground/releases/latest), or
-run it in Docker with the [`yurtos/yurt`](https://hub.docker.com/r/yurtos/yurt)
-image. Its verbs are docker's (`run`, `exec`, `ps`, `logs`, `cp`, `stop`,
-`kill`, `restart`, `commit`, `inspect`, `stats`, `images`, `pull`), plus
-`checkpoint` and `restore`: a checkpoint holds a running sandbox, memory and
-processes included, and every restore starts another copy that carries on from
-there. With `web`, the sandbox from the home page's example
+runs the same image from a shell the way you would use `docker`.
+
+**Homebrew**, on macOS with Apple Silicon:
+
+```sh
+brew install yurtos/tap/yurt
+```
+
+**apt**, on Debian and Ubuntu (x86_64 or arm64, Linux 6.2 or newer); the first
+lines, up to `sudo tee`, add the signing key and the package source, once:
+
+```sh
+U=https://github.com/YurtOS/yurt-playground/releases/latest/download
+K=/usr/share/keyrings/yurt-archive-keyring.asc
+sudo curl -fsSLo $K $U/yurt-archive-keyring.asc
+echo "deb [signed-by=$K] $U/ ./" |
+  sudo tee /etc/apt/sources.list.d/yurt.list
+sudo apt update && sudo apt install yurt
+```
+
+**Docker**: the [`yurtos/yurt`](https://hub.docker.com/r/yurtos/yurt) image is
+the daemon and the command line in a container that needs no privileges:
+
+```sh
+docker run -d --name yurt yurtos/yurt
+docker exec -u yurt yurt yurt pull playground
+docker exec -u yurt yurt yurt run playground uname -sm
+```
+
+The files themselves are in the
+[latest release](https://github.com/YurtOS/yurt-playground/releases/latest).
+
+The verbs are docker's (`run`, `exec`, `ps`, `logs`, `cp`, `stop`, `kill`,
+`restart`, `commit`, `inspect`, `stats`, `images`, `pull`), plus `checkpoint`
+and `restore`: a checkpoint holds a running sandbox, memory and processes
+included, and every restore starts another copy that carries on from there. With
+`web`, the sandbox from the home page's example
 (`yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000`),
 running:
 
