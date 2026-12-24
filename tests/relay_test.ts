@@ -1829,6 +1829,49 @@ Deno.test("relay log: a page that leaves before its connection is up is told of 
     [[false, "the page left before it was connected"]],
   );
   await new Promise((r) => setTimeout(r, 20)); // the connect's timer
+  assertEquals(over(events).length, 1);
+});
+
+Deno.test("relay log: an end that was not in order says so", async () => {
+  const results: unknown[] = [];
+  const run = async (
+    connect: () => Promise<RelayConnection>,
+    after = 0,
+    limits: Partial<Limits> = {},
+  ) => {
+    const { tcp } = testRelay({
+      onEvent: (e) => e.type === "connection" && results.push(e.result),
+      connect,
+      limits,
+    });
+    const open = await tcp(A, 443);
+    await tick();
+    open.emit("message", new Uint8Array(3).buffer);
+    await new Promise((r) => setTimeout(r, after));
+    return open;
+  };
+  await run(() => Promise.reject(new Error("network is unreachable")));
+  // A server that takes nothing: it closes, then it only lets time pass.
+  let close!: () => void;
+  const stuck = (readable: ReadableStream<Uint8Array>) => () =>
+    Promise.resolve({
+      readable,
+      writable: new WritableStream<Uint8Array>({
+        write: () => new Promise(() => {}),
+      }),
+      close: () => {},
+    });
+  await run(stuck(
+    new ReadableStream({ start: (c) => void (close = () => c.close()) }),
+  ));
+  close();
+  await tick();
+  await run(stuck(new ReadableStream()), 30, { writeStallMs: 10 });
+  assertEquals(results, [
+    "could not connect",
+    "the server closed before it took everything",
+    "write timed out",
+  ]);
 });
 
 /** Run relay/deno.ts as its operator does, with `env`, until `use` is done. */
@@ -1870,7 +1913,7 @@ async function runRelay(
   return { lines: out.trim().split("\n"), errors: await errors, code };
 }
 
-/** One refused lookup and one refused connection. */
+/** One refused lookup, one refused connection, and one that is tried. */
 async function askAndConnect(url: string) {
   const { token } = await (await fetch(`${url}/token`, {
     headers: { Origin: ORIGIN },
@@ -1885,16 +1928,28 @@ async function askAndConnect(url: string) {
     { headers: { Origin: ORIGIN } } as unknown as string[],
   );
   await new Promise((resolve) => socket.addEventListener("close", resolve));
+  const tried = new WebSocket(
+    `${url.replace("http", "ws")}/tcp?host=10.255.255.254&port=443&${of}`,
+    { headers: { Origin: ORIGIN } } as unknown as string[],
+  );
+  await new Promise((resolve) => tried.addEventListener("open", resolve));
+  tried.close();
 }
 
 Deno.test("relay log: RELAY_LOG=1 prints a line of JSON for each event", async () => {
-  const { lines } = await runRelay({ RELAY_LOG: "1" }, askAndConnect);
+  const { lines } = await runRelay({
+    RELAY_LOG: "1",
+    RELAY_PRIVATE_NETS: "10.255.255.254/32",
+  }, askAndConnect);
   // A tab's own text reaches no terminal as a command.
   assert(/^[ -~]*$/.test(lines.join("")), "printable ASCII");
-  const [lookup, connection, ...more] = lines.slice(1).map((l) =>
+  const [lookup, connection, connecting] = lines.slice(1).map((l) =>
     JSON.parse(l)
   );
-  assertEquals(more, []);
+  assertEquals(
+    [connecting.event, connecting.address],
+    ["connecting", "10.255.255.254"],
+  );
   assert(Math.abs(Date.parse(lookup.time) - Date.now()) < 60_000);
   assertEquals(
     [lookup.event, lookup.name, lookup.allowed, lookup.request],
@@ -1914,7 +1969,10 @@ Deno.test("relay log: RELAY_LOG=1 prints a line of JSON for each event", async (
 });
 
 Deno.test("relay log: without RELAY_LOG nothing is printed, and another value is refused", async () => {
-  const { lines } = await runRelay({}, askAndConnect);
+  const { lines } = await runRelay(
+    { RELAY_PRIVATE_NETS: "10.255.255.254/32" },
+    askAndConnect,
+  );
   assertEquals(lines.length, 1);
   const { code, errors } = await runRelay(
     { RELAY_LOG: "yes" },

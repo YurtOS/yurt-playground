@@ -93,19 +93,23 @@ chooses that text, so use it to match the two logs, not as proof.
 
 - `refused` is true when the relay's own rules refused the connection. `result`
   says why it was refused or ended; it is empty after an ordinary end.
-- `up` counts what the relay took from the tab. When a connection ends early,
-  the server may have received less.
+- `up` counts what the relay took from the tab, and `down` what it sent towards
+  the tab. When a connection ends early, less may have arrived.
 - A `connecting` line with no `connection` line after it means that the relay
   stopped, or that the connection is still open.
-- There is no content in it, and a `lookup` line does not hold the answer.
-  `names` is always empty here, so a connection's own line has only its address.
-  Its name is in the page's log, under the same `request`, once the page keeps
-  one; until then only `token` and `time` relate a connection to a lookup.
+- It holds nothing of what a connection carried. But a tab can ask for any name
+  or address, and the first 253 characters of what it asked for are printed.
+- A `lookup` line does not hold the answer. `names` is always empty here, so a
+  connection's own line has only its address. Its name is in the page's log,
+  under the same `request`, once the page keeps one; until then only `token` and
+  `time` relate a connection to a lookup.
 - Lookups over the limit and requests without a valid token are not printed.
   Refused connections are, each one: a tab can make many.
 - It says which visitor went where, so tell your visitors that you keep it.
-  Behind a proxy `client` is the proxy, and only `token` tells tabs apart.
-  Yurt's own relay keeps no such log.
+  Behind a proxy `client` is the proxy, and only `token` tells tabs apart. A tab
+  gets a new token every few minutes. Yurt's own relay keeps no such log.
+- The relay waits while a line is written, so give it an output that keeps up. A
+  line that cannot be written is lost, and the relay goes on.
 
 ## Reaching private networks
 

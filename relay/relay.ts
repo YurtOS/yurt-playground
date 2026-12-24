@@ -919,12 +919,13 @@ export function createRelay(platform: RelayPlatform): Relay {
           unqueue(bytes.byteLength);
           writingSince = queued === 0 ? Infinity : now();
         },
-        (error) =>
+        (error) => {
+          const stalled = error?.message === "stalled";
           end(
-            CLOSE_ERRNO_BASE +
-              (error?.message === "stalled" ? ETIMEDOUT : ECONNRESET),
-            "write failed",
-          ),
+            CLOSE_ERRNO_BASE + (stalled ? ETIMEDOUT : ECONNRESET),
+            stalled ? "write timed out" : "write failed",
+          );
+        },
       );
     });
     /** Until the page has acknowledged enough to fall within the window,
@@ -980,7 +981,10 @@ export function createRelay(platform: RelayPlatform): Relay {
             sendDown(chunk);
             await waitForCredit();
           }
-          end();
+          end(
+            1000,
+            queued > 0 ? "the server closed before it took everything" : "",
+          );
         } catch {
           end(CLOSE_ERRNO_BASE + ECONNRESET, "connection reset");
         }
@@ -993,7 +997,7 @@ export function createRelay(platform: RelayPlatform): Relay {
           error.message === "timed out";
         end(
           CLOSE_ERRNO_BASE + (timedOut ? ETIMEDOUT : ECONNREFUSED),
-          timedOut ? "connect timed out" : "connection refused",
+          timedOut ? "connect timed out" : "could not connect",
         );
       },
     );
