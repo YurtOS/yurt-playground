@@ -33,6 +33,7 @@ const docker = (...args: string[]) => run("docker", ...args);
 
 /** What the page said, for a check that fails. */
 const said: string[] = [];
+const waiting = new Set<string>();
 
 async function check(image: string, data: string): Promise<void> {
   await run(
@@ -90,11 +91,12 @@ async function check(image: string, data: string): Promise<void> {
     const page = await context.newPage();
     page.on("console", (message) => said.push(message.text()));
     page.on("pageerror", (error) => said.push(String(error)));
-    page.on(
-      "requestfailed",
-      (request) =>
-        said.push(`${request.url()}: ${request.failure()?.errorText}`),
-    );
+    page.on("request", (request) => waiting.add(request.url()));
+    page.on("requestfinished", (request) => waiting.delete(request.url()));
+    page.on("requestfailed", (request) => {
+      waiting.delete(request.url());
+      said.push(`${request.url()}: ${request.failure()?.errorText}`);
+    });
     for (let tries = 0;; tries++) {
       try {
         await page.goto(origin);
@@ -168,6 +170,7 @@ async function check(image: string, data: string): Promise<void> {
     );
   } catch (error) {
     const page = browser.contexts()[0]?.pages()[0];
+    said.push(...[...waiting].map((url) => `${url}: no answer yet`));
     said.push(await page?.locator("body").innerText().catch(String) ?? "");
     throw error;
   } finally {
