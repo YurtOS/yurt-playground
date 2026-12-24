@@ -1156,6 +1156,10 @@ function listedRelay(
   return { ...relay, looked, events, ask, opens };
 }
 
+/** The events of connections that are over. */
+const over = (events: RelayEvent[]) =>
+  events.filter((e) => e.type === "connection");
+
 const A = "151.101.0.223";
 const B = "140.82.112.3";
 
@@ -1281,7 +1285,7 @@ Deno.test("relay names: at most the latest 8 names are kept for an address", asy
   events.length = 0;
   await opens(A);
   assertEquals(
-    events.map((e) => e.type === "connection" && e.names),
+    over(events).map((e) => e.names),
     [names.slice(2)],
   );
 });
@@ -1438,34 +1442,46 @@ Deno.test("relay: every lookup and connection is told of once, with what it was"
     "*.example",
     { now: () => t },
   );
+  /** The events so far, each with its token's id. */
+  const told = () =>
+    events.splice(0).map(({ token, ...event }) => {
+      assertEquals(token.length, 16);
+      return event;
+    });
   await ask("a.example.");
   await ask("b.example");
   await ask("b.example"); // named once, however often it is asked
   await ask("no.test");
   await ask("x".repeat(400));
-  assertEquals(events.splice(0), [
-    { type: "lookup", client: CLIENT, name: "a.example.", allowed: true },
-    { type: "lookup", client: CLIENT, name: "b.example", allowed: true },
-    { type: "lookup", client: CLIENT, name: "b.example", allowed: true },
-    { type: "lookup", client: CLIENT, name: "no.test", allowed: false },
-    { type: "lookup", client: CLIENT, name: "x".repeat(253), allowed: false },
+  const who = { client: CLIENT, request: "" };
+  assertEquals(told(), [
+    { type: "lookup", ...who, name: "a.example.", allowed: true },
+    { type: "lookup", ...who, name: "b.example", allowed: true },
+    { type: "lookup", ...who, name: "b.example", allowed: true },
+    { type: "lookup", ...who, name: "no.test", allowed: false },
+    { type: "lookup", ...who, name: "x".repeat(253), allowed: false },
   ]);
   const open = await tcp(A, 443);
   await tick();
   open.emit("message", new Uint8Array([1, 2, 3]).buffer);
   await tick();
-  assertEquals(events, [], "an open connection is not over");
+  const names = ["a.example", "b.example"];
+  assertEquals(
+    told(),
+    [{ type: "connecting", ...who, address: A, port: 443, names }],
+    "an open connection is not over",
+  );
   t += 1500;
   open.emit("close");
   open.emit("close");
   await tcp("8.8.8.8", 443);
   await tcp("x".repeat(300), NaN);
-  const base = { type: "connection" as const, client: CLIENT, port: 443 };
-  assertEquals(events, [
+  const base = { type: "connection" as const, ...who, port: 443 };
+  assertEquals(told(), [
     {
       ...base,
       address: A,
-      names: ["a.example", "b.example"],
+      names,
       refused: false,
       result: "",
       up: 3,
@@ -1555,7 +1571,7 @@ Deno.test("relay: a socket that fails is told of as that", async () => {
   open.emit("error");
   open.emit("close");
   assertEquals(
-    events.map((e) => e.type === "connection" && e.result),
+    over(events).map((e) => e.result),
     ["the page's connection failed"],
   );
 });
@@ -1573,7 +1589,7 @@ Deno.test("relay names: a name that answered too long ago is not told of", async
   events.length = 0;
   await opens(A);
   assertEquals(
-    events.map((e) => e.type === "connection" && e.names),
+    over(events).map((e) => e.names),
     [["b.example"]],
   );
 });
@@ -1644,7 +1660,7 @@ Deno.test("relay: bytes are told of by their direction", async () => {
   open.emit("message", new Uint8Array(3).buffer);
   open.emit("close");
   assertEquals(
-    events.map((e) => e.type === "connection" && [e.up, e.down]),
+    over(events).map((e) => [e.up, e.down]),
     [[3, 7]],
   );
 });
@@ -1739,4 +1755,229 @@ Deno.test("relay: with a total or without, no caller is remembered for long", as
     assertEquals(relay.usage.clients.has(CLIENT), false);
     await new Promise((r) => setTimeout(r, 60)); // the connects' timers
   }
+});
+
+Deno.test("relay log: a connection is told of before it is tried, and when it is over", async () => {
+  const events: RelayEvent[] = [];
+  let toldFirst = false;
+  const { get, token, sockets } = testRelay({
+    now: () => 1_000_000,
+    resolve: () => Promise.resolve([A]),
+    onEvent: (event) => events.push(event),
+    connect: () => {
+      toldFirst = events.at(-1)?.type === "connecting";
+      return Promise.resolve(echoConnection().connection);
+    },
+  });
+  const t = await token();
+  const of = `token=${encodeURIComponent(t)}`;
+  await get(`/dns?name=a.example&request=look-1&${of}`);
+  await get(`/tcp?host=${A}&port=443&request=conn_2&${of}`, {
+    Upgrade: "websocket",
+  });
+  await tick();
+  sockets[0].emit("close");
+  assert(toldFirst);
+  const [id] = t.split(".");
+  assertEquals(
+    events.map((e) => [e.type, e.token, e.request]),
+    [
+      ["lookup", id, "look-1"],
+      ["connecting", id, "conn_2"],
+      ["connection", id, "conn_2"],
+    ],
+  );
+  assertEquals(events[1], {
+    type: "connecting",
+    client: CLIENT,
+    token: id,
+    request: "conn_2",
+    address: A,
+    port: 443,
+    names: [],
+  });
+});
+
+Deno.test("relay log: a refused connection is told of once, and only a page's own id is quoted", async () => {
+  const events: RelayEvent[] = [];
+  const { get, token } = testRelay({ onEvent: (event) => events.push(event) });
+  const t = encodeURIComponent(await token());
+  for (const request of ["x".repeat(65), "a%0Ab", "%7B%7D", ""]) {
+    await get(`/tcp?host=10.0.0.1&port=443&request=${request}&token=${t}`, {
+      Upgrade: "websocket",
+    });
+  }
+  await get(`/tcp?host=10.0.0.1&port=443&token=${t}`, {
+    Upgrade: "websocket",
+  });
+  assertEquals(
+    events.map((e) => [e.type, e.request]),
+    Array(5).fill(["connection", ""]),
+  );
+});
+
+Deno.test("relay log: a page that leaves before its connection is up is told of as that", async () => {
+  const events: RelayEvent[] = [];
+  const { tcp } = testRelay({
+    onEvent: (event) => events.push(event),
+    limits: { connectMs: 10 },
+    connect: () => new Promise(() => {}),
+  });
+  (await tcp(A, 443)).emit("close");
+  assertEquals(
+    over(events).map((e) => [e.refused, e.result]),
+    [[false, "the page left before it was connected"]],
+  );
+  await new Promise((r) => setTimeout(r, 20)); // the connect's timer
+  assertEquals(over(events).length, 1);
+});
+
+Deno.test("relay log: an end that was not in order says so", async () => {
+  const results: unknown[] = [];
+  const run = async (
+    connect: () => Promise<RelayConnection>,
+    after = 0,
+    limits: Partial<Limits> = {},
+  ) => {
+    const { tcp } = testRelay({
+      onEvent: (e) => e.type === "connection" && results.push(e.result),
+      connect,
+      limits,
+    });
+    const open = await tcp(A, 443);
+    await tick();
+    open.emit("message", new Uint8Array(3).buffer);
+    await new Promise((r) => setTimeout(r, after));
+    return open;
+  };
+  await run(() => Promise.reject(new Error("network is unreachable")));
+  // A server that takes nothing: it closes, then it only lets time pass.
+  let close!: () => void;
+  const stuck = (readable: ReadableStream<Uint8Array>) => () =>
+    Promise.resolve({
+      readable,
+      writable: new WritableStream<Uint8Array>({
+        write: () => new Promise(() => {}),
+      }),
+      close: () => {},
+    });
+  await run(stuck(
+    new ReadableStream({ start: (c) => void (close = () => c.close()) }),
+  ));
+  close();
+  await tick();
+  await run(stuck(new ReadableStream()), 30, { writeStallMs: 10 });
+  assertEquals(results, [
+    "could not connect",
+    "the server closed before it took everything",
+    "write timed out",
+  ]);
+});
+
+/** Run relay/deno.ts as its operator does, with `env`, until `use` is done. */
+async function runRelay(
+  env: Record<string, string>,
+  use: (url: string) => Promise<void>,
+): Promise<{ lines: string[]; errors: string; code: number }> {
+  const child = new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "--no-check",
+      "--allow-net",
+      "--allow-env",
+      new URL("../relay/deno.ts", import.meta.url).pathname,
+      "0",
+    ],
+    env: {
+      RELAY_SECRET: SECRET,
+      RELAY_ORIGINS: ORIGIN,
+      RELAY_HUMAN_CHECK: "none",
+      RELAY_LOG: "",
+      ...env,
+    },
+    stdout: "piped",
+    stderr: "piped",
+  }).spawn();
+  const errors = new Response(child.stderr).text();
+  let out = "";
+  for await (const text of child.stdout.pipeThrough(new TextDecoderStream())) {
+    const waiting = !out.includes("\n");
+    out += text;
+    if (waiting && out.includes("\n")) {
+      const url = /http:\/\/[^:]+:\d+/.exec(out)?.[0];
+      assert(url !== undefined, out);
+      use(url).finally(() => child.kill());
+    }
+  }
+  const { code } = await child.status;
+  return { lines: out.trim().split("\n"), errors: await errors, code };
+}
+
+/** One refused lookup, one refused connection, and one that is tried. */
+async function askAndConnect(url: string) {
+  const { token } = await (await fetch(`${url}/token`, {
+    headers: { Origin: ORIGIN },
+  })).json();
+  const of = `token=${encodeURIComponent(token)}`;
+  await (await fetch(`${url}/dns?name=localhost&request=look-1&${of}`, {
+    headers: { Origin: ORIGIN },
+  })).body?.cancel();
+  const socket = new WebSocket(
+    `${url.replace("http", "ws")}/tcp?host=%C2%9B31m%E2%80%A8&port=1e999&${of}`,
+    // Deno's own option, which the DOM's types lack.
+    { headers: { Origin: ORIGIN } } as unknown as string[],
+  );
+  await new Promise((resolve) => socket.addEventListener("close", resolve));
+  const tried = new WebSocket(
+    `${url.replace("http", "ws")}/tcp?host=10.255.255.254&port=443&${of}`,
+    { headers: { Origin: ORIGIN } } as unknown as string[],
+  );
+  await new Promise((resolve) => tried.addEventListener("open", resolve));
+  tried.close();
+}
+
+Deno.test("relay log: RELAY_LOG=1 prints a line of JSON for each event", async () => {
+  const { lines } = await runRelay({
+    RELAY_LOG: "1",
+    RELAY_PRIVATE_NETS: "10.255.255.254/32",
+  }, askAndConnect);
+  // A tab's own text reaches no terminal as a command.
+  assert(/^[ -~]*$/.test(lines.join("")), "printable ASCII");
+  const [lookup, connection, connecting] = lines.slice(1).map((l) =>
+    JSON.parse(l)
+  );
+  assertEquals(
+    [connecting.event, connecting.address],
+    ["connecting", "10.255.255.254"],
+  );
+  assert(Math.abs(Date.parse(lookup.time) - Date.now()) < 60_000);
+  assertEquals(
+    [lookup.event, lookup.name, lookup.allowed, lookup.request],
+    ["lookup", "localhost", false, "look-1"],
+  );
+  assertEquals(
+    [
+      connection.event,
+      connection.address,
+      connection.port,
+      connection.refused,
+    ],
+    ["connection", "\u009b31m\u2028", 0, true],
+  );
+  assertEquals(connection.token, lookup.token);
+  assert(/^[A-Za-z0-9_-]{16}$/.test(lookup.token), "the id, not the token");
+});
+
+Deno.test("relay log: without RELAY_LOG nothing is printed, and another value is refused", async () => {
+  const { lines } = await runRelay(
+    { RELAY_PRIVATE_NETS: "10.255.255.254/32" },
+    askAndConnect,
+  );
+  assertEquals(lines.length, 1);
+  const { code, errors } = await runRelay(
+    { RELAY_LOG: "yes" },
+    () => Promise.resolve(),
+  );
+  assertEquals(code, 2);
+  assert(errors.includes("RELAY_LOG"), errors);
 });

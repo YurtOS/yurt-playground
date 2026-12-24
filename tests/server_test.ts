@@ -1246,22 +1246,31 @@ Deno.test("server: a relay for whoever is signed in, from the server's own pages
       await socket.ended();
       assertEquals(socket.code, 4013);
       assertEquals(await status("/token", page), 401);
-      const [lookup, connection, ...rest] = record();
+      const [lookup, connecting, connection, ...rest] = record();
       assertEquals(rest, []);
+      // The token's id, and what the page calls the request: nothing yet.
+      const asked = { token: lookup.token, request: "" };
+      assert(typeof lookup.token === "string" && lookup.token !== token);
       assertEquals(lookup, {
         event: "lookup",
         session,
+        ...asked,
         name: "a.example",
         allowed: true,
       });
+      const to = {
+        session,
+        ...asked,
+        address: "93.184.216.34",
+        port: 443,
+        names: ["a.example"],
+      };
+      assertEquals(connecting, { event: "connecting", ...to });
       const { durationMs, ...ended } = connection;
       assert(typeof durationMs === "number");
       assertEquals(ended, {
         event: "connection",
-        session,
-        address: "93.184.216.34",
-        port: 443,
-        names: ["a.example"],
+        ...to,
         refused: false,
         result: "the session is over",
         up: 5,

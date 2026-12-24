@@ -9,7 +9,8 @@
  * And a relay someone runs for their own page, on their own network
  * (docs/SELF_HOSTED_RELAY.md): `RELAY_HUMAN_CHECK=none` in place of
  * `TURNSTILE_SECRET`, `RELAY_PORTS` and `RELAY_PRIVATE_NETS` for what tabs
- * may reach, `RELAY_HOSTNAME` for the address it listens on.
+ * may reach, `RELAY_HOSTNAME` for the address it listens on, `RELAY_LOG=1` for
+ * a record of what they reached.
  */
 import { type Reach, reachOf } from "./policy.ts";
 import {
@@ -19,6 +20,7 @@ import {
   type Limits,
   originsOf,
   type RelayConnection,
+  type RelayEvent,
   type RelayPlatform,
   type RelayWebSocket,
   siteverify,
@@ -88,6 +90,8 @@ export type DenoRelayOptions = {
    * unset. */
   reach?: Reach;
   port?: number;
+  /** Told of what tabs ask for; nothing is recorded when unset. */
+  onEvent?: (event: RelayEvent) => void;
   /** The address to listen on; loopback when unset. */
   hostname?: string;
   limits?: Partial<Limits>;
@@ -116,6 +120,7 @@ export function startDenoRelay(options: DenoRelayOptions) {
   const relay = createRelay({
     humanCheck: options.humanCheck,
     reach: options.reach,
+    onEvent: options.onEvent,
     // A real secret's answers must name a site hostname and the widget's
     // action; Cloudflare's test secrets answer example.com and no action.
     verifyHuman: options.humanCheck === "none"
@@ -163,11 +168,23 @@ export function startDenoRelay(options: DenoRelayOptions) {
   };
 }
 
+/** One line of JSON on stdout. A tab chose some of its text, so nothing in it
+ * may move a terminal's cursor or end a line. */
+function printEvent({ type, ...fields }: RelayEvent): void {
+  const time = new Date().toISOString();
+  const line = JSON.stringify({ time, event: type, ...fields });
+  console.log(line.replace(
+    /[^ -~]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  ));
+}
+
 if (import.meta.main) {
   const secret = Deno.env.get("RELAY_SECRET") ?? "";
   const origins = originsOf(Deno.env.get("RELAY_ORIGINS"));
   const turnstileSecret = Deno.env.get("TURNSTILE_SECRET") ?? "";
   const check = Deno.env.get("RELAY_HUMAN_CHECK") ?? "";
+  const log = Deno.env.get("RELAY_LOG") ?? "";
   const problem = configProblem(secret, origins) ??
     (check !== "" && check !== "none"
       ? `RELAY_HUMAN_CHECK is ${check}, not "none"`
@@ -175,6 +192,8 @@ if (import.meta.main) {
       ? "RELAY_HUMAN_CHECK=none and TURNSTILE_SECRET are both set"
       : check === "" && turnstileSecret === ""
       ? "TURNSTILE_SECRET is not set"
+      : log !== "" && log !== "1"
+      ? `RELAY_LOG is ${log}, not "1"`
       : undefined);
   if (problem !== undefined) {
     console.error(`${problem} (RELAY_ORIGINS is comma-separated)`);
@@ -196,6 +215,7 @@ if (import.meta.main) {
     turnstileSecret,
     humanCheck: check === "none" ? "none" : undefined,
     reach,
+    onEvent: log === "1" ? printEvent : undefined,
     port: Number(Deno.args[0] ?? 8788),
     hostname: Deno.env.get("RELAY_HOSTNAME"),
   });
@@ -204,6 +224,8 @@ if (import.meta.main) {
       Deno.env.get("RELAY_PRIVATE_NETS")
         ? `, public addresses and ${Deno.env.get("RELAY_PRIVATE_NETS")}`
         : ", public addresses only"
-    }${check === "none" ? ", no Turnstile check" : ""}`,
+    }${check === "none" ? ", no Turnstile check" : ""}${
+      log === "1" ? ", with a log" : ""
+    }`,
   );
 }
