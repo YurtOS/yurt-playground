@@ -1,0 +1,182 @@
+name: Server image
+
+# The self-hosted server's image, yurtos/yurt-server (server/Dockerfile), of
+# the release train main pins, for linux/amd64 and linux/arm64. It is a step
+# of that train (docs/MAINTAINING.md): after its source release, whose notices
+# go into the image, and its yurtos/yurt image, whose license texts do.
+#
+# Dispatch only. `build` makes one archive with both platforms' images, `test`
+# runs that on a machine of each (tests/server_image_e2e.ts), and with `push`,
+# from main only, `push` copies the same archive to Docker Hub, tagged with the
+# train's name and `latest`. A train's tag is never replaced, and only main's
+# train is pushed. Only `push` can
+# read the Docker Hub token, and it runs nothing that the other jobs installed.
+#
+#   gh workflow run server-image.yml -f push=false
+on:
+  workflow_dispatch:
+    inputs:
+      push:
+        description: "Push yurtos/yurt-server to Docker Hub (main only)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: server-image-${{ inputs.push && 'push' || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  IMAGE: yurtos/yurt-server
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      train: ${{ steps.train.outputs.train }}
+      sha256: ${{ steps.image.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: playground
+      # The Dockerfile takes the list of sources from this release. The sources
+      # it names must be there too: the image holds what they compiled to.
+      - name: The train's source release is complete
+        id: train
+        working-directory: playground
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          train=$(jq -er '.train | strings' artifacts/pins.json)
+          [[ "$train" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "::error::pins.json: unexpected train $train"; exit 1; }
+          echo "train=$train" >> "$GITHUB_OUTPUT"
+          release=gpl-sources-$train
+          gh release download "$release" -p THIRD_PARTY_SOURCES.md -D "$RUNNER_TEMP"
+          { grep -oE '[A-Za-z0-9._+-]+-yurt-source\.tar\.gz' "$RUNNER_TEMP/THIRD_PARTY_SOURCES.md" | sort -u || true; } > "$RUNNER_TEMP/named"
+          gh release view "$release" --json assets -q '.assets[].name' | sort > "$RUNNER_TEMP/held"
+          missing=$(comm -23 "$RUNNER_TEMP/named" "$RUNNER_TEMP/held")
+          # The copyleft programs that are always in the sandbox's image.
+          for part in busybox make libzmq spidermonkey-firefox; do
+            grep -q "^$part-[0-9]" "$RUNNER_TEMP/named" || missing="$missing $part"
+          done
+          [ -z "$missing" ] || { echo "::error::$release lacks" $missing; exit 1; }
+      - uses: ./playground/.github/actions/site-inputs
+        with:
+          token: ${{ secrets.REPO_READ_TOKEN }}
+        env:
+          YURT_INSTALL_SNAPSHOT: snapshot
+      - name: Build the server's site
+        working-directory: playground
+        env:
+          YURT_KERNEL_ROOT: ../yurtos-kernel
+        run: |
+          set -euo pipefail
+          deno task build-static --server
+          # The site is built without one that is missing or not this train's.
+          test -f dist/snapshot/sandbox.seal.zip.0
+      - name: Build the image
+        id: image
+        working-directory: playground
+        run: |
+          set -euo pipefail
+          docker buildx create --use --driver docker-container
+          scripts/build-server-image.sh "$IMAGE" --platform linux/amd64,linux/arm64 \
+            --provenance=false --output "type=oci,dest=$RUNNER_TEMP/image.tar"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/image.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          du -h "$RUNNER_TEMP/image.tar" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  test:
+    name: test (${{ matrix.runner }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.7.14
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      - name: Load this machine's image
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          echo "$SHA256  $RUNNER_TEMP/image.tar" | sha256sum -c
+          skopeo copy "oci-archive:$RUNNER_TEMP/image.tar" docker-daemon:yurt-server:test
+          docker image inspect yurt-server:test --format '{{.Architecture}}: {{.Size}} bytes' | tee -a "$GITHUB_STEP_SUMMARY"
+      # Chrome has no build for Linux on arm64.
+      - name: Install Chromium
+        run: |
+          deno install
+          deno run --allow-all node_modules/playwright/cli.js install --with-deps chromium
+      - name: Test the image
+        env:
+          PLAYGROUND_BROWSER: chromium
+        run: deno run --allow-all tests/server_image_e2e.ts yurt-server:test
+
+  push:
+    needs: [build, test]
+    if: inputs.push
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: dockerhub
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      # Asked here, not when the run started: it may have waited since.
+      - name: The train is still main's, and its tag is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+          TRAIN: ${{ needs.build.outputs.train }}
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::push is for a run of main only, not $GITHUB_REF"; exit 1; }
+          echo "$SHA256  $RUNNER_TEMP/image.tar" | sha256sum -c
+          newest=$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/artifacts/pins.json?ref=main" | jq -er .train)
+          [ "$TRAIN" = "$newest" ] || { echo "::error::main is at $newest, not $TRAIN"; exit 1; }
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/$IMAGE/tags/$TRAIN/")
+          case $code in
+            404) ;;
+            200) echo "::error::$IMAGE:$TRAIN is on Docker Hub already: the next one comes with the next train"; exit 1 ;;
+            *) echo "::error::Docker Hub answered HTTP $code about $IMAGE:$TRAIN"; exit 1 ;;
+          esac
+      - name: Push the image
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          TRAIN: ${{ needs.build.outputs.train }}
+        run: |
+          set -euo pipefail
+          [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ] || { echo "::error::the environment dockerhub has no DOCKERHUB_USERNAME and DOCKERHUB_TOKEN"; exit 1; }
+          trap 'skopeo logout docker.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | skopeo login -u "$DOCKERHUB_USERNAME" --password-stdin docker.io
+          # The train's tag last: without it another run may try again.
+          for tag in latest "$TRAIN"; do
+            skopeo copy --all --preserve-digests "oci-archive:$RUNNER_TEMP/image.tar" "docker://docker.io/$IMAGE:$tag"
+          done
+          digest=$(skopeo inspect --format '{{.Digest}}' "docker://docker.io/$IMAGE:$TRAIN")
+          echo "pushed $IMAGE:$TRAIN, $digest" | tee -a "$GITHUB_STEP_SUMMARY"

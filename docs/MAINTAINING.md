@@ -204,12 +204,32 @@ and 4; the others are by hand, and nothing checks them yet:
    files for the train's `yurt-cli-<train>` release
    (`docker/yurt/THIRD_PARTY_NOTICES.md` and
    `docker/yurt/aot/THIRD_PARTY_NOTICES.md`; the build refuses a release they do
-   not name) and merge that. Then, with the owner's OK, run
+   not name) and merge that. A `--browser-only` train has no CLI release and
+   skips this step. Then, with the owner's OK, run
    `gh workflow run docker-base-image.yml -R YurtOS/yurt-sandbox --ref main -f cli_release=yurt-cli-<train> -f push=true`.
-6. When there is a new guest SDK or Yurt Rust release, update `yurtos/yurt-sdk`
+6. Publish the Docker Hub image `yurtos/yurt-server`, the self-hosted server.
+   Its notices come from the release of step 3 and its license texts from the
+   image of step 5, so both come first; `server/THIRD_PARTY_NOTICES.md` needs no
+   change for a new train. The run stops if either is missing. With the owner's
+   OK for the push, run
+   `gh workflow run server-image.yml --ref main -f push=true` after the merge of
+   step 4: it builds main's page with the train's pins, runs the image in a
+   browser on both architectures and tags it `<train>` and `latest`. A tag is
+   never replaced, so a fix waits for the next train. If a push fails, run it
+   again; refused because the tag is there, check by hand that `latest` has the
+   same digest. A `--browser-only` train publishes it too.
+
+   Two settings are the owner's, once. The environment `dockerhub` of this
+   repository, limited to main, holds `DOCKERHUB_USERNAME` and
+   `DOCKERHUB_TOKEN`; keep them out of the repository's own secrets, because it
+   is public. And Docker Hub's immutable tags in `yurtos/yurt-server`, for those
+   that start with `playground-`: the workflow looks before it pushes, but only
+   Docker Hub can rule out that someone else replaces a tag. `latest` stays
+   movable.
+7. When there is a new guest SDK or Yurt Rust release, update `yurtos/yurt-sdk`
    too: pin it in `docker/yurt-sdk/PINS`, then run `sdk-image.yml` with
    `push=true`.
-7. When the kernel or the CLI changed, rebuild the PoC image `yurtos/yurt-poc`
+8. When the kernel or the CLI changed, rebuild the PoC image `yurtos/yurt-poc`
    on the train's releases, with the owner's OK for the push. YurtOS/poc's
    `viber/poc/docker/BUILD.md` has the steps: `viber-aot.yml` with the train's
    `cli_release`, `viber/poc/install/make-bundle.sh` for each architecture, a
@@ -223,7 +243,7 @@ and 4; the others are by hand, and nothing checks them yet:
    `docker/yurt-sdk/README.md`, poc `viber/poc/docker/README.md`), run
    `dockerhub-describe.yml` in yurt-sandbox: `repositories=yurt-sdk`, or
    `repositories=yurt and yurt-poc` with `poc_ref` set to poc's main SHA.
-8. Test what users get, after the deploy and the image pushes. Run each check on
+9. Test what users get, after the deploy and the image pushes. Run each check on
    arm64 (the Mac, with colima) and on x86_64 (a small Linux VM, deleted right
    after). Write down pass or fail and the measured numbers for each check and
    machine:
@@ -233,6 +253,8 @@ and 4; the others are by hand, and nothing checks them yet:
      sandbox starts and runs the `pip install` check.
    - **`yurtos/yurt`**: `docker pull` the new tag, start a sandbox in it, and
      run the `pip install` check.
+   - **`yurtos/yurt-server`**: start it, sign in, start a sandbox and run a
+     command.
    - **`yurtos/yurt-sdk`**: build a small C program and a small Rust program and
      run each in a sandbox.
    - **`yurtos/yurt-poc`**: follow its README. `POST /start` twice: all three
@@ -254,18 +276,18 @@ and 4; the others are by hand, and nothing checks them yet:
      README's `sh` blocks as written, so a README change there must keep them
      runnable. Public docs link only public repositories (yurt-playground,
      yurt-packages).
-9. Measure the release quality scorecard and record it on the GitHub Project
-   "Release quality scorecard": `scripts/quality/run.sh OUTDIR`, with `YURT` set
-   to the train's CLI and a private `YURT_HOME` (the script says how). It
-   reports the pass rate of the PyPI top 150, the npm top 61 and the
-   shell/userland suite, plus timings. Add the latest LTP nightly result (its
-   cases run and passed) and the agents (`pkg install gemini-cli`, then
-   `gemini --version`). Compare with the previous train's rates and file each
-   new failure as an issue on that Project. The 2026-12-23 baseline (train
-   `playground-2026.12.22-d0a5a6b.2`) is PyPI 134 of 150 (soupsieve's import
-   check needs bs4), npm 55 of 61, shell 59 of 63 (no `flock` or `mkfifo`
-   applet, and `timeout` does not exit with 124).
-10. When a number or a fact on <https://yurtos.com> changed, update it in
+10. Measure the release quality scorecard and record it on the GitHub Project
+    "Release quality scorecard": `scripts/quality/run.sh OUTDIR`, with `YURT`
+    set to the train's CLI and a private `YURT_HOME` (the script says how). It
+    reports the pass rate of the PyPI top 150, the npm top 61 and the
+    shell/userland suite, plus timings. Add the latest LTP nightly result (its
+    cases run and passed) and the agents (`pkg install gemini-cli`, then
+    `gemini --version`). Compare with the previous train's rates and file each
+    new failure as an issue on that Project. The 2026-12-23 baseline (train
+    `playground-2026.12.22-d0a5a6b.2`) is PyPI 134 of 150 (soupsieve's import
+    check needs bs4), npm 55 of 61, shell 59 of 63 (no `flock` or `mkfifo`
+    applet, and `timeout` does not exit with 124).
+11. When a number or a fact on <https://yurtos.com> changed, update it in
     YurtOS/yurtos-site (`public/index.html`, and `onepager/CLAIMS.md` for the
     onepagers) and deploy by hand, with the owner's OK:
     `scripts/check-csp-hash && npx wrangler@4 deploy`. Merging does not deploy

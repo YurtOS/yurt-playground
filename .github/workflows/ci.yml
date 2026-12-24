@@ -238,7 +238,7 @@ jobs:
       # whose shard does not run on a Markdown-only pull request.
       - name: Tests that read Markdown
         if: steps.docs.outputs.docs_only == 'true'
-        run: deno test --no-check --allow-read tests/snapshot_table_test.ts
+        run: deno test --no-check --allow-read tests/server_notices_test.ts tests/snapshot_table_test.ts
 
   # The cross-repo work, split so a push waits for the longest leg rather
   # than the sum of all of them (#123). Every leg pays the same ~80 s of

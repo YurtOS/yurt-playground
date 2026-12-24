@@ -180,7 +180,8 @@ Deno.test("CI fetches the pinned kernel wasm and playground image for integratio
   // run here. `desktop_e2e.ts` is release-desktop.yml's, by name,
   // `agent_webgpu_e2e.ts` needs a GPU and Safari, and `agent_demo_e2e.ts`
   // a GPU and the real weights: they run on a Mac. `network_e2e.ts` needs
-  // the internet (curl and pip through a local relay, #380).
+  // the internet (curl and pip through a local relay, #380), and
+  // `server_image_e2e.ts` the built image: server-image.yml runs it.
   const e2eFiles: string[] = [];
   for await (const entry of Deno.readDir(testsDir)) {
     if (entry.isFile && entry.name.endsWith("_e2e.ts")) {
@@ -190,11 +191,17 @@ Deno.test("CI fetches the pinned kernel wasm and playground image for integratio
   assertEquals(
     e2eFiles.filter((s) =>
       s !== "desktop" && s !== "agent_webgpu" && s !== "agent_demo" &&
-      s !== "network" &&
+      s !== "network" && s !== "server_image" &&
       !scenes.includes(s)
     ),
     [],
     "an e2e scene exists that no acceptance job runs",
+  );
+  assertEquals(
+    (await Deno.readTextFile(
+      new URL("../.github/workflows/server-image.yml", import.meta.url),
+    )).includes("run: deno run --allow-all tests/server_image_e2e.ts "),
+    true,
   );
   // The notebook interface is accepted too -- its own job since #123.
   assertEquals(scenes.includes("jupyterlite"), true);
