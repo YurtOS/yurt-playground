@@ -337,6 +337,40 @@ must stay the one GitHub marks Latest: `yurt pull playground` finds the newest
 train from the `releases/latest` redirect, without the rate-limited API, and
 stops with an error naming any other Latest.
 
+### After a train: Homebrew and apt
+
+**Homebrew.** `brew install yurtos/tap/yurt` installs what
+[homebrew-tap](https://github.com/YurtOS/homebrew-tap)'s formula names. After
+the desktop release is published, run `scripts/bump.sh <train>` there, open a
+pull request, and merge it when its CI has installed the formula and run a
+sandbox on a Mac.
+
+**apt.** The desktop release is an apt source itself: `release-desktop.yml`
+signs an index of its `yurt-*.deb` files (`scripts/apt-index.sh`), so there is
+nothing to do per train but check it, as root in a clean Debian or Ubuntu
+container (a user puts `sudo` before `curl`, `tee` and `apt`):
+
+```sh
+U=https://github.com/YurtOS/yurt-playground/releases/latest/download
+apt update && apt install -y curl ca-certificates
+curl -fsSLo /usr/share/keyrings/yurt-archive-keyring.asc $U/yurt-archive-keyring.asc
+echo "deb [signed-by=/usr/share/keyrings/yurt-archive-keyring.asc] $U/ ./" |
+  tee /etc/apt/sources.list.d/yurt.list
+apt update && apt install yurt
+```
+
+The source always holds the newest train only, so `apt install yurt` needs an
+`apt update` after a new one. Two trains of one day are ordered by their
+revision, in apt and in Homebrew: a second one whose revision sorts lower is not
+offered as an upgrade.
+
+It is on once `apt/yurt-archive-keyring.asc`, the public key, is in this
+repository. The private key is the owner's: the secret `APT_SIGNING_KEY` of the
+environment `apt-signing`, limited to main, with an offline copy. Users have the
+public key installed, so losing or replacing it breaks their updates. Do not
+publish a desktop release under another Latest, and do not remove the Latest
+release: it is the source.
+
 ## The network relay
 
 The in-tab sandbox reaches the internet only through the relay in `relay/`

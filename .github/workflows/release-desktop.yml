@@ -172,6 +172,8 @@ jobs:
     needs: desktop
     if: inputs.publish && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    # Holds APT_SIGNING_KEY, for jobs on main only.
+    environment: apt-signing
     # xz -9 of the CLI (about 500 MB unpacked) takes a few minutes.
     timeout-minutes: 25
     permissions:
@@ -265,6 +267,22 @@ jobs:
             sha256sum "$installer" > "$installer.sha256"
           done
           cat Yurt-Playground-*.sha256
+      # The release is also an apt source (scripts/apt-index.sh). On once
+      # its public key is in the repository; from then on a release without
+      # a signed index fails, because it would break `apt update` for
+      # everyone who uses the source.
+      - name: Sign the apt index
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ ! -e apt/yurt-archive-keyring.asc ]; then
+            echo "::notice::no apt/yurt-archive-keyring.asc: this release is not an apt source"
+            exit 0
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apt-utils gnupg
+          scripts/apt-index.sh release
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -280,6 +298,10 @@ jobs:
           kernel=$(jq -r .kernelWasm.release artifacts/pins.json)
           image=$(jq -r .image.release artifacts/pins.json)
           cli=$(jq -r .yurtCli.release artifacts/pins.json)
+          apt=()
+          if [ -e apt/yurt-archive-keyring.asc ]; then
+            apt=(release/Packages release/InRelease release/yurt-archive-keyring.asc)
+          fi
           gh release create "$tag" \
             --target "$SHA" \
             --title "Yurt Playground ($tag)" \
@@ -295,4 +317,5 @@ jobs:
             release/yurt-aarch64-apple-darwin.tar.xz \
             release/yurt-aarch64-apple-darwin.tar.gz \
             release/yurt-x86_64-unknown-linux-gnu.deb \
-            release/yurt-aarch64-unknown-linux-gnu.deb
+            release/yurt-aarch64-unknown-linux-gnu.deb \
+            "${apt[@]}"
