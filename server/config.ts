@@ -5,6 +5,9 @@
  */
 import { createPrivateKey, X509Certificate } from "node:crypto";
 import { join } from "node:path";
+import { type Reach, reachOf } from "../relay/policy.ts";
+import { packageRepoIdOf } from "../src/package_repo.ts";
+import { indexDates, type Repository } from "./packages.ts";
 
 export type Settings = {
   /** The address users open. */
@@ -15,6 +18,20 @@ export type Settings = {
   tls?: { cert: string; key: string };
   /** The operator's own image, instead of the one the site was built with. */
   image?: string;
+  /** Where packages come from; undefined: nowhere. */
+  packages?: { from: Repository };
+  /** The image's trust entry the packages are checked against. */
+  packagesRepoId: string;
+  /** What tabs may reach over the relay; undefined: there is none. */
+  relay?: Relay;
+};
+
+export type Relay = {
+  reach: Reach;
+  /** As they were set, for the page and the record. */
+  allow: string;
+  privateNets?: string;
+  privateNames?: string;
 };
 
 /** A setting the server does not start with; the message is for the
@@ -27,7 +44,15 @@ const KNOWN = [
   "YURT_ACCESS_CODE_FILE",
   "YURT_TLS_CERT",
   "YURT_TLS_KEY",
+  "YURT_PACKAGES",
+  "YURT_PACKAGES_REPO_ID",
+  "YURT_RELAY_ALLOW",
+  "YURT_RELAY_PORTS",
+  "YURT_RELAY_PRIVATE_NETS",
+  "YURT_RELAY_PRIVATE_NAMES",
 ];
+/** Yurt's own entry in an image's trusted-repos.toml. */
+const OFFICIAL = "official";
 /** 128 random bits, written in hex ({@link newCode}). */
 const CODE_LENGTH = 32;
 /** What fits the sign-in form with room to spare. */
@@ -51,7 +76,7 @@ export async function readSettings(
     if (!KNOWN.includes(name)) {
       throw new SettingsError(`${name} is not a setting`);
     }
-    if (value === "") throw new SettingsError(`${name} is empty`);
+    if (value.trim() === "") throw new SettingsError(`${name} is empty`);
   }
   const origin = originOf(env.YURT_ORIGIN);
   const code = await accessCode(env.YURT_ACCESS, env.YURT_ACCESS_CODE_FILE);
@@ -65,7 +90,66 @@ export async function readSettings(
     code,
     tls,
     image: await isMounted(image) ? image : undefined,
+    packages: await packages(env.YURT_PACKAGES, join(data, "packages")),
+    packagesRepoId: repoId(env.YURT_PACKAGES_REPO_ID),
+    relay: relay(env),
   };
+}
+
+async function packages(
+  from: string | undefined,
+  dir: string,
+): Promise<Settings["packages"]> {
+  if (from !== undefined && from !== "yurt") {
+    throw new SettingsError('YURT_PACKAGES can only be "yurt"');
+  }
+  try {
+    await Deno.stat(dir);
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) {
+      throw new SettingsError(`${dir} cannot be read`);
+    }
+    return from === undefined ? undefined : { from: undefined };
+  }
+  if (from !== undefined) {
+    throw new SettingsError(`YURT_PACKAGES=yurt and ${dir} do not go together`);
+  }
+  await indexDates(dir).catch(() => {
+    throw new SettingsError(`${dir} holds no index.json that can be read`);
+  });
+  return { from: { dir } };
+}
+
+function repoId(id = OFFICIAL): string {
+  try {
+    return packageRepoIdOf({ repoId: id });
+  } catch {
+    throw new SettingsError(
+      "YURT_PACKAGES_REPO_ID is not the id of a trust entry",
+    );
+  }
+}
+
+function relay(env: Record<string, string>): Relay | undefined {
+  const {
+    YURT_RELAY_ALLOW: allow,
+    YURT_RELAY_PORTS: ports,
+    YURT_RELAY_PRIVATE_NETS: privateNets,
+    YURT_RELAY_PRIVATE_NAMES: privateNames,
+  } = env;
+  if (allow === undefined) {
+    if ((ports ?? privateNets ?? privateNames) === undefined) return undefined;
+    throw new SettingsError(
+      "YURT_RELAY_ALLOW is not set, but another YURT_RELAY_ setting is",
+    );
+  }
+  try {
+    const reach = reachOf(ports, privateNets, allow, privateNames);
+    return { reach, allow, privateNets, privateNames };
+  } catch (error) {
+    const why = (error as Error).message.replace(/\s+/g, " ");
+    throw new SettingsError(`YURT_RELAY_: ${why}`);
+  }
 }
 
 function originOf(value: string | undefined): URL {

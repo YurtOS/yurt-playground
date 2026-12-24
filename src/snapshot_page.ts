@@ -13,6 +13,7 @@ import type {
   SnapshotDemoFromWorker,
   SnapshotDemoToWorker,
 } from "./snapshot_worker.ts";
+import { watchServerSession } from "./server_session.ts";
 import { siteUrl } from "./site_url.ts";
 
 function element<T extends HTMLElement>(id: string): T {
@@ -57,6 +58,7 @@ export function startSnapshotDemo(): void {
   }
 
   const worker = new Worker(siteUrl("./snapshot.bundle.js"));
+  watchServerSession(worker);
   attachGuestWorkerFactory(worker);
   const send = (message: SnapshotDemoToWorker) => worker.postMessage(message);
 

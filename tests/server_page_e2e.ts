@@ -18,7 +18,9 @@ import { PACKAGES_CONFIG_PATH } from "../src/package_repo.ts";
 import { PKG_RELAY_URL } from "../src/packages.ts";
 import { LAYER_CACHE } from "../src/python_layer.ts";
 import { ISOLATION_HEADERS } from "../src/site_files.ts";
+import { reachOf } from "../relay/policy.ts";
 import { newCode } from "../server/config.ts";
+import { createLog } from "../server/log.ts";
 import { createServer } from "../server/server.ts";
 
 const dist = new URL("../dist", import.meta.url);
@@ -42,17 +44,20 @@ const JUPYTER_HELP = [
   "Clear Browser Data",
 ];
 
-/** A sandbox on a server that answers {@link PACKAGES_CONFIG_PATH} with
- * `config` (404 when undefined) and has the operator's own `image`, if any:
- * what its terminal shows, `pkg`'s
+/** A sandbox on a server whose packages are checked against the entry
+ * `repoId` (undefined: it does not say which) and that has the operator's own
+ * `image`, if any: what its terminal shows, `pkg`'s
  * configuration, what was asked of `/packages/`, the other hosts the page
- * asked, and the browser's caches. */
-async function visit(browser: Browser, config: unknown, image?: string) {
+ * asked, and the browser's caches. Its relay lets tabs reach a.example, which
+ * is a server here. */
+async function visit(browser: Browser, repoId?: string, image?: string) {
   const packages: string[] = [];
+  const lines: string[] = [];
   // The server needs its address, which is known once it listens.
-  const { promise: serving, resolve: serve } = Promise.withResolvers<
+  const first = Promise.withResolvers<
     Awaited<ReturnType<typeof createServer>>
   >();
+  let serving = first.promise;
   const server = Deno.serve(
     { port: 0, hostname: "127.0.0.1", onListen: () => {} },
     async (request) => {
@@ -62,24 +67,46 @@ async function visit(browser: Browser, config: unknown, image?: string) {
         status: 404,
         headers: ISOLATION_HEADERS,
       });
-      if (pathname === `/${PACKAGES_CONFIG_PATH}`) {
-        return config === undefined
-          ? missing
-          : Response.json(config, { headers: ISOLATION_HEADERS });
-      }
-      if (pathname.startsWith("/packages/")) {
-        packages.push(pathname);
+      if (repoId === undefined && pathname === `/${PACKAGES_CONFIG_PATH}`) {
         return missing;
       }
-      return await site(request);
+      if (pathname.startsWith("/packages/")) packages.push(pathname);
+      return await site.handle(request);
     },
+  );
+  const web = Deno.serve(
+    { port: 0, hostname: "127.0.0.1", onListen: () => {} },
+    (request) => new Response(`you asked ${request.headers.get("host")}`),
   );
   const origin = `http://127.0.0.1:${server.addr.port}`;
   const code = newCode();
-  serve(createServer(
-    { origin: new URL(origin), code, image },
-    dist.pathname,
-  ));
+  const start = (ports: string) =>
+    createServer(
+      {
+        origin: new URL(origin),
+        code,
+        image,
+        packagesRepoId: repoId ?? "official",
+        relay: {
+          allow: "a.example",
+          reach: reachOf(ports, undefined, "a.example"),
+        },
+      },
+      dist.pathname,
+      {
+        log: createLog((line) => lines.push(line)),
+        network: {
+          resolve: () => Promise.resolve(["93.184.216.34"]),
+          connect: async () => {
+            const { readable, writable } = await Deno.connect({
+              port: web.addr.port,
+            });
+            return { readable, writable, close: () => {} };
+          },
+        },
+      },
+    );
+  first.resolve(start("80"));
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
@@ -107,10 +134,13 @@ async function visit(browser: Browser, config: unknown, image?: string) {
         return post.apply(this, args);
       };
     });
-    await page.goto(origin);
-    await page.getByLabel("Access code").fill(code);
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await page.locator("#sidebar").waitFor();
+    const signIn = async (page: Page) => {
+      await page.goto(origin);
+      await page.getByLabel("Access code").fill(code);
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await page.locator("#sidebar").waitFor();
+    };
+    await signIn(page);
     // #agent: the address of a section a server's page does not have.
     await page.goto(`${origin}/?start&snapshot=0#agent`, {
       waitUntil: "domcontentloaded",
@@ -169,7 +199,7 @@ async function visit(browser: Browser, config: unknown, image?: string) {
     const help: string[] = [];
     const file: string[] = [];
     let trust = { text: "", links: -1 };
-    for (const path of config === undefined ? [] : JUPYTER_PAGES) {
+    for (const path of repoId === undefined ? [] : JUPYTER_PAGES) {
       const lab = await context.newPage();
       watch(lab);
       await lab.goto(`${origin}/jupyter/${path}`);
@@ -199,6 +229,22 @@ async function visit(browser: Browser, config: unknown, image?: string) {
       }
       await lab.close();
     }
+    // The sandbox's own programs, over the relay.
+    await page.locator('[data-view-button="shell"]').click();
+    const curl = (host: string) =>
+      page.evaluate(
+        (cmd) =>
+          (globalThis as unknown as {
+            yurt: { exec(cmd: string): Promise<{ stdout: string }> };
+          }).yurt.exec(cmd).then(({ stdout }) => stdout),
+        `curl -sS --max-time 20 http://${host}/ 2>&1`,
+      );
+    const network = { off: await curl("a.example"), on: "", other: "" };
+    const toggle = page.getByTestId("network-toggle");
+    await toggle.click();
+    await toggle.filter({ hasText: "Network: on" }).waitFor();
+    network.on = await curl("a.example");
+    network.other = await curl("b.example");
     // Signing out in a tab of its own leaves the sandbox running, and its
     // programs starting.
     await page.locator('[data-view-button="shell"]').click();
@@ -218,8 +264,50 @@ async function visit(browser: Browser, config: unknown, image?: string) {
       ))
         .stdout,
     }));
+    // What this tab says of its session, while others come and go.
+    const sessions: Record<string, string | null> = {};
+    if (repoId === "official") {
+      const notice = page.getByTestId("server-session");
+      const says = async (kind: string) => {
+        await page.locator(`[data-notice=${kind}] a`).waitFor();
+        return await notice.textContent();
+      };
+      sessions.out = await says("over");
+      sessions.outCurl = await curl("a.example");
+      await signIn(away);
+      await notice.waitFor({ state: "detached" });
+      sessions.inAgain = await curl("a.example");
+      // A restart, and someone signs in before this tab asks for anything:
+      // its token and the address it knows are the old session's.
+      (await serving).stop();
+      serving = start("80");
+      await signIn(away);
+      const told = page.waitForResponse((response) =>
+        response.url() === `${origin}/session` && response.ok()
+      );
+      await curl("a.example");
+      // Read by the page, which then tells the coordinator.
+      await (await told).finished();
+      sessions.restarted = await curl("a.example");
+      sessions.restartedNotice = String(await notice.count());
+      (await serving).stop();
+      serving = start("80,81");
+      // The coordinator's own request, and no connection.
+      await page.evaluate(() =>
+        (globalThis as unknown as {
+          yurt: { exec(cmd: string): Promise<unknown> };
+        }).yurt.exec("sudo pkg update; true")
+      );
+      sessions.over = await says("over");
+      await signIn(away);
+      sessions.settings = await says("settings");
+      sessions.settingsCurl = await curl("a.example");
+    }
     return {
       origin,
+      sessions,
+      network,
+      record: lines.map((line) => JSON.parse(line)),
       jupyter,
       checks,
       signedOut,
@@ -240,6 +328,7 @@ async function visit(browser: Browser, config: unknown, image?: string) {
   } finally {
     await context.close();
     await server.shutdown();
+    await web.shutdown();
   }
 }
 
@@ -250,7 +339,7 @@ if (import.meta.main) {
   try {
     await buildStaticSite({ server: true });
     browser = await launchBrowser();
-    const named = await visit(browser, { repoId: "official" });
+    const named = await visit(browser, "official");
     expect(
       "pkg has the named entry alone",
       named.selected.match(/^id = .*$/gm)?.join() === 'id = "official"',
@@ -283,6 +372,41 @@ if (import.meta.main) {
       "after signing out the server answers nothing, and the sandbox runs on",
       named.signedOut.status === 401 && named.signedOut.ran === "Linux\n",
       named.signedOut,
+    );
+    expect(
+      "the network is off until it is turned on, and then reaches a listed name",
+      !named.network.off.includes("you asked") &&
+        named.network.on === "you asked a.example" &&
+        !named.network.other.includes("you asked"),
+      named.network,
+    );
+    const lookups = named.record.filter(({ event }) => event === "lookup")
+      .map(({ name, allowed }) => `${name} ${allowed}`);
+    expect(
+      "the server records what the sandbox asked for",
+      lookups.includes("a.example true") &&
+        lookups.includes("b.example false") &&
+        named.record.some(({ event, names, down }) =>
+          event === "connection" && names.join() === "a.example" && down > 0
+        ),
+      named.record,
+    );
+    const { sessions } = named;
+    expect(
+      "a tab whose session ended says so, and goes on in the next one",
+      !!sessions.out?.startsWith("You are signed out.") &&
+        !sessions.outCurl?.includes("you asked") &&
+        sessions.inAgain === "you asked a.example",
+      sessions,
+    );
+    expect(
+      "after a restart it goes on, and says when the settings are others",
+      sessions.restarted === "you asked a.example" &&
+        sessions.restartedNotice === "0" &&
+        sessions.over === sessions.out &&
+        !!sessions.settings?.includes("settings have changed") &&
+        sessions.settingsCurl === "you asked a.example",
+      sessions,
     );
     expect("no other host is asked", named.others.length === 0, named.others);
     expect("no other host is linked", named.links.length === 0, named.links);
@@ -326,9 +450,9 @@ if (import.meta.main) {
       own.checks,
     );
 
-    for (const config of [undefined, { repoId: "nobody" }]) {
-      const none = await visit(browser, config);
-      const which = JSON.stringify(config) ?? "no answer";
+    for (const repoId of [undefined, "nobody"]) {
+      const none = await visit(browser, repoId);
+      const which = repoId ?? "no answer";
       expect(
         `${which}: a shell, and the terminal says why there are no packages`,
         none.terminal.includes("No packages: "),

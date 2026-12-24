@@ -17,8 +17,10 @@ export type Access = {
   session(request: Request): Session | undefined;
   /** Whether `given` is the access code. */
   isCode(given: string): boolean;
-  /** A new session, as a `Set-Cookie` value. */
-  signIn(): string;
+  /** A new session, and the `Set-Cookie` value that holds it. */
+  signIn(): { id: string; cookie: string };
+  /** When `session` ends: 0 once it was signed out. */
+  deadline(session: Session): number;
   /** End `session` before its time; the `Set-Cookie` value that drops it. */
   signOut(session: Session): string;
 };
@@ -70,13 +72,15 @@ export function createAccess(
     },
     isCode: (given) => code !== undefined && same(given, code),
     signIn() {
-      const body = `${randomBytes(16).toString("base64url")}.${
-        now() + SESSION_MS
-      }`;
-      return `${name}=${body}.${mac(body).toString("base64url")}; Max-Age=${
-        SESSION_MS / 1000
-      }${attributes}`;
+      const id = randomBytes(16).toString("base64url");
+      const body = `${id}.${now() + SESSION_MS}`;
+      const value = `${body}.${mac(body).toString("base64url")}`;
+      return {
+        id,
+        cookie: `${name}=${value}; Max-Age=${SESSION_MS / 1000}${attributes}`,
+      };
     },
+    deadline: ({ id, expires }) => signedOut.has(id) ? 0 : expires,
     signOut({ id, expires }) {
       for (const [old, end] of signedOut) {
         if (end <= now()) signedOut.delete(old);
