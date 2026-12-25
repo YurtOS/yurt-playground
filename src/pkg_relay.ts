@@ -16,6 +16,7 @@
  * Spec: docs/superpowers/specs/2026-10-31-terminal-pkg-in-the-browser-design.md
  */
 import { METHOD } from "@yurt/kernel-host-interface-js";
+import { fetchRetryingBusy } from "./fetch_retry.ts";
 import {
   checkRelative,
   formatBytes,
@@ -207,14 +208,18 @@ export async function relayReply(
   try {
     // None of the guest's headers: a CORS simple request (GitHub refuses
     // the preflight a header such as If-None-Match would need).
-    response = await (options.fetch ?? fetch)(url, {
-      method: "GET",
-      cache: "no-cache",
-      redirect: "error",
-      // A server's page is behind a sign-in; another origin gets none.
-      credentials: "same-origin",
-      signal: guard.signal,
-    });
+    response = await fetchRetryingBusy(
+      () =>
+        (options.fetch ?? fetch)(url, {
+          method: "GET",
+          cache: "no-cache",
+          redirect: "error",
+          // A server's page is behind a sign-in; another origin gets none.
+          credentials: "same-origin",
+          signal: guard.signal,
+        }),
+      guard.signal,
+    );
   } catch (error) {
     guard.done();
     return text(502, `fetch ${url} failed: ${message(error)}`);

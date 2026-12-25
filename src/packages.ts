@@ -17,6 +17,7 @@
  * Installed files live in the tab's memory, like every other file in the
  * sandbox, and are gone after a reload (#81).
  */
+import { fetchRetryingBusy } from "./fetch_retry.ts";
 import {
   INSTALLED_DB_PATH,
   INSTALLED_LIST_PATH,
@@ -844,7 +845,10 @@ export const fetchWithProgress: Fetcher = async (
   onBytes,
   signal,
 ) => {
-  const response = await fetch(url, { cache: "no-cache", signal });
+  const response = await fetchRetryingBusy(
+    () => fetch(url, { cache: "no-cache", signal }),
+    signal,
+  );
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   const chunks: Uint8Array[] = [];
   let received = 0;
