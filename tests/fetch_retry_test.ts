@@ -32,6 +32,15 @@ Deno.test("a busy host is asked again, twice at most; any other answer stands", 
   }
 });
 
+Deno.test("a busy answer that took long is not waited for again", async () => {
+  const { seen, send } = answers(504, 200);
+  const slow = () =>
+    new Promise<Response>((resolve) => setTimeout(() => resolve(send()), 30));
+  const response = await fetchRetryingBusy(slow, undefined, [1, 1], 10);
+  assertEquals([response.status, seen.requests], [504, 1]);
+  await response.body?.cancel();
+});
+
 Deno.test("an abort ends the wait at once, with its reason", async () => {
   const { seen, send } = answers(503, 200);
   const stop = new AbortController();
