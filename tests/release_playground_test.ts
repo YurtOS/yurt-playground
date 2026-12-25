@@ -1065,6 +1065,7 @@ function releaseJson(tag: string, drafts: string[], missing: string[]): string {
 // The sha256 sidecars imageStepFixture's releases carry.
 const kernelWasmSha256 = "c".repeat(64);
 const imageSha256 = "d".repeat(64);
+const slimSha256 = "e".repeat(64);
 
 async function imageStepFixture(
   opts: {
@@ -1135,7 +1136,9 @@ async function imageStepFixture(
     /** What the .sha256 sidecars of the kernel wasm and the image hold
      * (defaults: kernelWasmSha256 and imageSha256 below), or missing: the
      * download fails. */
-    sidecars?: { kernel?: string; image?: string };
+    sidecars?: { kernel?: string; image?: string; slim?: string };
+    /** The image release has no slim image. */
+    noSlim?: boolean;
   },
 ) {
   const sandbox = opts.sandbox ?? "main";
@@ -1286,6 +1289,8 @@ ${
       *path=.github/actions/*:action|*path=.github/workflows/*:workflow) echo 1;;
       *) echo 0;;
     esac;;
+  "release view playground-image-"*" --repo "*" --json assets --jq .assets[].name")
+    ${opts.noSlim ? ":" : "echo playground-slim.yurtimg"};;
   "release view ${opts.imageRelease ?? "-"} "*) exit 0;;
 ${
       (opts.releases ?? []).map((tag) => `  "release view ${tag} "*) exit 0;;`)
@@ -1335,10 +1340,13 @@ ${
       norun|slow) ;;
       *) echo "in_progress - ${kernelRun}";;
     esac;;
-  "release download "*" --pattern kernel-wasm.wasm.sha256 --dir "*|"release download "*" --pattern playground-image.yurtimg.sha256 --dir "*)
+  "release download "*" --pattern kernel-wasm.wasm.sha256 --dir "*|"release download "*" --pattern playground-image.yurtimg.sha256 --dir "*|"release download "*" --pattern playground-slim.yurtimg.sha256 --dir "*)
     case \$7 in
       kernel-wasm.wasm.sha256) sum='${
       opts.sidecars?.kernel ?? kernelWasmSha256
+    }';;
+      playground-slim.yurtimg.sha256) sum='${
+      opts.sidecars?.slim ?? slimSha256
     }';;
       *) sum='${opts.sidecars?.image ?? imageSha256}';;
     esac
@@ -1453,6 +1461,7 @@ for (const ports of ["main", "pr"] as const) {
         `-f kernel_wasm_sha256=${kernelWasmSha256}`,
       );
       assertStringIncludes(native ?? "", `-f image_sha256=${imageSha256}`);
+      assertStringIncludes(native ?? "", `-f image_slim_sha256=${slimSha256}`);
       // An image built off main publishes nothing: the sidecar read is the
       // pinned image's, the one the host and CLI are tested against.
       const image = ports === "main"
@@ -1474,7 +1483,23 @@ for (const ports of ["main", "pr"] as const) {
   });
 }
 
-for (const asset of ["kernel", "image"] as const) {
+Deno.test("an image release without a slim image gives the host and CLI dispatch no slim sha256", async () => {
+  const f = await imageStepFixture({
+    validate: 1,
+    ports: "main",
+    kernel: "main",
+    noSlim: true,
+  });
+  try {
+    assertEquals(f.code, 0, f.output);
+    const native = f.dispatches.find((d) => d.includes("release-native.yml"));
+    assertStringIncludes(native ?? "", "-f image_slim_sha256= ");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+for (const asset of ["kernel", "image", "slim"] as const) {
   for (const sum of ["missing", "C".repeat(64), "c".repeat(63)]) {
     Deno.test(`a ${sum === "missing" ? "missing" : "malformed"} ${asset} sha256 sidecar (${sum.slice(0, 8)}) stops the train before the host and CLI dispatch`, async () => {
       const f = await imageStepFixture({
@@ -1489,6 +1514,8 @@ for (const asset of ["kernel", "image"] as const) {
           f.output,
           asset === "kernel"
             ? "kernel-wasm.wasm.sha256"
+            : asset === "slim"
+            ? "playground-slim.yurtimg.sha256"
             : "playground-image.yurtimg.sha256",
         );
         assertEquals(
