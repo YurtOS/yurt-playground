@@ -9,7 +9,7 @@
 #
 # Needs python3 (3.10+) and node/npm. The Python deps go into a venv under
 # jupyterlite/.venv unless JUPYTERLITE_PYTHON names an interpreter that already
-# has jupyterlite/requirements.txt installed (CI does that). A relative output
+# has jupyterlite/requirements.lock installed (CI does that). A relative output
 # dir is relative to jupyterlite/, where `jupyter lite build` runs.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -19,7 +19,7 @@ python=${JUPYTERLITE_PYTHON:-}
 if [[ -z "$python" ]]; then
   if [[ ! -x "$here/.venv/bin/python" ]]; then
     python3 -m venv "$here/.venv"
-    "$here/.venv/bin/pip" install -q --disable-pip-version-check -r "$here/requirements.txt"
+    "$here/.venv/bin/pip" install -q --disable-pip-version-check --require-hashes -r "$here/requirements.lock"
   fi
   python="$here/.venv/bin/python"
 fi

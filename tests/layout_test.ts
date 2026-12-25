@@ -925,3 +925,41 @@ Deno.test("the start screen links the bridge extension's zip, to download", asyn
   assertEquals(/href="\.\/yurt-browser-bridge\.zip"/.test(link), true, link);
   assertEquals(/\bdownload\b/.test(link), true, link);
 });
+
+Deno.test("the deploy installs its tools by hash", async () => {
+  // They run in the job that holds the Cloudflare token.
+  const read = (path: string) =>
+    Deno.readTextFile(new URL(`../${path}`, import.meta.url));
+  const deploy = await read(".github/workflows/deploy-pages.yml");
+  assertEquals(/\bnpx\b/.test(deploy), false, "npx resolves at run time");
+  assertEquals(deploy.match(/"\$WRANGLER" pages deploy/g)?.length, 2);
+  const lock = JSON.parse(await read(".github/wrangler/package-lock.json"));
+  for (
+    const [path, entry] of Object.entries<{ integrity?: string }>(lock.packages)
+  ) {
+    if (path !== "") assertEquals(typeof entry.integrity, "string", path);
+  }
+  for (
+    const file of [
+      ".github/actions/site-inputs/action.yml",
+      "jupyterlite/build.sh",
+    ]
+  ) {
+    const installs = (await read(file)).split("\n").filter((line) =>
+      /\binstall\b.*\brequirements/.test(line)
+    );
+    assertEquals(installs.length, 1, file);
+    assertEquals(
+      /--require-hashes -r \S*requirements\.lock/.test(installs[0]),
+      true,
+      file,
+    );
+  }
+  // The lock holds what requirements.txt asks for.
+  const pins = (text: string): string[] =>
+    text.match(/^[a-z][\w.-]*==[\w.]+/gm) ?? [];
+  const locked = pins(await read("jupyterlite/requirements.lock"));
+  const wanted = pins(await read("jupyterlite/requirements.txt"));
+  assertEquals(wanted.length > 0, true);
+  assertEquals(wanted.filter((pin) => !locked.includes(pin)), []);
+});

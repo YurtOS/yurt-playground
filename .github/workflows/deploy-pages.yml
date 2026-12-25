@@ -163,6 +163,19 @@ jobs:
       # wrapped it) was removed from GitHub on 2026-09-18 and every deploy
       # failed with "Unable to resolve action"; the pinned Wrangler CLI is
       # what it ran underneath, and needs no entry in the Actions allowlist.
+      # Installed by hash from .github/wrangler's lockfile, as the next step
+      # gives it the Cloudflare token. From this workflow's own commit: the
+      # branch a preview builds may be older than the lockfile.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: workflow
+          sparse-checkout: .github/wrangler
+      - name: Install wrangler
+        working-directory: workflow/.github/wrangler
+        run: |
+          npm ci --no-audit --no-fund
+          echo "WRANGLER=$PWD/node_modules/.bin/wrangler" >> "$GITHUB_ENV"
       - name: Deploy to Cloudflare Pages
         if: needs.target.outputs.mode == 'production'
         timeout-minutes: 10
@@ -174,7 +187,7 @@ jobs:
           set -euo pipefail
           [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] && [ -n "$PROJECT" ] \
             || { echo "::error::the Cloudflare secrets are not all set"; exit 1; }
-          npx --yes wrangler@4.135.0 pages deploy playground/dist \
+          "$WRANGLER" pages deploy playground/dist \
             --project-name "$PROJECT" --branch main --commit-hash "$GITHUB_SHA" --commit-dirty=false
       - name: Deploy a preview to Cloudflare Pages
         if: needs.target.outputs.mode == 'preview'
@@ -206,7 +219,7 @@ jobs:
             exit 1
           fi
           commit=$(git -C playground rev-parse HEAD)
-          npx --yes wrangler@4.135.0 pages deploy playground/dist \
+          "$WRANGLER" pages deploy playground/dist \
             --project-name "$PROJECT" --branch "$BRANCH" --commit-hash "$commit" --commit-dirty=false
           # What Cloudflare says it made (wrangler's machine-readable output).
           detail=$(jq -c 'select(.type == "pages-deploy-detailed")' "$WRANGLER_OUTPUT_FILE_PATH" | tail -n 1)
