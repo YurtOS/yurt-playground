@@ -57,10 +57,28 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Inputs are well-formed
+        env:
+          SHA: ${{ inputs.playground_sha }}
+          TRAIN: ${{ inputs.train }}
         run: |
           set -euo pipefail
-          [[ "${{ inputs.playground_sha }}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::playground_sha must be a full 40-hex commit SHA"; exit 1; }
-          [[ "${{ inputs.train }}" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::train must be a release label"; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::playground_sha must be a full 40-hex commit SHA"; exit 1; }
+          [[ "$TRAIN" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::train must be a release label"; exit 1; }
+      # This workflow runs that commit's scripts, one of them with the apt
+      # signing key, and a run on main shares main's caches. To try another
+      # commit, dispatch from its branch: such a run never publishes.
+      - name: On main, only a commit of main
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.playground_sha }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$SHA" --jq .status)
+          case $status in
+            identical | behind) ;;
+            *) echo "::error::playground_sha is not in main's history (${status:-no answer})"; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -256,17 +274,17 @@ jobs:
           # without needing this train's pins.json.
           printf '%s  playground.yurtimg\n' "$actual" > release/playground.yurtimg.sha256
           ls -l release
-      # A checksum beside each app installer (yurt-playground#154), in
-      # sha256sum's format and named for the file: `sha256sum -c
-      # Yurt-Playground-<target>.deb.sha256` next to the download checks it.
+      # A checksum beside each app installer and CLI package
+      # (yurt-playground#154), in sha256sum's format and named for the file:
+      # `sha256sum -c yurt-<target>.deb.sha256` next to the download checks it.
       - name: Checksum the installers
         working-directory: release
         run: |
           set -euo pipefail
-          for installer in Yurt-Playground-*; do
+          for installer in Yurt-Playground-* yurt-*; do
             sha256sum "$installer" > "$installer.sha256"
           done
-          cat Yurt-Playground-*.sha256
+          cat ./*.sha256
       # The release is also an apt source (scripts/apt-index.sh). On once
       # its public key is in the repository; from then on a release without
       # a signed index fails, because it would break `apt update` for
@@ -315,7 +333,11 @@ jobs:
             release/playground.yurtimg \
             release/playground.yurtimg.sha256 \
             release/yurt-aarch64-apple-darwin.tar.xz \
+            release/yurt-aarch64-apple-darwin.tar.xz.sha256 \
             release/yurt-aarch64-apple-darwin.tar.gz \
+            release/yurt-aarch64-apple-darwin.tar.gz.sha256 \
             release/yurt-x86_64-unknown-linux-gnu.deb \
+            release/yurt-x86_64-unknown-linux-gnu.deb.sha256 \
             release/yurt-aarch64-unknown-linux-gnu.deb \
+            release/yurt-aarch64-unknown-linux-gnu.deb.sha256 \
             "${apt[@]}"
