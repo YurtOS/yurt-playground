@@ -8,6 +8,7 @@
  * tests/server_page_e2e.ts's and tests/server_test.ts's.
  */
 import { join } from "node:path";
+import type { Request } from "playwright";
 import { launchBrowser } from "../scripts/browser.ts";
 
 const BOOT_MS = 180_000;
@@ -30,6 +31,33 @@ async function run(command: string, ...args: string[]): Promise<string> {
   return text.decode(stdout).trim();
 }
 const docker = (...args: string[]) => run("docker", ...args);
+
+/** Docker's new interfaces get their IPv6 addresses when their links are up,
+ * and Linux checks each for a second or two. A browser drops its downloads
+ * (ERR_NETWORK_CHANGED) when one is ready, so none starts before the addresses
+ * have stayed the same for 3 seconds. */
+async function networkSettled(): Promise<void> {
+  const started = Date.now();
+  let since = started;
+  let last = "";
+  while (Date.now() - since < 3_000) {
+    // Without the lifetimes, which count down.
+    const now = (await run("ip", "-6", "addr", "show"))
+      .replace(/^\s*valid_lft .*$/gm, "");
+    if (now !== last || / tentative/.test(now)) since = Date.now();
+    last = now;
+    if (Date.now() - started > 20_000) {
+      throw new Error(`the network did not settle:\n${now}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+/** What the page said, for a check that fails. */
+const said: string[] = [];
+const waiting = new Set<Request>();
+/** A request's address without its query, which can hold the relay's token. */
+const address = (request: Request) => request.url().split("?")[0];
 
 async function check(image: string, data: string): Promise<void> {
   await run(
@@ -81,10 +109,19 @@ async function check(image: string, data: string): Promise<void> {
     image,
   );
 
+  await networkSettled();
   const browser = await launchBrowser({ args: ["--no-proxy-server"] });
   try {
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     const page = await context.newPage();
+    page.on("console", (message) => said.push(message.text()));
+    page.on("pageerror", (error) => said.push(String(error)));
+    page.on("request", (request) => waiting.add(request));
+    page.on("requestfinished", (request) => waiting.delete(request));
+    page.on("requestfailed", (request) => {
+      waiting.delete(request);
+      said.push(`${address(request)}: ${request.failure()?.errorText}`);
+    });
     for (let tries = 0;; tries++) {
       try {
         await page.goto(origin);
@@ -156,6 +193,11 @@ async function check(image: string, data: string): Promise<void> {
       ),
       record,
     );
+  } catch (error) {
+    const page = browser.contexts()[0]?.pages()[0];
+    said.push(...[...waiting].map((r) => `${address(r)}: no answer yet`));
+    said.push(await page?.locator("body").innerText().catch(String) ?? "");
+    throw error;
   } finally {
     await browser.close();
   }
@@ -202,7 +244,10 @@ if (import.meta.main) {
     await check(image, data);
     failed = false;
   } finally {
-    if (failed) console.log(await docker("logs", NAME).catch(String));
+    if (failed) {
+      console.log(said.join("\n"));
+      console.log(await docker("logs", NAME).catch(String));
+    }
     for (const name of [NAME, `${NAME}-web`]) {
       await docker("rm", "-f", name).catch(() => {});
     }
