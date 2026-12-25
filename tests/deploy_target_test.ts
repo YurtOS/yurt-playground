@@ -214,5 +214,5 @@ Deno.test("deploy-pages.yml routes production and previews to separate steps", a
   assertMatch(preview, /\.environment/);
   assertEquals(preview.includes("GITHUB_STEP_SUMMARY"), true);
   // Exactly one step of each kind deploys.
-  assertEquals(workflow.match(/wrangler@[\d.]+ pages deploy/g)?.length, 2);
+  assertEquals(workflow.match(/"\$WRANGLER" pages deploy/g)?.length, 2);
 });

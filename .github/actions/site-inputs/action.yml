@@ -91,7 +91,7 @@ runs:
       env:
         JUPYTERLITE_PYTHON: ${{ steps.host-python.outputs.python-path }}
       run: |
-        "$JUPYTERLITE_PYTHON" -m pip install --disable-pip-version-check -q -r jupyterlite/requirements.txt
+        "$JUPYTERLITE_PYTHON" -m pip install --disable-pip-version-check -q --require-hashes -r jupyterlite/requirements.lock
         jupyterlite/build.sh
     # The kernel wasm and the playground image are published once and
     # fetched, never rebuilt here: the kernel build is deterministic on a
