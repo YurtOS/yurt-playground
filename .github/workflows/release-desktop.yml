@@ -273,6 +273,22 @@ jobs:
           # The checksum travels beside it: the CLI verifies what it fetched
           # without needing this train's pins.json.
           printf '%s  playground.yurtimg\n' "$actual" > release/playground.yurtimg.sha256
+          # The small image of the same image release, which `yurt pull
+          # playground-slim` takes (yurt-sandbox#778). It is the browser
+          # image's file; a train whose browser image is from another
+          # release has none to offer.
+          if [ "$(jq -r .browserImage.release artifacts/pins.json)" = "$tag" ]; then
+            expected=$(jq -r .browserImage.sha256 artifacts/pins.json)
+            gh release download "$tag" --repo "$repo" \
+              --pattern playground-slim.yurtimg --dir image --clobber
+            actual=$(sha256sum image/playground-slim.yurtimg | cut -d' ' -f1)
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::slim image sha256 $actual does not match the pin $expected"
+              exit 1
+            fi
+            mv image/playground-slim.yurtimg release/playground-slim.yurtimg
+            printf '%s  playground-slim.yurtimg\n' "$actual" > release/playground-slim.yurtimg.sha256
+          fi
           ls -l release
       # A checksum beside each app installer and CLI package
       # (yurt-playground#154), in sha256sum's format and named for the file:
@@ -320,6 +336,10 @@ jobs:
           if [ -e apt/yurt-archive-keyring.asc ]; then
             apt=(release/Packages release/InRelease release/yurt-archive-keyring.asc)
           fi
+          slim=()
+          if [ -e release/playground-slim.yurtimg ]; then
+            slim=(release/playground-slim.yurtimg release/playground-slim.yurtimg.sha256)
+          fi
           gh release create "$tag" \
             --target "$SHA" \
             --title "Yurt Playground ($tag)" \
@@ -340,4 +360,4 @@ jobs:
             release/yurt-x86_64-unknown-linux-gnu.deb.sha256 \
             release/yurt-aarch64-unknown-linux-gnu.deb \
             release/yurt-aarch64-unknown-linux-gnu.deb.sha256 \
-            "${apt[@]}"
+            "${slim[@]}" "${apt[@]}"

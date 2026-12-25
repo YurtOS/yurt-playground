@@ -1385,7 +1385,7 @@ fi
 # [3] the desktop host and the CLI, one run; a browser-only train carries
 # the pinned ones through instead ([4]).
 if [ "$browser_only" = 0 ] && [ "$(step_get native conclusion)" != success ]; then
-  # release-native.yml embeds both sha256s in the CLI and checks its
+  # release-native.yml embeds the sha256s in the CLI and checks its
   # downloads against them.
   native_kernel_wasm_sha256=$(sidecar_sha "$kernel_wasm_repo" "$kernel_wasm_release" kernel-wasm.wasm)
   [[ "$native_kernel_wasm_sha256" =~ ^[0-9a-f]{64}$ ]] \
@@ -1393,6 +1393,16 @@ if [ "$browser_only" = 0 ] && [ "$(step_get native conclusion)" != success ]; th
   native_image_sha256=$(sidecar_sha "$native_image_repo" "$native_image_release" playground-image.yurtimg)
   [[ "$native_image_sha256" =~ ^[0-9a-f]{64}$ ]] \
     || die "$native_image_repo@$native_image_release has no valid playground-image.yurtimg.sha256 (read '$native_image_sha256'); [3] needs it"
+  # What `yurt pull playground-slim` is held to; an older image release has
+  # no slim image, and its CLI then has no such pull.
+  native_image_slim_sha256=
+  native_image_assets=$(gh release view "$native_image_release" --repo "$native_image_repo" --json assets --jq '.assets[].name') \
+    || die "cannot list the assets of $native_image_repo $native_image_release"
+  if grep -qx playground-slim.yurtimg <<< "$native_image_assets"; then
+    native_image_slim_sha256=$(sidecar_sha "$native_image_repo" "$native_image_release" playground-slim.yurtimg)
+    [[ "$native_image_slim_sha256" =~ ^[0-9a-f]{64}$ ]] \
+      || die "$native_image_repo@$native_image_release has no valid playground-slim.yurtimg.sha256 (read '$native_image_slim_sha256'); [3] needs it"
+  fi
   if [ "$native_ref" != main ] && ! gh api "repos/$sandbox_repo/git/refs/heads/$native_ref" >/dev/null 2>&1; then
     # The branch carries main's workflow at main's head; the commits it
     # builds are the sandbox_sha and kernel_sha inputs, not the branch.
@@ -1405,7 +1415,7 @@ if [ "$browser_only" = 0 ] && [ "$(step_get native conclusion)" != success ]; th
     -f "kernel_wasm_release=$kernel_wasm_release" -f "kernel_wasm_repo=$kernel_wasm_repo" \
     -f "kernel_wasm_sha256=$native_kernel_wasm_sha256" \
     -f "image_release=$native_image_release" -f "image_repo=$native_image_repo" \
-    -f "image_sha256=$native_image_sha256" \
+    -f "image_sha256=$native_image_sha256" -f "image_slim_sha256=$native_image_slim_sha256" \
     -f "train=$train" -f "publish=$native_publish"
 fi
 
@@ -1475,6 +1485,9 @@ if grep -qx 'playground-slim.yurtimg' <<< "$image_assets"; then
     --arg sha "$(sidecar_sha "$image_repo" "$image_release" playground-slim.yurtimg)" \
     '{repo: "YurtOS/yurt-ports", rev: $ports, releaseRepo: $repo, release: $release,
       build: "scripts/build-playground-image.sh", path: "ports/playground-image/build/dist/playground-slim.yurtimg", sha256: $sha}')
+  [ -z "${native_image_slim_sha256:-}" ] || [ "$native_image_repo@$native_image_release" != "$image_repo@$image_release" ] \
+    || [ "$native_image_slim_sha256" = "$(jq -r .sha256 <<< "$slim_json")" ] \
+    || die "playground-slim.yurtimg.sha256 of $image_repo@$image_release changed since [3] read it"
   # Its pages install the Python set from the live repository
   # (src/python_install.ts), at the build of the python the image ships
   # when it ships one (pkg never replaces it): such a set must exist before
