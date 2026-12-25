@@ -629,9 +629,11 @@ let fullKernelMemoryAsked = false;
 /** The start message's `platform`: every boot and restore takes it. */
 let platformAsked: Platform | undefined;
 let sealTimer: number | undefined;
-/** The tick in flight, so a Suspend click waits for it instead of being
- *  dropped (`sealing` was a double-click guard before ticks existed). */
+/** The tick in flight: a Suspend click waits for it. */
 let tickInFlight: Promise<void> | undefined;
+/** A Suspend is under way, from its click to its end: no new tick starts
+ *  (one would take the sandbox from under it, and the click would be lost). */
+let suspending = false;
 /** Bumped by restart: a tick whose seal was taken of the guest just
  *  killed must not store it. Only the store half of a tick is awaited
  *  there; the seal half can be waiting on a compute-bound cell's next
@@ -665,18 +667,21 @@ function stopSealTicks(): void {
 let sealRequested = false;
 
 function sealTick(): Promise<void> {
-  if (tickInFlight !== undefined) {
+  if (tickInFlight !== undefined || suspending) {
     sealRequested = true;
-    return tickInFlight;
+    return tickInFlight ?? Promise.resolve();
   }
   tickInFlight = sealOnce().finally(() => {
     tickInFlight = undefined;
-    if (sealRequested) {
-      sealRequested = false;
-      void sealTick();
-    }
+    runRequestedSeal();
   });
   return tickInFlight;
+}
+
+function runRequestedSeal(): void {
+  if (!sealRequested || suspending) return;
+  sealRequested = false;
+  void sealTick();
 }
 
 async function sealOnce(): Promise<void> {
@@ -702,10 +707,13 @@ async function sealOnce(): Promise<void> {
       attachments: { cells: structuredClone(cells) },
     }, NOTEBOOK_KEY);
     await storeInFlight;
-    post({
-      type: "snapshot",
-      snapshot: { state: "running", restoredFrom, sealedAt },
-    });
+    // A Suspend waiting for this seal has the panel say so.
+    if (!suspending) {
+      post({
+        type: "snapshot",
+        snapshot: { state: "running", restoredFrom, sealedAt },
+      });
+    }
   } catch (error) {
     status(
       `seal skipped: ${error instanceof Error ? error.message : String(error)}`,
@@ -1138,11 +1146,22 @@ function teardown(current: Live): void {
 }
 
 async function suspend(): Promise<void> {
-  if (tickInFlight !== undefined) await tickInFlight;
-  const current = live;
-  if (current === undefined || sealing) return;
-  sealing = true;
+  if (live === undefined || suspending) return;
+  suspending = true;
   post({ type: "snapshot", snapshot: { state: "sealing" } });
+  try {
+    if (tickInFlight !== undefined) await tickInFlight;
+    // Read after the wait: a restart may have replaced the guest.
+    if (live !== undefined) await sealAndTearDown(live);
+  } finally {
+    suspending = false;
+    if (live === undefined) sealRequested = false;
+    else runRequestedSeal();
+  }
+}
+
+async function sealAndTearDown(current: Live): Promise<void> {
+  sealing = true;
   const startedAt = performance.now();
   // Nothing the guest writes from here reaches the page: what is unread
   // stays in the pty and goes into the image, and Resume delivers it. Read
@@ -1181,12 +1200,16 @@ async function suspend(): Promise<void> {
     if (live === current) {
       current.stopPump = pumpPtyMaster(current.mk, current.pty, onGuestOutput);
     }
-    status(
-      `suspend failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-    post({ type: "snapshot", snapshot: { state: "running" } });
+    post({ type: "snapshot", snapshot: { state: "running", restoredFrom } });
+    // An error, not a status: the panel keeps it until the next click.
+    post({
+      type: "error",
+      message:
+        `not suspended: ${
+          error instanceof Error ? error.message : String(error)
+        }. A cell can be suspended when it prints, sleeps or ends; try again ` +
+        "then.",
+    });
   } finally {
     sealing = false;
   }

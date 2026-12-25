@@ -149,7 +149,7 @@ function describeSnapshot(state: SnapshotState): string {
       return parts.length === 0 ? "running" : `running — ${parts.join("; ")}`;
     }
     case "sealing":
-      return "sealing…";
+      return "suspending: waiting for the cell to print, sleep or end…";
     case "suspended":
       return `suspended: ${
         formatBytes(state.bytes)
@@ -171,11 +171,11 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
   panel.innerHTML = `
     <div class="yurt-snapshot-title">Yurt sandbox</div>
     <div class="yurt-snapshot-state"></div>
+    <div class="yurt-snapshot-status"></div>
     <div class="yurt-snapshot-buttons">
       <button class="yurt-snapshot-suspend" type="button">Suspend</button>
       <button class="yurt-snapshot-resume" type="button">Resume</button>
-    </div>
-    <div class="yurt-snapshot-status"></div>`;
+    </div>`;
   const stateLine = panel.querySelector(".yurt-snapshot-state")!;
   const statusLine = panel.querySelector(".yurt-snapshot-status")!;
   const suspend = panel.querySelector<HTMLButtonElement>(
