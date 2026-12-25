@@ -100,6 +100,7 @@ export async function loadLocalModel(
         type: "load",
         model: modelUrl(model),
         cacheKey: modelCacheKey(model),
+        sha256: model.sha256,
         maxNumTokens: MAX_NUM_TOKENS,
       });
     });

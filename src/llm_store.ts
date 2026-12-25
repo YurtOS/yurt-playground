@@ -7,8 +7,9 @@
  * download cut short leaves no entry and is fetched again. A write that
  * fails (a network error, the quota) removes the parts it wrote: they are
  * up to gigabytes, and nothing else would find them if the next download is
- * a different model.
+ * a different model. So does one whose bytes are not the pinned ones.
  */
+import { createSHA256 } from "hash-wasm";
 
 /** Well under Safari's 2 GiB, and small enough to hold in memory while it
  * is written. */
@@ -65,11 +66,14 @@ export async function readModel(
 }
 
 /** Write `body` under `key`, in parts of `partBytes` (the last may be
- * shorter); the head entry goes last. Returns the bytes stored. */
+ * shorter). The head entry goes last, once the bytes' sha256 is `sha256`:
+ * the weights come from another host and steer the agent. Returns the bytes
+ * stored. */
 export async function storeModel(
   cache: ModelCache,
   key: string,
   body: ReadableStream<Uint8Array<ArrayBuffer>>,
+  sha256: string,
   partBytes = PART_BYTES,
 ): Promise<number> {
   const pending: Uint8Array<ArrayBuffer>[] = [];
@@ -102,13 +106,21 @@ export async function storeModel(
   // iterable.
   const reader = body.getReader();
   try {
+    const hash = await createSHA256();
     for (;;) {
       const { done, value: chunk } = await reader.read();
       if (done) break;
+      hash.update(chunk);
       pending.push(chunk);
       pendingBytes += chunk.byteLength;
       total += chunk.byteLength;
       while (pendingBytes >= partBytes) await flush(partBytes);
+    }
+    const got = hash.digest("hex");
+    if (got !== sha256) {
+      throw new Error(
+        `the downloaded model is not the pinned one: ${total} bytes with sha256 ${got}, expected ${sha256}`,
+      );
     }
     if (pendingBytes > 0) await flush(pendingBytes);
     // Inside the `try`: a quota error here must remove the parts as well.

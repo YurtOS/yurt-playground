@@ -12,6 +12,8 @@ export type ToWorker =
   | {
     type: "load";
     model: string;
+    /** What the downloaded bytes must hash to. */
+    sha256: string;
     /** Where the bytes live in Cache Storage; a pinned model's key names
      * its sha256, so a new pin is a new entry (the default: the URL). */
     cacheKey?: string;
@@ -66,7 +68,7 @@ let cancelRequested = false;
 /** The model's bytes from Cache Storage, fetching them first if absent.
  * Streamed into the cache part by part (no tee), so a 2 GB download never
  * sits in memory; the Blob read back is disk-backed. */
-async function modelBlob(url: string, key: string) {
+async function modelBlob(url: string, key: string, sha256: string) {
   return await withModelLock(
     (name, operation) => navigator.locks.request(name, operation),
     key,
@@ -111,7 +113,7 @@ async function modelBlob(url: string, key: string) {
           await cache.delete(request);
         }
       }
-      await storeModel(cache, key, counted);
+      await storeModel(cache, key, counted, sha256);
       const stored = await readModel(cache, key);
       if (stored === undefined) {
         throw new Error("model vanished from the cache");
@@ -146,6 +148,7 @@ async function instantiateGzipped(
 async function load(
   model: string,
   cacheKey: string,
+  sha256: string,
   maxNumTokens: number,
 ): Promise<void> {
   // The loader picks one of four builds (relaxed-SIMD × JSPI) and
@@ -178,7 +181,7 @@ async function load(
   await loadLiteRtLm(new URL("./llm/wasm/", self.location.href).href);
   const wasmMs = performance.now() - t;
   const wasmVariant = glue.replace(/\.js$/, ".wasm");
-  const got = await modelBlob(model, cacheKey);
+  const got = await modelBlob(model, cacheKey, sha256);
   t = performance.now();
   // No backend: the default, GPU_ARTISAN, is the one that streams the
   // weights in; the others copy the whole file into wasm memory first.
@@ -250,7 +253,12 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
   }
   try {
     if (msg.type === "load") {
-      await load(msg.model, msg.cacheKey ?? msg.model, msg.maxNumTokens);
+      await load(
+        msg.model,
+        msg.cacheKey ?? msg.model,
+        msg.sha256,
+        msg.maxNumTokens,
+      );
     } else {
       cancelRequested = false;
       await generate(msg);
