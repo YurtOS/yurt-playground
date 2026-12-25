@@ -11,6 +11,8 @@ import {
   PYTHON_SET,
   pythonInstallRequest,
   pythonInstallState,
+  recordedSealSet,
+  sealSetId,
   sealVerification,
 } from "../src/python_install.ts";
 
@@ -470,4 +472,67 @@ Deno.test("the Suspend/Resume kernel stages an image-shipped python's stdlib fro
     false,
     "the archive is fetched inside the guard",
   );
+});
+
+Deno.test("a suspended notebook's own set is found while the index offers it, however new the newest", () => {
+  const release = (name: string, build: string, over = {}) => ({
+    version: "3.14.7",
+    build,
+    yanked: false,
+    sha256: `${name}${build}`.replace(/[^0-9a-f]/g, "0").padEnd(64, "0"),
+    size: 10,
+    url: `artifacts/${name}/3.14.7/${name}-3.14.7-${build}.yurtpkg`,
+    ...over,
+  });
+  const catalog = (sealOver = {}, builds = ["yurt_6", "yurt_7"]) =>
+    ({
+      index: { schema: 1, index_version: 2, expires_at: "", packages: {} },
+      indexBytes: new Uint8Array(),
+      indexBundle: new Uint8Array(),
+      metadata: new Map(
+        ["python", "python-seal"].map((name) => [name, {
+          bytes: new Uint8Array(),
+          file: {
+            name,
+            versions: builds.map((b) =>
+              release(
+                name,
+                b,
+                name === "python-seal" && b === "yurt_6" ? sealOver : {},
+              )
+            ),
+          },
+        }]),
+      ),
+    }) as unknown as Catalog;
+  const id = sealSetId([
+    { name: "python", ...release("python", "yurt_6") },
+    { name: "python-seal", ...release("python-seal", "yurt_6") },
+  ]);
+  const found = recordedSealSet(catalog(), id, []);
+  assertEquals(found?.map((r) => `${r.name}-${r.build}`), [
+    "python-yurt_6",
+    "python-seal-yurt_6",
+  ]);
+  assertEquals(sealSetId(found!), id);
+
+  // Withdrawn, republished with other bytes, or gone: not the set.
+  assertEquals(recordedSealSet(catalog({ yanked: true }), id, []), undefined);
+  assertEquals(
+    recordedSealSet(catalog({ sha256: "f".repeat(64) }), id, []),
+    undefined,
+  );
+  assertEquals(recordedSealSet(catalog({}, ["yurt_7"]), id, []), undefined);
+  // A record this page did not write.
+  for (const bad of ["", "python", `${id};${id}`, "python@3.14.7-yurt_6:zz"]) {
+    assertEquals(recordedSealSet(catalog(), bad, []), undefined, bad);
+  }
+  // The slim image's own python decides: the set must be at its release.
+  const image = (build: string) => [{
+    name: "python",
+    version: "3.14.7",
+    build,
+  }];
+  assertEquals(recordedSealSet(catalog(), id, image("yurt_7")), undefined);
+  assertEquals(recordedSealSet(catalog(), id, image("yurt_6")), found);
 });

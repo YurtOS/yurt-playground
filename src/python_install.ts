@@ -40,6 +40,55 @@ export const PYTHON_SET = ["python", "numpy", "pyzmq", "jupyter-kernel"];
 export const SEAL_PACKAGE = "python-seal";
 export const SEAL_WASM_PATH = "/usr/local/lib/yurt/python3-seal.wasm";
 
+/** The Suspend/Resume kernel's set as a suspended notebook records it: its
+ * python and python-seal releases, `name@version-build:sha256`, joined. */
+export function sealSetId(
+  releases: readonly {
+    name: string;
+    version: string;
+    build: string;
+    sha256: string;
+  }[],
+): string {
+  return releases.map((r) => `${r.name}@${r.version}-${r.build}:${r.sha256}`)
+    .join(";");
+}
+
+/** The python and python-seal releases a suspended notebook recorded
+ * (`id`, a {@link sealSetId}), while `catalog` still offers exactly them:
+ * listed, unyanked, readable, with the same sha256, and at the python the
+ * slim image ships (`installed`), if it ships one. `undefined` otherwise,
+ * and for a record that is not such an id: the notebook is then refused. */
+export function recordedSealSet(
+  catalog: Catalog,
+  id: string,
+  installed: readonly InstalledRelease[],
+): ReturnType<typeof resolveSet> | undefined {
+  const recorded: InstalledRelease[] = [];
+  for (const part of id.split(";")) {
+    const release = /^([^@]+)@(.+)-(yurt_\d+):[0-9a-f]{64}$/.exec(part);
+    if (release === null) return undefined;
+    const [, name, version, build] = release;
+    recorded.push({ name, version, build });
+  }
+  let set: ReturnType<typeof resolveSet>;
+  try {
+    set = resolveSet(catalog, ["python", SEAL_PACKAGE], recorded);
+  } catch (error) {
+    if (error instanceof SetNotOffered) return undefined;
+    throw error;
+  }
+  const atImage = installed.every((image) =>
+    set.every((r) =>
+      r.name !== image.name ||
+      (r.version === image.version && r.build === image.build)
+    )
+  );
+  // The whole id, sha256s included: a release republished with other bytes
+  // is not the one the notebook ran.
+  return atImage && sealSetId(set) === id ? set : undefined;
+}
+
 /** How the Suspend/Resume kernel's set (python and python-seal, from
  * src/notebook_kernel_worker.ts) is verified in a sandbox of the slim
  * image, given what that sandbox's pkg has installed. pkg reuses an
