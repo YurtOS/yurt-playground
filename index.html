@@ -150,7 +150,7 @@
       </article>
       <article class="pane" id="packages">
         <h1>Packages</h1>
-        <p class="date">Updated 2026-12-22 · released independently of trains</p>
+        <p class="date">Updated 2026-12-26 · released independently of trains</p>
         <p>
           Packages come from the signed
           <a href="https://github.com/YurtOS/yurt-packages">YurtOS/yurt-packages</a>
@@ -172,27 +172,28 @@
         <div class="scroll">
           <table>
             <tr><th>Package</th><th>Version</th><th>Download</th><th>Notes</th></tr>
-            <tr><td>python</td><td>3.14.7 (yurt_6)</td><td>15.9 MB</td><td>stdlib with ssl, sqlite3, threads and ctypes</td></tr>
-            <tr><td>numpy</td><td>2.5.0 (yurt_6)</td><td>4.6 MB</td><td>needs python</td></tr>
-            <tr><td>pyzmq</td><td>26.4.0 (yurt_6)</td><td>0.09 MB</td><td>needs python</td></tr>
-            <tr><td>jupyter-kernel</td><td>0.0.1 (yurt_6)</td><td>8.0 MB</td><td>ipykernel for the Notebook and JupyterLab</td></tr>
-            <tr><td>python-seal</td><td>3.14.7 (yurt_6)</td><td>11.7 MB</td><td>the Python that notebook Suspend/Resume runs</td></tr>
-            <tr><td>python-dev</td><td>3.14.7 (yurt_6)</td><td>20.5 MB</td><td>CPython headers and static <code>libpython3.14.a</code>, for building extensions. yurt_5 (2026-12-19) also installs clang and libffi, so <code>pip install</code> can build C extensions from source; needs python. It installs setuptools too</td></tr>
-            <tr><td>setuptools</td><td>84.2.1</td><td>0.71 MB</td><td>new 2026-12-22 as its own package; python-dev and datasette install it</td></tr>
+            <tr><td>python</td><td>3.14.7 (yurt_7)</td><td>16.1 MB</td><td>stdlib with ssl, sqlite3, threads and ctypes. yurt_7 (2026-12-23) runs pure Python code faster, but crashes on very deeply nested code (<code>pip install sympy</code>)</td></tr>
+            <tr><td>numpy</td><td>2.5.0 (yurt_7)</td><td>1.0 MB</td><td>needs python</td></tr>
+            <tr><td>pyzmq</td><td>26.4.0 (yurt_7)</td><td>0.09 MB</td><td>needs python</td></tr>
+            <tr><td>jupyter-kernel</td><td>0.0.1 (yurt_7)</td><td>8.0 MB</td><td>ipykernel for the Notebook and JupyterLab</td></tr>
+            <tr><td>python-seal</td><td>3.14.7 (yurt_7)</td><td>11.8 MB</td><td>the Python that notebook Suspend/Resume runs</td></tr>
+            <tr><td>python-dev</td><td>3.14.7 (yurt_7)</td><td>20.7 MB</td><td>CPython headers and static <code>libpython3.14.a</code>, for building extensions. yurt_5 (2026-12-19) also installs clang and libffi, so <code>pip install</code> can build C extensions from source; needs python. It installs setuptools too</td></tr>
+            <tr><td>pip</td><td>26.1.0 (yurt_1)</td><td>3.5 MB</td><td>python installs it. yurt_1 (2026-12-23) starts faster</td></tr>
+            <tr><td>setuptools</td><td>84.2.1 (yurt_1)</td><td>1.85 MB</td><td>new 2026-12-22 as its own package; python-dev and datasette install it</td></tr>
             <tr><td>datasette</td><td>0.65.5 (yurt_1)</td><td>3.5 MB</td><td>new 2026-12-22: explore and publish SQLite data in the browser</td></tr>
             <tr><td>libffi</td><td>3.8.0</td><td>0.02 MB</td><td>new 2026-12-19: library and headers; python-dev installs it</td></tr>
-            <tr><td>node</td><td>22.23.3 (yurt_3)</td><td>18.5 MB</td><td>child processes (<code>child_process</code>) work; yurt_3 (2026-12-22) is built with Guest SDK 0.0.57</td></tr>
+            <tr><td>node</td><td>22.23.3 (yurt_4)</td><td>19.0 MB</td><td>child processes (<code>child_process</code>) work; yurt_4 (2026-12-24) loads native addons that are built for Yurt</td></tr>
             <tr><td>gemini-cli</td><td>0.64.0</td><td>17.0 MB</td><td>needs node</td></tr>
             <tr><td>perl</td><td>5.44.0 (yurt_2)</td><td>22.3 MB</td><td>with Encode</td></tr>
             <tr><td>gettext</td><td>1.0.0 (yurt_2)</td><td>7.2 MB</td><td><code>msgfmt</code> and friends</td></tr>
             <tr><td>rtk</td><td>0.50.0</td><td>3.9 MB</td><td></td></tr>
             <tr><td>pkgconf</td><td>3.0.7 (yurt_1)</td><td>0.12 MB</td><td></td></tr>
             <tr><td>make</td><td>4.4.1 (yurt_2)</td><td>0.2 MB</td><td></td></tr>
-            <tr><td>zstd</td><td>1.5.7 (yurt_1)</td><td>0.55 MB</td><td></td></tr>
+            <tr><td>zstd</td><td>1.5.7 (yurt_2)</td><td>0.56 MB</td><td></td></tr>
             <tr><td>git</td><td>2.55.0 (yurt_2)</td><td>10.9 MB</td><td>not in the image any more: <code>sudo pkg install git</code></td></tr>
             <tr><td>jq</td><td>1.8.2 (yurt_1)</td><td>0.48 MB</td><td></td></tr>
             <tr><td>sqlite</td><td>3.53.1 (yurt_3)</td><td>1.62 MB</td><td><code>sqlite3</code> and the library</td></tr>
-            <tr><td>xz</td><td>5.8.1 (yurt_1)</td><td>0.29 MB</td><td></td></tr>
+            <tr><td>xz</td><td>5.8.1 (yurt_2)</td><td>0.29 MB</td><td></td></tr>
             <tr><td>ncurses</td><td>6.5.0</td><td>0.28 MB</td><td>library and headers</td></tr>
             <tr><td>zsh</td><td>5.9.0 (yurt_5)</td><td>0.79 MB</td><td>needs ncurses. yurt_3 (2026-10-31) no longer dies with "Illegal instruction" on the first key; <code>sudo pkg upgrade</code> picks it up</td></tr>
             <tr><td>go</td><td>1.28.0-devel (yurt_6)</td><td>59.9 MB</td><td><code>go build</code> runs inside the sandbox; one thread. yurt_5 (2026-12-10) builds programs that can be checkpointed; yurt_6 (2026-12-19) starts other programs on kernel 0.0.27. A first <code>go build</code> in the browser compiles the standard library (about 13 minutes); the Go page starts from a snapshot that has it already</td></tr>
@@ -209,6 +210,53 @@
           built together: numpy and pyzmq are compiled into the interpreter.
           Install them together, at the same build.
         </p>
+      </article>
+      <article class="pane" id="playground-2026.12.26-7f31fe0">
+        <h1>playground-2026.12.26-7f31fe0</h1>
+        <p class="date">2026-12-26 · browser and desktop · kernel 0.0.35, build 7f31fe0</p>
+        <p class="summary">Commands start faster in the browser and Python runs faster. The <code>yurt</code> command line can build an ordinary Dockerfile, go back to an earlier copy of a sandbox, and show what left one.</p>
+        <h2>Highlights</h2>
+        <ul>
+          <li>
+            <strong>Commands start faster in the tab.</strong> A new program now reuses what an ended program of the same sandbox left behind, with its memory zeroed first. That change took <code>/bin/true</code> from 33 to 24 ms (headless Chromium on a 4-CPU cloud machine).
+          </li>
+          <li>
+            <strong>Faster Python.</strong> <code>python3</code> is now built with a performance profile. Pure Python code takes about 13% less time (measured in a sandbox of the command line).
+          </li>
+          <li>
+            <strong><code>apt-get</code>, <code>apt</code> and <code>apk</code></strong> work in the sandbox as other names of <code>pkg</code>. They install Yurt packages, not Debian or Alpine ones, and say clearly when there is none.
+          </li>
+          <li>
+            <strong><code>pip</code> starts faster:</strong> <code>pip --version</code> takes 1.4 s instead of 2.5 s (measured in a sandbox of the command line).
+          </li>
+          <li>
+            <strong>Kernel 0.0.35.</strong> Fixes that bring futexes, sockets, job control and forks closer to Linux.
+          </li>
+          <li>
+            <strong>Saved sandboxes.</strong> A file saved with <em>Save sandbox</em> loads only in the release that saved it, so files from earlier releases do not load here.
+          </li>
+          <li>
+            New snapshots for desktop (62.9 MB), tablet and phone (60.9 MB), Go (103.9 MB) and Playwright (51.7 MB). The browser downloads one again on the first visit.
+          </li>
+        </ul>
+        <h2>Desktop app and <code>yurt</code> command line</h2>
+        <ul>
+          <li><strong><code>yurt build</code> runs an ordinary Dockerfile</strong> on a Yurt base image, with several stages and <code>RUN --mount</code>. What it does not support it refuses before it runs anything.</li>
+          <li><strong>Go back in time.</strong> <code>yurt run -d --rewind</code> copies a sandbox about once a minute, and <code>yurt rewind NAME</code> starts a new one from a copy.</li>
+          <li><strong>See what left a sandbox.</strong> <code>yurt run --gate-log on</code> records its connections, and <code>yurt gate-log NAME</code> lists them. With <code>--gate-log strict</code>, what cannot be recorded does not leave.</li>
+          <li><strong>Sandbox processes are confined on macOS too,</strong> and so is the desktop app's runtime on Linux and macOS. Where that is not possible, a runtime does not start; <code>YURT_UNCONFINED_RUNTIMES=1</code> runs it without the protection. Yurt is not yet a supported security boundary for hostile programs.</li>
+          <li><strong>Why a sandbox is slow or stopped.</strong> <code>yurt top</code> shows what each thread waits in, <code>yurt inspect</code> what the sandbox uses and how long its start took, and an ended sandbox says when memory ran out or which fault stopped it.</li>
+          <li><strong>Less waiting on first use.</strong> The image's shared libraries come compiled for your machine. When a program still has to be compiled, <code>yurt</code> says so.</li>
+          <li><strong>pandas</strong> is ready to install: <code>pip install pandas</code> takes a build that comes with the image.</li>
+          <li>Commands that name no user now run as the user the image names.</li>
+          <li><code>yurt</code> on Linux still needs Linux 6.2 or newer, with Landlock.</li>
+          <li><strong>Checkpoints from earlier releases do not restore,</strong> because the checkpoint format changed again. Take the checkpoint again with this release.</li>
+        </ul>
+        <h2>Known problems</h2>
+        <ul>
+          <li><code>pip install sympy</code> crashes Python. The new <code>python3</code> handles less deeply nested code than the last one; a fix is made and comes with the next Python build.</li>
+          <li>The known problems of playground-2026.12.22-d0a5a6b.2, listed below, still apply.</li>
+        </ul>
       </article>
       <article class="pane" id="playground-2026.12.23-05b5f56.2">
         <h1>playground-2026.12.23-05b5f56.2</h1>
