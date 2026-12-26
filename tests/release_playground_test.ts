@@ -4191,6 +4191,7 @@ const SET_AT = (builds: number[], python = "3.14.7") => ({
   numpy: builds.map((n) => `2.5.0@yurt_${n}`),
   pyzmq: builds.map((n) => `26.4.0@yurt_${n}`),
   "jupyter-kernel": builds.map((n) => `0.0.1@yurt_${n}`),
+  "python-browser": builds.map((n) => `3.14.7@yurt_${n}`),
   "python-seal": builds.map((n) => `3.14.7@yurt_${n}`),
 });
 

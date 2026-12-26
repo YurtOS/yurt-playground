@@ -14,6 +14,7 @@ import {
   recordedSealSet,
   sealSetId,
   sealVerification,
+  useBrowserPython,
 } from "../src/python_install.ts";
 
 const artifact = {
@@ -48,6 +49,7 @@ Deno.test("a slim image installs the Python set, Python first, from the live ind
       "numpy",
       "pyzmq",
       "jupyter-kernel",
+      "python-browser",
       "zsh",
       "make",
       "jq",
@@ -60,6 +62,65 @@ Deno.test("a slim image installs the Python set, Python first, from the live ind
   });
   assertEquals(PYTHON_SET[0], "python");
   assertEquals(pythonInstallState(pins), { available: true, reason: "" });
+});
+
+Deno.test("the browser's interpreter takes python3's place; without it python3 stays", async () => {
+  // The script itself, in a scratch root and without sudo.
+  const root = await Deno.makeTempDir();
+  const run = async (_files: unknown[], script: string) => {
+    const { code, stdout, stderr } = await new Deno.Command("sh", {
+      args: [
+        "-c",
+        script.replaceAll("/usr/local", root).replace("sudo ", ""),
+      ],
+    }).output();
+    const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+    return { code, stdout: text(stdout), stderr: text(stderr) };
+  };
+  const browser = `${root}/lib/yurt/python3-browser.wasm`;
+  const python3 = `${root}/bin/python3`;
+  const warned: unknown[][] = [];
+  const warn = console.warn;
+  console.warn = (...args) => warned.push(args);
+  try {
+    await Deno.mkdir(`${root}/bin`);
+    await Deno.mkdir(`${root}/lib/yurt`, { recursive: true });
+    await Deno.writeTextFile(python3, "ordinary");
+    // A set without it (Go's), or a second run.
+    await useBrowserPython({ stageAndRun: run });
+    assertEquals(await Deno.readTextFile(python3), "ordinary");
+    await Deno.writeTextFile(browser, "browser", { mode: 0o755 });
+    await useBrowserPython({ stageAndRun: run });
+    assertEquals(await Deno.readTextFile(python3), "browser");
+    assertEquals((await Deno.stat(python3)).mode! & 0o777, 0o755);
+    // Moved: one interpreter in the tab's memory, not two.
+    await assertRejects(() => Deno.stat(browser), Deno.errors.NotFound);
+    assertEquals(warned, []);
+    // A failure is said, and fails no install.
+    await useBrowserPython({
+      stageAndRun: () =>
+        Promise.resolve({ code: 1, stdout: "", stderr: "no root" }),
+    });
+    await useBrowserPython({
+      stageAndRun: () => Promise.reject(new Error("no spawn")),
+    });
+    assertEquals(warned.length, 2);
+  } finally {
+    console.warn = warn;
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("a stored Python layer holds the browser's interpreter", async () => {
+  // A scoped source check (the worker is not loadable in a test).
+  const source = await Deno.readTextFile(
+    new URL("../src/coordinator_worker.ts", import.meta.url),
+  );
+  assertEquals(
+    /await useBrowserPython\(workerPackageHost\(session\)\);\s*between\.after\(\);/
+      .test(source),
+    true,
+  );
 });
 
 Deno.test("a slim image pin is an artifact pin like the others", () => {
@@ -269,6 +330,7 @@ function setCatalog(builds: number[]): Catalog {
     numpy: "2.5.0",
     pyzmq: "26.4.0",
     "jupyter-kernel": "0.0.1",
+    "python-browser": "3.14.7",
     // The command line tools: one release each, at their own build.
     zsh: "5.9.0",
     make: "4.4.1",

@@ -1680,7 +1680,7 @@ Deno.test("markInstalled leaves out what the image has outside pkg, and python-s
     ["rtk", "Installed", false],
   ]);
   // Each package left out by name says why.
-  assertEquals([...NOT_LISTED.keys()], ["python-seal"]);
+  assertEquals([...NOT_LISTED.keys()], ["python-seal", "python-browser"]);
   for (const why of NOT_LISTED.values()) assert(why.length > 0);
 });
 
