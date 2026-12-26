@@ -48,6 +48,9 @@ type PlaygroundKernelBridge = {
 
 type SnapshotState =
   | { state: "booting" }
+  /** The start or restart failed. A restart tries again, unless only a
+   *  `reload` can help. */
+  | { state: "failed"; reload: boolean }
   /** `notSuspended`: why the Suspend just asked for was refused. */
   | {
     state: "running";
@@ -74,6 +77,8 @@ type SnapshotKernelBridge = PlaygroundKernelBridge & {
   onError?(listener: (text: string) => void): () => void;
   suspend(): void;
   resume(): void;
+  /** `restart`, unless the kernel runs again since it failed. */
+  retry(): Promise<void>;
   forget(): void;
   onSnapshot(listener: (state: SnapshotState) => void): () => void;
   readonly snapshot: SnapshotState;
@@ -148,6 +153,10 @@ function describeSnapshot(state: SnapshotState): string {
   switch (state.state) {
     case "booting":
       return "booting the sandbox…";
+    case "failed":
+      return `not started; ${
+        state.reload ? "reload the page" : "restart the kernel"
+      } to try again`;
     case "running": {
       // Both can hold: a resumed kernel keeps sealing while cells run, and
       // the line must say so, or the tab looks unsafe to close.
@@ -264,11 +273,7 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
 class YurtKernel implements IKernel {
   constructor(
     options: IKernel.IOptions,
-    start: () => Promise<PlaygroundKernelBridge>,
-    /** Whether the worker can be asked to restart after it failed to start or
-     * restart. The coordinator cannot: it answers with a line that would hide
-     * why its boot failed. */
-    restartsAfterFailure = false,
+    start: () => Promise<PlaygroundKernelBridge | SnapshotKernelBridge>,
   ) {
     this._id = options.id;
     this._name = options.name;
@@ -281,9 +286,10 @@ class YurtKernel implements IKernel {
       try {
         await b.ready;
       } catch (error) {
-        // Restarting this kernel must reach the worker, or a failed restart
-        // could not be tried again.
-        if (restartsAfterFailure && !this._isDisposed) this._bridge = b;
+        // Restarting this kernel must reach the worker, or a failed start or
+        // restart could not be tried again. The coordinator cannot be asked:
+        // it answers with a line that would hide why its boot failed.
+        if ("retry" in b && !this._isDisposed) this._failed = b;
         throw error;
       }
       if (this._isDisposed) {
@@ -334,7 +340,11 @@ class YurtKernel implements IKernel {
     // The bridge is shared by every JupyterLite kernel on this page. A
     // restart replaces the guest for all clients, so release every other
     // client's old request state before replacing the process.
-    if (this._bridge !== undefined) {
+    if (this._failed !== undefined) {
+      this._failed.retry().catch(() => {
+        // The next kernel's `ready` reports the failure.
+      });
+    } else if (this._bridge !== undefined) {
       for (const kernel of kernels.values()) {
         kernel._prepareForGuestRestart();
       }
@@ -577,6 +587,8 @@ class YurtKernel implements IKernel {
   private _location: string;
   private _sendMessage: IKernel.SendMessage;
   private _bridge: PlaygroundKernelBridge | undefined;
+  /** The bridge of a kernel that did not start: it never had the guest. */
+  private _failed: SnapshotKernelBridge | undefined;
   private _unsubscribe: (() => void) | undefined;
   private _pending = new Map<string, PendingRequest>();
   private _awaitingIdle = new Map<string, KernelMessage.IMessage>();
@@ -696,7 +708,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
         },
       },
       create: async (options: IKernel.IOptions): Promise<IKernel> => {
-        const kernel = new YurtKernel(options, snapshotBridge, true);
+        const kernel = new YurtKernel(options, snapshotBridge);
         kernels.set(options.id, kernel);
         // A failed boot is reported through `ready` itself; nothing to add.
         kernel.ready.then(async () => {

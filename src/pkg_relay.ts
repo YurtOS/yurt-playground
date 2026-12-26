@@ -93,7 +93,7 @@ export const MAX_PATH_BYTES = 512;
 /** Connections open at once; pkg opens up to 8. */
 export const MAX_CONNECTIONS = 16;
 const HEAD_DEADLINE_MS = 10_000;
-const STALL_MS = 30_000;
+export const STALL_MS = 30_000;
 const ACCEPT_EVERY_MS = 100;
 const BACKOFF_MIN_MS = 1;
 const BACKOFF_MAX_MS = 50;

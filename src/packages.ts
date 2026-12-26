@@ -17,7 +17,7 @@
  * Installed files live in the tab's memory, like every other file in the
  * sandbox, and are gone after a reload (#81).
  */
-import { fetchRetryingBusy } from "./fetch_retry.ts";
+import { BUSY_WAITS_MS, fetchRetryingBusy } from "./fetch_retry.ts";
 import {
   INSTALLED_DB_PATH,
   INSTALLED_LIST_PATH,
@@ -839,15 +839,17 @@ export const METADATA_MAX_BYTES = 4 * 1024 * 1024;
 /** `fetch` with progress, failing unless the response is OK, and as soon as
  * the response passes `limit` bytes, so a response larger than the index
  * says is never held whole (the tablet limit counts on it). */
-export const fetchWithProgress: Fetcher = async (
-  url,
-  limit,
-  onBytes,
-  signal,
-) => {
+export const fetchWithProgress = async (
+  url: string,
+  limit: number,
+  onBytes?: (received: number) => void,
+  signal?: AbortSignal,
+  waitsMs = BUSY_WAITS_MS,
+): Promise<Uint8Array> => {
   const response = await fetchRetryingBusy(
     () => fetch(url, { cache: "no-cache", signal }),
     signal,
+    waitsMs,
   );
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   const chunks: Uint8Array[] = [];

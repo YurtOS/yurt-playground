@@ -149,6 +149,9 @@ export type NotebookKernelToWorker =
 
 export type SnapshotState =
   | { state: "booting" }
+  /** The start or restart failed (the "error" message says why). A restart
+   *  tries again, unless only a `reload` can help. */
+  | { state: "failed"; reload: boolean }
   /** `notSuspended`: why the Suspend just asked for was refused. */
   | {
     state: "running";
@@ -876,8 +879,9 @@ let sealCatalog: Catalog | undefined;
  * its seals. Not `sealCatalog`'s: this page cannot check the index's signature,
  * and a forged number would make later starts wait for an index that new. */
 let setIndexVersion: number | undefined;
-/** Why the last `start` failed, for a restart asked for after it. */
-let startFailure: string | undefined;
+/** How the last `start` failed. A restart tries it again, unless only a
+ * `reload` helps. */
+let startFailure: { message: string; reload: boolean } | undefined;
 
 /** The slim image's Python set for this kernel, or `undefined` on the full
  * image. Throws, naming the set, when the set has no python-seal: the
@@ -1012,6 +1016,7 @@ async function verifySealSet(
       `Suspend/Resume is not available: the Python ${set.label} set did not verify: ${
         error instanceof Error ? error.message : String(error)
       }`,
+      { cause: error },
     );
   } finally {
     (session.dispose ?? session.stop)();
@@ -1431,12 +1436,11 @@ async function restart(): Promise<void> {
   }
   const current = live ?? respawnIn;
   if (current === undefined && !bootOnRestart) {
-    // Nothing to restart: the kernel failed to start. Said, so the restart
-    // that asked does not wait for a ready that never comes. (While it is
-    // still starting, its own ready answers.)
-    if (startFailure !== undefined) {
-      post({ type: "error", message: startFailure });
-    }
+    // The kernel failed to start: start it again, which resumes a stored
+    // notebook. (While it is still starting, its own ready
+    // answers.)
+    if (startFailure?.reload) throw new Error(startFailure.message);
+    if (startFailure !== undefined) await start();
     return;
   }
   failAllCells("Kernel restarted before the request completed");
@@ -1472,6 +1476,10 @@ async function restart(): Promise<void> {
   } catch (error) {
     respawnIn = current;
     post({
+      type: "snapshot",
+      snapshot: { state: "failed", reload: isGuestMemoryRefusal(error) },
+    });
+    post({
       type: "error",
       message: `restart failed: ${
         error instanceof Error ? error.message : String(error)
@@ -1504,20 +1512,46 @@ async function bootVerified(): Promise<Live> {
   return await bootFresh(kernelBytes!, kernelSha!);
 }
 
-async function start(isolated: boolean): Promise<void> {
-  if (started) return;
-  started = true;
-  if (!isolated) throw new Error("not crossOriginIsolated");
-  if (await anotherSandboxRunning(300, PRESENCE_CHANNEL)) {
-    throw new Error("this notebook kernel is already running in another tab");
+async function start(): Promise<void> {
+  startFailure = undefined;
+  // A start that is tried again reads the index again: the last one may have
+  // failed for an index that was too old.
+  sealCatalog = undefined;
+  // And may resolve a newer set, whose interpreter is another one.
+  guestBytes = undefined;
+  try {
+    await startOnce();
+  } catch (error) {
+    // Refused memory: this page still holds what the start took, so another
+    // try is refused too, maybe for the kernel's own memory. That error looks
+    // like a broken image, and the stored notebook would be dropped for it.
+    const reload = isGuestMemoryRefusal(error) || !isolatedPage;
+    startFailure = {
+      message: error instanceof Error ? error.message : String(error),
+      reload,
+    };
+    post({ type: "snapshot", snapshot: { state: "failed", reload } });
+    throw error;
   }
-  announceSandbox(PRESENCE_CHANNEL);
+}
+
+/** Whether this page has told the other tabs of its kernel. */
+let announced = false;
+
+async function startOnce(): Promise<void> {
+  if (!isolatedPage) throw new Error("not crossOriginIsolated");
+  if (!announced) {
+    if (await anotherSandboxRunning(300, PRESENCE_CHANNEL)) {
+      throw new Error("this notebook kernel is already running in another tab");
+    }
+    announceSandbox(PRESENCE_CHANNEL);
+    announced = true;
+  }
   post({ type: "snapshot", snapshot: { state: "booting" } });
   status("loading kernel");
   kernelBytes = await fetchPlaygroundBytes("./yurt_kernel.wasm");
   const kernelSha256 = await sha256Hex(kernelBytes);
   kernelSha = kernelSha256;
-  isolatedPage = isolated;
   let stored = await loadSnapshot(NOTEBOOK_KEY);
   // An image of another kernel build is dropped below, so its set is no
   // reason to stay on an older one.
@@ -1623,12 +1657,10 @@ self.onmessage = async (event: MessageEvent<NotebookKernelToWorker>) => {
         if (msg.sealEveryMs !== undefined) sealEveryMs = msg.sealEveryMs;
         fullKernelMemoryAsked = msg.fullKernelMemory === true;
         platformAsked = msg.platform === "desktop" ? "desktop" : undefined;
-        try {
-          await start(msg.isolated);
-        } catch (error) {
-          startFailure = error instanceof Error ? error.message : String(error);
-          throw error;
-        }
+        if (started) return;
+        started = true;
+        isolatedPage = msg.isolated;
+        await start();
         return;
       case "jupyter-send":
         if (!answerLocally(msg.message, msg.channel)) {

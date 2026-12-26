@@ -35,6 +35,11 @@ export type SnapshotKernelBridge = {
   readonly ready: Promise<void>;
   /** Replace the guest Python with a fresh process; `ready` follows it. */
   restart(): Promise<void>;
+  /** `restart`, but only if the kernel is not running: its last start or
+   * restart failed. Every notebook that saw it fail asks for this, and only
+   * the first may start it: another would replace the guest that came back,
+   * and drop the stored notebook in it. */
+  retry(): Promise<void>;
   send(message: JupyterMessage, channel: JupyterRequestChannel): void;
   onMessage(
     listener: (message: JupyterMessage, channel: JupyterChannel) => void,
@@ -87,6 +92,11 @@ export function startSnapshotKernel(
       rejectReady = reject;
     });
   let ready = arm();
+  const askRestart = (): Promise<void> => {
+    const next = arm();
+    worker.postMessage({ type: "jupyter-restart" });
+    return next;
+  };
   worker.onmessage = (event: MessageEvent<NotebookKernelFromWorker>) => {
     const msg = event.data;
     switch (msg.type) {
@@ -145,11 +155,11 @@ export function startSnapshotKernel(
       return snapshot;
     },
     restart() {
-      ready = ready.catch(() => {}).then(() => {
-        const next = arm();
-        worker.postMessage({ type: "jupyter-restart" });
-        return next;
-      });
+      ready = ready.catch(() => {}).then(askRestart);
+      return ready;
+    },
+    retry() {
+      ready = ready.catch(askRestart);
       return ready;
     },
     send(message, channel) {
