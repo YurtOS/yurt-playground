@@ -239,6 +239,8 @@ async function kernelReleaseFor(opts: {
    * made meanwhile at the train's commit or at another one, or makes it and
    * loses the answer. */
   tagCreate?: "refused" | "raced" | "taken" | "lost";
+  /** The train's commit is on a branch, not in main's history. */
+  offMain?: boolean;
   /** What main's scripts/verify-full-tier.sh does: passes (the default),
    * refuses, or cannot be fetched. */
   verifier?: "refuse" | "missing";
@@ -268,6 +270,10 @@ async function kernelReleaseFor(opts: {
   await git(origin, "reset", "-q", "--hard", "HEAD~1");
   await commit("train");
   const sha = await git(origin, "rev-parse", "HEAD");
+  if (opts.offMain) {
+    await git(origin, "branch", "topic");
+    await git(origin, "reset", "-q", "--hard", "HEAD~1");
+  }
   const other = opts.originTakesNext ? elsewhere : "d".repeat(40);
   await command("git", ["clone", "-q", origin, join(dir, "kernel")]);
   if (opts.noOrigin) await Deno.remove(origin, { recursive: true });
@@ -493,6 +499,12 @@ for (
       { tagCreate: "taken" },
       "yurtos-kernel's kernel-v0.0.6 names dddd",
       1,
+    ],
+    [
+      "a commit that is not on main",
+      { offMain: true },
+      "is not in the history of origin/main",
+      0,
     ],
     [
       "a commit without a green full tier",
@@ -1213,6 +1225,8 @@ async function imageStepFixture(
     /** The pins.json the train starts from, built from the fixture's shas
      * (replaces the default). */
     pins?: (shas: Record<string, { main: string; pr: string }>) => unknown;
+    /** What `gh release view` says of a tag that is not in `releases`. */
+    cleanupLookup?: string;
     /** Release tags that exist (`gh release view` succeeds). */
     releases?: string[];
     /** Release tags that are drafts. */
@@ -1397,7 +1411,9 @@ ${
       (opts.releases ?? []).map((tag) => `  "release view ${tag} "*) exit 0;;`)
         .join("\n")
     }
-  "release view"*) exit 1;;
+  "release view"*) echo ${
+      opts.cleanupLookup ?? "release not found"
+    } >&2; exit 1;;
   "api repos/YurtOS/yurt-ports/commits/main --jq .sha") echo ${shas.ports.main};;
   "api repos/YurtOS/yurt-sandbox/commits/main --jq .sha") echo ${shas.sandbox.main};;
   "api repos/YurtOS/yurt-packages/releases --paginate"*) echo jupyter-payload-x;;
@@ -1417,7 +1433,7 @@ ${
     rm -rf "${refs}/\$repo/\${4#repos/YurtOS/*/git/refs/heads/}";;
   "api repos/YurtOS/"*"/git/refs/heads/"*)
     repo=\${2#repos/YurtOS/}; repo=\${repo%%/*}
-    [ -d "${refs}/\$repo/\${2#repos/YurtOS/*/git/refs/heads/}" ];;
+    [ -d "${refs}/\$repo/\${2#repos/YurtOS/*/git/refs/heads/}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; };;
   "api repos/YurtOS/yurtos-kernel/git/ref/tags/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
   "api repos/YurtOS/yurtos-kernel/releases/tags/${kernelTag} --jq .tag_name")
     n=$(($(cat "${dir}/release-looks" 2>/dev/null || echo 0) + 1))
@@ -1547,6 +1563,23 @@ Deno.test("a rehearsal of a ports commit off main builds the image from a valida
       `api -X DELETE repos/YurtOS/yurt-ports/git/refs/heads/validate/${f.train}`,
     );
     assertEquals(f.leftBranches, 0, "the validate branch was not deleted");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a rehearsal whose leftovers cannot be looked up stops and keeps its state", async () => {
+  const f = await imageStepFixture({
+    validate: 1,
+    ports: "pr",
+    kernel: "main",
+    cleanupLookup: "HTTP 502: Bad Gateway",
+  });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "could not look up");
+    assertStringIncludes(f.output, "HTTP 502: Bad Gateway");
+    assertEquals(f.stateLeft, true, "the state file is gone");
   } finally {
     await f.cleanup();
   }

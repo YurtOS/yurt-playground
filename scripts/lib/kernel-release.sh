@@ -88,13 +88,16 @@ require_full_tier_for_tag() {
 }
 
 # yurtos-kernel's TAG at SHA: kept when it already names SHA, created
-# otherwise. A tag that names another commit stops the train. A failed create
+# otherwise, and only for a commit in the history of DIR's origin/main: the
+# release run refuses any other, which would leave a tag without a release. A tag that names another commit stops the train. A failed create
 # is judged by what the tag names afterwards: it may exist by now (made
 # meanwhile, or by a request whose answer was lost).
 ensure_kernel_tag() {
-  local tag=$1 sha=$2 tagged err
+  local dir=$1 tag=$2 sha=$3 tagged err
   tagged=$(remote_kernel_tag_commit "$tag") || exit 1
   if [ -z "$tagged" ]; then
+    git -C "$dir" merge-base --is-ancestor "$sha" origin/main 2>/dev/null \
+      || die "yurtos-kernel $sha is not in the history of origin/main (checkout: $dir), so $tag was not created; a kernel release is only of a commit on main"
     require_full_tier_for_tag "$tag" "$sha" || exit 1
     say "create yurtos-kernel's tag $tag at $sha"
     err=$(gh api -X POST repos/YurtOS/yurtos-kernel/git/refs \
@@ -153,7 +156,7 @@ kernel_release_for() {
     release=$(cat "$err"); rm -f "$err"
     [[ "$release" == *"(HTTP 404)"* ]] \
       || die "could not look up yurtos-kernel's $tag release ($release); $(resume_command)"
-    ensure_kernel_tag "$tag" "$sha" || exit 1
+    ensure_kernel_tag "$dir" "$tag" "$sha" || exit 1
     cid="kernel-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM$RANDOM"
     step_set kernel_release correlation_id "\"$cid\"" || exit 1
     say "dispatch YurtOS/yurtos-kernel release-kernel.yml publish=true tag=$tag sha=$sha ($cid)"

@@ -1433,18 +1433,29 @@ if [ "$validate" = 1 ]; then
   else
     say "validated: every artifact of $train built and tested against the train's own artifacts"
   fi
+  # exists_on_github NAME GH-ARGS...: whether a lookup finds NAME. Only a "not
+  # found" answer means it is absent: any other failure keeps the state file,
+  # which says what is left.
+  exists_on_github() {
+    local name=$1 answer
+    shift
+    answer=$(gh "$@" 2>&1 >/dev/null) && return 0
+    [[ "$answer" == *"release not found"* || "$answer" == *"(HTTP 404)"* ]] \
+      || die "could not look up $name ($answer); delete it and the rest by hand (no later rehearsal does)"
+    return 1
+  }
   say "deleting the rehearsal's prereleases"
   for spec in "${rehearsal_releases[@]}"; do
     # With --image-release the train published no image or seal of its own.
-    gh release view "${spec#*:}" --repo "${spec%%:*}" >/dev/null 2>&1 || continue
+    exists_on_github "${spec%%:*} ${spec#*:}" release view "${spec#*:}" --repo "${spec%%:*}" || continue
     gh release delete "${spec#*:}" --repo "${spec%%:*}" --yes --cleanup-tag \
       || die "could not delete ${spec%%:*} ${spec#*:}; delete the rest by hand (no later rehearsal does)"
   done
-  if [ "$image_ref" != main ] && gh api "repos/$ports_repo/git/refs/heads/$image_ref" >/dev/null 2>&1; then
+  if [ "$image_ref" != main ] && exists_on_github "$ports_repo's branch $image_ref" api "repos/$ports_repo/git/refs/heads/$image_ref"; then
     gh api -X DELETE "repos/$ports_repo/git/refs/heads/$image_ref" \
       || die "could not delete $ports_repo's branch $image_ref; delete it by hand (no later rehearsal does)"
   fi
-  if [ "$native_ref" != main ] && gh api "repos/$sandbox_repo/git/refs/heads/$native_ref" >/dev/null 2>&1; then
+  if [ "$native_ref" != main ] && exists_on_github "$sandbox_repo's branch $native_ref" api "repos/$sandbox_repo/git/refs/heads/$native_ref"; then
     gh api -X DELETE "repos/$sandbox_repo/git/refs/heads/$native_ref" \
       || die "could not delete $sandbox_repo's branch $native_ref; delete it by hand (no later rehearsal does)"
   fi
