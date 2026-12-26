@@ -84,7 +84,8 @@ import {
   type StoredSnapshot,
   storeSnapshot,
 } from "./snapshot_store.ts";
-import { splitGuestLine } from "./notebook_frames.ts";
+import { splitGuestLine, takeLines } from "./notebook_frames.ts";
+import { interruptGroup } from "./notebook_interrupt.ts";
 import { stagedPath, stagedSystemPath } from "./notebook_stage.ts";
 import type { Platform } from "./device.ts";
 import { readYurtimgFile, stageYurtimg, writeRamfsFile } from "./stage.ts";
@@ -96,7 +97,6 @@ installCoordinatorWorkerProxy(() => playgroundGuestPortIsDirect());
 const GUEST_PATH = `./${PYTHON_SEAL_NAME}`;
 const CELL_SERVER_PATH = "./demo/cell_server.py";
 const CELL_SERVER_GUEST_PATH = "/usr/local/yurt/cell_server.py";
-const SIGINT = 2;
 const SIGKILL = 9;
 /** A cell that makes no syscall for this long cannot be sealed: the seal
  *  lands at the guest's next syscall, and a pure compute loop never makes
@@ -209,7 +209,7 @@ type CellState = {
   /** Cells queued behind it, in order. */
   queued: ExecuteRequest[];
   /** The tail of the guest's output that has no newline yet. */
-  partialLine: string;
+  partial: Uint8Array[];
   /** The guest's cell server marks its frames (src/notebook_frames.ts). */
   marksFrames: boolean;
   /** What the current cell has produced so far (bounded; streams, results
@@ -229,7 +229,7 @@ const cells: CellState = {
   executionCount: 0,
   current: undefined,
   queued: [],
-  partialLine: "",
+  partial: [],
   marksFrames: false,
   outputTail: [],
   error: undefined,
@@ -488,12 +488,11 @@ function answerLocally(
       reply({ status: "ok", restart: message.content.restart === true });
       return true;
     case "interrupt_request":
-      // Python alone, not a command it runs (subprocess ends its own;
-      // os.system waits for it): SIGINT raises KeyboardInterrupt in the
-      // cell, which answers with an error frame like any other.
+      // SIGINT raises KeyboardInterrupt in the cell, which answers with an
+      // error frame like any other.
       if (live !== undefined && cells.current !== undefined) {
         try {
-          live.mk.killProcess(live.process.pid, SIGINT);
+          interruptGroup(live.mk, live.process.pid);
         } catch { /* the guest is gone; its exit is reported elsewhere */ }
       }
       reply({ status: "ok" });
@@ -744,17 +743,9 @@ async function sealOnce(): Promise<void> {
   }
 }
 
-/** A command's character can be split between two reads. */
-let guestText = new TextDecoder();
-
 /** Guest output arrives as pty bytes; frames are whole lines. */
 function onGuestOutput(bytes: Uint8Array): void {
-  cells.partialLine += guestText.decode(bytes, { stream: true });
-  let newline = cells.partialLine.indexOf("\n");
-  while (newline !== -1) {
-    const line = cells.partialLine.slice(0, newline);
-    cells.partialLine = cells.partialLine.slice(newline + 1);
-    newline = cells.partialLine.indexOf("\n");
+  for (const line of takeLines(cells.partial, bytes)) {
     const { text, frame, marked } = splitGuestLine(line, cells.marksFrames);
     if (marked) cells.marksFrames = true;
     if (text !== "") {
@@ -777,8 +768,7 @@ function failAllCells(reason: string): void {
     : [cells.current, ...cells.queued];
   cells.current = undefined;
   cells.queued = [];
-  cells.partialLine = "";
-  guestText = new TextDecoder();
+  cells.partial = [];
   cells.outputTail = [];
   cells.error = undefined;
   clearRebind();
@@ -1118,12 +1108,16 @@ async function restoreStored(
   watchGuestMemoryRefusals(restored.host, () => post(memoryRefusedMessage()));
   try {
     const process = leaderOf(restored.processes, stored.pid);
-    const saved = stored.attachments?.cells as CellState | undefined;
+    const saved = stored.attachments?.cells as
+      | CellState & { partialLine?: string }
+      | undefined;
     if (saved !== undefined) {
       cells.executionCount = saved.executionCount;
       cells.current = saved.current;
       cells.queued = saved.queued ?? [];
-      cells.partialLine = saved.partialLine ?? "";
+      cells.partial = saved.partial ??
+        // From an earlier build, which kept it as text.
+        [new TextEncoder().encode(saved.partialLine ?? "")];
       cells.marksFrames = saved.marksFrames === true;
       // A record from an earlier build (the tail was a string once) is
       // restored without its tail rather than trusted: a wrong shape here

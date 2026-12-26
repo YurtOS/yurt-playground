@@ -2,6 +2,26 @@
  * the commands a cell starts (its FRAME). */
 const FRAME = "\x1e";
 
+/** The lines that `bytes` end, from the pty. What is left of the last one stays
+ * in `partial`, as bytes: a read, or a seal, can split a character. */
+export function takeLines(partial: Uint8Array[], bytes: Uint8Array): string[] {
+  const lines: string[] = [];
+  let start = 0;
+  let newline = bytes.indexOf(10);
+  while (newline !== -1) {
+    partial.push(bytes.slice(start, newline));
+    const text = new TextDecoder();
+    lines.push(
+      partial.splice(0).map((part) => text.decode(part, { stream: true }))
+        .join("") + text.decode(),
+    );
+    start = newline + 1;
+    newline = bytes.indexOf(10, start);
+  }
+  if (start < bytes.length) partial.push(bytes.slice(start));
+  return lines;
+}
+
 /** One line from the suspend/resume notebook's pty (without its newline): the
  * text a command wrote there, and the cell server's frame after it. A command
  * may leave its last line unended, so a frame can follow text.

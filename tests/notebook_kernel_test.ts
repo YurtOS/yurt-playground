@@ -17,6 +17,7 @@ import {
 } from "@yurt/kernel-host-interface-js";
 import { PYTHON_SEAL_NAME } from "../src/image_parts.ts";
 import { splitGuestLine } from "../src/notebook_frames.ts";
+import { interruptGroup } from "../src/notebook_interrupt.ts";
 import { stagedPath } from "../src/notebook_stage.ts";
 import { stageYurtimg, writeRamfsFile } from "../src/stage.ts";
 import { fetchViaHandler, repoRoot, waitFor } from "./ash_harness.ts";
@@ -203,6 +204,24 @@ Deno.test({
     assertEquals(splitGuestLine(end!, true).text, "unended");
     assert(splitGuestLine(end!, true).frame !== undefined);
 
+    // An interrupt ends what the shell started too, not only the shell.
+    const others = () =>
+      mk.listProcesses().filter((p) =>
+        p.pid !== process.pid && p.state !== "exited"
+      ).length;
+    send(mk, "subprocess.run('sleep 60 | cat', shell=True)");
+    await waitFor(() => others() === 3, "the pipeline to start", 30_000);
+    interruptGroup(mk, process.pid);
+    await waitFor(cellsDone(3), "the interrupted cell", 30_000);
+    assertEquals(errorFrames(booted.out).at(-1)?.ename, "KeyboardInterrupt");
+    await waitFor(() => others() === 0, "the pipeline to end", 10_000);
+
+    // os.system leaves the interrupt to its command, as in any Python.
+    send(mk, "import os; os.system('sleep 60')");
+    await waitFor(() => others() > 0, "os.system to start", 30_000);
+    interruptGroup(mk, process.pid);
+    await waitFor(cellsDone(4), "the os.system cell", 10_000);
+
     // Sealed with the shell and its sleep running under Python.
     send(
       mk,
@@ -210,7 +229,7 @@ Deno.test({
         "shell=True, capture_output=True, text=True).stdout",
     );
     await new Promise((resolve) => setTimeout(resolve, 1_500));
-    assert(!cellsDone(3)(), "the command is still running");
+    assert(!cellsDone(5)(), "the command is still running");
     const sealed = await mk.sealSandbox({ deadlineMs: 20_000 });
     assert(sealed.processes.length > 1, "the command is in the image");
     // Copied on every seal: BusyBox adds about 8 MiB, the whole image ~400.
@@ -231,7 +250,7 @@ Deno.test({
       resumed.runStartAsync().catch(() => {});
     }
     try {
-      await waitFor(cellsDone(3), "the command after restore", 30_000);
+      await waitFor(cellsDone(5), "the command after restore", 30_000);
       assert(
         booted.out.includes("'tick 1\\\\ntick 2\\\\ntick 3\\\\n'"),
         booted.out,

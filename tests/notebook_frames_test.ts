@@ -1,5 +1,5 @@
 import { assertEquals } from "@std/assert";
-import { splitGuestLine } from "../src/notebook_frames.ts";
+import { splitGuestLine, takeLines } from "../src/notebook_frames.ts";
 
 const frame = { t: "done", count: 1 };
 const json = JSON.stringify(frame);
@@ -23,6 +23,29 @@ Deno.test("a command's output beside a frame is split from it", () => {
         marked: false,
       });
     }
+  }
+});
+
+Deno.test("a mark in a command's output does not hide the frame after it", () => {
+  assertEquals(splitGuestLine(`a\x1eb\x1e${json}`, true), {
+    text: "a\x1eb",
+    frame,
+    marked: true,
+  });
+});
+
+Deno.test("lines come out whole however the bytes are split", () => {
+  const text = "h\u00e9llo \u{1f600}\n\nx\u20ac\nrest \u20ac";
+  const bytes = new TextEncoder().encode(text);
+  for (let size = 1; size <= bytes.length; size++) {
+    const partial: Uint8Array[] = [];
+    const lines: string[] = [];
+    for (let at = 0; at < bytes.length; at += size) {
+      lines.push(...takeLines(partial, bytes.subarray(at, at + size)));
+    }
+    assertEquals(lines, ["h\u00e9llo \u{1f600}", "", "x\u20ac"]);
+    assertEquals(takeLines(partial, new Uint8Array([10])), ["rest \u20ac"]);
+    assertEquals(partial, []);
   }
 });
 
