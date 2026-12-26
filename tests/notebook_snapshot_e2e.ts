@@ -192,6 +192,31 @@ if (import.meta.main) {
       await other.close();
     }
 
+    // A set whose signatures this browser verified is not verified again: a
+    // second visit, with nothing suspended, starts without pkg (#540).
+    if (slim) {
+      await context.addInitScript(() => {
+        const said: string[] = [];
+        Object.assign(globalThis, { yurtPanelSaid: said });
+        setInterval(() => {
+          const text = document.querySelector(".yurt-snapshot-status")
+            ?.textContent;
+          if (text && text !== said.at(-1)) said.push(text);
+        }, 20);
+      });
+      const pkgRan = async () => {
+        const visit = await openNotebook();
+        const said = await visit.evaluate(() =>
+          (globalThis as unknown as { yurtPanelSaid: string[] }).yurtPanelSaid
+        );
+        await visit.close();
+        return said.some((text) => text.includes("pkg install"));
+      };
+      if (!await pkgRan()) fail("the first visit did not verify its set");
+      if (await pkgRan()) fail("a second visit verified the same set again");
+      console.log("notebook snapshot e2e: a verified set is verified once");
+    }
+
     let page = await openNotebook();
 
     // Run the primes cell.
