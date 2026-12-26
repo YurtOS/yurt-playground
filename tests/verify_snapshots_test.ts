@@ -242,6 +242,14 @@ Deno.test("a snapshot whose set key names python-browser holds it", () => {
       "tablet: its Python set key has python-browser@3.14.7-yurt_0, its packages none",
     ],
   );
+  // A version may hold a "+" of its own.
+  assertEquals(
+    problemsWith("tabletSnapshot", (pin) => {
+      pin.builtFrom.pythonSet += "+python-browser@3.14.7+a.b-yurt_0:6";
+      pin.contents.packages.push(release("python-browser", "3.14.7+a.b"));
+    }),
+    [],
+  );
   // Another build of it than the key's is not the set the key names.
   assertEquals(
     problemsWith("tabletSnapshot", (pin) => {

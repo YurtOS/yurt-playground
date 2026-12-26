@@ -61,6 +61,7 @@ import {
   TOOL_PACKAGES,
 } from "../src/snapshot_pin.ts";
 import { BROWSER_PYTHON_PATH, PYTHON_SET } from "../src/python_install.ts";
+import { keySpecs } from "../src/python_layer.ts";
 
 /** A Python set, less python-browser: a snapshot made before that package
  * has none, and is not restored while the live index can be read (it no
@@ -219,7 +220,7 @@ export function verifySnapshotPins(
       );
       const held = new Set(pin.contents.packages.map((p) => p.name));
       const browser = `${BROWSER_PYTHON_PACKAGE}@`;
-      const keyed = set.slice(set.indexOf("/") + 1).split("+")
+      const keyed = keySpecs(set)
         .find((part) => part.startsWith(browser))?.split(":")[0];
       const has = pin.contents.packages
         .map((p) => `${p.name}@${p.version}-${p.build}`)
