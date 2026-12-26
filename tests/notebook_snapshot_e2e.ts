@@ -436,6 +436,70 @@ if (import.meta.main) {
       );
       visit = refused;
       console.log("notebook snapshot e2e: two tabs opened together share none");
+
+      // A resumed notebook runs what its image holds; a Restart starts the
+      // set's interpreter, so its signature is checked first (#549), here
+      // against an index changed after it was signed.
+      await visit.locator(".yurt-snapshot-suspend").click();
+      await waitForPanelState(visit, "suspended", 60_000);
+      await visit.evaluate(() =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open("yurt-snapshot-demo");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction("images", "readwrite");
+            tx.objectStore("images").delete("notebook-verified-set");
+            tx.oncomplete = () => resolve(open.result.close());
+            tx.onerror = () => reject(tx.error);
+          };
+        })
+      );
+      await visit.close();
+      visit = await openNotebook();
+      await cellSays(visit, "print('resumed', kept + 5)", "resumed 46");
+      const signed = `${PACKAGE_REPO_URL}index.json`;
+      const tamper = async (r: Route) => {
+        const real = repo === undefined
+          ? await (await r.fetch()).body()
+          : Buffer.from(await Deno.readFile(join(repo, "index.json")));
+        await r.fulfill({
+          body: JSON.stringify({
+            ...JSON.parse(real.toString()),
+            index_version: FORGED,
+          }),
+          headers: { "access-control-allow-origin": "*" },
+        });
+      };
+      await context.route(signed, tamper);
+      const restartVisit = async () => {
+        await visit.locator('[data-jp-item-name="restart"] button').click();
+        await visit.locator(".jp-Dialog .jp-mod-accept").click();
+      };
+      const settled = () =>
+        visit.waitForFunction(
+          () => {
+            const panel = document.querySelector<HTMLElement>(
+              ".yurt-snapshot-panel",
+            );
+            return panel?.dataset.state === "running" ||
+              panel?.dataset.state === "failed" &&
+                panel.dataset.error !== undefined;
+          },
+          undefined,
+          { timeout: 120_000 },
+        );
+      await restartVisit();
+      await waitForPanelState(visit, "booting", 10_000);
+      await settled();
+      const refusal = await visit.locator(".yurt-snapshot-panel").innerText();
+      if (!/did not verify/.test(refusal)) {
+        fail(`a Restart ran a set that did not verify: ${refusal}`);
+      }
+      await context.unroute(signed, tamper);
+      await restartVisit();
+      await waitForPanelState(visit, "running", 420_000);
+      await cellSays(visit, "print('new', 'kept' in globals())", "new False");
+      console.log("notebook snapshot e2e: a Restart verified its set");
       await visit.evaluate(() =>
         new Promise<void>((resolve, reject) => {
           const open = indexedDB.open("yurt-snapshot-demo");

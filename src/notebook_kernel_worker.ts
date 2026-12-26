@@ -1465,8 +1465,11 @@ async function restart(): Promise<void> {
   completedPending = undefined;
   try {
     await clearSnapshot(NOTEBOOK_KEY);
+    // Before a new guest in the old kernel too: the page may have resumed a
+    // notebook, which verifies nothing (#549).
+    await ensureVerified();
     live = current === undefined
-      ? await bootVerified()
+      ? await bootFresh(kernelBytes!, kernelSha!)
       : { ...current, ...await spawnCellServer(current.mk) };
     bootOnRestart = false;
     cells.executionCount = 0;
@@ -1488,12 +1491,12 @@ async function restart(): Promise<void> {
   }
 }
 
-/** A fresh boot runs the set's interpreter and stdlib: verified first. (A
- * resume runs what its snapshot holds, sealed from verified bytes.) Most of a
+/** Whatever starts the set's interpreter calls this first. (A resume runs
+ * what its snapshot holds, sealed from verified bytes.) Most of a
  * start's time, so once a week per set (VERIFIED_FOR_MS): its archives are
  * still checked against the sha256s that were verified, wherever they are
  * read. */
-async function bootVerified(): Promise<Live> {
+async function ensureVerified(): Promise<void> {
   if (sealSet !== undefined) {
     const key = verifiedSetKey({
       pythonSet: sealSet.id,
@@ -1509,7 +1512,6 @@ async function bootVerified(): Promise<Live> {
       await recordVerified(key, setIndexVersion);
     }
   }
-  return await bootFresh(kernelBytes!, kernelSha!);
 }
 
 async function start(): Promise<void> {
@@ -1638,7 +1640,8 @@ async function startOnce(): Promise<void> {
       sealSet = await resolveSealSet();
     }
   }
-  live = await bootVerified();
+  await ensureVerified();
+  live = await bootFresh(kernelBytes!, kernelSha!);
   post({ type: "snapshot", snapshot: { state: "running" } });
   post({ type: "notebook-ready" });
   // Said last, so the panel's line keeps it once the boot's own progress
