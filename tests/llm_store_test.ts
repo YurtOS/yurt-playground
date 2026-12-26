@@ -1,4 +1,5 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
+import { sha256 as hashOf } from "hash-wasm";
 import { readModel, storeModel, withModelLock } from "../src/llm_store.ts";
 
 /** A Cache that refuses a body over `limit` bytes, as Safari's does over
@@ -59,6 +60,9 @@ function model(bytes: number) {
 
 const KEY = "/llm/m.litertlm?sha256=abc";
 
+/** The sha256 of `model(2500)`, which most cases store. */
+const PINNED = await hashOf(model(2500).data);
+
 Deno.test("model cache work for the same path is serialized across pins", async () => {
   const locks = new Map<string, Promise<void>>();
   const requestLock = async <T>(name: string, operation: () => Promise<T>) => {
@@ -106,7 +110,7 @@ Deno.test("a model bigger than one cache entry allows is stored in parts and rea
   const { cache, largest } = limitedCache(1000);
   const { data, body } = model(2500);
 
-  assertEquals(await storeModel(cache, KEY, body, 256), 2500);
+  assertEquals(await storeModel(cache, KEY, body, PINNED, 256), 2500);
 
   assert(largest.bytes <= 1000, `an entry of ${largest.bytes} bytes`);
   const blob = await readModel(cache, KEY);
@@ -130,7 +134,10 @@ Deno.test("a read chunk several parts long is split, and no put exceeds a part",
     },
   });
 
-  assertEquals(await storeModel(cache, KEY, body, 256), 3000);
+  assertEquals(
+    await storeModel(cache, KEY, body, await hashOf(data), 256),
+    3000,
+  );
 
   assert(largest.bytes <= 256, `a put of ${largest.bytes} bytes`);
   const blob = await readModel(cache, KEY);
@@ -147,7 +154,7 @@ Deno.test("a stream without async iteration (Safari 26) is stored", async () => 
   Object.defineProperty(body, Symbol.asyncIterator, { value: undefined });
   Object.defineProperty(body, "values", { value: undefined });
 
-  assertEquals(await storeModel(cache, KEY, body, 256), 2500);
+  assertEquals(await storeModel(cache, KEY, body, PINNED, 256), 2500);
 
   const blob = await readModel(cache, KEY);
   assert(blob !== undefined);
@@ -168,7 +175,7 @@ Deno.test("a download cut short leaves no model behind", async () => {
     }),
   );
 
-  await assertRejects(() => storeModel(cache, KEY, cut, 256), Error);
+  await assertRejects(() => storeModel(cache, KEY, cut, PINNED, 256), Error);
 
   assertEquals([...entries.keys()], [], "the parts written are removed");
   assertEquals(await readModel(cache, KEY), undefined);
@@ -181,7 +188,7 @@ Deno.test("a quota error mid-write leaves no parts behind", async () => {
   const { body } = model(2500);
 
   await assertRejects(
-    () => storeModel(cache, KEY, body, 256),
+    () => storeModel(cache, KEY, body, PINNED, 256),
     DOMException,
     "quota",
   );
@@ -197,7 +204,7 @@ Deno.test("a quota error on the head entry leaves no parts and no head", async (
   failAt.error = new DOMException("quota", "QuotaExceededError");
 
   await assertRejects(
-    () => storeModel(cache, KEY, model(2500).body, 256),
+    () => storeModel(cache, KEY, model(2500).body, PINNED, 256),
     DOMException,
     "quota",
   );
@@ -208,7 +215,7 @@ Deno.test("a quota error on the head entry leaves no parts and no head", async (
 
 Deno.test("a stored model missing a part reads as absent, to be fetched again", async () => {
   const { cache, entries } = limitedCache(1000);
-  await storeModel(cache, KEY, model(2500).body, 256);
+  await storeModel(cache, KEY, model(2500).body, PINNED, 256);
   const part = [...entries.keys()].find((k) => k.endsWith("&part=4"));
   assert(part !== undefined);
   entries.delete(part);
@@ -224,4 +231,25 @@ Deno.test("a model stored whole, before parts, is still read", async () => {
   const blob = await readModel(cache, KEY);
   assert(blob !== undefined);
   assertEquals(new Uint8Array(await blob.arrayBuffer()), data);
+});
+
+Deno.test("a model that is not the pinned one is refused and leaves nothing behind", async () => {
+  const { cache, entries } = limitedCache(1000);
+  const { data, body } = model(2500);
+
+  assertEquals(await storeModel(cache, KEY, body, PINNED, 256), 2500);
+  assert(await readModel(cache, KEY) !== undefined);
+  entries.clear();
+
+  // One bit off, at the same length.
+  const altered = data.slice();
+  altered[1700] ^= 1;
+  await assertRejects(
+    () => storeModel(cache, KEY, new Response(altered).body!, PINNED, 256),
+    Error,
+    "sha256",
+  );
+
+  assertEquals([...entries.keys()], []);
+  assertEquals(await readModel(cache, KEY), undefined);
 });

@@ -1,13 +1,15 @@
 /* The ipykernel-backed Yurt kernel has no UI of its own; the snapshot one has a panel. */
 
-/* The suspend/resume panel of the yurt-snapshot kernel. */
+/* The suspend/resume panel of the yurt-snapshot kernel. Its text changes under
+ * the reader's pointer, so the buttons are held still: a fixed width, and the
+ * buttons last, against the corner the panel is anchored to. */
 .yurt-snapshot-panel {
   position: fixed;
   right: 16px;
   bottom: 16px;
   z-index: 1000;
-  min-width: 220px;
-  max-width: 360px;
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 32px));
   padding: 10px 12px;
   border: 1px solid var(--jp-border-color1, #c0c0c0);
   border-radius: 6px;
@@ -31,8 +33,11 @@
   margin-right: 6px;
   padding: 3px 10px;
 }
+.yurt-snapshot-status:empty {
+  display: none;
+}
 .yurt-snapshot-status {
-  margin-top: 6px;
+  margin-bottom: 6px;
   color: var(--jp-ui-font-color2, #666);
   font-size: var(--jp-ui-font-size0, 11px);
   white-space: pre-wrap;

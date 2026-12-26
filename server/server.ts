@@ -318,7 +318,9 @@ function networkFor({ origin, relay }: Settings): NetworkConfig {
 function recordRelay(log: Log, event: RelayEvent): void {
   const { type, client, ...fields } = event;
   const session = client.slice(CALLER.length);
-  const refused = event.type === "lookup" ? !event.allowed : event.refused;
+  const refused = event.type === "lookup"
+    ? !event.allowed
+    : event.type === "connection" && event.refused;
   if (refused) log.limited(session, type, { session, ...fields });
   else log.write(type, { session, ...fields });
 }

@@ -31,7 +31,6 @@ import {
   KernelHostInterface,
   pumpPtyMaster,
   s,
-  type SandboxSealImage,
   type UserProcess,
 } from "@yurt/kernel-host-interface-js";
 import {
@@ -87,6 +86,7 @@ import { stagedPath } from "./notebook_stage.ts";
 import type { Platform } from "./device.ts";
 import { readYurtimgFile, stageYurtimg, writeRamfsFile } from "./stage.ts";
 import { workerPackageHost } from "./session_packages.ts";
+import { sealBytes } from "./seal_bytes.ts";
 import { announceSandbox, anotherSandboxRunning } from "./tab_presence.ts";
 
 installCoordinatorWorkerProxy(() => playgroundGuestPortIsDirect());
@@ -118,7 +118,7 @@ export type NotebookKernelToWorker =
     isolated: boolean;
     /** Seal this often while a cell runs; 0 disables. */
     sealEveryMs?: number;
-    /** Keep the kernel's default 1 GiB maximum even under a small cap: a
+    /** Give the kernel at least the default 1 GiB even under a small cap: a
      * tablet, or a phone on `?memory=1g` (src/device.ts fullKernelMemory). */
     fullKernelMemory?: boolean;
     /** What the kernel plans its memory as (src/device.ts
@@ -140,7 +140,13 @@ export type NotebookKernelToWorker =
 
 export type SnapshotState =
   | { state: "booting" }
-  | { state: "running"; restoredFrom?: number; sealedAt?: number }
+  /** `notSuspended`: why the Suspend just asked for was refused. */
+  | {
+    state: "running";
+    restoredFrom?: number;
+    sealedAt?: number;
+    notSuspended?: string;
+  }
   | { state: "sealing" }
   | { state: "suspended"; sealedAt: number; bytes: number; ms: number }
   | { state: "resuming" };
@@ -174,14 +180,6 @@ function post(message: NotebookKernelFromWorker): void {
 
 function status(text: string): void {
   post({ type: "status", text });
-}
-
-function imageBytes(image: SandboxSealImage): number {
-  return image.kernelMemory.byteLength +
-    image.processes.reduce(
-      (sum, process) => sum + process.memory.byteLength,
-      0,
-    );
 }
 
 // ── The Jupyter side ────────────────────────────────────────────────────
@@ -629,9 +627,11 @@ let fullKernelMemoryAsked = false;
 /** The start message's `platform`: every boot and restore takes it. */
 let platformAsked: Platform | undefined;
 let sealTimer: number | undefined;
-/** The tick in flight, so a Suspend click waits for it instead of being
- *  dropped (`sealing` was a double-click guard before ticks existed). */
+/** The tick in flight: a Suspend click waits for it. */
 let tickInFlight: Promise<void> | undefined;
+/** A Suspend is under way, from its click to its end: no new tick starts
+ *  (one would take the sandbox from under it, and the click would be lost). */
+let suspending = false;
 /** Bumped by restart: a tick whose seal was taken of the guest just
  *  killed must not store it. Only the store half of a tick is awaited
  *  there; the seal half can be waiting on a compute-bound cell's next
@@ -665,18 +665,21 @@ function stopSealTicks(): void {
 let sealRequested = false;
 
 function sealTick(): Promise<void> {
-  if (tickInFlight !== undefined) {
+  if (tickInFlight !== undefined || suspending) {
     sealRequested = true;
-    return tickInFlight;
+    return tickInFlight ?? Promise.resolve();
   }
   tickInFlight = sealOnce().finally(() => {
     tickInFlight = undefined;
-    if (sealRequested) {
-      sealRequested = false;
-      void sealTick();
-    }
+    runRequestedSeal();
   });
   return tickInFlight;
+}
+
+function runRequestedSeal(): void {
+  if (!sealRequested || suspending) return;
+  sealRequested = false;
+  void sealTick();
 }
 
 async function sealOnce(): Promise<void> {
@@ -702,14 +705,24 @@ async function sealOnce(): Promise<void> {
       attachments: { cells: structuredClone(cells) },
     }, NOTEBOOK_KEY);
     await storeInFlight;
-    post({
-      type: "snapshot",
-      snapshot: { state: "running", restoredFrom, sealedAt },
-    });
+    // A Suspend waiting for this seal, or a restart that took its guest, has
+    // the panel say so.
+    if (!suspending && live === current) {
+      post({
+        type: "snapshot",
+        snapshot: { state: "running", restoredFrom, sealedAt },
+      });
+    }
   } catch (error) {
-    status(
-      `seal skipped: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    // Not under a waiting Suspend, which says itself how it ends, nor of a
+    // guest a restart has killed.
+    if (!suspending && live === current) {
+      status(
+        `seal skipped: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   } finally {
     storeInFlight = undefined;
     sealing = false;
@@ -1035,6 +1048,9 @@ async function bootFresh(
     kernel,
     platformAsked,
     fullKernelMemoryAsked,
+    undefined,
+    undefined,
+    true,
   );
   // A suspended kernel is disposed with its guests, so a watch never
   // outlives the kernel it watches.
@@ -1082,6 +1098,8 @@ async function restoreStored(
     undefined,
     platformAsked,
     fullKernelMemoryAsked,
+    undefined,
+    true,
   ).catch(
     (error) => {
       // Refused before there was a host to watch: say so here.
@@ -1138,11 +1156,22 @@ function teardown(current: Live): void {
 }
 
 async function suspend(): Promise<void> {
-  if (tickInFlight !== undefined) await tickInFlight;
-  const current = live;
-  if (current === undefined || sealing) return;
-  sealing = true;
+  if (live === undefined || suspending) return;
+  suspending = true;
   post({ type: "snapshot", snapshot: { state: "sealing" } });
+  try {
+    if (tickInFlight !== undefined) await tickInFlight;
+    // Read after the wait: a restart may have taken the guest.
+    if (live !== undefined) await sealAndTearDown(live);
+  } finally {
+    suspending = false;
+    if (live === undefined) sealRequested = false;
+    else runRequestedSeal();
+  }
+}
+
+async function sealAndTearDown(current: Live): Promise<void> {
+  sealing = true;
   const startedAt = performance.now();
   // Nothing the guest writes from here reaches the page: what is unread
   // stays in the pty and goes into the image, and Resume delivers it. Read
@@ -1153,8 +1182,11 @@ async function suspend(): Promise<void> {
     const image = await current.mk.sealSandbox({
       deadlineMs: SEAL_DEADLINE_MS,
     });
+    // A restart took this guest: its image is not kept, and what the panel
+    // shows is the restart's.
+    if (live !== current) return;
     const sealedAt = Date.now();
-    await storeSnapshot({
+    storeInFlight = storeSnapshot({
       image,
       pty: current.pty,
       sealedAt,
@@ -1163,6 +1195,8 @@ async function suspend(): Promise<void> {
       indexVersion: sealCatalog?.index.index_version,
       attachments: { cells: structuredClone(cells) },
     }, NOTEBOOK_KEY);
+    await storeInFlight;
+    if (live !== current) return;
     forgotten = false;
     live = undefined;
     stopSealTicks();
@@ -1172,22 +1206,31 @@ async function suspend(): Promise<void> {
       snapshot: {
         state: "suspended",
         sealedAt,
-        bytes: imageBytes(image),
+        bytes: sealBytes(image),
         ms: Math.round(performance.now() - startedAt),
       },
     });
   } catch (error) {
+    if (live !== current) return;
     // Still live: read its pty again.
-    if (live === current) {
-      current.stopPump = pumpPtyMaster(current.mk, current.pty, onGuestOutput);
-    }
-    status(
-      `suspend failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-    post({ type: "snapshot", snapshot: { state: "running" } });
+    current.stopPump = pumpPtyMaster(current.mk, current.pty, onGuestOutput);
+    const reason = error instanceof Error ? error.message : String(error);
+    // In the state, not as an "error" message: that one says the kernel
+    // failed, and the page would give up on it.
+    post({
+      type: "snapshot",
+      snapshot: {
+        state: "running",
+        restoredFrom,
+        notSuspended: `not suspended: ${reason}` +
+          (/timed out/.test(reason)
+            ? ". A cell can be suspended when it prints, sleeps or ends; " +
+              "try again then."
+            : ""),
+      },
+    });
   } finally {
+    storeInFlight = undefined;
     sealing = false;
   }
 }
@@ -1230,8 +1273,12 @@ async function resume(): Promise<void> {
   }
 }
 
+/** The guest a failed restart killed: its kernel is up, so the next restart
+ *  tries again in it. */
+let respawnIn: Live | undefined;
+
 async function restart(): Promise<void> {
-  const current = live;
+  const current = live ?? respawnIn;
   if (current === undefined) {
     // Nothing to restart: the kernel failed to start. Said, so the restart
     // that asked does not wait for a ready that never comes. (While it is
@@ -1242,6 +1289,11 @@ async function restart(): Promise<void> {
     return;
   }
   failAllCells("Kernel restarted before the request completed");
+  // No seal or Suspend takes this guest from here on, and one under way
+  // drops its image; cells sent meanwhile wait for the new guest.
+  live = undefined;
+  respawnIn = undefined;
+  post({ type: "snapshot", snapshot: { state: "booting" } });
   current.stopPump();
   try {
     current.mk.killProcess(current.process.pid, SIGKILL);
@@ -1252,16 +1304,18 @@ async function restart(): Promise<void> {
   // already storing is waited for, so the clear lands after it.
   sealGeneration++;
   if (storeInFlight !== undefined) await storeInFlight.catch(() => {});
-  await clearSnapshot(NOTEBOOK_KEY);
   restoredFrom = undefined;
   completedPending = undefined;
   try {
+    await clearSnapshot(NOTEBOOK_KEY);
     const { process, pty, stopPump } = await spawnCellServer(current.mk);
     live = { ...current, process, pty, stopPump };
     cells.executionCount = 0;
     post({ type: "snapshot", snapshot: { state: "running" } });
     post({ type: "jupyter-restarted" });
+    runNextCell();
   } catch (error) {
+    respawnIn = current;
     post({
       type: "error",
       message: `restart failed: ${

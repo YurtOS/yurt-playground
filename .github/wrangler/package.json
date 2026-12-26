@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "description": "The wrangler deploy-pages.yml runs beside the Cloudflare token, locked by hash.",
+  "dependencies": { "wrangler": "4.135.0" }
+}

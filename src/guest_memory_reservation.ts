@@ -47,7 +47,7 @@ export const GUEST_MEMORY_RESERVATION_BYTES = 256 * MIB;
  *  81 MiB, a 2000x2000 NumPy matmul 98 MiB), with room to grow. */
 export const MIN_GUEST_MEMORY_RESERVATION_BYTES = 128 * MIB;
 /** The kernel's own shared memory maximum where the tab's cap is large
- *  (the kernel host's default, `KERNEL_MAXIMUM_PAGES`, 16384 wasm pages). */
+ *  (the kernel host's default, `DEFAULT_KERNEL_MEMORY_MAXIMUM_BYTES`). */
 export const KERNEL_MEMORY_RESERVATION_BYTES = 1024 * MIB;
 /** The kernel's memory maximum on a phone whose tab's cap is small (an
  *  iPhone, about 4 GiB): half of it goes back to the guests. The phone
@@ -55,6 +55,12 @@ export const KERNEL_MEMORY_RESERVATION_BYTES = 1024 * MIB;
  *  and about 225 MiB after `pkg install python` (yurtos-kernel#4239). The
  *  kernel host passes it on as `HostState.kernelMemoryMaximumBytes`. */
 export const SMALL_CAP_KERNEL_MEMORY_BYTES = 512 * MIB;
+/** The kernel's memory maximum on a desktop's V8 or SpiderMonkey, which
+ *  take memory only as the kernel grows into it. Every file is in it: Node, a
+ *  coding agent and its npm packages leave almost nothing of 1 GiB. Not 2 GiB:
+ *  Chrome 159 takes no buffer over 2 GiB less 2 MiB in a file write (the
+ *  agent's session, src/agent_session.ts) or a Blob. */
+export const DESKTOP_KERNEL_MEMORY_BYTES = 1984 * MIB;
 /** Room kept free beside the kernel and the guests: a snapshot restore's
  *  buffers and killed guests that linger with their memories. */
 export const RESERVATION_HEADROOM_BYTES = 512 * MIB;
@@ -84,12 +90,17 @@ export const RESTORE_KERNEL_HEADROOM_BYTES = 128 * MIB;
  * kernel host refuses an image larger than its maximum, which the page's
  * fallbacks answer by discarding the saved state. So an image that leaves
  * less than {@link RESTORE_KERNEL_HEADROOM_BYTES} under the planned maximum
- * restores with the default instead.
+ * restores with the default instead, and one over the default, which only a
+ * desktop page can have saved, with {@link DESKTOP_KERNEL_MEMORY_BYTES}
+ * whatever this page runs as.
  */
 export function kernelMemoryForRestore(
   plannedBytes: number | undefined,
   imageBytes: number,
 ): number | undefined {
+  if (imageBytes > KERNEL_MEMORY_RESERVATION_BYTES) {
+    return DESKTOP_KERNEL_MEMORY_BYTES;
+  }
   if (plannedBytes === undefined) return undefined;
   return imageBytes + RESTORE_KERNEL_HEADROOM_BYTES <= plannedBytes
     ? plannedBytes

@@ -66,7 +66,7 @@ const sealedKey = layerKey(IMAGE, [
 const built: BuiltFrom = {
   kernelSha256: "ab".repeat(32),
   kernelRev: "3d32068f59dcbbffd1aa7a9482e6b5e6f75472b1",
-  sealVersion: 5,
+  sealVersion: 7,
   bootSetup: BOOT_SETUP,
   imageSha256: IMAGE,
   pythonSealSha256: "ef".repeat(32),

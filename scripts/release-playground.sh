@@ -153,6 +153,10 @@
 #                   the train's own artifacts (the pinned ones may be a
 #                   kernel rev behind the runtime) -- then the prereleases
 #                   are deleted; nothing is pinned, no PR is opened.
+#                   A deleted release's tag name can never be used again, so
+#                   a derived rehearsal label ends in the epoch second it
+#                   started (playground-<date>-<kernel7>.<epoch>-validate). A
+#                   --train label can be rehearsed only once: name another.
 #                   One exception: the image ([2]) is built from main's
 #                   workflow only when --ports-sha and --kernel-sha are both
 #                   in their repositories' main history. Otherwise [2] runs
@@ -650,6 +654,10 @@ elif [ "$pins_only" = 1 ]; then
   [ -n "$kernel_wasm_release" ] && [ -n "$image_release" ] && [ -n "$host_release" ] && [ -n "$cli_release" ] \
     || die "--pins-only needs --kernel-wasm-release, --image-release, --desktop-host-release and --yurt-cli-release"
   train=${train:-$(release_tag "$cli_release")}
+elif [ -z "$train" ] && [ "$validate" = 1 ]; then
+  # Never a label an earlier rehearsal had: its releases are deleted at the
+  # end, and nothing on GitHub then shows that their tag names are used up.
+  train="playground-$(date -u +%Y.%m.%d)-${kernel_sha:0:7}.$(date -u +%s)"
 elif [ -z "$train" ]; then
   base="playground-$(date -u +%Y.%m.%d)-${kernel_sha:0:7}"
   train=$base
@@ -679,7 +687,7 @@ if [ "$pins_only" = 0 ]; then
     if [ "$resume" = 0 ]; then
       for spec in "${rehearsal_releases[@]}"; do
         gh release view "${spec#*:}" --repo "${spec%%:*}" >/dev/null 2>&1 \
-          && die "${spec%%:*} still has ${spec#*:} from an unfinished rehearsal; resume it ($(resume_command)), or delete them (gh release delete ${spec#*:} --repo ${spec%%:*} --yes --cleanup-tag)"
+          && die "${spec%%:*} still has ${spec#*:} from an unfinished rehearsal; resume it ($(resume_command)), or start one under another label (without --train it gets its own): a deleted release's tag name cannot be used again"
       done
     fi
   fi
@@ -1385,7 +1393,7 @@ fi
 # [3] the desktop host and the CLI, one run; a browser-only train carries
 # the pinned ones through instead ([4]).
 if [ "$browser_only" = 0 ] && [ "$(step_get native conclusion)" != success ]; then
-  # release-native.yml embeds both sha256s in the CLI and checks its
+  # release-native.yml embeds the sha256s in the CLI and checks its
   # downloads against them.
   native_kernel_wasm_sha256=$(sidecar_sha "$kernel_wasm_repo" "$kernel_wasm_release" kernel-wasm.wasm)
   [[ "$native_kernel_wasm_sha256" =~ ^[0-9a-f]{64}$ ]] \
@@ -1393,6 +1401,16 @@ if [ "$browser_only" = 0 ] && [ "$(step_get native conclusion)" != success ]; th
   native_image_sha256=$(sidecar_sha "$native_image_repo" "$native_image_release" playground-image.yurtimg)
   [[ "$native_image_sha256" =~ ^[0-9a-f]{64}$ ]] \
     || die "$native_image_repo@$native_image_release has no valid playground-image.yurtimg.sha256 (read '$native_image_sha256'); [3] needs it"
+  # What `yurt pull playground-slim` is held to; an older image release has
+  # no slim image, and its CLI then has no such pull.
+  native_image_slim_sha256=
+  native_image_assets=$(gh release view "$native_image_release" --repo "$native_image_repo" --json assets --jq '.assets[].name') \
+    || die "cannot list the assets of $native_image_repo $native_image_release"
+  if grep -qx playground-slim.yurtimg <<< "$native_image_assets"; then
+    native_image_slim_sha256=$(sidecar_sha "$native_image_repo" "$native_image_release" playground-slim.yurtimg)
+    [[ "$native_image_slim_sha256" =~ ^[0-9a-f]{64}$ ]] \
+      || die "$native_image_repo@$native_image_release has no valid playground-slim.yurtimg.sha256 (read '$native_image_slim_sha256'); [3] needs it"
+  fi
   if [ "$native_ref" != main ] && ! gh api "repos/$sandbox_repo/git/refs/heads/$native_ref" >/dev/null 2>&1; then
     # The branch carries main's workflow at main's head; the commits it
     # builds are the sandbox_sha and kernel_sha inputs, not the branch.
@@ -1405,7 +1423,7 @@ if [ "$browser_only" = 0 ] && [ "$(step_get native conclusion)" != success ]; th
     -f "kernel_wasm_release=$kernel_wasm_release" -f "kernel_wasm_repo=$kernel_wasm_repo" \
     -f "kernel_wasm_sha256=$native_kernel_wasm_sha256" \
     -f "image_release=$native_image_release" -f "image_repo=$native_image_repo" \
-    -f "image_sha256=$native_image_sha256" \
+    -f "image_sha256=$native_image_sha256" -f "image_slim_sha256=$native_image_slim_sha256" \
     -f "train=$train" -f "publish=$native_publish"
 fi
 
@@ -1415,20 +1433,31 @@ if [ "$validate" = 1 ]; then
   else
     say "validated: every artifact of $train built and tested against the train's own artifacts"
   fi
+  # exists_on_github NAME GH-ARGS...: whether a lookup finds NAME. Only a "not
+  # found" answer means it is absent: any other failure keeps the state file,
+  # which says what is left.
+  exists_on_github() {
+    local name=$1 answer
+    shift
+    answer=$(gh "$@" 2>&1 >/dev/null) && return 0
+    [[ "$answer" == *"release not found"* || "$answer" == *"(HTTP 404)"* ]] \
+      || die "could not look up $name ($answer); delete it and the rest by hand (no later rehearsal does)"
+    return 1
+  }
   say "deleting the rehearsal's prereleases"
   for spec in "${rehearsal_releases[@]}"; do
     # With --image-release the train published no image or seal of its own.
-    gh release view "${spec#*:}" --repo "${spec%%:*}" >/dev/null 2>&1 || continue
+    exists_on_github "${spec%%:*} ${spec#*:}" release view "${spec#*:}" --repo "${spec%%:*}" || continue
     gh release delete "${spec#*:}" --repo "${spec%%:*}" --yes --cleanup-tag \
-      || die "could not delete ${spec%%:*} ${spec#*:}; delete the rest by hand (the next rehearsal refuses to start until then)"
+      || die "could not delete ${spec%%:*} ${spec#*:}; delete the rest by hand (no later rehearsal does)"
   done
-  if [ "$image_ref" != main ] && gh api "repos/$ports_repo/git/refs/heads/$image_ref" >/dev/null 2>&1; then
+  if [ "$image_ref" != main ] && exists_on_github "$ports_repo's branch $image_ref" api "repos/$ports_repo/git/refs/heads/$image_ref"; then
     gh api -X DELETE "repos/$ports_repo/git/refs/heads/$image_ref" \
-      || die "could not delete $ports_repo's branch $image_ref; delete it by hand (the next rehearsal refuses to start until then)"
+      || die "could not delete $ports_repo's branch $image_ref; delete it by hand (no later rehearsal does)"
   fi
-  if [ "$native_ref" != main ] && gh api "repos/$sandbox_repo/git/refs/heads/$native_ref" >/dev/null 2>&1; then
+  if [ "$native_ref" != main ] && exists_on_github "$sandbox_repo's branch $native_ref" api "repos/$sandbox_repo/git/refs/heads/$native_ref"; then
     gh api -X DELETE "repos/$sandbox_repo/git/refs/heads/$native_ref" \
-      || die "could not delete $sandbox_repo's branch $native_ref; delete it by hand (the next rehearsal refuses to start until then)"
+      || die "could not delete $sandbox_repo's branch $native_ref; delete it by hand (no later rehearsal does)"
   fi
   rm -f "$state" # a finished rehearsal leaves nothing behind
   exit 0
@@ -1475,6 +1504,9 @@ if grep -qx 'playground-slim.yurtimg' <<< "$image_assets"; then
     --arg sha "$(sidecar_sha "$image_repo" "$image_release" playground-slim.yurtimg)" \
     '{repo: "YurtOS/yurt-ports", rev: $ports, releaseRepo: $repo, release: $release,
       build: "scripts/build-playground-image.sh", path: "ports/playground-image/build/dist/playground-slim.yurtimg", sha256: $sha}')
+  [ -z "${native_image_slim_sha256:-}" ] || [ "$native_image_repo@$native_image_release" != "$image_repo@$image_release" ] \
+    || [ "$native_image_slim_sha256" = "$(jq -r .sha256 <<< "$slim_json")" ] \
+    || die "playground-slim.yurtimg.sha256 of $image_repo@$image_release changed since [3] read it"
   # Its pages install the Python set from the live repository
   # (src/python_install.ts), at the build of the python the image ships
   # when it ships one (pkg never replaces it): such a set must exist before

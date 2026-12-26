@@ -17,6 +17,7 @@ import { linuxRemark } from "./linux_remark.ts";
 import type { Platform } from "./device.ts";
 import { baseToolsHeld } from "./image_tools.ts";
 import {
+  DESKTOP_KERNEL_MEMORY_BYTES,
   desktopProbeOptions,
   GUEST_MEMORY_RESERVATION_BYTES,
   type GuestMemoryPlan,
@@ -128,9 +129,10 @@ export type PlaygroundEnv = {
   /** Fail rather than boot the image when the snapshot cannot be restored. */
   snapshotRequired?: boolean;
   /** What the page runs as (src/device.ts): a phone's kernel takes the
-   * small cap's maximum ({@link plannedPlaygroundHostState}). */
+   * small cap's maximum, a desktop's the larger one
+   * ({@link plannedPlaygroundHostState}). */
   platform?: Platform;
-  /** Keep the kernel host's default 1 GiB kernel maximum even under a
+  /** Give the kernel at least the host's default 1 GiB even under a
    * small cap (src/device.ts fullKernelMemory): a tablet, a phone on
    * `?memory=1g`, and every Notebook page that restores the desktop's
    * snapshot. */
@@ -472,7 +474,10 @@ export function playgroundHostState(
  * JavaScriptCore, with the per-process reservation sized from what the tab
  * can still reserve right now ({@link planGuestMemory}, #270), and on a
  * phone (`platform`, the page's) the small cap's kernel maximum; elsewhere
- * {@link playgroundHostState} as it is. `fullKernelMemory` (a phone on
+ * {@link playgroundHostState}, on a desktop with
+ * {@link DESKTOP_KERNEL_MEMORY_BYTES} unless it `suspends`: the Suspend
+ * notebook stores its seals in IndexedDB, which refuses a kernel memory over
+ * about 1 GiB. `fullKernelMemory` (a phone on
  * `?memory=1g`): the phone plans as any other device, so its kernel keeps
  * the default maximum. A desktop page's probe does not wait for its
  * reservations to settle ({@link desktopProbeOptions}).
@@ -489,8 +494,15 @@ export async function plannedPlaygroundHostState(
     ),
   platform?: Platform,
   fullKernelMemory = false,
+  suspends = false,
 ): Promise<ReturnType<typeof playgroundHostState>> {
-  if (!isJavaScriptCore(userAgent)) return playgroundHostState(userAgent);
+  if (!isJavaScriptCore(userAgent)) {
+    return {
+      ...playgroundHostState(userAgent),
+      ...(platform === "desktop" && !suspends &&
+        { kernelMemoryMaximumBytes: DESKTOP_KERNEL_MEMORY_BYTES }),
+    };
+  }
   // A phone on `?memory=1g` plans as any other device does.
   const planned = await plan(
     platform === "phone" && !fullKernelMemory,
@@ -517,7 +529,8 @@ export async function plannedPlaygroundHostState(
  *  through this or {@link restorePlaygroundKernel}, so on JavaScriptCore
  *  each one reserves what {@link plannedPlaygroundHostState} picks per
  *  guest process. `platform`: what the page runs as, when it says;
- *  `fullKernelMemory`: see {@link PlaygroundEnv}. */
+ *  `fullKernelMemory`: see {@link PlaygroundEnv}; `suspends`: see
+ *  {@link plannedPlaygroundHostState}. */
 export async function loadPlaygroundKernel(
   kernel: Uint8Array,
   platform?: Platform,
@@ -525,6 +538,7 @@ export async function loadPlaygroundKernel(
   network?: TabNetwork,
   /** The image's lower (src/image_chunks.ts): `/` is an overlay of it. */
   lower?: ChunkedLowerBoot["hostState"],
+  suspends = false,
 ): Promise<KernelHostInterface> {
   return KernelHostInterface.load(kernel, {
     ...await plannedPlaygroundHostState(
@@ -532,6 +546,7 @@ export async function loadPlaygroundKernel(
       undefined,
       platform,
       fullKernelMemory,
+      suspends,
     ),
     ...network?.hostState(),
     // Fields of the JS host's that the page reaches only when the pinned
@@ -554,6 +569,7 @@ export async function restorePlaygroundKernel(
   platform?: Platform,
   fullKernelMemory = false,
   network?: TabNetwork,
+  suspends = false,
 ): Promise<Awaited<ReturnType<typeof KernelHostInterface.restore>>> {
   const state = restoreHostState(
     {
@@ -562,6 +578,7 @@ export async function restorePlaygroundKernel(
         undefined,
         platform,
         fullKernelMemory,
+        suspends,
       ),
       // A restored sandbox's connections come back closed: the kernel
       // holds none of this backend's handles. The private networks come
@@ -587,6 +604,9 @@ export function restoreHostState<
     imageBytes,
   );
   if (kernelMemoryMaximumBytes === state.kernelMemoryMaximumBytes) return state;
+  if (kernelMemoryMaximumBytes !== undefined) {
+    return { ...state, kernelMemoryMaximumBytes };
+  }
   const { kernelMemoryMaximumBytes: _dropped, ...rest } = state;
   return rest as T;
 }

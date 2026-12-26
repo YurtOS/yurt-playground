@@ -4,10 +4,12 @@
 #
 # yurtos-kernel's release-kernel.yml is dispatch-only: pushing a kernel-v* tag
 # releases nothing. The train reuses a kernel-v* release that already names
-# its kernel commit, and otherwise cuts one itself: it dispatches
-# release-kernel.yml from main with publish=true, the next kernel-v<X.Y.Z>
-# tag and the commit (any commit on yurtos-kernel main; the workflow builds,
-# verifies and tags that commit).
+# its kernel commit, and otherwise cuts one itself: it creates the next
+# kernel-v<X.Y.Z> tag at the commit (any commit on yurtos-kernel main) and
+# dispatches release-kernel.yml from main with publish=true, the tag and the
+# commit; the workflow builds, verifies and releases that commit. The tag is
+# made with the operator's own gh login, not by the workflow: only admins may
+# create kernel-v* tags.
 #
 # These functions run inside $(...), where `set -e` does not apply: every
 # call in them that can die, and every state write, ends in `|| exit 1`, so a
@@ -70,6 +72,47 @@ remote_kernel_tag_commit() {
   fi
 }
 
+# yurtos-kernel's proof that SHA's full CI tier ran green, as the release run
+# makes it: main's scripts/verify-full-tier.sh. Run here before the tag is
+# created, so a commit the run would refuse leaves no tag without a release.
+require_full_tier_for_tag() {
+  local tag=$1 sha=$2 verifier
+  verifier=$(mktemp) || die "could not create a temporary file"
+  gh api -H "Accept: application/vnd.github.raw" \
+    "repos/YurtOS/yurtos-kernel/contents/scripts/verify-full-tier.sh?ref=main" > "$verifier" \
+    && [ -s "$verifier" ] \
+    || { rm -f "$verifier"; die "could not read yurtos-kernel main's scripts/verify-full-tier.sh, so $tag was not created; $(resume_command)"; }
+  GITHUB_REPOSITORY=YurtOS/yurtos-kernel bash "$verifier" "$sha" >&2 \
+    || { rm -f "$verifier"; die "yurtos-kernel's verify-full-tier.sh refused $sha (its full CI tier did not run green), so $tag was not created; once the runs it names are green, $(resume_command)"; }
+  rm -f "$verifier"
+}
+
+# yurtos-kernel's TAG at SHA: kept when it already names SHA, created
+# otherwise, and only for a commit in the history of DIR's origin/main: the
+# release run refuses any other, which would leave a tag without a release. A tag that names another commit stops the train. A failed create
+# is judged by what the tag names afterwards: it may exist by now (made
+# meanwhile, or by a request whose answer was lost).
+ensure_kernel_tag() {
+  local dir=$1 tag=$2 sha=$3 tagged err
+  tagged=$(remote_kernel_tag_commit "$tag") || exit 1
+  if [ -z "$tagged" ]; then
+    # Fetched here too: a --resume with a recorded tag fetched nothing yet.
+    git -C "$dir" fetch -q origin main \
+      || die "could not fetch yurtos-kernel's main into $dir, so $tag was not created; $(resume_command)"
+    git -C "$dir" merge-base --is-ancestor "$sha" origin/main \
+      || die "yurtos-kernel $sha is not in the history of origin/main (checkout: $dir), so $tag was not created; a kernel release is only of a commit on main"
+    require_full_tier_for_tag "$tag" "$sha" || exit 1
+    say "create yurtos-kernel's tag $tag at $sha"
+    err=$(gh api -X POST repos/YurtOS/yurtos-kernel/git/refs \
+      -f "ref=refs/tags/$tag" -f "sha=$sha" 2>&1 >/dev/null) && return 0
+    tagged=$(remote_kernel_tag_commit "$tag") || exit 1
+    [ -n "$tagged" ] \
+      || die "could not create yurtos-kernel's tag $tag ($err); only its admins may create kernel-v* tags; $(resume_command)"
+  fi
+  [ "$tagged" = "$sha" ] \
+    || die "yurtos-kernel's $tag names $tagged, not $sha; to number the release again, $(resume_command)"
+}
+
 # The kernel-v* release of SHA, published: the one that already names SHA, or
 # one this train cuts. The tag and the dispatch's correlation id are recorded
 # in the state (step kernel_release) before the dispatch, so a --resume
@@ -77,7 +120,9 @@ remote_kernel_tag_commit() {
 # ended without success, or never appeared, is forgotten, and the next
 # --resume dispatches again. A tag from the state, or numbered afresh, is used
 # only while it is free or names SHA: one taken by another commit meanwhile is
-# dropped and the release numbered again.
+# dropped and the release numbered again. The tag is created before the
+# correlation id is recorded: a train stopped there dispatched nothing, and
+# its --resume does it again.
 kernel_release_for() {
   local dir=$1 sha=$2 tag cid tagged release err
   [[ "${YURT_KERNEL_RELEASE_TIMEOUT_SECS:-1800}" =~ ^[0-9]+$ ]] \
@@ -114,6 +159,7 @@ kernel_release_for() {
     release=$(cat "$err"); rm -f "$err"
     [[ "$release" == *"(HTTP 404)"* ]] \
       || die "could not look up yurtos-kernel's $tag release ($release); $(resume_command)"
+    ensure_kernel_tag "$dir" "$tag" "$sha" || exit 1
     cid="kernel-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM$RANDOM"
     step_set kernel_release correlation_id "\"$cid\"" || exit 1
     say "dispatch YurtOS/yurtos-kernel release-kernel.yml publish=true tag=$tag sha=$sha ($cid)"
