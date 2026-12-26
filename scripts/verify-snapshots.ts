@@ -48,6 +48,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSnapshotPin, type SnapshotPin } from "../src/pins.ts";
 import {
+  BROWSER_PYTHON_PACKAGE,
   formatRefusal,
   GO_SET,
   kindQuery,
@@ -59,7 +60,14 @@ import {
   TABLET_PYTHON_SET,
   TOOL_PACKAGES,
 } from "../src/snapshot_pin.ts";
-import { PYTHON_SET } from "../src/python_install.ts";
+import { BROWSER_PYTHON_PATH, PYTHON_SET } from "../src/python_install.ts";
+
+/** A Python set, less python-browser. A snapshot made before that package
+ * lacks it, and is never restored: it no longer matches the live index's key.
+ * One made since holds it by construction, and the probe tells whether it is
+ * in use (`browserPythonUnused`). */
+const withoutBrowserPython = (set: readonly string[]) =>
+  set.filter((name) => name !== BROWSER_PYTHON_PACKAGE);
 
 /** What each kind holds and what a restore of it can do. */
 export const SNAPSHOT_EXPECTED: Record<SnapshotKind, {
@@ -84,9 +92,9 @@ export const SNAPSHOT_EXPECTED: Record<SnapshotKind, {
   notebook: boolean;
 }> = {
   desktop: {
-    has: PYTHON_SET,
+    has: withoutBrowserPython(PYTHON_SET),
     lacks: [...GO_SET, ...PLAYWRIGHT_SET],
-    set: PYTHON_SET,
+    set: withoutBrowserPython(PYTHON_SET),
     python: true,
     go: false,
     playwright: false,
@@ -94,13 +102,13 @@ export const SNAPSHOT_EXPECTED: Record<SnapshotKind, {
     notebook: true,
   },
   tablet: {
-    has: TABLET_PYTHON_SET,
+    has: withoutBrowserPython(TABLET_PYTHON_SET),
     lacks: [
       ...PYTHON_SET.filter((name) => !TABLET_PYTHON_SET.includes(name)),
       ...GO_SET,
       ...PLAYWRIGHT_SET,
     ],
-    set: TABLET_PYTHON_SET,
+    set: withoutBrowserPython(TABLET_PYTHON_SET),
     python: true,
     go: false,
     playwright: false,
@@ -283,6 +291,9 @@ export type SnapshotProbe = {
   restoredBytes: number | null;
   processes: string[];
   python: boolean;
+  /** The browser's build of python3 is still beside it, not in its place
+   * (src/python_install.ts `useBrowserPython`). */
+  browserPythonUnused: boolean;
   /** go is on the PATH. */
   go: boolean;
   /** node loads playwright-core and yurt-chrome. */
@@ -334,6 +345,9 @@ export function verifySnapshotProbe(
     problems.push(
       `${kind}: python3 is ${probe.python ? "" : "not "}on the PATH`,
     );
+  }
+  if (probe.browserPythonUnused) {
+    problems.push(`${kind}: python3 is not the browser's build`);
   }
   if (probe.go !== expected.go) {
     problems.push(`${kind}: go is ${probe.go ? "" : "not "}on the PATH`);
@@ -450,6 +464,8 @@ async function probeKind(
         [command, timeoutMs] as const,
       );
     const python = (await exec("command -v python3")).code === 0;
+    const browserPythonUnused =
+      (await exec(`[ -e ${BROWSER_PYTHON_PATH} ]`)).code === 0;
     const imports: Record<string, boolean> = {};
     for (const module of PROBED_IMPORTS) {
       imports[module] = python &&
@@ -533,6 +549,7 @@ async function probeKind(
       restoredBytes: bytes === undefined ? null : Number(bytes),
       processes: ps.stdout.trim().split("\n").slice(1).map((row) => row.trim()),
       python,
+      browserPythonUnused,
       go,
       playwright,
       goCompiled,

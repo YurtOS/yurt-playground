@@ -259,6 +259,7 @@ Deno.test("the Playwright snapshot is optional, holds node and loads playwright-
     restoredBytes: null,
     processes: [],
     python: false,
+    browserPythonUnused: false,
     go: false,
     playwright: false,
     goCompiled: null,
@@ -292,6 +293,7 @@ Deno.test("a live probe is held to its kind", () => {
     restoredBytes: 1,
     processes: [],
     python: true,
+    browserPythonUnused: false,
     go: false,
     playwright: false,
     goCompiled: null,
@@ -303,6 +305,9 @@ Deno.test("a live probe is held to its kind", () => {
     df: "",
   };
   assertEquals(verifySnapshotProbe(probe), []);
+  assertEquals(verifySnapshotProbe({ ...probe, browserPythonUnused: true }), [
+    "tablet: python3 is not the browser's build",
+  ]);
   assertEquals(verifySnapshotProbe({ ...probe, python: false }), [
     "tablet: python3 is not on the PATH",
   ]);
@@ -328,6 +333,7 @@ Deno.test("a live probe of Go's snapshot needs go and a warm build cache", () =>
     restoredBytes: 1,
     processes: [],
     python: false,
+    browserPythonUnused: false,
     go: true,
     playwright: false,
     goCompiled: [],
@@ -367,6 +373,7 @@ Deno.test("a live probe of Go's snapshot refuses a slow up-to-date build", () =>
     restoredBytes: 1,
     processes: [],
     python: false,
+    browserPythonUnused: false,
     go: true,
     playwright: false,
     goCompiled: [],
@@ -424,6 +431,7 @@ const GO_PROBE: SnapshotProbe = {
   restoredBytes: 420_000_000,
   processes: [],
   python: false,
+  browserPythonUnused: false,
   go: true,
   playwright: false,
   goCompiled: [],

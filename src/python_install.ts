@@ -24,7 +24,7 @@ import { BROWSER_PYTHON_PACKAGE, TOOL_PACKAGES } from "./snapshot_pin.ts";
 export { IndexUnreadable };
 
 /** Where the python-browser package has its interpreter. */
-const BROWSER_PYTHON_PATH = "/usr/local/lib/yurt/python3-browser.wasm";
+export const BROWSER_PYTHON_PATH = "/usr/local/lib/yurt/python3-browser.wasm";
 
 /** The progress messages' label: "Python: downloading python 1.2 MiB of
  * 22.6 MiB". */
