@@ -571,9 +571,9 @@ it. When the index cannot be read, the page restores the snapshot too. So:
 - **A newer build needs no re-pin.** Visitors keep the sealed releases, and the
   next train captures the newer ones.
 - **A new member of the Python set needs one.** The page then looks for a set
-  that no earlier snapshot has, and restores none of them. Capture and pin the
-  desktop's and the tablet's with the page that asks for it, before deploying
-  it.
+  that no earlier snapshot has, and restores none of them while it can read the
+  index. Capture and pin the desktop's and the tablet's with the page that asks
+  for it, before deploying it.
 - **Re-pin at once when one of those releases is yanked, removed or listed with
   another archive.** The page then refuses the snapshot (table below).
 - **A security fix does not reach these visitors by itself: re-pin, then yank.**
