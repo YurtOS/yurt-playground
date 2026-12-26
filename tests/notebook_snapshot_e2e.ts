@@ -12,14 +12,14 @@
  * Skips without the CPython blob unless PLAYGROUND_REQUIRE_ARTIFACTS is set.
  *
  * On a site that pins a slim image the kernel runs the newest python-seal
- * instead, from the package repository (the live
- * one, or PLAYGROUND_SLIM_REPO=<dir> in the repository's layout). With
- * PLAYGROUND_SLIM_REPO_NEXT=<dir> (the same plus a newer complete set), the
+ * instead, from the package repository (the live one, or
+ * PLAYGROUND_SLIM_REPO=<dir> in the repository's layout). With
+ * PLAYGROUND_SLIM_REPO_NEXT=<dir> (the same plus a newer python-seal), the
  * scene then suspends, switches to it and reopens: the suspend was made on
- * the older set, which the repository still offers, so it resumes there.
- * With PLAYGROUND_SLIM_REPO_TAMPERED=<dir> (a set
- * whose python-seal archive matches its metadata but not its signature), it
- * first checks that the kernel refuses to start on it.
+ * the older one, which the repository still offers, so it resumes there.
+ * With PLAYGROUND_SLIM_REPO_TAMPERED=<dir> (whose python-seal archive matches
+ * its metadata but not its signature), it first checks that the kernel refuses
+ * to start on it.
  */
 import { type Page, type Route } from "playwright";
 import { launchBrowser } from "../scripts/browser.ts";
@@ -142,7 +142,7 @@ if (import.meta.main) {
     );
     return page;
   };
-  /** Forget which set `pkg` verified in this browser. */
+  /** Forget which release `pkg` verified in this browser. */
   const forgetVerified = (page: Page) =>
     page.evaluate(() =>
       new Promise<void>((resolve, reject) => {
@@ -205,7 +205,7 @@ if (import.meta.main) {
     );
     const said = await page.locator(".yurt-snapshot-panel").innerText();
     if (!/did not verify[\s\S]*verification failed/.test(said)) {
-      fail(`a Restart ran a set that did not verify: ${said}`);
+      fail(`a Restart ran a release that did not verify: ${said}`);
     }
     await context.unroute(index, tamper);
     await restart();
@@ -265,7 +265,7 @@ if (import.meta.main) {
       await other.close();
     }
 
-    // A set whose signatures this browser verified is not verified again: a
+    // A release whose signatures this browser verified is not verified again: a
     // second visit, with nothing suspended, starts without pkg (#540). Nor is
     // the index it reads then: its number must not reach the stored image,
     // which every start under a real, lower one would refuse to touch.
@@ -311,11 +311,11 @@ if (import.meta.main) {
         await visit.close();
         return said.some((text) => text.includes("pkg install"));
       };
-      if (!await pkgRan(1)) fail("the first visit did not verify its set");
+      if (!await pkgRan(1)) fail("the first visit did not verify its release");
       if (await pkgRan(Infinity)) {
-        fail("a second visit verified the same set again");
+        fail("a second visit verified the same release again");
       }
-      console.log("notebook snapshot e2e: a verified set is verified once");
+      console.log("notebook snapshot e2e: a verified release is verified once");
 
       // The package host is busy for longer than the page asks again (#556):
       // the panel says so, and a Restart starts the notebook, the suspended
@@ -493,7 +493,7 @@ if (import.meta.main) {
       console.log("notebook snapshot e2e: two tabs opened together share none");
 
       // A resumed notebook runs what its image holds; a Restart starts the
-      // set's interpreter, so its signature is checked first (#549).
+      // release's interpreter, so its signature is checked first (#549).
       await visit.locator(".yurt-snapshot-suspend").click();
       await waitForPanelState(visit, "suspended", 60_000);
       await forgetVerified(visit);
@@ -502,7 +502,7 @@ if (import.meta.main) {
       await cellSays(visit, "print('resumed', kept + 5)", "resumed 46");
       await restartRefusedThenAgain(visit);
       await cellSays(visit, "print('new', 'kept' in globals())", "new False");
-      console.log("notebook snapshot e2e: a Restart verified its set");
+      console.log("notebook snapshot e2e: a Restart verified its release");
       await visit.evaluate(() =>
         new Promise<void>((resolve, reject) => {
           const open = indexedDB.open("yurt-snapshot-demo");
@@ -903,7 +903,7 @@ if (import.meta.main) {
       await secondPrints("set 1", "the cell before the Suspend");
       await suspendNow();
       await restartNow();
-      // As long as a first start: this page may not have verified the set yet.
+      // As long as a first start: this page may not have verified the release yet.
       await waitForPanelState(page, "running", 420_000).catch(() =>
         fail("a Restart while suspended never completes")
       );
@@ -1065,7 +1065,7 @@ for i in range(40):
     print("step", i, flush=True); time.sleep(PAUSE)
 f = np.abs(np.fft.fft(x.ravel()))
 print("sum", repr(float(f.sum())), repr(float(np.sort(x, axis=None)[7])))
-print("ended:", run)`;
+print(f"ended: {run}")`;
       const printed = async (what: RegExp) =>
         what.exec(
           await cellTwo().locator(".jp-OutputArea").first().innerText(),
@@ -1146,7 +1146,7 @@ print("ended:", run)`;
       await scene();
     }
 
-    // A newer set is published: a suspend made on the older one, whose
+    // A newer release is published: a suspend made on the older one, whose
     // releases the repository still offers, resumes on the older one (#492).
     const next = Deno.env.get("PLAYGROUND_SLIM_REPO_NEXT");
     if (slim && next !== undefined) {
@@ -1188,15 +1188,15 @@ print("ended:", run)`;
       await primesAtLeast(page, before.length + 3, 120_000);
       const after = await primesPrinted(page);
       if (after.join(",") !== after.map((_, i) => i + 1).join(",")) {
-        fail(`the primes are not consecutive on the older set: ${after}`);
+        fail(`the primes are not consecutive on the older release: ${after}`);
       }
       console.log(
-        `notebook snapshot e2e: a suspend made on the older set reached prime #${
+        `notebook snapshot e2e: a suspend made on the older release reached prime #${
           after.at(-1)
         } after a newer one was published`,
       );
 
-      // Its set may have been withdrawn since, and never verify again: a
+      // Its release may have been withdrawn since, and never verify again: a
       // Restart after one that failed runs the newest.
       await forgetVerified(page);
       await restartRefusedThenAgain(page);
@@ -1207,7 +1207,7 @@ print("ended:", run)`;
         fail(`a Restart after a failed one is still on ${setNow}`);
       }
       console.log(
-        "notebook snapshot e2e: a Restart after a failed one moved to the newer set",
+        "notebook snapshot e2e: a Restart after a failed one moved to the newer release",
       );
     }
   } finally {

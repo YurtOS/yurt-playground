@@ -44,9 +44,9 @@ export type StoredSnapshot = {
    * (`name@version-build:sha256`). A snapshot resumes only on that very one.
    * Absent: sealed with the full image's pinned seal. */
   pythonSet?: string;
-  /** The package index's `index_version` the set was resolved from (it only
+  /** The package index's `index_version` the release was resolved from (it only
    * ever increases: `pkg` refuses a lower one). A page that reads a lower
-   * one is behind, not on a newer set. */
+   * one is behind, not on a newer release. */
   indexVersion?: number;
   /** Host-side state the image cannot carry, for the owner of the record
    *  to restore alongside it (the notebook kernel's cell in progress). */
@@ -55,8 +55,8 @@ export type StoredSnapshot = {
 
 /** Whether `stored` was sealed under a newer package index than the one
  * the page read now (`indexVersion`): the page's index is behind (a CDN can
- * serve the previous one for a few minutes), so a set mismatch says nothing
- * about the stored set. A set withdrawn since (yanked, deleted, or a
+ * serve the previous one for a few minutes), so a release mismatch says nothing
+ * about the stored release. A release withdrawn since (yanked, deleted, or a
  * release the page cannot fetch) comes with a higher index_version. */
 export function sealedUnderNewerIndex(
   stored: Pick<StoredSnapshot, "indexVersion">,
@@ -111,12 +111,12 @@ async function open(): Promise<IDBDatabase> {
   return await request(req);
 }
 
-/** The Suspend/Resume kernel's record of the last set `pkg` verified here. */
+/** The Suspend/Resume kernel's record of the last release `pkg` verified here. */
 const VERIFIED_SET_KEY = "notebook-verified-set";
 
 /** How long a verification counts. `pkg` also checks the index's signature,
  * which this page cannot: until the next verification, whoever controls the
- * package host could keep a browser on its last set, hiding that it was
+ * package host could keep a browser on its last release, hiding that it was
  * withdrawn. That comes on top of what `pkg` itself accepts: an index up to 30
  * days past its expiry, which is 7 days after it was made. */
 export const VERIFIED_FOR_MS = 7 * 24 * 60 * 60 * 1000;
@@ -157,7 +157,7 @@ export function verificationHolds(
 /** The index_version under which `pkg` verified exactly `key`
  * ({@link verifiedSetKey}) in this browser in the last {@link
  * VERIFIED_FOR_MS}. The record is as trustworthy as a suspended sandbox, which
- * is kept in the same store and resumed without `pkg`; the archives are checked
+ * is kept in the same store and resumed without `pkg`; the archive is checked
  * against the metadata's sha256 on every start either way. Storage that cannot be
  * read is a no. */
 export async function verifiedUnder(key: string): Promise<number | undefined> {

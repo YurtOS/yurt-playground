@@ -23,9 +23,10 @@
  * output, because the cell's request header rides in the record too.
  *
  * Only what a cell needs is staged: python-seal's own library and NumPy, or
- * without a slim image the full image's stdlib (`stagedPath`). The ramfs lives in the kernel's memory and every staged byte is copied on
- * every seal. A classic Worker like the playground's coordinator: `WorkerHost`
- * parks on `Atomics.wait`, which the window thread may not do.
+ * without a slim image the full image's stdlib (`stagedPath`). The ramfs lives
+ * in the kernel's memory and every staged byte is copied on every seal. A
+ * classic Worker like the playground's coordinator: `WorkerHost` parks on
+ * `Atomics.wait`, which the window thread may not do.
  */
 import {
   KernelHostInterface,
@@ -867,7 +868,7 @@ let guestBytes: Uint8Array | undefined;
 let seal: PinnedRelease & { url: string } | undefined;
 /** The checked catalog `seal` was resolved from. */
 let sealCatalog: Catalog | undefined;
-/** The index_version the running guest's set was verified under, stored with
+/** The index_version the running guest's release was verified under, stored with
  * its seals. Not `sealCatalog`'s: this page cannot check the index's signature,
  * and a forged number would make later starts wait for an index that new. */
 let setIndexVersion: number | undefined;
@@ -1343,7 +1344,7 @@ async function resumeSuspended(
     const mismatch = setMismatch(stored);
     if (mismatch !== undefined) {
       throw new Error(
-        `${mismatch}. Reload the page to continue on this set`,
+        `${mismatch}. Reload the page to continue on this Python`,
       );
     }
     live = await restoreStored(kernelBytes!, stored);
@@ -1422,7 +1423,7 @@ async function restart(): Promise<void> {
     post({ type: "jupyter-restarted" });
     runNextCell();
   } catch (error) {
-    // The next one is a start from scratch: this set may have been withdrawn,
+    // The next one is a start from scratch: this release may have been withdrawn,
     // and the old kernel's memory is needed.
     startFailure = {
       message: `restart failed: ${
@@ -1442,9 +1443,8 @@ async function restart(): Promise<void> {
 
 /** Whatever starts the interpreter calls this first. (A resume runs
  * what its snapshot holds, sealed from verified bytes.) Most of a
- * start's time, so once a week per set (VERIFIED_FOR_MS): its archives are
- * still checked against the sha256s that were verified, wherever they are
- * read. */
+ * start's time, so once a week per release (VERIFIED_FOR_MS): its archive is
+ * still checked against the sha256 that was verified, wherever it is read. */
 async function ensureVerified(): Promise<void> {
   if (seal !== undefined) {
     const key = verifiedSetKey({
@@ -1467,7 +1467,7 @@ async function start(): Promise<void> {
   // A start that is tried again reads the index again: the last one may have
   // failed for an index that was too old.
   sealCatalog = undefined;
-  // And may resolve a newer set, whose interpreter is another one.
+  // And may resolve a newer release, whose interpreter is another one.
   guestBytes = undefined;
   try {
     await startOnce();
@@ -1582,7 +1582,7 @@ async function startOnce(): Promise<void> {
           error instanceof Error ? error.message : String(error)
         })`,
       );
-      // Nothing holds this page to the image's own set any more.
+      // Nothing holds this page to the image's own release any more.
       seal = await resolveSeal();
     }
   }
