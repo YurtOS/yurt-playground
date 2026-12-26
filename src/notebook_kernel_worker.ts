@@ -78,10 +78,13 @@ import {
   clearSnapshot,
   loadSnapshot,
   NOTEBOOK_KEY,
+  recordVerified,
   sealedUnderNewerIndex,
   sha256Hex,
   type StoredSnapshot,
   storeSnapshot,
+  verifiedSetKey,
+  wasVerified,
 } from "./snapshot_store.ts";
 import { stagedPath } from "./notebook_stage.ts";
 import type { Platform } from "./device.ts";
@@ -804,6 +807,8 @@ type SealSet = {
   /** The slim image ships this python itself (its pin's `python`): the
    * standard library is staged from the image, not from the archive. */
   stdlibFromImage: boolean;
+  /** The slim image's sha256: its `pkg` verifies the set. */
+  slimImage: string;
 };
 let sealSet: SealSet | undefined;
 /** The checked catalog `sealSet` was resolved from. */
@@ -852,6 +857,7 @@ async function resolveSealSet(): Promise<SealSet | undefined> {
     python: pythonRelease,
     seal,
     stdlibFromImage: installed.length > 0,
+    slimImage: pins.browserImage.sha256,
   };
 }
 
@@ -1360,7 +1366,15 @@ async function start(isolated: boolean): Promise<void> {
   }
   // A fresh boot runs the set's interpreter and stdlib: verified first. (A
   // resume runs what its snapshot holds, sealed from verified bytes.)
-  if (sealSet !== undefined) await verifySealSet(sealSet, isolated);
+  // Most of a start's time, so once per set: its archives are still checked
+  // against the sha256s that were verified, wherever they are read.
+  if (sealSet !== undefined) {
+    const key = verifiedSetKey(sealSet.id, sealSet.slimImage);
+    if (!await wasVerified(key)) {
+      await verifySealSet(sealSet, isolated);
+      await recordVerified(key);
+    }
+  }
   live = await bootFresh(kernelBytes, kernelSha256);
   post({ type: "snapshot", snapshot: { state: "running" } });
   post({ type: "notebook-ready" });

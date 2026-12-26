@@ -85,6 +85,49 @@ async function open(): Promise<IDBDatabase> {
   return await request(req);
 }
 
+/** The Suspend/Resume kernel's record of the last set `pkg` verified here. */
+const VERIFIED_SET_KEY = "notebook-verified-set";
+
+/** What a verification covers: the set's releases with their sha256s
+ * (`pythonSet`), and the slim image, whose `pkg` and trusted signers judged
+ * them. Another of either is verified anew. */
+export function verifiedSetKey(pythonSet: string, slimImage: string): string {
+  return `${slimImage} ${pythonSet}`;
+}
+
+/** Whether `pkg` verified exactly `key` ({@link verifiedSetKey}) in this
+ * browser before. The record is as trustworthy as a suspended sandbox, which
+ * is kept in the same store and resumed without `pkg`; the archives are
+ * checked against the set's sha256s on every start either way. Storage that
+ * cannot be read is a no. */
+export async function wasVerified(key: string): Promise<boolean> {
+  try {
+    const db = await open();
+    try {
+      const tx = db.transaction(STORE, "readonly");
+      return await request(tx.objectStore(STORE).get(VERIFIED_SET_KEY)) === key;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** Record that `pkg` verified `key`, in place of the last one. Storage that
+ * refuses it costs the next start a verification, not this one. */
+export async function recordVerified(key: string): Promise<void> {
+  try {
+    const db = await open();
+    try {
+      const tx = db.transaction(STORE, "readwrite");
+      await request(tx.objectStore(STORE).put(key, VERIFIED_SET_KEY));
+    } finally {
+      db.close();
+    }
+  } catch { /* verified again next time */ }
+}
+
 export async function storeSnapshot(
   snapshot: StoredSnapshot,
   key = KEY,
