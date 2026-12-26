@@ -204,6 +204,8 @@ type CellState = {
   queued: ExecuteRequest[];
   /** The tail of the guest's output that has no newline yet. */
   partialLine: string;
+  /** The guest's cell server marks its frames (src/notebook_frames.ts). */
+  marksFrames: boolean;
   /** What the current cell has produced so far (bounded; streams, results
    *  and errors, in order), replayed into the cell a reopened notebook
    *  re-runs to take the continuation. */
@@ -222,6 +224,7 @@ const cells: CellState = {
   current: undefined,
   queued: [],
   partialLine: "",
+  marksFrames: false,
   outputTail: [],
   error: undefined,
 };
@@ -720,15 +723,19 @@ async function sealOnce(): Promise<void> {
   }
 }
 
+/** A command's character can be split between two reads. */
+let guestText = new TextDecoder();
+
 /** Guest output arrives as pty bytes; frames are whole lines. */
 function onGuestOutput(bytes: Uint8Array): void {
-  cells.partialLine += new TextDecoder().decode(bytes);
+  cells.partialLine += guestText.decode(bytes, { stream: true });
   let newline = cells.partialLine.indexOf("\n");
   while (newline !== -1) {
     const line = cells.partialLine.slice(0, newline);
     cells.partialLine = cells.partialLine.slice(newline + 1);
     newline = cells.partialLine.indexOf("\n");
-    const { text, frame } = splitGuestLine(line);
+    const { text, frame, marked } = splitGuestLine(line, cells.marksFrames);
+    if (marked) cells.marksFrames = true;
     if (text !== "") {
       // Written to the pty around the protocol: a command the cell started,
       // or a Python warning at startup.
@@ -750,6 +757,7 @@ function failAllCells(reason: string): void {
   cells.current = undefined;
   cells.queued = [];
   cells.partialLine = "";
+  guestText = new TextDecoder();
   cells.outputTail = [];
   cells.error = undefined;
   clearRebind();
@@ -1095,6 +1103,7 @@ async function restoreStored(
       cells.current = saved.current;
       cells.queued = saved.queued ?? [];
       cells.partialLine = saved.partialLine ?? "";
+      cells.marksFrames = saved.marksFrames === true;
       // A record from an earlier build (the tail was a string once) is
       // restored without its tail rather than trusted: a wrong shape here
       // throws inside the pty pump and silences the cell for good.

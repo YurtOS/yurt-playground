@@ -200,8 +200,8 @@ Deno.test({
     send(mk, "subprocess.run('printf unended; cat', shell=True)");
     await waitFor(cellsDone(2), "the printf cell", 30_000);
     const end = booted.out.split("\n").find((l) => l.startsWith("unended"));
-    assertEquals(splitGuestLine(end!).text, "unended");
-    assert(splitGuestLine(end!).frame !== undefined);
+    assertEquals(splitGuestLine(end!, true).text, "unended");
+    assert(splitGuestLine(end!, true).frame !== undefined);
 
     // Sealed with the shell and its sleep running under Python.
     send(
