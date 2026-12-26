@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 import { ensureBundle } from "../scripts/serve.ts";
 import { PYTHON_SEAL_NAME } from "../src/image_parts.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
-import { NOTEBOOK_KEY } from "../src/snapshot_store.ts";
+import { notebookKey } from "../src/snapshot_store.ts";
 import { PACKAGE_REPO_URL } from "../src/packages.ts";
 import { Buffer } from "node:buffer";
 
@@ -300,7 +300,7 @@ if (import.meta.main) {
           await done(store.delete(key));
           db.close();
           return stored.indexVersion;
-        }, NOTEBOOK_KEY);
+        }, notebookKey("suspend-resume.ipynb"));
         if (typeof under !== "number" || under === FORGED) {
           fail(`the image is stored under an unverified index: ${under}`);
         }
@@ -853,15 +853,16 @@ if (import.meta.main) {
             }),
           [from, to, later] as const,
         );
-      await moveImage("notebook", "aside");
+      const own = notebookKey("suspend-resume.ipynb");
+      await moveImage(own, "aside");
       await panelButton("resume").click();
       await panelSays("not resumed");
       // Sealed at another moment: another tab's.
-      await moveImage("aside", "notebook", 1);
+      await moveImage("aside", own, 1);
       await panelButton("resume").click();
       await panelSays("another tab");
-      await moveImage("notebook", "aside", -1);
-      await moveImage("aside", "notebook");
+      await moveImage(own, "aside", -1);
+      await moveImage("aside", own);
       // Two clicks before the panel can disable the button: one Resume.
       const resumes = await page.evaluate(async () => {
         const panel = document.querySelector<HTMLElement>(
@@ -1112,7 +1113,7 @@ if (import.meta.main) {
                 get.onerror = () => reject(get.error);
               };
             }),
-          NOTEBOOK_KEY,
+          notebookKey("suspend-resume.ipynb"),
         );
       const setBefore = await storedSet(page);
       if (setBefore === undefined) fail("the suspend names no Python set");

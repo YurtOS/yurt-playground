@@ -14,7 +14,7 @@ import { launchBrowser } from "../scripts/browser.ts";
 import { join } from "node:path";
 import { ensureBundle } from "../scripts/serve.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
-import { NOTEBOOK_KEY } from "../src/snapshot_store.ts";
+import { notebookKey } from "../src/snapshot_store.ts";
 import { repoRoot } from "./ash_harness.ts";
 
 const LEVELS = 40;
@@ -70,10 +70,13 @@ if (import.meta.main) {
   // Half an hour off UTC: the notebook's clock must be the reader's, the one
   // the panel's times are in.
   const context = await browser.newContext({ timezoneId: "Asia/Kolkata" });
-  const open = async (): Promise<Page> => {
+  const open = async (
+    path = "outbreak-simulation.ipynb",
+    state: "running" | "failed" = "running",
+  ): Promise<Page> => {
     const page = await context.newPage();
     await page.goto(
-      `${server.url}/jupyter/notebooks/index.html?path=outbreak-simulation.ipynb`,
+      `${server.url}/jupyter/notebooks/index.html?path=${path}`,
       { waitUntil: "domcontentloaded" },
     );
     await page.waitForFunction(
@@ -86,6 +89,7 @@ if (import.meta.main) {
       undefined,
       { timeout: 420_000 },
     );
+    if (state === "failed") return page;
     await page.waitForFunction(
       () =>
         ["idle", "busy"].includes(
@@ -99,16 +103,30 @@ if (import.meta.main) {
     );
     return page;
   };
+  const suspend = async (page: Page) => {
+    await page.locator(".yurt-snapshot-suspend").click();
+    await page.locator('.yurt-snapshot-panel[data-state="suspended"]')
+      .waitFor({ timeout: 60_000 });
+  };
   try {
+    // The other notebook of this kernel, closed in its endless loop: this one
+    // is not to wait for that.
+    const primes = await open("suspend-resume.ipynb");
+    await runCell(primes, 0);
+    await primes.locator(".jp-OutputArea").first().filter({
+      hasText: "prime #2",
+    }).waitFor({ timeout: 60_000 });
+    await suspend(primes);
+    await primes.close();
+
     let page = await open();
     await runCell(page, 0);
     await runCell(page, 1);
-    const started = Date.now();
     await linesAtLeast(page, 1, 60_000);
 
-    // Closed once a seal has landed and a level has finished since: one that
-    // is not saved.
-    const { sealedAt, saved } = await page.evaluate(async (started) => {
+    // Closed once a seal has landed after two levels, and another level has
+    // finished since: one that is not saved.
+    const { sealedAt, saved } = await page.evaluate(async () => {
       const panel = document.querySelector<HTMLElement>(
         ".yurt-snapshot-panel",
       )!;
@@ -119,14 +137,15 @@ if (import.meta.main) {
       const until = async (done: () => boolean) => {
         while (!done()) await new Promise((r) => setTimeout(r, 20));
       };
-      await until(() =>
-        Number(panel.dataset.sealedAt) > started && levels() >= 2
-      );
+      const last = () => Number(panel.dataset.sealedAt ?? 0);
+      await until(() => levels() >= 2);
+      const earlier = last();
+      await until(() => last() > earlier);
       const saved = levels();
       const sealedAt = Number(panel.dataset.sealedAt);
       await until(() => levels() > saved);
       return { sealedAt, saved };
-    }, started);
+    });
     const before = await lines(page);
     if (before.length >= LEVELS) fail("the simulation ended before the close");
     await page.close();
@@ -189,11 +208,6 @@ if (import.meta.main) {
 
     // Suspended by another build of the kernel: the panel says it is gone, and
     // still does once the new kernel runs.
-    const suspend = async () => {
-      await page.locator(".yurt-snapshot-suspend").click();
-      await page.locator('.yurt-snapshot-panel[data-state="suspended"]')
-        .waitFor({ timeout: 60_000 });
-    };
     /** The stored notebook, sealed by another kernel if `foreign`. */
     const stored = (foreign: boolean) =>
       page.evaluate(
@@ -220,12 +234,23 @@ if (import.meta.main) {
               tx.onerror = () => reject(tx.error);
             };
           }),
-        [NOTEBOOK_KEY, foreign] as const,
+        [notebookKey("outbreak-simulation.ipynb"), foreign] as const,
       );
-    await suspend();
+    await suspend(page);
     if (!await stored(true)) fail("a Suspend stored nothing");
     await page.close();
-    page = await open();
+    // Said also when the start that dropped it fails, once one works.
+    await context.route("**/demo/cell_server.py", (route) => route.abort());
+    page = await open(undefined, "failed");
+    if (!/restart/i.test(await panelText(page))) {
+      fail(`a failed start: ${await panelText(page)}`);
+    }
+    await context.unroute("**/demo/cell_server.py");
+    await page.locator('[data-jp-item-name="restart"] button').click();
+    await page.locator(".jp-Dialog .jp-mod-accept").click();
+    await page.locator('.yurt-snapshot-panel[data-state="running"]').waitFor({
+      timeout: 420_000,
+    });
     await page.waitForTimeout(1_000);
     const said = await panelText(page);
     if (!/the suspended notebook was discarded: .*update/.test(said)) {
@@ -236,7 +261,7 @@ if (import.meta.main) {
 
     // Starting over.
     await runCell(page, 0);
-    await suspend();
+    await suspend(page);
     await page.locator('[data-jp-item-name="restart"] button').click();
     await page.locator(".jp-Dialog .jp-mod-accept").click();
     await page.locator('.yurt-snapshot-panel[data-state="running"]').waitFor({

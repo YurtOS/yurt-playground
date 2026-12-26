@@ -146,6 +146,7 @@ export function startSnapshotKernel(
     // A tablet's kernel, and a phone's on `?memory=1g`, keep 1 GiB.
     fullKernelMemory: fullKernelMemory(deviceClass(), memoryParam()),
     platform: notebookPlanPlatform(deviceClass()),
+    notebook: new URLSearchParams(location.search).get("path") ?? "",
   });
   bridge = {
     get ready() {

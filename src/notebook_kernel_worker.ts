@@ -81,7 +81,7 @@ import {
   clearSnapshot,
   leaderOf,
   loadSnapshot,
-  NOTEBOOK_KEY,
+  notebookKey,
   recordVerified,
   sealedUnderNewerIndex,
   sha256Hex,
@@ -134,6 +134,8 @@ export type NotebookKernelToWorker =
     /** Give the kernel at least the default 1 GiB even under a small cap: a
      * tablet, or a phone on `?memory=1g` (src/device.ts fullKernelMemory). */
     fullKernelMemory?: boolean;
+    /** The path of the notebook the page shows: whose record this is. */
+    notebook: string;
     /** What the kernel plans its memory as (src/device.ts
      * notebookPlanPlatform): a desktop's, or none. */
     platform?: Platform;
@@ -763,7 +765,7 @@ async function sealOnce(): Promise<void> {
       pythonSet: sealSet?.id,
       indexVersion: setIndexVersion,
       attachments: { cells: structuredClone(cells) },
-    }, NOTEBOOK_KEY);
+    }, recordKey);
     await storeInFlight;
     // A Suspend waiting for this seal, or a restart that took its guest, has
     // the panel say so.
@@ -1053,6 +1055,10 @@ function setMismatch(stored: StoredSnapshot): string | undefined {
 let cellServer: Uint8Array | undefined;
 let sealing = false;
 let started = false;
+/** Where this page's notebook is stored: set by `start`. */
+let recordKey: string;
+/** Why the stored notebook was dropped, until a start succeeds and says so. */
+let discarded: string | undefined;
 /** The kernel in `kernelBytes`, and whether the page is isolated: what a boot
  *  after the first needs. */
 let kernelSha: string | undefined;
@@ -1327,7 +1333,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
       pythonSet: sealSet?.id,
       indexVersion: setIndexVersion,
       attachments: { cells: structuredClone(cells) },
-    }, NOTEBOOK_KEY);
+    }, recordKey);
     await storeInFlight;
     if (live !== current) return;
     forgotten = false;
@@ -1386,7 +1392,7 @@ async function resumeSuspended(
 ): Promise<void> {
   post({ type: "snapshot", snapshot: { state: "resuming" } });
   try {
-    const stored = await loadSnapshot(NOTEBOOK_KEY);
+    const stored = await loadSnapshot(recordKey);
     if (stored === undefined) throw new Error("there is no stored image");
     // The tabs share one record, and this page's cells are not in that guest.
     if (stored.sealedAt !== from.sealedAt) {
@@ -1438,7 +1444,7 @@ async function restart(): Promise<void> {
     if (startFailure === undefined) return;
     if (startFailure.reload) throw new Error(startFailure.message);
     // Dropped by the restart that failed, unless that is what failed.
-    if (startFailure.restarting) await clearSnapshot(NOTEBOOK_KEY);
+    if (startFailure.restarting) await clearSnapshot(recordKey);
     // Cells sent since it failed.
     failAllCells("Kernel restarted before the request completed");
     cells.executionCount = 0;
@@ -1466,7 +1472,7 @@ async function restart(): Promise<void> {
   restoredFrom = undefined;
   completedPending = undefined;
   try {
-    await clearSnapshot(NOTEBOOK_KEY);
+    await clearSnapshot(recordKey);
     // Before a new guest in the old kernel too: the page may have resumed a
     // notebook, which verifies nothing (#549).
     await ensureVerified();
@@ -1559,19 +1565,16 @@ async function startOnce(): Promise<void> {
   kernelBytes = await fetchPlaygroundBytes("./yurt_kernel.wasm");
   const kernelSha256 = await sha256Hex(kernelBytes);
   kernelSha = kernelSha256;
-  let stored = await loadSnapshot(NOTEBOOK_KEY);
+  let stored = await loadSnapshot(recordKey);
   // An image of another kernel build is dropped below, so its set is no
   // reason to stay on an older one.
   sealSet = await resolveSealSet(
     stored?.kernelSha256 === kernelSha256 ? stored.pythonSet : undefined,
   );
-  /** Why this page dropped the suspended notebook, if it did. */
-  let discarded: string | undefined;
   const discard = async (why: string) => {
-    await clearSnapshot(NOTEBOOK_KEY);
+    await clearSnapshot(recordKey);
     stored = undefined;
     discarded = `the suspended notebook was discarded: ${why}`;
-    // Said now too: a fresh boot that then fails must not hide why.
     status(discarded);
   };
   if (stored !== undefined && stored.kernelSha256 !== kernelSha256) {
@@ -1654,6 +1657,7 @@ async function startOnce(): Promise<void> {
   // Said last, so the panel's line keeps it once the boot's own progress
   // is done.
   if (discarded !== undefined) status(discarded);
+  discarded = undefined;
 }
 
 self.onmessage = async (event: MessageEvent<NotebookKernelToWorker>) => {
@@ -1663,6 +1667,7 @@ self.onmessage = async (event: MessageEvent<NotebookKernelToWorker>) => {
       case "start":
         if (msg.sealEveryMs !== undefined) sealEveryMs = msg.sealEveryMs;
         fullKernelMemoryAsked = msg.fullKernelMemory === true;
+        recordKey = notebookKey(msg.notebook);
         platformAsked = msg.platform === "desktop" ? "desktop" : undefined;
         if (started) return;
         started = true;
@@ -1686,7 +1691,7 @@ self.onmessage = async (event: MessageEvent<NotebookKernelToWorker>) => {
       case "forget":
         forgotten = true;
         if (tickInFlight !== undefined) await tickInFlight;
-        await clearSnapshot(NOTEBOOK_KEY);
+        await clearSnapshot(recordKey);
         status("stored image dropped");
         return;
     }

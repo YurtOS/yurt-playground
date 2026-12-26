@@ -14,8 +14,12 @@ const DB_NAME = "yurt-snapshot-demo";
 const STORE = "images";
 /** The continuous-snapshot demo's record. */
 const KEY = "newest";
-/** The notebook kernel's record (src/notebook_kernel_worker.ts). */
-export const NOTEBOOK_KEY = "notebook";
+/** The notebook kernel's record (src/notebook_kernel_worker.ts), one for each
+ * notebook: resumed in another, a running cell would have no place to print and
+ * that notebook's cells would wait for it. */
+export function notebookKey(path: string): string {
+  return `notebook:${path}`;
+}
 /** The home page's sandbox, sealed after each agent run (src/agent_pane.ts). */
 export const AGENT_SESSION_KEY = "agent-session";
 /** The conversation around it, in the page's localStorage. The sandbox resumes
