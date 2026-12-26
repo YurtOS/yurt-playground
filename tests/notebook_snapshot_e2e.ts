@@ -16,8 +16,8 @@
  * one, or PLAYGROUND_SLIM_REPO=<dir> in the repository's layout). With
  * PLAYGROUND_SLIM_REPO_NEXT=<dir> (the same plus a newer complete set), the
  * scene then suspends, switches to it and reopens: the suspend was made on
- * the older set, so it is discarded, and the new session runs the cell from
- * its start on the newer set. With PLAYGROUND_SLIM_REPO_TAMPERED=<dir> (a set
+ * the older set, which the repository still offers, so it resumes there.
+ * With PLAYGROUND_SLIM_REPO_TAMPERED=<dir> (a set
  * whose python-seal archive matches its metadata but not its signature), it
  * first checks that the kernel refuses to start on it.
  */
@@ -759,7 +759,8 @@ if (import.meta.main) {
       await scene();
     }
 
-    // A newer set: a suspend made on the older one does not resume on it.
+    // A newer set is published: a suspend made on the older one, whose
+    // releases the repository still offers, resumes on the older one (#492).
     const next = Deno.env.get("PLAYGROUND_SLIM_REPO_NEXT");
     if (slim && next !== undefined) {
       await page.locator(".jp-CodeCell").first().click();
@@ -767,28 +768,23 @@ if (import.meta.main) {
       await primesAtLeast(page, 3, 120_000);
       await page.locator(".yurt-snapshot-suspend").click();
       await waitForPanelState(page, "suspended", 60_000);
+      const before = await primesPrinted(page);
       await page.close();
       repo = next;
       page = await openNotebook();
-      const text = await page.locator("body").innerText();
-      if (/resumed from/.test(text)) {
-        fail("a suspend made on the older Python set was resumed");
+      const text = await page.locator(".yurt-snapshot-panel").innerText();
+      if (!/resumed from/.test(text)) {
+        fail(`a suspend made on the older Python set was not resumed: ${text}`);
       }
-      await page.waitForFunction(
-        () =>
-          /was discarded: it was suspended with Python set/.test(
-            document.body.innerText,
-          ),
-        undefined,
-        { timeout: 30_000 },
-      ).catch(() => fail("no word that the older suspend was discarded"));
-      await page.locator(".jp-CodeCell").first().click();
-      await page.keyboard.press("Shift+Enter");
-      await primesAtLeast(page, 3, 120_000);
-      const fresh = await primesPrinted(page);
-      if (fresh[0] !== 1) fail(`the new session did not start over: ${fresh}`);
+      await primesAtLeast(page, before.length + 3, 120_000);
+      const after = await primesPrinted(page);
+      if (after.join(",") !== after.map((_, i) => i + 1).join(",")) {
+        fail(`the primes are not consecutive on the older set: ${after}`);
+      }
       console.log(
-        "notebook snapshot e2e: the older suspend was refused; a fresh session ran on the newer set",
+        `notebook snapshot e2e: a suspend made on the older set reached prime #${
+          after.at(-1)
+        } after a newer one was published`,
       );
     }
   } finally {

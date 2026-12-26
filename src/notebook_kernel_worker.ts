@@ -54,11 +54,13 @@ import {
 import {
   PYTHON_SET,
   pythonInstallRequest,
+  recordedSealSet,
   SEAL_PACKAGE,
   SEAL_WASM_PATH,
+  sealSetId,
   sealVerification,
 } from "./python_install.ts";
-import { installedReleases } from "./installed_list.ts";
+import { type InstalledRelease, installedReleases } from "./installed_list.ts";
 import { partsFetch, PYTHON_SEAL_NAME } from "./image_parts.ts";
 import type { JupyterHeader, JupyterMessage } from "./jupyter_protocol.ts";
 import type {
@@ -870,16 +872,26 @@ let startFailure: string | undefined;
 
 /** The slim image's Python set for this kernel, or `undefined` on the full
  * image. Throws, naming the set, when the set has no python-seal: the
- * panel says so and the kernel does not start. */
-async function resolveSealSet(): Promise<SealSet | undefined> {
+ * panel says so and the kernel does not start.
+ *
+ * `recorded` is a suspended notebook's set: used, however much newer a set
+ * is live, while the repository still offers its releases. Its image is that
+ * very interpreter's memory, so no newer one can run it. */
+async function resolveSealSet(
+  recorded?: string,
+): Promise<SealSet | undefined> {
   const pins = await playgroundPins();
   if (pins.browserImage === undefined) return undefined;
   // The python the slim image ships pins the set to its build, as for the
   // coordinator's install (src/packages.ts resolveSet).
   const installed = pythonInstallRequest(pins)?.installed ?? [];
   status("reading the Python set");
-  const catalog = await loadCatalog(undefined, undefined, true);
+  const catalog = sealCatalog ?? await loadCatalog(undefined, undefined, true);
   sealCatalog = catalog;
+  const own = recorded === undefined
+    ? undefined
+    : recordedSealSet(catalog, recorded, installed);
+  if (own !== undefined) return asSealSet(own[0], own[1], installed);
   // Complete with its seal: the newest set this kernel can run, which may
   // be older than the newest the coordinator installs while a seal is
   // still to be published.
@@ -898,15 +910,22 @@ async function resolveSealSet(): Promise<SealSet | undefined> {
     );
   }
   // The set's own members, by name (each with its own build spelling).
-  const pythonRelease = resolved[PYTHON_SET.indexOf("python")];
-  const seal = resolved[resolved.length - 1];
-  const label = `${pythonRelease.version}-${pythonRelease.build}`;
-  const name = (r: PinnedRelease) =>
-    `${r.name}@${r.version}-${r.build}:${r.sha256}`;
+  return asSealSet(
+    resolved[PYTHON_SET.indexOf("python")],
+    resolved[resolved.length - 1],
+    installed,
+  );
+}
+
+function asSealSet(
+  python: SealSet["python"],
+  seal: SealSet["seal"],
+  installed: readonly InstalledRelease[],
+): SealSet {
   return {
-    id: `${name(pythonRelease)};${name(seal)}`,
-    label,
-    python: pythonRelease,
+    id: sealSetId([python, seal]),
+    label: `${python.version}-${python.build}`,
+    python,
     seal,
     stdlibFromImage: installed.length > 0,
   };
@@ -995,8 +1014,14 @@ function setLabel(id: string | undefined): string {
 function setMismatch(stored: StoredSnapshot): string | undefined {
   const now = sealSet?.id;
   if (stored.pythonSet === now) return undefined;
-  return `it was suspended with ${setLabel(stored.pythonSet)} and this page ` +
-    `now runs ${setLabel(now)}`;
+  // On a page with sets, one it can use is the one it runs (resolveSealSet).
+  // Why it cannot is not known here: withdrawn, changed, not in an older
+  // index, or not the slim image's python.
+  return `it was suspended with ${setLabel(stored.pythonSet)}` +
+    (stored.pythonSet !== undefined && now !== undefined
+      ? ", which this page cannot use,"
+      : "") +
+    ` and this page now runs ${setLabel(now)}`;
 }
 let cellServer: Uint8Array | undefined;
 let sealing = false;
@@ -1466,8 +1491,12 @@ async function start(isolated: boolean): Promise<void> {
   const kernelSha256 = await sha256Hex(kernelBytes);
   kernelSha = kernelSha256;
   isolatedPage = isolated;
-  sealSet = await resolveSealSet();
   let stored = await loadSnapshot(NOTEBOOK_KEY);
+  // An image of another kernel build is dropped below, so its set is no
+  // reason to stay on an older one.
+  sealSet = await resolveSealSet(
+    stored?.kernelSha256 === kernelSha256 ? stored.pythonSet : undefined,
+  );
   if (stored !== undefined && stored.kernelSha256 !== kernelSha256) {
     await clearSnapshot(NOTEBOOK_KEY);
     status(
@@ -1475,8 +1504,9 @@ async function start(isolated: boolean): Promise<void> {
     );
     stored = undefined;
   }
-  // A suspend resumes only on its own Python set: one sealed with another
-  // (an older set, or the pinned seal before sets) is invalid here.
+  // A suspend resumes only on its own Python set, which `sealSet` now is
+  // while the repository offers it. One sealed with a set withdrawn or
+  // changed since (or the pinned seal before sets) is invalid here.
   const mismatch = stored === undefined ? undefined : setMismatch(stored);
   if (
     mismatch !== undefined &&
@@ -1543,6 +1573,8 @@ async function start(isolated: boolean): Promise<void> {
           error instanceof Error ? error.message : String(error)
         }); booting fresh`,
       );
+      // Nothing holds this page to the image's own set any more.
+      sealSet = await resolveSealSet();
     }
   }
   live = await bootVerified();
