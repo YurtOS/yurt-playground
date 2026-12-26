@@ -279,7 +279,9 @@ function errorFrames(out: string): Array<ErrorFrame> {
   const lines = out.split("\n");
   if (!out.endsWith("\n")) lines.pop();
   return lines.filter((line) => line.includes('"t": "error"'))
-    .map((line) => JSON.parse(line.slice(line.indexOf("{"))) as ErrorFrame);
+    .map((line) =>
+      JSON.parse(line.slice(line.lastIndexOf("\x1e") + 1)) as ErrorFrame
+    );
 }
 
 /** A guest error frame, spaced the way the guest's json.dumps writes it. */
@@ -338,13 +340,14 @@ Deno.test({
     const errors = () => errorFrames(booted.out);
     const run = async (code: string, interrupt = false) => {
       const seen = errors().length;
+      const before = booted.out.length;
       mk.ptyMasterWrite(
         pty,
         new TextEncoder().encode(JSON.stringify({ t: "exec", code }) + "\n"),
       );
       if (interrupt) {
         await waitFor(
-          () => booted.out.includes("tick"),
+          () => booted.out.includes("tick", before),
           "the cell to start",
           30_000,
         );
@@ -358,6 +361,10 @@ Deno.test({
       // interrupt (yurt-ports#150).
       const raised = await run("def f():\n    1 / 0\nf()\n");
       const syntax = await run("1 +\n");
+      // Text outside the frames is shown as the cell's output: there is none.
+      for (const line of booted.out.split("\n").slice(0, -1)) {
+        assertEquals(splitGuestLine(line, true).text, "");
+      }
       await run('saved = ValueError("original")\nraise saved\n');
       const caused = await run('raise RuntimeError("outer") from saved\n');
       const contextual = await run(
@@ -490,6 +497,48 @@ raise RuntimeError("callback cause") from callback_error`,
         syntax.traceback.join(""),
       );
       assert(syntax.traceback[0].startsWith('  File "<cell>"'));
+      assert(!interrupted.traceback.join("").includes("on_interrupt"));
+
+      // Cut short in a write longer than the pty takes at once, the cell
+      // still answers with an error frame of its own line.
+      const cut = await run(
+        "print('tick'); [print('y' * 500_000) for _ in iter(int, 1)]",
+        true,
+      );
+      assertEquals(cut.ename, "KeyboardInterrupt");
+
+      // asyncio.run cancels its main task on an interrupt, as in any Python;
+      // a raise inside its loop could leave it waiting forever.
+      const cancelled = await run(
+        `import asyncio
+async def main():
+    print('tick')
+    try:
+        while True:  # a signal just before a sleep waits for its end
+            await asyncio.sleep(0.01)
+    except asyncio.CancelledError:
+        return 0
+1 / asyncio.run(main())`,
+        true,
+      );
+      assertEquals(cancelled.ename, "ZeroDivisionError");
+
+      // Between cells an interrupt is not for Python, whatever handler the
+      // last cell left behind.
+      for (const handler of ["SIG_IGN", "SIG_DFL"]) {
+        await run(
+          `import signal; signal.signal(signal.SIGINT, signal.${handler}); 1 / 0`,
+        );
+        const cells = () => booted.out.split('"t": "done"').length;
+        const done = cells();
+        mk.ptyMasterWrite(
+          pty,
+          new TextEncoder().encode('{"t": "exec", "code": "pass"}\n'),
+        );
+        await waitFor(() => cells() > done, "the cell's end", 30_000);
+        mk.killProcess(process.pid, 2);
+        assertEquals((await run("1 / 0")).ename, "ZeroDivisionError");
+      }
     } finally {
       booted.stopPump();
       mk.killProcess(process.pid, 9);

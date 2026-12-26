@@ -27,7 +27,7 @@ function image(memoryBytes: number): SandboxSealImage {
   const kernelMemory = new Uint8Array(memoryBytes);
   for (let i = 0; i < memoryBytes; i += 4093) kernelMemory[i] = i % 251;
   return {
-    version: 5,
+    version: 7,
     kernelToken: 0xfedcba9876543210n,
     kernelMemory,
     processes: [],
@@ -40,6 +40,7 @@ function image(memoryBytes: number): SandboxSealImage {
       tid: 1,
       remainingNs: 123n,
     }],
+    sharedBackings: [{ id: 1n << 40n, bytes: new Uint8Array([1, 0, 255]) }],
     monotonicNs: 9_000_000_000n,
     realtimeOffsetNs: -5n,
     kernelBuildDigest: new Uint8Array(32).fill(0xab),
@@ -55,19 +56,20 @@ function image(memoryBytes: number): SandboxSealImage {
 const BUILT: BuiltFrom = {
   kernelSha256: "ab".repeat(32),
   kernelRev: "3d32068f59dcbbffd1aa7a9482e6b5e6f75472b1",
-  sealVersion: 5,
+  sealVersion: 7,
   bootSetup: BOOT_SETUP,
   imageSha256: "cd".repeat(32),
   pythonSealSha256: "ef".repeat(32),
   pythonSet: "cd/python@3.14.7-yurt_0:0123456789abcdef",
 };
 
-/** A version 5 seal's own manifest fields, as the encoder writes them:
+/** A version 7 seal's own manifest fields, as the encoder writes them:
  * for raw manifests that test the snapshot's other fields. */
 const SEAL_JSON = {
   version: SEAL_VERSION,
   kernelToken: { $bigint: "1" },
   hostWaits: [],
+  sharedBackings: [],
   monotonicNs: { $bigint: "1" },
   realtimeOffsetNs: { $bigint: "0" },
   kernelBuildDigest: { $bytes: "ab".repeat(32) },
@@ -95,6 +97,35 @@ Deno.test("a sandbox snapshot round-trips its seal image under the build it was 
   const sealed = image(3 * 1024 * 1024 + 5);
   const file = await encodeSandboxSnapshot(sealed, BUILT);
   assertEquals(await decodeSandboxSnapshot(file.stream(), BUILT), sealed);
+});
+
+Deno.test("a seal with more shared memory than a snapshot takes is refused before it is encoded or signed", async () => {
+  const sealed = image(4096);
+  sealed.sharedBackings = [
+    { id: 1n, bytes: new Uint8Array(300 << 10) },
+    { id: 2n, bytes: new Uint8Array(300 << 10) },
+  ];
+  let signed = false;
+  await assertRejects(
+    () =>
+      encodeSandboxSnapshot(sealed, BUILT, undefined, () => {
+        signed = true;
+        return Promise.resolve("");
+      }),
+    Error,
+    "the sandbox holds 600 KiB of shared memory, over the 512 KiB",
+  );
+  assertEquals(signed, false);
+});
+
+Deno.test("a seal whose manifest is too large to read back is refused when written", async () => {
+  const sealed = image(4096);
+  sealed.sharedBackings = [{ id: 1n, bytes: new Uint8Array(512 << 10) }];
+  await assertRejects(
+    () => encodeSandboxSnapshot(sealed, BUILT),
+    Error,
+    "over the 1048576 a page reads",
+  );
 });
 
 Deno.test("the manifest carries the seal's kernelBuildDigest as hex bytes, and reads it back as bytes", async () => {
@@ -194,7 +225,7 @@ Deno.test("a manifest without a 32-byte kernelBuildDigest, or with bytes that ar
   }
 });
 
-Deno.test("a version 5 seal of the wrong shape is refused before its memory is read", async () => {
+Deno.test("a version 7 seal of the wrong shape is refused before its memory is read", async () => {
   const bad: [string, unknown, string][] = [
     ["kernelToken", 1, "names no kernelToken"],
     ["monotonicNs", undefined, "names no monotonicNs"],
@@ -207,6 +238,17 @@ Deno.test("a version 5 seal of the wrong shape is refused before its memory is r
     ["realtimeOffsetNs", null, "names no realtimeOffsetNs"],
     ["realtimePinNs", 7, "realtimePinNs that is neither a bigint nor null"],
     ["hostWaits", {}, "names no hostWaits list"],
+    ["sharedBackings", undefined, "names no sharedBackings list"],
+    [
+      "sharedBackings",
+      [{ id: 1, bytes: { $bytes: "00" } }],
+      "names no sharedBackings list",
+    ],
+    [
+      "sharedBackings",
+      [{ id: { $bigint: "1" } }],
+      "names no sharedBackings list",
+    ],
     // The clock ranges the kernel host's validateSealClocks refuses.
     ["captureWallNs", { $bigint: U64_OVER }, "captureWallNs above u64"],
     ["monotonicNs", { $bigint: "-1" }, "monotonicNs outside u64"],
@@ -273,7 +315,7 @@ Deno.test("a seal whose kernel build or version is not the one its builtFrom nam
   );
   // A builtFrom that names another seal version than the seal's own, under
   // an expectation that asks for it.
-  const other = { ...BUILT, sealVersion: 6 };
+  const other = { ...BUILT, sealVersion: 8 };
   await assertRejects(
     async () =>
       await decodeSandboxSnapshot(
@@ -281,7 +323,7 @@ Deno.test("a seal whose kernel build or version is not the one its builtFrom nam
         other,
       ),
     SnapshotMismatch,
-    "sandbox snapshot's seal is version 5, and its builtFrom names sealVersion 6",
+    "sandbox snapshot's seal is version 7, and its builtFrom names sealVersion 8",
   );
 });
 
@@ -308,7 +350,7 @@ Deno.test("a sandbox snapshot built from anything else is refused, by name", asy
     pythonSet: "cd/python@3.14.8-yurt_0:fedcba9876543210",
     kernelSha256: "00".repeat(32),
     kernelRev: "0000000",
-    sealVersion: 6,
+    sealVersion: 8,
     bootSetup: BOOT_SETUP + 1,
     imageSha256: "00".repeat(32),
     pythonSealSha256: "00".repeat(32),
@@ -1293,7 +1335,7 @@ Deno.test("the part cache keeps every pinned kind's parts, and a malformed entry
     builtFrom: {
       kernelSha256: "ab".repeat(32),
       kernelRev: "3d32068f59dcbbffd1aa7a9482e6b5e6f75472b1",
-      sealVersion: 5,
+      sealVersion: 7,
       bootSetup: BOOT_SETUP,
       imageSha256: "cd".repeat(32),
       pythonSealSha256: null,

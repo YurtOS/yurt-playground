@@ -1,5 +1,35 @@
-import { assertEquals, assertThrows } from "@std/assert";
-import { leaderOf, sealedUnderNewerIndex } from "../src/snapshot_store.ts";
+import { assertEquals, assertRejects, assertThrows } from "@std/assert";
+import {
+  leaderOf,
+  sealedUnderNewerIndex,
+  type StoredSnapshot,
+  storeSnapshot,
+} from "../src/snapshot_store.ts";
+
+Deno.test("a store the browser aborts is refused with the transaction's error", async () => {
+  // As Chrome does for a record too large: the put request fires no event.
+  const tx = {
+    error: new DOMException("too large", "DataError") as DOMException | null,
+    onabort: () => {},
+    objectStore: () => ({ put: () => (setTimeout(() => tx.onabort()), {}) }),
+  };
+  const open = {
+    result: { transaction: () => tx, close: () => {} },
+    onsuccess: () => {},
+  };
+  Object.defineProperty(globalThis, "indexedDB", {
+    configurable: true,
+    value: { open: () => (setTimeout(() => open.onsuccess()), open) },
+  });
+  const store = () => storeSnapshot({} as StoredSnapshot);
+  try {
+    await assertRejects(store, DOMException, "too large");
+    tx.error = null;
+    await assertRejects(store, Error, "aborted");
+  } finally {
+    Reflect.deleteProperty(globalThis, "indexedDB");
+  }
+});
 
 Deno.test("a suspend is kept only while the page's index is behind the one it was sealed under", () => {
   // The page reads index 22; the suspend's set came from index 23 (a set

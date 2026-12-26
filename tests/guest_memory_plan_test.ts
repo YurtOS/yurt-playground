@@ -5,7 +5,9 @@ import {
   playgroundHostState,
   restoreHostState,
 } from "../src/boot.ts";
+import { memoryRefusal } from "../src/sandbox_file.ts";
 import {
+  DESKTOP_KERNEL_MEMORY_BYTES,
   desktopProbeOptions,
   GUEST_MEMORY_RESERVATION_BYTES,
   KERNEL_MEMORY_RESERVATION_BYTES,
@@ -409,11 +411,81 @@ Deno.test("an iPhone tab gives its kernel 512 MiB; an iPad, desktop or unmeasure
     "phone",
   );
   assertEquals(unprobed.kernelMemoryMaximumBytes, undefined);
-  // V8 and SpiderMonkey never set it.
+  // V8 and SpiderMonkey set it on a desktop only (below).
   assertEquals(
     playgroundHostState(CHROME_UA).kernelMemoryMaximumBytes,
     undefined,
   );
+});
+
+Deno.test("a desktop's V8 or SpiderMonkey tab gives its kernel almost 2 GiB, and no other page does", async () => {
+  // Every file is in the kernel's memory: Node, a coding agent and its npm
+  // packages leave almost nothing free of 1 GiB (yurtos-kernel#6966).
+  const state = await plannedPlaygroundHostState(
+    CHROME_UA,
+    undefined,
+    "desktop",
+  );
+  assertEquals(state.kernelMemoryMaximumBytes, 1984 * MIB);
+  // Chrome 159 takes no single buffer over 2 GiB less 2 MiB, in a file write
+  // (the agent's session, src/agent_session.ts), a Blob or IndexedDB.
+  assert(DESKTOP_KERNEL_MEMORY_BYTES <= 2 ** 31 - 2 * MIB);
+  // The Suspend notebook stores its seals in IndexedDB, which copies them
+  // into one buffer that doubles as it grows: over 1 GiB is refused.
+  const suspends = await plannedPlaygroundHostState(
+    CHROME_UA,
+    undefined,
+    "desktop",
+    true,
+    true,
+  );
+  assertEquals(suspends.kernelMemoryMaximumBytes, undefined);
+  // A phone or tablet has no memory to spare for it, and a page that does not
+  // say what it runs as is not known to be a desktop.
+  for (const platform of ["tablet", "phone", undefined] as const) {
+    const other = await plannedPlaygroundHostState(
+      CHROME_UA,
+      undefined,
+      platform,
+    );
+    assertEquals(other.kernelMemoryMaximumBytes, undefined, String(platform));
+  }
+  // WebKit reserves the whole maximum up front.
+  const safari = await plannedPlaygroundHostState(
+    IPAD_DESKTOP_UA,
+    (phone) => planGuestMemory(() => Promise.resolve(PROBE_LIMIT_BYTES), phone),
+    "desktop",
+  );
+  assertEquals(safari.kernelMemoryMaximumBytes, undefined);
+});
+
+Deno.test("a desktop restores a sealed kernel of any size it can have saved", async () => {
+  const planned = await plannedPlaygroundHostState(
+    CHROME_UA,
+    undefined,
+    "desktop",
+  );
+  // The default an image falls back to is smaller here: it would be refused.
+  for (const image of [900 * MIB, 1500 * MIB, 1984 * MIB]) {
+    assertEquals(
+      restoreHostState(planned, image).kernelMemoryMaximumBytes,
+      1984 * MIB,
+      String(image),
+    );
+  }
+  assertEquals(memoryRefusal(1984 * MIB, false), undefined);
+  // The agent's session is one for the browser: a page run as a tablet
+  // (`?platform=tablet`) may be the one that resumes it.
+  const tablet = await plannedPlaygroundHostState(
+    CHROME_UA,
+    undefined,
+    "tablet",
+  );
+  assertEquals(
+    restoreHostState(tablet, 1025 * MIB).kernelMemoryMaximumBytes,
+    1984 * MIB,
+  );
+  assertEquals(restoreHostState(tablet, 1024 * MIB), tablet);
 });
 
 Deno.test("a restore whose sealed kernel would not fit the planned 512 MiB with room to grow uses the default", () => {

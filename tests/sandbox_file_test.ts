@@ -1,3 +1,4 @@
+import { DESKTOP_KERNEL_MEMORY_BYTES } from "../src/guest_memory_reservation.ts";
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import type { SandboxSealImage } from "@yurt/kernel-host-interface-js";
 import type { Pins } from "../src/pins.ts";
@@ -48,11 +49,12 @@ function image(pages = 84): SandboxSealImage {
     kernelMemory[i] = i % 251;
   }
   return {
-    version: 5,
+    version: 7,
     kernelToken: 0x1234n,
     kernelMemory,
     processes: [],
     hostWaits: [],
+    sharedBackings: [],
     monotonicNs: 5n,
     realtimeOffsetNs: 0n,
     kernelBuildDigest: Uint8Array.from(
@@ -109,9 +111,10 @@ function rawZip(
 
 function manifestFor(memoryBytes: number, built = savedBuiltFrom(PINS)) {
   return {
-    version: 5,
+    version: 7,
     kernelToken: { $bigint: "4660" },
     hostWaits: [],
+    sharedBackings: [],
     monotonicNs: { $bigint: "5" },
     realtimeOffsetNs: { $bigint: "0" },
     kernelBuildDigest: { $bytes: PINS.kernelWasm.sha256 },
@@ -431,7 +434,7 @@ Deno.test("a file saved by another build is refused before anything changes, wit
     const other of [
       { kernelSha256: "00".repeat(32) },
       { kernelRev: "0".repeat(40) },
-      { sealVersion: 6 },
+      { sealVersion: 8 },
       { bootSetup: 1 },
       { imageSha256: "00".repeat(32) },
     ]
@@ -463,14 +466,14 @@ Deno.test("a file saved by an earlier playground (seal version 2) is refused by 
   for (const key of [TEST_KEY, null, OTHER_KEY]) {
     await refusedUntouched(
       await storedZip({ ...earlier, version: 2 }, memory, key),
-      /^This file was saved by an earlier version of the playground, whose saved sandboxes this one does not load \(holds a seal image of version 2; this page reads version 5 only\)$/,
+      /^This file was saved by an earlier version of the playground, whose saved sandboxes this one does not load \(holds a seal image of version 2; this page reads version 7 only\)$/,
     );
   }
 });
 
 Deno.test("a file of a later or unnamed seal version is refused as another version's, before anything changes", async () => {
   const memory = image().kernelMemory;
-  for (const version of [6, undefined]) {
+  for (const version of [8, undefined]) {
     const manifest: Record<string, unknown> = {
       ...manifestFor(memory.byteLength),
       version,
@@ -479,7 +482,7 @@ Deno.test("a file of a later or unnamed seal version is refused as another versi
     await refusedUntouched(
       await storedZip(manifest, memory),
       new RegExp(
-        `^This file was saved by another version of the playground, whose saved sandboxes this one does not load \\(holds a seal image of version ${version}; this page reads version 5 only\\)$`,
+        `^This file was saved by another version of the playground, whose saved sandboxes this one does not load \\(holds a seal image of version ${version}; this page reads version 7 only\\)$`,
       ),
     );
   }
@@ -491,7 +494,7 @@ Deno.test("a seal version whose text has a space or a `;` gets the plain refusal
     await refusedUntouched(
       await storedZip({ ...manifestFor(memory.byteLength), version }, memory),
       new RegExp(
-        `^not a sandbox snapshot this page loads: sandbox snapshot holds a seal image of version ${version}; this page reads version 5 only$`,
+        `^not a sandbox snapshot this page loads: sandbox snapshot holds a seal image of version ${version}; this page reads version 7 only$`,
       ),
     );
   }
@@ -526,7 +529,7 @@ Deno.test("kernel memory too large for the device, or not whole pages, is refuse
   // throw a RangeError, not the refusal.
   await refusedUntouched(
     await storedZip(manifestFor(2 ** 33), new Uint8Array()),
-    /kernel memory is 8192 MiB, over the 1024 MiB this page loads/,
+    /kernel memory is 8192 MiB, over the 1984 MiB this page loads/,
   );
   await refusedUntouched(
     await storedZip(
@@ -569,13 +572,10 @@ Deno.test("the page's memory bounds are the kernel host's own", async () => {
       ),
     );
   assertEquals(LOAD_MEMORY_MIN_BYTES, pages("KERNEL_INITIAL_PAGES") * PAGE);
-  // The memory the host creates a kernel with, not the module's declared
-  // maximum (KERNEL_MAXIMUM_PAGES, 4 GiB since yurtos-kernel#5080).
-  assertEquals(
-    LOAD_MEMORY_MAX_BYTES,
-    pages("DEFAULT_KERNEL_MEMORY_MAXIMUM_BYTES", " \\* WASM_PAGE_BYTES") *
-      PAGE,
-  );
+  // All that a desktop's kernel can grow to, within the module's declared
+  // maximum.
+  assertEquals(LOAD_MEMORY_MAX_BYTES, DESKTOP_KERNEL_MEMORY_BYTES);
+  assert(LOAD_MEMORY_MAX_BYTES < pages("KERNEL_MAXIMUM_PAGES") * PAGE);
 });
 
 Deno.test("the memory bounds", () => {
@@ -644,7 +644,7 @@ Deno.test("unsigned files with an unrecognized format or seal version get the si
       { version: 0 },
       { version: "2" },
       { version: 2.5 },
-      { version: 5 },
+      { version: 7 },
     ]
   ) {
     await refusedUntouched(
