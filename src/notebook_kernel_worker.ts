@@ -809,8 +809,6 @@ type SealSet = {
   /** The slim image ships this python itself (its pin's `python`): the
    * standard library is staged from the image, not from the archive. */
   stdlibFromImage: boolean;
-  /** The slim image's sha256: its `pkg` verifies the set. */
-  slimImage: string;
 };
 let sealSet: SealSet | undefined;
 /** The checked catalog `sealSet` was resolved from. */
@@ -859,7 +857,6 @@ async function resolveSealSet(): Promise<SealSet | undefined> {
     python: pythonRelease,
     seal,
     stdlibFromImage: installed.length > 0,
-    slimImage: pins.browserImage.sha256,
   };
 }
 
@@ -1374,7 +1371,8 @@ async function start(isolated: boolean): Promise<void> {
   if (sealSet !== undefined) {
     const key = verifiedSetKey({
       pythonSet: sealSet.id,
-      slimImage: sealSet.slimImage,
+      // A set is only resolved on a site that pins one.
+      slimImage: (await playgroundPins()).browserImage!.sha256,
       stdlibFromImage: sealSet.stdlibFromImage,
       repoUrl: PACKAGE_REPO_URL,
       repoId: await packageRepoId(),
