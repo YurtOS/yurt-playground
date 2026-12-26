@@ -28,6 +28,7 @@ http.createServer(async (req, res) => {
   try {
     if (!files.has(req.url)) files.set(req.url, load(req.url));
     const { status, headers, body } = await files.get(req.url);
+    if (status >= 400) files.delete(req.url); // the next request asks again
     res.writeHead(status, { ...headers, "content-length": body.length });
     res.end(req.method === "HEAD" ? undefined : body);
   } catch (e) {

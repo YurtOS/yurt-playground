@@ -539,8 +539,9 @@ natively on the same machine? On seven pure Python workloads, taking native
 CPython's time as 1, the released `yurt run` takes about **5.6x** as long, the
 released playground page in Chromium **4.0x**, and Pyodide in the same Chromium
 **2.6x** (geometric means). Three days earlier the released ones took 6.5x and
-4.3x; the gain is the Python built with profile-guided optimisation (PGO), which
-train `playground-2026.12.26-7f31fe0` is the first to ship.
+4.3x; most of the gain is expected to come from profile-guided optimisation
+(PGO) of the Python build, which train `playground-2026.12.26-7f31fe0` is the
+first to ship.
 
 Measured on a Google Cloud `n2-standard-8` rented for this run alone, all four
 configurations in the same run. Each cell is the median of five rounds' ratios,
@@ -569,7 +570,7 @@ costs: a replacement for how Asyncify is run, and cheaper checks for
 interrupting a program.
 
 The same benchmark, run by run (geometric means of the seven, native CPython =
-1; the two rows of 2026-12-23 on train `.2` are one run):
+1; the two rows of 2026-12-23 on train `05b5f56.2` are one run):
 
 | Python in Yurt                                   | Train                             | `yurt run` | Yurt page | Pyodide |
 | ------------------------------------------------ | --------------------------------- | ---------- | --------- | ------- |
@@ -581,9 +582,11 @@ The same benchmark, run by run (geometric means of the seven, native CPython =
 The first two rows ran the same `python3` file, yet `yurt run` is about 3%
 slower in the newer one. A side-by-side run of the two trains' CLIs on one
 machine, with the same image, agrees: the newer took 1.03x as long (geometric
-mean of four workloads, medians of five rounds). Single rounds spread more than
-that (0.92-1.11x, and one round where the older took twice as long on nbody), so
-the size is uncertain. The cause was not found.
+mean of four workloads, medians of five rounds). With the precompiled code it
+ships removed, so that it compiled `python3` itself, the newer CLI was level
+with the older (1.00x). That points at the shipped precompiled code but does not
+prove it: single rounds spread more than the difference (0.92-1.11x, and one
+round where the older took twice as long on nbody).
 
 Start-up is not in these numbers. They are not comparable with each other:
 opening the page to a shell prompt took 4.0-4.7 s, before Python starts and with
@@ -601,7 +604,7 @@ of five rounds' medians, with the lowest and highest round, on the same machine:
 | ----------------------- | --------------------------------- | ------------------------------- |
 | the loop alone (`:`)    | 2.7 (2.6-2.8)                     | 2.5 (2.5-2.8)                   |
 | `/bin/true`             | 51.2 (50.7-52.0)                  | 23.1 (22.9-23.9)                |
-| `/bin/true \| /bin/cat` | 104 (104-106)                     | 54.0 (53.6-55.9)                |
+| `/bin/true \| /bin/cat` | 104 (103-106)                     | 54.0 (53.6-55.9)                |
 
 Both pages ran in headless Chromium 153 and were served from the machine itself,
 so the network to the site is not in the numbers. Safari does not reuse programs
@@ -656,16 +659,17 @@ uses NumPy's own loops everywhere.
   compared; the summary fails if one differs between configurations, a round is
   missing, or a configuration's builds change between rounds.
 - **Program starts:** the page's `window.yurt.exec` runs the shell loop, 20 s
-  after the sandbox is ready so that Jupyter's own start is over; 7 loops kept
-  after one thrown away. Five rounds, the two trains alternating.
-- **The two CLIs side by side:** nbody, richards, spectral_norm and
-  regex_compile, same `bench.py`, five rounds.
+  after the sandbox is ready, to leave Jupyter's own start time to finish; 7
+  loops kept after one thrown away. Five rounds, the two trains alternating.
+- **The CLIs side by side:** nbody, richards, spectral_norm and regex_compile,
+  same `bench.py`, five rounds of three: the older CLI, the newer, and the newer
+  without its precompiled code.
 
 ### Reproduce
 
 The scripts and the raw logs (`gce-n2-standard-8.jsonl`, the first run,
 `gce-n2-standard-8-pgo.jsonl`, the second, and the three of 2026-12-26: this
-run, the program starts and the two CLIs) are in
+run, the program starts and the CLIs side by side) are in
 [`benchmarks/python-vs-native-2026-12-23/`](benchmarks/python-vs-native-2026-12-23/).
 Everything comes from public downloads. The live page moves to each new train:
 `https://yurt-playground.pages.dev/pins.json` names the one it is on. Use that
@@ -689,14 +693,17 @@ NODE_PATH=$PWD/node_modules BENCH=$PWD/pyperformance-1.14.0/pyperformance/data-f
   bash $B/scripts/run.sh && python3 $B/scripts/summarize.py python.jsonl
 # Program starts, the train before against this one:
 NODE_PATH=$PWD/node_modules OLD=https://0245eda2.yurt-playground.pages.dev \
-  NEW=https://play.yurtos.com bash $B/scripts/process-start.sh | tee process-start.jsonl
+  NEW=https://11bb791c.yurt-playground.pages.dev OUT=$PWD/process-start.jsonl \
+  bash $B/scripts/process-start.sh && python3 $B/scripts/summarize-pairs.py process-start.jsonl
+# The two trains' CLIs, with the same image:
+sudo bash $B/scripts/old-new.sh && python3 $B/scripts/summarize-pairs.py old-new.jsonl
 ```
 
 To compare another build, point `NATIVE`, `YURT_IMAGE` or `PAGE` at it;
 `CONFIGS` and `WORKLOADS` narrow the run (keep `native` in `CONFIGS`), and
 `PYTHON_SET` names the package builds that two more configurations, `yurt-set`
 and `yurt-page-set`, install first (`python@3.14.7-yurt_7 numpy@2.5.0-yurt_7` in
-the second run). `scripts/old-new.sh` compares two CLIs.
+the second run).
 
 ## Yurt and Unkernel: the same workloads (2026-12-12)
 
