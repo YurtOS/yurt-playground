@@ -17,8 +17,9 @@ on:
     inputs:
       ref:
         description: >-
-          Branch to publish as a preview (never main). Empty: production when
-          run from main, a preview of the branch it is run from otherwise.
+          Branch to publish as a preview (never main). Empty: production. Run
+          this workflow from main either way; a run from any other branch is
+          refused.
         required: false
         default: ""
         type: string

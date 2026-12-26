@@ -235,6 +235,13 @@ async function kernelReleaseFor(opts: {
   /** The checkout's origin is gone (its fetch fails). */
   noOrigin?: boolean;
   extraTag?: boolean;
+  /** What creating the tag does: makes it (the default), is refused, finds it
+   * made meanwhile at the train's commit or at another one, or makes it and
+   * loses the answer. */
+  tagCreate?: "refused" | "raced" | "taken" | "lost";
+  /** What main's scripts/verify-full-tier.sh does: passes (the default),
+   * refuses, or cannot be fetched. */
+  verifier?: "refuse" | "missing";
   env?: Record<string, string>;
 }) {
   const dir = await Deno.makeTempDir({ prefix: "kernel-release-for-" });
@@ -291,6 +298,21 @@ case "$*" in
   "api repos/YurtOS/yurtos-kernel/commits/refs/tags/"*)
     t=\${2#repos/YurtOS/yurtos-kernel/commits/refs/tags/}; tagged "$t";;
   "api repos/YurtOS/yurtos-kernel/releases/tags/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+  "api -H Accept: application/vnd.github.raw repos/YurtOS/yurtos-kernel/contents/scripts/verify-full-tier.sh?ref=main")
+    case ${opts.verifier ?? "pass"} in
+      pass) echo 'echo "verified $1 in $GITHUB_REPOSITORY"';;
+      refuse) echo 'echo "not green: $1"; exit 1';;
+      *) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+    esac;;
+  "api -X POST repos/YurtOS/yurtos-kernel/git/refs -f ref=refs/tags/"*)
+    t=\${6#ref=refs/tags/}; at=\${8#sha=}
+    case ${opts.tagCreate ?? "made"} in
+      made) echo "$t $at" >> "${dir}/remote-tags"; echo '{"ref":"made"}';;
+      lost) echo "$t $at" >> "${dir}/remote-tags"; echo "gh: HTTP 502" >&2; exit 1;;
+      raced) echo "$t $at" >> "${dir}/remote-tags"; echo "gh: Reference already exists (HTTP 422)" >&2; exit 1;;
+      taken) echo "$t ${other}" >> "${dir}/remote-tags"; echo "gh: Reference already exists (HTTP 422)" >&2; exit 1;;
+      refused) echo "gh: Repository rule violations found (HTTP 422)" >&2; exit 1;;
+    esac;;
   "workflow run release-kernel.yml "*) ;;
   "run list "*) ${
       opts.noRun
@@ -337,6 +359,7 @@ echo "TAG=$tag"`,
     output: decode(result.stdout) + decode(result.stderr),
     calls,
     dispatches: calls.filter((c) => c.startsWith("workflow run")),
+    tagCreates: calls.filter((c) => c.startsWith("api -X POST")),
     state: JSON.parse(await Deno.readTextFile(state)).steps.kernel_release ??
       {},
     sha,
@@ -434,9 +457,67 @@ Deno.test("kernel release: a recorded tag that names the train's commit is kept"
     recorded: { tag: "kernel-v0.0.6" },
     remoteTags: ({ sha }) => `kernel-v0.0.6 ${sha}\n`,
   });
+  assertEquals(f.tagCreates, [], f.output);
   assertEquals(f.dispatches.length, 1, f.output);
   assertStringIncludes(f.dispatches[0], "-f tag=kernel-v0.0.6 ");
 });
+
+for (const tagCreate of [undefined, "raced", "lost"] as const) {
+  Deno.test(`kernel release: the tag is created at the commit before the dispatch (${tagCreate ?? "made"})`, async () => {
+    const f = await kernelReleaseFor({ tagCreate });
+    const create =
+      `api -X POST repos/YurtOS/yurtos-kernel/git/refs -f ref=refs/tags/kernel-v0.0.6 -f sha=${f.sha}`;
+    assertEquals(f.tagCreates, [create], f.output);
+    assertEquals(f.dispatches.length, 1, f.output);
+    const created = f.calls.indexOf(create);
+    const verified = f.calls.findIndex((c) => c.includes("verify-full-tier"));
+    assertEquals(verified >= 0 && verified < created, true, f.output);
+    assertEquals(created < f.calls.indexOf(f.dispatches[0]), true, f.output);
+    assertStringIncludes(
+      f.output,
+      `verified ${f.sha} in YurtOS/yurtos-kernel`,
+    );
+  });
+}
+
+for (
+  const [name, opts, message, creates] of [
+    [
+      "a refused tag",
+      { tagCreate: "refused" },
+      "could not create yurtos-kernel's tag kernel-v0.0.6 (gh: Repository rule violations found (HTTP 422))",
+      1,
+    ],
+    [
+      "a tag taken meanwhile by another commit",
+      { tagCreate: "taken" },
+      "yurtos-kernel's kernel-v0.0.6 names dddd",
+      1,
+    ],
+    [
+      "a commit without a green full tier",
+      { verifier: "refuse" },
+      "its full CI tier did not run green",
+      0,
+    ],
+    [
+      "an unreadable verifier",
+      { verifier: "missing" },
+      "could not read yurtos-kernel main's scripts/verify-full-tier.sh",
+      0,
+    ],
+  ] as const
+) {
+  Deno.test(`kernel release: ${name} stops the train before its dispatch`, async () => {
+    const f = await kernelReleaseFor(opts);
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, message);
+    assertEquals(f.tagCreates.length, creates, f.output);
+    assertEquals(f.dispatches, [], f.output);
+    // Nothing to clear: the --resume creates the tag and dispatches.
+    assertEquals(f.state, { tag: "kernel-v0.0.6" });
+  });
+}
 
 Deno.test("kernel release: a dispatch whose run never appears is cleared, and says how", async () => {
   const f = await kernelReleaseFor({
@@ -1307,6 +1388,7 @@ ${
       refuse) echo 'echo "full CI tier not green for $1" >&2; exit 1';;
       *) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
     esac;;
+  "api -X POST repos/YurtOS/yurtos-kernel/git/refs -f ref=refs/tags/${kernelTag} -f sha=${shas.kernel.main}") ;;
   "api -X POST repos/YurtOS/"*"/git/refs -f ref=refs/heads/"*)
     repo=\${4#repos/YurtOS/}; repo=\${repo%%/*}
     ref=\${6#ref=refs/heads/}; mkdir -p "${refs}/\$repo/\$ref";;
