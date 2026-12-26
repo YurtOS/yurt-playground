@@ -97,7 +97,8 @@ export async function storeSnapshot(
     // aborts the transaction and the request fires no event.
     await new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error);
+      tx.onabort = () =>
+        reject(tx.error ?? new Error("IndexedDB aborted the store"));
     });
   } finally {
     db.close();

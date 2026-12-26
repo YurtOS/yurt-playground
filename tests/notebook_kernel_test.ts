@@ -249,13 +249,14 @@ Deno.test({
     const errors = () => errorFrames(booted.out);
     const run = async (code: string, interrupt = false) => {
       const seen = errors().length;
+      const before = booted.out.length;
       mk.ptyMasterWrite(
         pty,
         new TextEncoder().encode(JSON.stringify({ t: "exec", code }) + "\n"),
       );
       if (interrupt) {
         await waitFor(
-          () => booted.out.includes("tick"),
+          () => booted.out.includes("tick", before),
           "the cell to start",
           30_000,
         );
@@ -401,6 +402,32 @@ raise RuntimeError("callback cause") from callback_error`,
         syntax.traceback.join(""),
       );
       assert(syntax.traceback[0].startsWith('  File "<cell>"'));
+      assert(!interrupted.traceback.join("").includes("on_interrupt"));
+
+      // Cut short in a write longer than the pty takes at once, the cell
+      // still answers with an error frame of its own line.
+      const cut = await run(
+        "print('tick'); [print('y' * 500_000) for _ in iter(int, 1)]",
+        true,
+      );
+      assertEquals(cut.ename, "KeyboardInterrupt");
+
+      // Between cells an interrupt is not for Python, whatever handler the
+      // last cell left behind.
+      for (const handler of ["default_int_handler", "SIG_DFL"]) {
+        await run(
+          `import signal; signal.signal(signal.SIGINT, signal.${handler}); 1 / 0`,
+        );
+        const cells = () => booted.out.split('"t": "done"').length;
+        const done = cells();
+        mk.ptyMasterWrite(
+          pty,
+          new TextEncoder().encode('{"t": "exec", "code": "pass"}\n'),
+        );
+        await waitFor(() => cells() > done, "the cell's end", 30_000);
+        mk.killProcess(process.pid, 2);
+        assertEquals((await run("1 / 0")).ename, "ZeroDivisionError");
+      }
     } finally {
       booted.stopPump();
       mk.killProcess(process.pid, 9);

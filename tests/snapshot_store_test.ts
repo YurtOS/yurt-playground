@@ -8,7 +8,7 @@ import {
 Deno.test("a store the browser aborts is refused with the transaction's error", async () => {
   // As Chrome does for a record too large: the put request fires no event.
   const tx = {
-    error: new DOMException("too large", "DataError"),
+    error: new DOMException("too large", "DataError") as DOMException | null,
     onabort: () => {},
     objectStore: () => ({ put: () => (setTimeout(() => tx.onabort()), {}) }),
   };
@@ -20,12 +20,11 @@ Deno.test("a store the browser aborts is refused with the transaction's error", 
     configurable: true,
     value: { open: () => (setTimeout(() => open.onsuccess()), open) },
   });
+  const store = () => storeSnapshot({} as StoredSnapshot);
   try {
-    await assertRejects(
-      () => storeSnapshot({} as StoredSnapshot),
-      DOMException,
-      "too large",
-    );
+    await assertRejects(store, DOMException, "too large");
+    tx.error = null;
+    await assertRejects(store, Error, "aborted");
   } finally {
     Reflect.deleteProperty(globalThis, "indexedDB");
   }

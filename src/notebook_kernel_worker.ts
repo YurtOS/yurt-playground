@@ -496,9 +496,18 @@ function answerLocally(
       // cell, which answers with an error frame like any other.
       if (live === undefined || live === leaving) {
         // Cells waiting for the Resume: interrupted, they must not run then.
-        failCells(cells.queued.splice(0), "KeyboardInterrupt", "");
+        const interrupted = cells.queued.splice(0);
+        for (const cell of interrupted) {
+          if (cell.silent) continue;
+          send(cell.header, "iopub", "error", {
+            ename: "KeyboardInterrupt",
+            evalue: "",
+            traceback: ["KeyboardInterrupt"],
+          });
+        }
+        failCells(interrupted, "KeyboardInterrupt", "");
       }
-      interruptHeld = cells.current !== undefined;
+      interruptHeld = true;
       sendInterrupt();
       reply({ status: "ok" });
       return true;
@@ -517,8 +526,8 @@ function answerLocally(
  *  being suspended (its image may be taken already), it waits for the Resume. */
 let interruptHeld = false;
 
-/** Send it, if a guest can take it now. Not when the cell has ended since:
- *  between cells SIGINT would end Python. */
+/** Send it, if a guest can take it now. The guest ignores one between cells,
+ *  but an image from an earlier build has a guest that it would end. */
 function sendInterrupt(): void {
   if (live === undefined || live === leaving || !interruptHeld) return;
   interruptHeld = false;
@@ -1275,7 +1284,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
     forgotten = false;
     live = undefined;
     stopSealTicks();
-    teardown(current);
+    // Before the teardown: should that throw, Resume and Restart still work.
     suspended = {
       state: "suspended",
       sealedAt,
@@ -1283,6 +1292,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
       ms: Math.round(performance.now() - startedAt),
     };
     post({ type: "snapshot", snapshot: suspended });
+    teardown(current);
   } catch (error) {
     if (live !== current) return;
     // Still live: read its pty again.
@@ -1329,6 +1339,13 @@ async function resumeSuspended(
   try {
     const stored = await loadSnapshot(NOTEBOOK_KEY);
     if (stored === undefined) throw new Error("there is no stored image");
+    // The tabs share one record, and this page's cells are not in that guest.
+    if (stored.sealedAt !== from.sealedAt) {
+      throw new Error(
+        "another tab has replaced the stored image. Restart the kernel to " +
+          "start over",
+      );
+    }
     // Only on the set it was suspended with.
     const mismatch = setMismatch(stored);
     if (mismatch !== undefined) {

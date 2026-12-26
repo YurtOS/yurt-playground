@@ -433,7 +433,10 @@ if (import.meta.main) {
       await runSecond("ran = 1; print('ran anyway')");
       await page.waitForTimeout(500);
       await interruptNow();
-      await page.waitForTimeout(500);
+      await secondPrints(
+        "KeyboardInterrupt",
+        "a cell interrupted while suspended shows nothing",
+      );
       await panelButton("resume").click();
       await waitForPanelState(page, "running", 60_000);
       await runSecond("print('it ran:', 'ran' in globals())");
@@ -463,29 +466,38 @@ if (import.meta.main) {
 
     const failedResume = async () => {
       await suspendNow();
-      const moveImage = (from: string, to: string) =>
-        page.evaluate(([from, to]) =>
-          new Promise<void>((resolve, reject) => {
-            const open = indexedDB.open("yurt-snapshot-demo", 1);
-            open.onerror = () => reject(open.error);
-            open.onsuccess = () => {
-              const tx = open.result.transaction("images", "readwrite");
-              const images = tx.objectStore("images");
-              const found = images.get(from);
-              found.onsuccess = () => {
-                images.put(found.result, to);
-                images.delete(from);
+      const moveImage = (from: string, to: string, later = 0) =>
+        page.evaluate(
+          ([from, to, later]) =>
+            new Promise<void>((resolve, reject) => {
+              const open = indexedDB.open("yurt-snapshot-demo", 1);
+              open.onerror = () => reject(open.error);
+              open.onsuccess = () => {
+                const tx = open.result.transaction("images", "readwrite");
+                const images = tx.objectStore("images");
+                const found = images.get(from);
+                found.onsuccess = () => {
+                  found.result.sealedAt += later;
+                  images.put(found.result, to);
+                  images.delete(from);
+                };
+                tx.oncomplete = () => {
+                  open.result.close();
+                  resolve();
+                };
+                tx.onerror = () => reject(tx.error);
               };
-              tx.oncomplete = () => {
-                open.result.close();
-                resolve();
-              };
-              tx.onerror = () => reject(tx.error);
-            };
-          }), [from, to]);
+            }),
+          [from, to, later] as const,
+        );
       await moveImage("notebook", "aside");
       await panelButton("resume").click();
       await panelSays("not resumed");
+      // Sealed at another moment: another tab's.
+      await moveImage("aside", "notebook", 1);
+      await panelButton("resume").click();
+      await panelSays("another tab");
+      await moveImage("notebook", "aside", -1);
       await moveImage("aside", "notebook");
       // Two clicks before the panel can disable the button: one Resume.
       const resumes = await page.evaluate(async () => {
@@ -601,6 +613,25 @@ if (import.meta.main) {
       console.log("notebook snapshot e2e: interrupted while suspended");
     };
 
+    // A silent cell's next syscall is often the write of its own `done`: the
+    // image is taken there, and the interrupt arrives after the cell's code.
+    const interruptedAtItsEnd = async () => {
+      await runSecond("x = 0\nfor i in range(6_000_000): x += i");
+      await page.waitForTimeout(300);
+      await suspendNow();
+      await interruptNow();
+      await page.waitForTimeout(500);
+      await panelButton("resume").click();
+      await waitForPanelState(page, "running", 60_000);
+      await page.waitForTimeout(1_000);
+      await runSecond("print('alive', 6 * 7)");
+      await secondPrints(
+        "alive 42",
+        "an interrupt at a cell's end ended Python",
+      );
+      console.log("notebook snapshot e2e: interrupted at the end of a cell");
+    };
+
     /** Suspend, and what the panel said on the way. `interrupt`: as soon as it
      * says the image is being stored, the image without the interrupt. */
     const suspendSaying = async (interrupt: boolean) => {
@@ -680,6 +711,7 @@ if (import.meta.main) {
         interruptedCell,
         interruptedQueue,
         interruptedInProgress,
+        interruptedAtItsEnd,
         interruptedWhileStored,
         cellDuringSuspend,
         tooBig,
