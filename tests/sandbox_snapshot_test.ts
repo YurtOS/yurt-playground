@@ -99,13 +99,32 @@ Deno.test("a sandbox snapshot round-trips its seal image under the build it was 
   assertEquals(await decodeSandboxSnapshot(file.stream(), BUILT), sealed);
 });
 
-Deno.test("a seal whose manifest would be too large to read back is refused when written", async () => {
+Deno.test("a seal with more shared memory than a snapshot takes is refused before it is encoded or signed", async () => {
   const sealed = image(4096);
-  sealed.sharedBackings = [{ id: 1n, bytes: new Uint8Array(1 << 20) }];
+  sealed.sharedBackings = [
+    { id: 1n, bytes: new Uint8Array(300 << 10) },
+    { id: 2n, bytes: new Uint8Array(300 << 10) },
+  ];
+  let signed = false;
+  await assertRejects(
+    () =>
+      encodeSandboxSnapshot(sealed, BUILT, undefined, () => {
+        signed = true;
+        return Promise.resolve("");
+      }),
+    Error,
+    "the sandbox holds 600 KiB of shared memory, over the 512 KiB",
+  );
+  assertEquals(signed, false);
+});
+
+Deno.test("a seal whose manifest is too large to read back is refused when written", async () => {
+  const sealed = image(4096);
+  sealed.sharedBackings = [{ id: 1n, bytes: new Uint8Array(512 << 10) }];
   await assertRejects(
     () => encodeSandboxSnapshot(sealed, BUILT),
     Error,
-    "MiB of shared memory",
+    "over the 1048576 a page reads",
   );
 });
 
@@ -220,7 +239,16 @@ Deno.test("a version 7 seal of the wrong shape is refused before its memory is r
     ["realtimePinNs", 7, "realtimePinNs that is neither a bigint nor null"],
     ["hostWaits", {}, "names no hostWaits list"],
     ["sharedBackings", undefined, "names no sharedBackings list"],
-    ["sharedBackings", [{ id: 1 }], "names no sharedBackings list"],
+    [
+      "sharedBackings",
+      [{ id: 1, bytes: { $bytes: "00" } }],
+      "names no sharedBackings list",
+    ],
+    [
+      "sharedBackings",
+      [{ id: { $bigint: "1" } }],
+      "names no sharedBackings list",
+    ],
     // The clock ranges the kernel host's validateSealClocks refuses.
     ["captureWallNs", { $bigint: U64_OVER }, "captureWallNs above u64"],
     ["monotonicNs", { $bigint: "-1" }, "monotonicNs outside u64"],

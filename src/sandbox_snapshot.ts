@@ -260,6 +260,21 @@ export async function encodeSandboxSnapshot(
       `a sandbox snapshot holds no process; this seal has ${image.processes.length}`,
     );
   }
+  // Before anything is encoded: as text, shared memory takes many times its
+  // size, enough to end the tab.
+  const shared = image.sharedBackings.reduce(
+    (sum, { bytes }) => sum + bytes.byteLength,
+    0,
+  );
+  if (shared * 2 > MANIFEST_MAX) {
+    throw new Error(
+      `the sandbox holds ${
+        Math.ceil(shared / 1024)
+      } KiB of shared memory, over the ${
+        MANIFEST_MAX / 2048
+      } KiB a sandbox snapshot takes`,
+    );
+  }
   const { kernelMemory, processes: _processes, rootStore, ...rest } = image;
   const manifest: Manifest = {
     ...rest,
@@ -285,14 +300,8 @@ export async function encodeSandboxSnapshot(
     JSON.stringify(manifest, replacer),
   );
   if (manifestBytes.byteLength > MANIFEST_MAX) {
-    const shared = image.sharedBackings.reduce(
-      (sum, { bytes }) => sum + bytes.byteLength,
-      0,
-    );
     throw new Error(
-      `a sandbox snapshot's manifest is over ${MANIFEST_MAX} bytes: the sandbox holds ${
-        (shared / MANIFEST_MAX).toFixed(1)
-      } MiB of shared memory`,
+      `the sandbox snapshot's manifest is ${manifestBytes.byteLength} bytes, over the ${MANIFEST_MAX} a page reads`,
     );
   }
   return await writeZip([

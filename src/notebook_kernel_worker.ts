@@ -31,7 +31,6 @@ import {
   KernelHostInterface,
   pumpPtyMaster,
   s,
-  type SandboxSealImage,
   type UserProcess,
 } from "@yurt/kernel-host-interface-js";
 import {
@@ -87,6 +86,7 @@ import { stagedPath } from "./notebook_stage.ts";
 import type { Platform } from "./device.ts";
 import { readYurtimgFile, stageYurtimg, writeRamfsFile } from "./stage.ts";
 import { workerPackageHost } from "./session_packages.ts";
+import { sealBytes } from "./seal_bytes.ts";
 import { announceSandbox, anotherSandboxRunning } from "./tab_presence.ts";
 
 installCoordinatorWorkerProxy(() => playgroundGuestPortIsDirect());
@@ -180,14 +180,6 @@ function post(message: NotebookKernelFromWorker): void {
 
 function status(text: string): void {
   post({ type: "status", text });
-}
-
-function imageBytes(image: SandboxSealImage): number {
-  return image.kernelMemory.byteLength +
-    image.processes.reduce(
-      (sum, process) => sum + process.memory.byteLength,
-      0,
-    );
 }
 
 // ── The Jupyter side ────────────────────────────────────────────────────
@@ -1209,7 +1201,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
       snapshot: {
         state: "suspended",
         sealedAt,
-        bytes: imageBytes(image),
+        bytes: sealBytes(image),
         ms: Math.round(performance.now() - startedAt),
       },
     });
