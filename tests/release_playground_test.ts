@@ -235,6 +235,15 @@ async function kernelReleaseFor(opts: {
   /** The checkout's origin is gone (its fetch fails). */
   noOrigin?: boolean;
   extraTag?: boolean;
+  /** What creating the tag does: makes it (the default), is refused, finds it
+   * made meanwhile at the train's commit or at another one, or makes it and
+   * loses the answer. */
+  tagCreate?: "refused" | "raced" | "taken" | "lost";
+  /** The train's commit is on a branch, not in main's history. */
+  offMain?: boolean;
+  /** What main's scripts/verify-full-tier.sh does: passes (the default),
+   * refuses, or cannot be fetched. */
+  verifier?: "refuse" | "missing";
   env?: Record<string, string>;
 }) {
   const dir = await Deno.makeTempDir({ prefix: "kernel-release-for-" });
@@ -261,6 +270,10 @@ async function kernelReleaseFor(opts: {
   await git(origin, "reset", "-q", "--hard", "HEAD~1");
   await commit("train");
   const sha = await git(origin, "rev-parse", "HEAD");
+  if (opts.offMain) {
+    await git(origin, "branch", "topic");
+    await git(origin, "reset", "-q", "--hard", "HEAD~1");
+  }
   const other = opts.originTakesNext ? elsewhere : "d".repeat(40);
   await command("git", ["clone", "-q", origin, join(dir, "kernel")]);
   if (opts.noOrigin) await Deno.remove(origin, { recursive: true });
@@ -291,6 +304,21 @@ case "$*" in
   "api repos/YurtOS/yurtos-kernel/commits/refs/tags/"*)
     t=\${2#repos/YurtOS/yurtos-kernel/commits/refs/tags/}; tagged "$t";;
   "api repos/YurtOS/yurtos-kernel/releases/tags/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+  "api -H Accept: application/vnd.github.raw repos/YurtOS/yurtos-kernel/contents/scripts/verify-full-tier.sh?ref=main")
+    case ${opts.verifier ?? "pass"} in
+      pass) echo 'echo "verified $1 in $GITHUB_REPOSITORY"';;
+      refuse) echo 'echo "not green: $1"; exit 1';;
+      *) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+    esac;;
+  "api -X POST repos/YurtOS/yurtos-kernel/git/refs -f ref=refs/tags/"*)
+    t=\${6#ref=refs/tags/}; at=\${8#sha=}
+    case ${opts.tagCreate ?? "made"} in
+      made) echo "$t $at" >> "${dir}/remote-tags"; echo '{"ref":"made"}';;
+      lost) echo "$t $at" >> "${dir}/remote-tags"; echo "gh: HTTP 502" >&2; exit 1;;
+      raced) echo "$t $at" >> "${dir}/remote-tags"; echo "gh: Reference already exists (HTTP 422)" >&2; exit 1;;
+      taken) echo "$t ${other}" >> "${dir}/remote-tags"; echo "gh: Reference already exists (HTTP 422)" >&2; exit 1;;
+      refused) echo "gh: Repository rule violations found (HTTP 422)" >&2; exit 1;;
+    esac;;
   "workflow run release-kernel.yml "*) ;;
   "run list "*) ${
       opts.noRun
@@ -337,6 +365,7 @@ echo "TAG=$tag"`,
     output: decode(result.stdout) + decode(result.stderr),
     calls,
     dispatches: calls.filter((c) => c.startsWith("workflow run")),
+    tagCreates: calls.filter((c) => c.startsWith("api -X POST")),
     state: JSON.parse(await Deno.readTextFile(state)).steps.kernel_release ??
       {},
     sha,
@@ -434,9 +463,73 @@ Deno.test("kernel release: a recorded tag that names the train's commit is kept"
     recorded: { tag: "kernel-v0.0.6" },
     remoteTags: ({ sha }) => `kernel-v0.0.6 ${sha}\n`,
   });
+  assertEquals(f.tagCreates, [], f.output);
   assertEquals(f.dispatches.length, 1, f.output);
   assertStringIncludes(f.dispatches[0], "-f tag=kernel-v0.0.6 ");
 });
+
+for (const tagCreate of [undefined, "raced", "lost"] as const) {
+  Deno.test(`kernel release: the tag is created at the commit before the dispatch (${tagCreate ?? "made"})`, async () => {
+    const f = await kernelReleaseFor({ tagCreate });
+    const create =
+      `api -X POST repos/YurtOS/yurtos-kernel/git/refs -f ref=refs/tags/kernel-v0.0.6 -f sha=${f.sha}`;
+    assertEquals(f.tagCreates, [create], f.output);
+    assertEquals(f.dispatches.length, 1, f.output);
+    const created = f.calls.indexOf(create);
+    const verified = f.calls.findIndex((c) => c.includes("verify-full-tier"));
+    assertEquals(verified >= 0 && verified < created, true, f.output);
+    assertEquals(created < f.calls.indexOf(f.dispatches[0]), true, f.output);
+    assertStringIncludes(
+      f.output,
+      `verified ${f.sha} in YurtOS/yurtos-kernel`,
+    );
+  });
+}
+
+for (
+  const [name, opts, message, creates] of [
+    [
+      "a refused tag",
+      { tagCreate: "refused" },
+      "could not create yurtos-kernel's tag kernel-v0.0.6 (gh: Repository rule violations found (HTTP 422))",
+      1,
+    ],
+    [
+      "a tag taken meanwhile by another commit",
+      { tagCreate: "taken" },
+      "yurtos-kernel's kernel-v0.0.6 names dddd",
+      1,
+    ],
+    [
+      "a commit that is not on main",
+      { offMain: true },
+      "is not in the history of origin/main",
+      0,
+    ],
+    [
+      "a commit without a green full tier",
+      { verifier: "refuse" },
+      "its full CI tier did not run green",
+      0,
+    ],
+    [
+      "an unreadable verifier",
+      { verifier: "missing" },
+      "could not read yurtos-kernel main's scripts/verify-full-tier.sh",
+      0,
+    ],
+  ] as const
+) {
+  Deno.test(`kernel release: ${name} stops the train before its dispatch`, async () => {
+    const f = await kernelReleaseFor(opts);
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, message);
+    assertEquals(f.tagCreates.length, creates, f.output);
+    assertEquals(f.dispatches, [], f.output);
+    // Nothing to clear: the --resume creates the tag and dispatches.
+    assertEquals(f.state, { tag: "kernel-v0.0.6" });
+  });
+}
 
 Deno.test("kernel release: a dispatch whose run never appears is cleared, and says how", async () => {
   const f = await kernelReleaseFor({
@@ -666,6 +759,26 @@ Deno.test("a bare --resume does not pass over a newer rehearsal to an older real
       `--resume --train playground-${today}-5ddc591 --validate`,
     );
     assertEquals(output.includes("REACHED_IMAGE_STEP"), false, output);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("a bare --resume --validate takes the rehearsal last worked on, whatever its suffix", async () => {
+  const train = `playground-${today}-5ddc591`;
+  const fixture = await resumeFixture([
+    {
+      train: `${train}.1766700002-validate`,
+      validate: 1,
+      minutesAgo: 60,
+    },
+    { train: `${train}.1766700001-validate`, validate: 1 },
+  ], { runView: "completed/success", watchExit: 0 });
+  try {
+    const { code, output } = await fixture.run("--resume", "--validate");
+    assertEquals(code, 0, output);
+    assertStringIncludes(output, `train   ${train}.1766700001-validate`);
+    assertStringIncludes(output, "REACHED_IMAGE_STEP");
   } finally {
     await fixture.cleanup();
   }
@@ -1112,6 +1225,8 @@ async function imageStepFixture(
     /** The pins.json the train starts from, built from the fixture's shas
      * (replaces the default). */
     pins?: (shas: Record<string, { main: string; pr: string }>) => unknown;
+    /** What `gh release view` says of a tag that is not in `releases`. */
+    cleanupLookup?: string;
     /** Release tags that exist (`gh release view` succeeds). */
     releases?: string[];
     /** Release tags that are drafts. */
@@ -1296,7 +1411,9 @@ ${
       (opts.releases ?? []).map((tag) => `  "release view ${tag} "*) exit 0;;`)
         .join("\n")
     }
-  "release view"*) exit 1;;
+  "release view"*) echo ${
+      opts.cleanupLookup ?? "release not found"
+    } >&2; exit 1;;
   "api repos/YurtOS/yurt-ports/commits/main --jq .sha") echo ${shas.ports.main};;
   "api repos/YurtOS/yurt-sandbox/commits/main --jq .sha") echo ${shas.sandbox.main};;
   "api repos/YurtOS/yurt-packages/releases --paginate"*) echo jupyter-payload-x;;
@@ -1307,6 +1424,7 @@ ${
       refuse) echo 'echo "full CI tier not green for $1" >&2; exit 1';;
       *) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
     esac;;
+  "api -X POST repos/YurtOS/yurtos-kernel/git/refs -f ref=refs/tags/${kernelTag} -f sha=${shas.kernel.main}") ;;
   "api -X POST repos/YurtOS/"*"/git/refs -f ref=refs/heads/"*)
     repo=\${4#repos/YurtOS/}; repo=\${repo%%/*}
     ref=\${6#ref=refs/heads/}; mkdir -p "${refs}/\$repo/\$ref";;
@@ -1315,7 +1433,7 @@ ${
     rm -rf "${refs}/\$repo/\${4#repos/YurtOS/*/git/refs/heads/}";;
   "api repos/YurtOS/"*"/git/refs/heads/"*)
     repo=\${2#repos/YurtOS/}; repo=\${repo%%/*}
-    [ -d "${refs}/\$repo/\${2#repos/YurtOS/*/git/refs/heads/}" ];;
+    [ -d "${refs}/\$repo/\${2#repos/YurtOS/*/git/refs/heads/}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; };;
   "api repos/YurtOS/yurtos-kernel/git/ref/tags/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
   "api repos/YurtOS/yurtos-kernel/releases/tags/${kernelTag} --jq .tag_name")
     n=$(($(cat "${dir}/release-looks" 2>/dev/null || echo 0) + 1))
@@ -1445,6 +1563,23 @@ Deno.test("a rehearsal of a ports commit off main builds the image from a valida
       `api -X DELETE repos/YurtOS/yurt-ports/git/refs/heads/validate/${f.train}`,
     );
     assertEquals(f.leftBranches, 0, "the validate branch was not deleted");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a rehearsal whose leftovers cannot be looked up stops and keeps its state", async () => {
+  const f = await imageStepFixture({
+    validate: 1,
+    ports: "pr",
+    kernel: "main",
+    cleanupLookup: "HTTP 502: Bad Gateway",
+  });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "could not look up");
+    assertStringIncludes(f.output, "HTTP 502: Bad Gateway");
+    assertEquals(f.stateLeft, true, "the state file is gone");
   } finally {
     await f.cleanup();
   }
@@ -4904,6 +5039,43 @@ Deno.test("a derived label skips one already pinned, since a reused kernel wasm 
   try {
     assertEquals(f.code, 0, f.output);
     assertStringIncludes(f.output, `-${f.shas.kernel.main.slice(0, 7)}.2`);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a derived rehearsal label ends in its start second, and its resume command names it", async () => {
+  const before = Math.floor(Date.now() / 1000);
+  const f = await imageStepFixture({
+    validate: 1,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    noTrain: true,
+    failKernelRun: true,
+  });
+  try {
+    assertEquals(f.code, 1, f.output);
+    const label = f.output.match(/train {3}(playground-\S+)-validate /)?.[1] ??
+      "";
+    const epoch = Number(
+      label.match(
+        new RegExp(
+          `^playground-[0-9.]{10}-${f.shas.kernel.main.slice(0, 7)}\\.(\\d+)$`,
+        ),
+      )?.[1],
+    );
+    assertEquals(
+      epoch >= before && epoch <= Date.now() / 1000,
+      true,
+      f.output,
+    );
+    assertEquals(f.dispatches.length, 1, f.calls.join("\n"));
+    assertStringIncludes(f.dispatches[0], `-f train=${label}-validate`);
+    assertStringIncludes(
+      f.output,
+      `scripts/release-playground.sh --resume --train ${label} --validate`,
+    );
   } finally {
     await f.cleanup();
   }
