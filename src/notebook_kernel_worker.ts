@@ -1056,6 +1056,9 @@ async function bootFresh(
     kernel,
     platformAsked,
     fullKernelMemoryAsked,
+    undefined,
+    undefined,
+    true,
   );
   // A suspended kernel is disposed with its guests, so a watch never
   // outlives the kernel it watches.
@@ -1103,6 +1106,8 @@ async function restoreStored(
     undefined,
     platformAsked,
     fullKernelMemoryAsked,
+    undefined,
+    true,
   ).catch(
     (error) => {
       // Refused before there was a host to watch: say so here.

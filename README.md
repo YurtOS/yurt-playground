@@ -25,9 +25,9 @@ own.
   and Jupyter once, plus the kernel (3 MB compressed). A tablet or phone
   downloads a 50.2 MB snapshot with Python on the home page, plus the kernel. A
   repeat visit takes them from the browser's cache.
-- **Memory.** A desktop browser's sandbox has 2 GiB for its files and the
-  kernel, 1 GiB in Safari. Every file is in the tab's memory: installed packages
-  count.
+- **Memory.** A desktop browser's sandbox has almost 2 GiB for its files and the
+  kernel, 1 GiB in Safari and in the Suspend notebook. Every file is in the
+  tab's memory: installed packages count.
 - **Phones and tablets boot too**: both get the shell and Python. On a tablet
   the Notebook and JupyterLab run too, each restoring the desktop's snapshot in
   a sandbox of its own with a 1 GiB kernel. A phone's kernel gets 512 MiB and no

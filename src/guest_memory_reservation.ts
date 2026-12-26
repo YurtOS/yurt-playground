@@ -57,8 +57,10 @@ export const KERNEL_MEMORY_RESERVATION_BYTES = 1024 * MIB;
 export const SMALL_CAP_KERNEL_MEMORY_BYTES = 512 * MIB;
 /** The kernel's memory maximum on a desktop's V8 or SpiderMonkey, which
  *  take memory only as the kernel grows into it. Every file is in it: Node, a
- *  coding agent and its npm packages leave almost nothing of 1 GiB. */
-export const DESKTOP_KERNEL_MEMORY_BYTES = 2048 * MIB;
+ *  coding agent and its npm packages leave almost nothing of 1 GiB. Not 2 GiB:
+ *  Chrome 159 takes no buffer over 2 GiB less 2 MiB in a file write (the
+ *  agent's session, src/agent_session.ts) or a Blob. */
+export const DESKTOP_KERNEL_MEMORY_BYTES = 1984 * MIB;
 /** Room kept free beside the kernel and the guests: a snapshot restore's
  *  buffers and killed guests that linger with their memories. */
 export const RESERVATION_HEADROOM_BYTES = 512 * MIB;
