@@ -299,7 +299,9 @@ a limit unless you set one: `--log-opt max-size=50m --log-opt max-file=5`.)
 
 - One container: sessions and the relay's limits live in the process. Two behind
   a load balancer do not know each other's sessions.
-- A sandbox needs about 1 GiB of memory in the browser.
+- A sandbox runs in the memory of the user's machine. In a desktop browser its
+  files and the kernel can take almost 2 GiB (1 GiB in Safari), and its programs
+  up to 1 GiB more. Installed packages count as files.
 - The relay does TCP over IPv4 only, and cannot use an outgoing proxy.
 - Without the network, `pip` cannot install packages from PyPI.
 - The page's local agent, uploaded snapshots and the Playwright bridge need
