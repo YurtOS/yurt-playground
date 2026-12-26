@@ -48,7 +48,13 @@ type PlaygroundKernelBridge = {
 
 type SnapshotState =
   | { state: "booting" }
-  | { state: "running"; restoredFrom?: number; sealedAt?: number }
+  /** `notSuspended`: why the Suspend just asked for was refused. */
+  | {
+    state: "running";
+    restoredFrom?: number;
+    sealedAt?: number;
+    notSuspended?: string;
+  }
   | { state: "sealing" }
   | { state: "suspended"; sealedAt: number; bytes: number; ms: number }
   | { state: "resuming" };
@@ -149,7 +155,7 @@ function describeSnapshot(state: SnapshotState): string {
       return parts.length === 0 ? "running" : `running — ${parts.join("; ")}`;
     }
     case "sealing":
-      return "sealing…";
+      return "suspending: waiting for the cell to print, sleep or end…";
     case "suspended":
       return `suspended: ${
         formatBytes(state.bytes)
@@ -171,11 +177,11 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
   panel.innerHTML = `
     <div class="yurt-snapshot-title">Yurt sandbox</div>
     <div class="yurt-snapshot-state"></div>
+    <div class="yurt-snapshot-status"></div>
     <div class="yurt-snapshot-buttons">
       <button class="yurt-snapshot-suspend" type="button">Suspend</button>
       <button class="yurt-snapshot-resume" type="button">Resume</button>
-    </div>
-    <div class="yurt-snapshot-status"></div>`;
+    </div>`;
   const stateLine = panel.querySelector(".yurt-snapshot-state")!;
   const statusLine = panel.querySelector(".yurt-snapshot-status")!;
   const suspend = panel.querySelector<HTMLButtonElement>(
@@ -200,6 +206,11 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
     // state moved on; only a message after that is worth keeping. A
     // failure is kept: clearing it left a sandbox that did not boot (an
     // image without python3) with an empty line and no word of why.
+    if (state.state === "booting") clearError(); // a restart
+    if (state.state === "running" && state.notSuspended !== undefined) {
+      error = state.notSuspended;
+      statusLine.textContent = error;
+    }
     if (error === undefined) statusLine.textContent = "";
   };
   /** The last failure, shown until the reader acts again. */
