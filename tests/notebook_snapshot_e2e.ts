@@ -156,22 +156,34 @@ if (import.meta.main) {
         };
       })
     );
+  const FORGED = 999_999;
+  /** Answer with the repository's index, its number `FORGED` if `forge` says
+   * so: after it was signed, so `pkg` refuses it. An error of a busy host is
+   * passed on, for the page to ask again. */
+  const answerIndex = async (r: Route, forge: () => boolean) => {
+    let real: Buffer;
+    if (repo === undefined) {
+      const response = await r.fetch();
+      if (!response.ok()) return await r.fulfill({ response });
+      real = await response.body();
+    } else {
+      real = Buffer.from(await Deno.readFile(join(repo, "index.json")));
+    }
+    await r.fulfill({
+      body: forge()
+        ? JSON.stringify({
+          ...JSON.parse(real.toString()),
+          index_version: FORGED,
+        })
+        : real,
+      headers: { "access-control-allow-origin": "*" },
+    });
+  };
   /** Restart against an index changed after it was signed, which must fail,
    * and then against the real one. */
   const restartRefusedThenAgain = async (page: Page) => {
     const index = `${PACKAGE_REPO_URL}index.json`;
-    const tamper = async (r: Route) => {
-      const real = repo === undefined
-        ? await (await r.fetch()).body()
-        : Buffer.from(await Deno.readFile(join(repo, "index.json")));
-      await r.fulfill({
-        body: JSON.stringify({
-          ...JSON.parse(real.toString()),
-          index_version: 999_999,
-        }),
-        headers: { "access-control-allow-origin": "*" },
-      });
-    };
+    const tamper = (r: Route) => answerIndex(r, () => true);
     const restart = async () => {
       await page.locator('[data-jp-item-name="restart"] button').click();
       await page.locator(".jp-Dialog .jp-mod-accept").click();
@@ -267,25 +279,11 @@ if (import.meta.main) {
           if (text && text !== said.at(-1)) said.push(text);
         }, 20);
       });
-      const FORGED = 999_999;
       // `reads`: how many of the visit's reads of the index are forged. The
       // first is the page's own; pkg then checks another one.
       const pkgRan = async (reads: number) => {
         const index = `${PACKAGE_REPO_URL}index.json`;
-        await context.route(index, async (r) => {
-          const real = repo === undefined
-            ? await (await r.fetch()).body()
-            : Buffer.from(await Deno.readFile(join(repo, "index.json")));
-          await r.fulfill({
-            body: reads-- > 0
-              ? JSON.stringify({
-                ...JSON.parse(real.toString()),
-                index_version: FORGED,
-              })
-              : real,
-            headers: { "access-control-allow-origin": "*" },
-          });
-        });
+        await context.route(index, (r) => answerIndex(r, () => reads-- > 0));
         const visit = await openNotebook();
         await visit.locator(".yurt-snapshot-suspend").click();
         await waitForPanelState(visit, "suspended", 60_000);
