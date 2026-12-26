@@ -456,7 +456,7 @@ Deno.test("the Suspend/Resume kernel stages an image-shipped python's stdlib fro
     source.indexOf("async function restoreStored("),
   );
   assertEquals(
-    /,\s*sealSet\.stdlibFromImage \? stagedPath : \(path\) => path\.startsWith\("\/etc\/"\)/
+    /,\s*sealSet\.stdlibFromImage \? stagedPath : stagedSystemPath,/
       .test(boot),
     true,
     "the image's stdlib is staged when it ships python",

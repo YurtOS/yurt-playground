@@ -27,6 +27,9 @@ export type StoredSnapshot = {
   /** The host pty the guest's terminal is on; it lives in the kernel image,
    *  the pump on the page does not. */
   pty: number;
+  /** The process on that terminal, for an image that can hold others too (a
+   *  notebook cell's shell command): {@link leaderOf}. */
+  pid?: number;
   sealedAt: number;
   /** SHA-256 of the kernel.wasm the image was sealed under. A kernel memory
    *  image only means something to the binary that produced it; after a
@@ -59,6 +62,27 @@ export function sealedUnderNewerIndex(
 ): boolean {
   return stored.indexVersion !== undefined && indexVersion !== undefined &&
     indexVersion < stored.indexVersion;
+}
+
+/** The restored process the page watches: the one recorded as `pid`. The host
+ * returns an image's processes in no particular order, so the first is not
+ * it when a child was sealed too. A record without a pid is from before an
+ * image could hold children: its one process. */
+export function leaderOf<P extends { pid: number }>(
+  processes: readonly P[],
+  pid: number | undefined,
+): P {
+  const found = pid === undefined
+    ? processes[0]
+    : processes.find((process) => process.pid === pid);
+  if (found === undefined) {
+    throw new Error(
+      pid === undefined
+        ? "the image holds no process"
+        : `the image does not hold process ${pid}`,
+    );
+  }
+  return found;
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {

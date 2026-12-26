@@ -76,6 +76,7 @@ import { installCoordinatorWorkerProxy } from "./page_worker_bridge.ts";
 import { playgroundGuestPortIsDirect } from "./guest_port_policy.ts";
 import {
   clearSnapshot,
+  leaderOf,
   loadSnapshot,
   NOTEBOOK_KEY,
   sealedUnderNewerIndex,
@@ -83,7 +84,7 @@ import {
   type StoredSnapshot,
   storeSnapshot,
 } from "./snapshot_store.ts";
-import { stagedPath } from "./notebook_stage.ts";
+import { stagedPath, stagedSystemPath } from "./notebook_stage.ts";
 import type { Platform } from "./device.ts";
 import { readYurtimgFile, stageYurtimg, writeRamfsFile } from "./stage.ts";
 import { workerPackageHost } from "./session_packages.ts";
@@ -695,6 +696,7 @@ async function sealOnce(): Promise<void> {
     storeInFlight = storeSnapshot({
       image,
       pty: current.pty,
+      pid: current.process.pid,
       sealedAt,
       kernelSha256: current.kernelSha256,
       pythonSet: sealSet?.id,
@@ -1045,7 +1047,7 @@ async function bootFresh(
     status("staging the Python stdlib");
     await stageYurtimg(mk, image, new Map(), stagedPath);
   } else {
-    // The slim image's /etc, and the standard library of the set's own
+    // The slim image's /etc and shell commands, and the standard library of the set's own
     // python package: the one this interpreter was built with -- the
     // image's own when it ships that python, else the package archive's.
     status("loading the image");
@@ -1054,7 +1056,7 @@ async function bootFresh(
       mk,
       image,
       new Map(),
-      sealSet.stdlibFromImage ? stagedPath : (path) => path.startsWith("/etc/"),
+      sealSet.stdlibFromImage ? stagedPath : stagedSystemPath,
     );
     if (!sealSet.stdlibFromImage) {
       status(`staging the Python ${sealSet.label} stdlib`);
@@ -1091,8 +1093,7 @@ async function restoreStored(
   );
   watchGuestMemoryRefusals(restored.host, () => post(memoryRefusedMessage()));
   try {
-    const [process] = restored.processes;
-    if (process === undefined) throw new Error("the image holds no process");
+    const process = leaderOf(restored.processes, stored.pid);
     const saved = stored.attachments?.cells as CellState | undefined;
     if (saved !== undefined) {
       cells.executionCount = saved.executionCount;
@@ -1157,6 +1158,7 @@ async function suspend(): Promise<void> {
     await storeSnapshot({
       image,
       pty: current.pty,
+      pid: current.process.pid,
       sealedAt,
       kernelSha256: current.kernelSha256,
       pythonSet: sealSet?.id,

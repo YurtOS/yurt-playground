@@ -174,6 +174,67 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name:
+    "a cell's shell command runs, and seals and resumes while it is running",
+  sanitizeOps: false, // as above
+  sanitizeResources: false,
+  async fn() {
+    const booted = await bootCellServer();
+    if (booted === undefined) return;
+    const { kernel, host: mk, pty, process } = booted;
+    const send = (host: KernelHostInterface, code: string) =>
+      host.ptyMasterWrite(
+        pty,
+        new TextEncoder().encode(JSON.stringify({ t: "exec", code }) + "\n"),
+      );
+    const cellsDone = (count: number) => () =>
+      booted.out.includes(`{"t": "done", "count": ${count}}`);
+    send(mk, "import subprocess\nsubprocess.run(['uname'], check=True)");
+    await waitFor(cellsDone(1), "the uname cell", 30_000);
+    assert(booted.out.includes("returncode=0"), booted.out);
+
+    // Sealed with the shell and its sleep running under Python.
+    send(
+      mk,
+      "subprocess.run('for i in 1 2 3; do echo tick $i; sleep 1; done', " +
+        "shell=True, capture_output=True, text=True).stdout",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    assert(!cellsDone(2)(), "the command is still running");
+    const sealed = await mk.sealSandbox({ deadlineMs: 20_000 });
+    assert(sealed.processes.length > 1, "the command is in the image");
+    // Copied on every seal: BusyBox adds about 8 MiB, the whole image ~400.
+    assert(sealed.kernelMemory.byteLength < 48 * 1024 * 1024);
+    booted.stopPump();
+    mk.killProcess(process.pid, 9);
+    mk.dispose();
+
+    const restored = await KernelHostInterface.restore(
+      kernel,
+      sealed,
+      defaultHostState(),
+    );
+    const stopResumed = pumpPtyMaster(restored.host, pty, (bytes) => {
+      booted.out += new TextDecoder().decode(bytes);
+    });
+    for (const resumed of restored.processes) {
+      resumed.runStartAsync().catch(() => {});
+    }
+    try {
+      await waitFor(cellsDone(2), "the command after restore", 30_000);
+      assert(
+        booted.out.includes("'tick 1\\\\ntick 2\\\\ntick 3\\\\n'"),
+        booted.out,
+      );
+    } finally {
+      stopResumed();
+      restored.host.killProcess(process.pid, 9);
+      restored.host.dispose();
+    }
+  },
+});
+
 interface ErrorFrame {
   ename: string;
   traceback: string[];
