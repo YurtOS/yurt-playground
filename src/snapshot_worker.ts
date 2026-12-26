@@ -17,7 +17,6 @@ import {
   KernelHostInterface,
   pumpPtyMaster,
   s,
-  type SandboxSealImage,
   type UserProcess,
 } from "@yurt/kernel-host-interface-js";
 import {
@@ -33,6 +32,7 @@ import {
 } from "./memory_refused.ts";
 import { installCoordinatorWorkerProxy } from "./page_worker_bridge.ts";
 import { playgroundGuestPortIsDirect } from "./guest_port_policy.ts";
+import { sealBytes } from "./seal_bytes.ts";
 import { announceSandbox, anotherSandboxRunning } from "./tab_presence.ts";
 import {
   clearSnapshot,
@@ -71,14 +71,6 @@ export type SnapshotDemoFromWorker =
 
 function post(message: SnapshotDemoFromWorker): void {
   self.postMessage(message);
-}
-
-function imageBytes(image: SandboxSealImage): number {
-  return image.kernelMemory.byteLength +
-    image.processes.reduce(
-      (sum, process) => sum + process.memory.byteLength,
-      0,
-    );
 }
 
 type Live = {
@@ -211,7 +203,7 @@ async function restoreStored(
     post({
       type: "restored",
       sealedAt: stored.sealedAt,
-      bytes: imageBytes(stored.image),
+      bytes: sealBytes(stored.image),
     });
     // The pty survived inside the kernel's memory; only the pump is new.
     const stopPump = attachTerminal(restored.host, stored.pty, size);
@@ -253,7 +245,7 @@ async function sealOnce(current: Live): Promise<void> {
     post({
       type: "sealed",
       sealedAt,
-      bytes: imageBytes(image),
+      bytes: sealBytes(image),
       ms: Math.round(performance.now() - started),
     });
   } catch (error) {

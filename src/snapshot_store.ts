@@ -92,7 +92,14 @@ export async function storeSnapshot(
   const db = await open();
   try {
     const tx = db.transaction(STORE, "readwrite");
-    await request(tx.objectStore(STORE).put(snapshot, key));
+    tx.objectStore(STORE).put(snapshot, key);
+    // Not the put request: for an image larger than the browser stores, Chrome
+    // aborts the transaction and the request fires no event.
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () =>
+        reject(tx.error ?? new Error("IndexedDB aborted the store"));
+    });
   } finally {
     db.close();
   }
