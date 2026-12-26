@@ -39,6 +39,7 @@ import {
   snapshotIdentity,
   SnapshotMismatch,
 } from "./sandbox_snapshot.ts";
+import { DESKTOP_KERNEL_MEMORY_BYTES } from "./guest_memory_reservation.ts";
 
 const MIB = 1024 * 1024;
 const WASM_PAGE_BYTES = 64 * 1024;
@@ -48,12 +49,11 @@ const WASM_PAGE_BYTES = 64 * 1024;
  * its kernel_executor_pool.ts), which its restore refuses to shrink. */
 export const LOAD_MEMORY_MIN_BYTES = 84 * WASM_PAGE_BYTES;
 
-/** The most kernel memory a Load allocates: the memory the kernel's JS host
- * creates a kernel with (`DEFAULT_KERNEL_MEMORY_MAXIMUM_BYTES`, 16,384 pages
- * of 64 KiB, in its kernel_executor_pool.ts), as this page's kernel has.
- * The module's declared maximum (`KERNEL_MAXIMUM_PAGES`) is higher, 4 GiB
- * less a page since yurtos-kernel#5080; a Load does not take that much. */
-export const LOAD_MEMORY_MAX_BYTES = 1024 * MIB;
+/** The most kernel memory a Load allocates: all that a desktop's kernel can
+ * have grown to, so that every sandbox saved there loads again. The module's
+ * declared maximum is higher (`KERNEL_MAXIMUM_PAGES`, 4 GiB less a page); a
+ * Load does not take that much. */
+export const LOAD_MEMORY_MAX_BYTES = DESKTOP_KERNEL_MEMORY_BYTES;
 
 /** The most a phone or tablet page loads: about twice its own snapshot's
  * (241 MiB), so a sandbox with packages installed fits while a file sized
@@ -236,7 +236,7 @@ export async function decodeLoadedSnapshot(
 }
 
 /** A seal on its way to the restore, which empties it as it takes the
- * image: nothing else holds the (up to 1 GiB) memory once the new kernel
+ * image: nothing else holds the (up to 2 GiB) memory once the new kernel
  * has its copy. */
 export type SealBox = { image?: PageSeal };
 

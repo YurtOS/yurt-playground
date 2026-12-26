@@ -152,9 +152,10 @@ type ToWorker =
     // A tablet or phone: installs over 16 MiB are refused there.
     tablet?: boolean;
     // What the page runs as (src/device.ts): a phone's kernel takes the
-    // small cap's memory maximum (src/guest_memory_reservation.ts).
+    // small cap's memory maximum, a desktop's the larger one
+    // (src/guest_memory_reservation.ts).
     platform?: Platform;
-    // The kernel keeps its default 1 GiB maximum even under a small cap
+    // The kernel gets at least the default 1 GiB even under a small cap
     // (src/device.ts fullKernelMemory): a tablet, a phone on `?memory=1g`,
     // a Notebook page restoring the desktop's snapshot.
     fullKernelMemory?: boolean;
@@ -732,7 +733,7 @@ function sandboxFileDeps(): SandboxFileDeps {
     seal: packageSession?.seal === undefined ? undefined : async (sealing) => {
       let image: PageSeal | undefined;
       // The turn resolves to nothing: the install queue keeps its last
-      // turn's value, which must not be the (up to 1 GiB) seal.
+      // turn's value, which must not be the (up to 2 GiB) seal.
       await installs(async () => {
         const seal = packageSession?.seal;
         if (seal === undefined) throw new Error("no sandbox runs to save");

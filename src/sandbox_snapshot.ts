@@ -220,7 +220,7 @@ function sealBuildMismatch(manifest: Partial<Manifest>): string | undefined {
 
 /** An incremental sha256 for a kernel memory (wasm, about as fast as
  * the platform's): never the platform's one-shot digest, which copies its
- * input, so a memory of up to 1 GiB would be held twice. */
+ * input, so a memory of up to 2 GiB would be held twice. */
 export const memoryHasher = (): Promise<IHasher> => createSHA256();
 
 /** `bytes`' sha256 as hex, hashed a slice at a time. */
