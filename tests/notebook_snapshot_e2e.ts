@@ -425,19 +425,31 @@ if (import.meta.main) {
       console.log("notebook snapshot e2e: a cell run while suspended ran");
     };
 
-    // Run in the same turn as the Suspend, so it reaches the worker while the
-    // image is taken or stored.
+    // Interrupted while it waits for the Resume: it does not run then.
+    const interruptedCell = async () => {
+      await suspendNow();
+      await runSecond("ran = 1; print('ran anyway')");
+      await page.waitForTimeout(500);
+      await page.locator('[data-jp-item-name="interrupt"] button').click();
+      await page.waitForTimeout(500);
+      await panelButton("resume").click();
+      await waitForPanelState(page, "running", 60_000);
+      await runSecond("print('it ran:', 'ran' in globals())");
+      await secondPrints("it ran: False", "an interrupted cell ran on Resume");
+      console.log("notebook snapshot e2e: an interrupted cell did not run");
+    };
+
+    // Run right behind the Suspend, so it reaches the worker while the image is
+    // taken or stored (100 ms or so).
     const cellDuringSuspend = async () => {
       await cellTwo().locator(".cm-content").fill(
         "print('sent during', 6 * 7)",
       );
-      await page.evaluate(() => {
+      await page.evaluate(() =>
         document.querySelector<HTMLButtonElement>(".yurt-snapshot-suspend")!
-          .click();
-        document.querySelector<HTMLElement>(
-          '[data-jp-item-name="run"] button, [data-jp-item-name="run"] jp-button',
-        )!.click();
-      });
+          .click()
+      );
+      await page.keyboard.press("Shift+Enter");
       await waitForPanelState(page, "suspended", 60_000);
       await panelButton("resume").click();
       await secondPrints(
@@ -473,8 +485,8 @@ if (import.meta.main) {
       await panelButton("resume").click();
       await panelSays("not resumed");
       await moveImage("aside", "notebook");
-      // Two clicks before the panel can disable the button: one guest.
-      const runs = await page.evaluate(async () => {
+      // Two clicks before the panel can disable the button: one Resume.
+      const resumes = await page.evaluate(async () => {
         const panel = document.querySelector<HTMLElement>(
           ".yurt-snapshot-panel",
         )!;
@@ -482,19 +494,25 @@ if (import.meta.main) {
           ".yurt-snapshot-resume",
         )!;
         if (resume.disabled) return -1;
-        let runs = 0;
+        let resumes = 0;
         const seen = new MutationObserver(() => {
-          if (panel.dataset.state === "running") runs++;
+          if (panel.dataset.state === "resuming") resumes++;
         });
         seen.observe(panel, { attributeFilter: ["data-state"] });
         resume.click();
         resume.click();
-        await new Promise((resolve) => setTimeout(resolve, 4_000));
+        const wait = (ms: number) =>
+          new Promise((resolve) => setTimeout(resolve, ms));
+        for (let i = 0; i < 600 && panel.dataset.state !== "running"; i++) {
+          await wait(100);
+        }
+        // A second Resume would show by now.
+        await wait(1_500);
         seen.disconnect();
-        return runs;
+        return resumes;
       });
-      if (runs === -1) fail("a failed Resume cannot be tried again");
-      if (runs !== 1) fail(`two Resume clicks resumed ${runs} times`);
+      if (resumes === -1) fail("a failed Resume cannot be tried again");
+      if (resumes !== 1) fail(`two Resume clicks resumed ${resumes} times`);
       await runSecond("print('resumed once', 6 * 7)");
       await secondPrints("resumed once 42", "no cell runs after the Resume");
       console.log(
@@ -507,7 +525,8 @@ if (import.meta.main) {
       await secondPrints("set 1", "the cell before the Suspend");
       await suspendNow();
       await restartNow();
-      await waitForPanelState(page, "running", 60_000).catch(() =>
+      // As long as a first start: this page may not have verified the set yet.
+      await waitForPanelState(page, "running", 420_000).catch(() =>
         fail("a Restart while suspended never completes")
       );
       await runSecond("print('fresh', 'before' not in globals())");
@@ -525,7 +544,7 @@ if (import.meta.main) {
       await panelSays("restart failed");
       await context.unroute(images);
       await restartNow();
-      await waitForPanelState(page, "running", 60_000).catch(() =>
+      await waitForPanelState(page, "running", 420_000).catch(() =>
         fail("a failed Restart cannot be tried again")
       );
       await runSecond("print('second try', 6 * 7)");
@@ -536,6 +555,7 @@ if (import.meta.main) {
     for (
       const scene of [
         suspendedCell,
+        interruptedCell,
         cellDuringSuspend,
         failedResume,
         restartSuspended,

@@ -148,7 +148,14 @@ export type SnapshotState =
     notSuspended?: string;
   }
   | { state: "sealing" }
-  | { state: "suspended"; sealedAt: number; bytes: number; ms: number }
+  /** `notResumed`: why the Resume just asked for failed. */
+  | {
+    state: "suspended";
+    sealedAt: number;
+    bytes: number;
+    ms: number;
+    notResumed?: string;
+  }
   | { state: "resuming" };
 
 export type NotebookKernelFromWorker =
@@ -489,6 +496,9 @@ function answerLocally(
         try {
           live.mk.killProcess(live.process.pid, SIGINT);
         } catch { /* the guest is gone; its exit is reported elsewhere */ }
+      } else if (live === undefined || live === leaving) {
+        // Cells waiting for the Resume: interrupted, they must not run then.
+        failCells(cells.queued.splice(0), "KeyboardInterrupt", "");
       }
       reply({ status: "ok" });
       return true;
@@ -517,9 +527,13 @@ function enqueueExecute(message: JupyterMessage): void {
   runNextCell();
 }
 
-/** Hand the guest the next queued cell, when it is idle and we are live. */
+/** Hand the guest the next queued cell, when it is idle and we are live. Not
+ *  a guest being suspended: its image may be taken already, and the cell would
+ *  go with the guest. It waits for the Resume. */
 function runNextCell(): void {
-  if (live === undefined || cells.current !== undefined) return;
+  if (live === undefined || live === leaving || cells.current !== undefined) {
+    return;
+  }
   const next = cells.queued.shift();
   if (next === undefined) return;
   cells.current = next;
@@ -640,6 +654,8 @@ let tickInFlight: Promise<void> | undefined;
 /** A Suspend is under way, from its click to its end: no new tick starts
  *  (one would take the sandbox from under it, and the click would be lost). */
 let suspending = false;
+/** The guest that Suspend is for. */
+let leaving: Live | undefined;
 /** Bumped by restart: a tick whose seal was taken of the guest just
  *  killed must not store it. Only the store half of a tick is awaited
  *  there; the seal half can be waiting on a compute-bound cell's next
@@ -778,12 +794,20 @@ function failAllCells(reason: string): void {
   cells.error = undefined;
   clearRebind();
   stopSealTicks();
-  for (const cell of inFlight) {
+  failCells(inFlight, "KernelRestarted", reason);
+}
+
+function failCells(
+  failed: ExecuteRequest[],
+  ename: string,
+  evalue: string,
+): void {
+  for (const cell of failed) {
     send(cell.header, "shell", "execute_reply", {
       status: "error",
       execution_count: cells.executionCount,
-      ename: "KernelRestarted",
-      evalue: reason,
+      ename,
+      evalue,
       traceback: [],
       user_expressions: {},
       payload: [],
@@ -965,6 +989,10 @@ function setMismatch(stored: StoredSnapshot): string | undefined {
 let cellServer: Uint8Array | undefined;
 let sealing = false;
 let started = false;
+/** The kernel in `kernelBytes`, and whether the page is isolated: what a boot
+ *  after the first needs. */
+let kernelSha: string | undefined;
+let isolatedPage = false;
 
 async function fetchDemoFile(
   path: string,
@@ -1060,6 +1088,19 @@ async function bootFresh(
   // A suspended kernel is disposed with its guests, so a watch never
   // outlives the kernel it watches.
   watchGuestMemoryRefusals(mk, () => post(memoryRefusedMessage()));
+  try {
+    return await stageAndSpawn(mk, kernelSha256);
+  } catch (error) {
+    // A restart may try again: do not keep a kernel per attempt.
+    mk.dispose();
+    throw error;
+  }
+}
+
+async function stageAndSpawn(
+  mk: KernelHostInterface,
+  kernelSha256: string,
+): Promise<Live> {
   if (sealSet === undefined) {
     status("loading the image");
     const image = await fetchPlaygroundBytes("./playground.yurtimg");
@@ -1117,8 +1158,19 @@ async function restoreStored(
     const saved = stored.attachments?.cells as CellState | undefined;
     if (saved !== undefined) {
       cells.executionCount = saved.executionCount;
-      cells.current = saved.current;
-      cells.queued = saved.queued ?? [];
+      // This page's own, if it has it: a reopened notebook may have taken the
+      // cell since it was saved (`rebind`).
+      cells.current = saved.current && (cells.current ?? saved.current);
+      // Cells sent since the Suspend wait behind the ones it saved. (Those
+      // here at the time are in both.)
+      const savedCells = [saved.current, ...(saved.queued ?? [])]
+        .map((cell) => cell?.header.msg_id);
+      cells.queued = [
+        ...(saved.queued ?? []),
+        ...cells.queued.filter((cell) =>
+          !savedCells.includes(cell.header.msg_id)
+        ),
+      ];
       cells.partialLine = saved.partialLine ?? "";
       // A record from an earlier build (the tail was a string once) is
       // restored without its tail rather than trusted: a wrong shape here
@@ -1161,15 +1213,20 @@ function teardown(current: Live): void {
 async function suspend(): Promise<void> {
   if (live === undefined || suspending) return;
   suspending = true;
+  leaving = live;
   post({ type: "snapshot", snapshot: { state: "sealing" } });
   try {
     if (tickInFlight !== undefined) await tickInFlight;
-    // Read after the wait: a restart may have taken the guest.
-    if (live !== undefined) await sealAndTearDown(live);
+    // A restart during the wait took the guest this was for; the new one is
+    // not suspended.
+    if (live !== undefined && live === leaving) await sealAndTearDown(live);
   } finally {
     suspending = false;
+    leaving = undefined;
     if (live === undefined) sealRequested = false;
     else runRequestedSeal();
+    // Not suspended after all: the cells held back for it run now.
+    runNextCell();
   }
 }
 
@@ -1204,15 +1261,13 @@ async function sealAndTearDown(current: Live): Promise<void> {
     live = undefined;
     stopSealTicks();
     teardown(current);
-    post({
-      type: "snapshot",
-      snapshot: {
-        state: "suspended",
-        sealedAt,
-        bytes: imageBytes(image),
-        ms: Math.round(performance.now() - startedAt),
-      },
-    });
+    suspended = {
+      state: "suspended",
+      sealedAt,
+      bytes: imageBytes(image),
+      ms: Math.round(performance.now() - startedAt),
+    };
+    post({ type: "snapshot", snapshot: suspended });
   } catch (error) {
     if (live !== current) return;
     // Still live: read its pty again.
@@ -1238,26 +1293,36 @@ async function sealAndTearDown(current: Live): Promise<void> {
   }
 }
 
-async function resume(): Promise<void> {
-  if (live !== undefined || kernelBytes === undefined) return;
-  const stored = await loadSnapshot(NOTEBOOK_KEY);
-  if (stored === undefined) {
-    status("nothing to resume: no stored image");
-    return;
-  }
-  // Only on the set it was suspended with.
-  const mismatch = setMismatch(stored);
-  if (mismatch !== undefined) {
-    post({
-      type: "error",
-      message: `the suspended notebook cannot be resumed: ${mismatch}. ` +
-        "Reload the page to continue on this set.",
-    });
-    return;
-  }
+/** What the panel shows while the notebook is suspended: no guest runs, and
+ *  Resume or a restart brings one. */
+let suspended: Extract<SnapshotState, { state: "suspended" }> | undefined;
+/** The Resume under way: another click does nothing, a restart waits. */
+let resumeInFlight: Promise<void> | undefined;
+
+function resume(): Promise<void> {
+  if (suspended === undefined) return Promise.resolve();
+  resumeInFlight ??= resumeSuspended(suspended).finally(() => {
+    resumeInFlight = undefined;
+  });
+  return resumeInFlight;
+}
+
+async function resumeSuspended(
+  from: NonNullable<typeof suspended>,
+): Promise<void> {
   post({ type: "snapshot", snapshot: { state: "resuming" } });
   try {
-    live = await restoreStored(kernelBytes, stored);
+    const stored = await loadSnapshot(NOTEBOOK_KEY);
+    if (stored === undefined) throw new Error("there is no stored image");
+    // Only on the set it was suspended with.
+    const mismatch = setMismatch(stored);
+    if (mismatch !== undefined) {
+      throw new Error(
+        `${mismatch}. Reload the page to continue on this set`,
+      );
+    }
+    live = await restoreStored(kernelBytes!, stored);
+    suspended = undefined;
     restoredFrom = stored.sealedAt;
     post({
       type: "snapshot",
@@ -1267,11 +1332,16 @@ async function resume(): Promise<void> {
     // queued while the guest was idle starts now.
     runNextCell();
   } catch (error) {
+    // In the state, as for a refused Suspend: still suspended, so Resume can
+    // be tried again, and a restart waiting for this is not failed by it.
     post({
-      type: "error",
-      message: `resume failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      type: "snapshot",
+      snapshot: {
+        ...from,
+        notResumed: `not resumed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      },
     });
   }
 }
@@ -1280,9 +1350,18 @@ async function resume(): Promise<void> {
  *  tries again in it. */
 let respawnIn: Live | undefined;
 
+/** A restart that has no kernel to spawn in: the notebook was suspended, or
+ *  the last such boot failed. */
+let bootOnRestart = false;
+
 async function restart(): Promise<void> {
+  if (resumeInFlight !== undefined) await resumeInFlight;
+  if (suspended !== undefined) {
+    suspended = undefined;
+    bootOnRestart = true;
+  }
   const current = live ?? respawnIn;
-  if (current === undefined) {
+  if (current === undefined && !bootOnRestart) {
     // Nothing to restart: the kernel failed to start. Said, so the restart
     // that asked does not wait for a ready that never comes. (While it is
     // still starting, its own ready answers.)
@@ -1297,10 +1376,12 @@ async function restart(): Promise<void> {
   live = undefined;
   respawnIn = undefined;
   post({ type: "snapshot", snapshot: { state: "booting" } });
-  current.stopPump();
-  try {
-    current.mk.killProcess(current.process.pid, SIGKILL);
-  } catch { /* already gone */ }
+  if (current !== undefined) {
+    current.stopPump();
+    try {
+      current.mk.killProcess(current.process.pid, SIGKILL);
+    } catch { /* already gone */ }
+  }
   // The stored image is of the guest just killed, mid-cell as likely as
   // not; a reopened tab must not bring it back and re-run that cell. A
   // tick still sealing is told to drop its image (the generation); one
@@ -1311,8 +1392,10 @@ async function restart(): Promise<void> {
   completedPending = undefined;
   try {
     await clearSnapshot(NOTEBOOK_KEY);
-    const { process, pty, stopPump } = await spawnCellServer(current.mk);
-    live = { ...current, process, pty, stopPump };
+    live = current === undefined
+      ? await bootVerified()
+      : { ...current, ...await spawnCellServer(current.mk) };
+    bootOnRestart = false;
     cells.executionCount = 0;
     post({ type: "snapshot", snapshot: { state: "running" } });
     post({ type: "jupyter-restarted" });
@@ -1328,6 +1411,19 @@ async function restart(): Promise<void> {
   }
 }
 
+/** Whether this page had `pkg` verify the set. Not when it began by resuming:
+ *  that runs what its snapshot holds, sealed from verified bytes. */
+let setVerified = false;
+
+/** A fresh boot runs the set's interpreter and stdlib: verified first. */
+async function bootVerified(): Promise<Live> {
+  if (sealSet !== undefined && !setVerified) {
+    await verifySealSet(sealSet, isolatedPage);
+    setVerified = true;
+  }
+  return await bootFresh(kernelBytes!, kernelSha!);
+}
+
 async function start(isolated: boolean): Promise<void> {
   if (started) return;
   started = true;
@@ -1340,6 +1436,8 @@ async function start(isolated: boolean): Promise<void> {
   status("loading kernel");
   kernelBytes = await fetchPlaygroundBytes("./yurt_kernel.wasm");
   const kernelSha256 = await sha256Hex(kernelBytes);
+  kernelSha = kernelSha256;
+  isolatedPage = isolated;
   sealSet = await resolveSealSet();
   let stored = await loadSnapshot(NOTEBOOK_KEY);
   if (stored !== undefined && stored.kernelSha256 !== kernelSha256) {
@@ -1415,10 +1513,7 @@ async function start(isolated: boolean): Promise<void> {
       );
     }
   }
-  // A fresh boot runs the set's interpreter and stdlib: verified first. (A
-  // resume runs what its snapshot holds, sealed from verified bytes.)
-  if (sealSet !== undefined) await verifySealSet(sealSet, isolated);
-  live = await bootFresh(kernelBytes, kernelSha256);
+  live = await bootVerified();
   post({ type: "snapshot", snapshot: { state: "running" } });
   post({ type: "notebook-ready" });
   // Said last, so the panel's line keeps it once the boot's own progress

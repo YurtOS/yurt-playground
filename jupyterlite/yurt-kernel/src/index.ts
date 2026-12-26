@@ -56,7 +56,14 @@ type SnapshotState =
     notSuspended?: string;
   }
   | { state: "sealing" }
-  | { state: "suspended"; sealedAt: number; bytes: number; ms: number }
+  /** `notResumed`: why the Resume just asked for failed. */
+  | {
+    state: "suspended";
+    sealedAt: number;
+    bytes: number;
+    ms: number;
+    notResumed?: string;
+  }
   | { state: "resuming" };
 
 /** Shape of `snapshot-bridge.js` (see `src/snapshot_bridge.ts`). */
@@ -207,8 +214,13 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
     // failure is kept: clearing it left a sandbox that did not boot (an
     // image without python3) with an empty line and no word of why.
     if (state.state === "booting") clearError(); // a restart
-    if (state.state === "running" && state.notSuspended !== undefined) {
-      error = state.notSuspended;
+    const refused = state.state === "running"
+      ? state.notSuspended
+      : state.state === "suspended"
+      ? state.notResumed
+      : undefined;
+    if (refused !== undefined) {
+      error = refused;
       statusLine.textContent = error;
     }
     if (error === undefined) statusLine.textContent = "";
@@ -247,6 +259,10 @@ class YurtKernel implements IKernel {
   constructor(
     options: IKernel.IOptions,
     start: () => Promise<PlaygroundKernelBridge>,
+    /** Whether the worker can be asked to restart after it failed to start or
+     * restart. The coordinator cannot: it answers with a line that would hide
+     * why its boot failed. */
+    restartsAfterFailure = false,
   ) {
     this._id = options.id;
     this._name = options.name;
@@ -256,7 +272,14 @@ class YurtKernel implements IKernel {
       this._unsubscribe = b.onMessage((message, channel) =>
         this._fromKernel(message, channel)
       );
-      await b.ready;
+      try {
+        await b.ready;
+      } catch (error) {
+        // Restarting this kernel must reach the worker, or a failed restart
+        // could not be tried again.
+        if (restartsAfterFailure && !this._isDisposed) this._bridge = b;
+        throw error;
+      }
       if (this._isDisposed) {
         this._unsubscribe?.();
         this._unsubscribe = undefined;
@@ -667,7 +690,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
         },
       },
       create: async (options: IKernel.IOptions): Promise<IKernel> => {
-        const kernel = new YurtKernel(options, snapshotBridge);
+        const kernel = new YurtKernel(options, snapshotBridge, true);
         kernels.set(options.id, kernel);
         // A failed boot is reported through `ready` itself; nothing to add.
         kernel.ready.then(async () => {
