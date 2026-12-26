@@ -284,9 +284,12 @@ Deno.test("a refused restore shows the banner and keeps the stored image", () =>
     // not for a refusal, which a reload fixes.
     const keep = text.indexOf("if (isGuestMemoryRefusal(error)) throw error;");
     assert(keep !== -1, `${worker} rethrows a refused restore`);
-    const clear = text.indexOf("await clearSnapshot(", keep);
+    // `discard`, in the notebook's worker, clears it and says why.
+    const clear = keep + text.slice(keep).search(
+      /await (clearSnapshot|discard)\(/,
+    );
     assert(
-      clear !== -1 && text.slice(keep, clear).split("\n").length < 8,
+      clear > keep && text.slice(keep, clear).split("\n").length < 8,
       `${worker} rethrows before it clears the stored image`,
     );
   }

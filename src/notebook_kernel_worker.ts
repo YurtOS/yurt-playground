@@ -92,7 +92,11 @@ import {
 } from "./snapshot_store.ts";
 import { splitGuestLine, takeLines } from "./notebook_frames.ts";
 import { interruptGroup } from "./notebook_interrupt.ts";
-import { stagedPath, stagedSystemPath } from "./notebook_stage.ts";
+import {
+  posixTimeZone,
+  stagedPath,
+  stagedSystemPath,
+} from "./notebook_stage.ts";
 import type { Platform } from "./device.ts";
 import { readYurtimgFile, stageYurtimg, writeRamfsFile } from "./stage.ts";
 import { workerPackageHost } from "./session_packages.ts";
@@ -1114,6 +1118,8 @@ async function spawnCellServer(
     HOME: "/root",
     PATH: "/usr/local/bin:/bin",
     TERM: "dumb",
+    // The reader's clock, as in the panel's times.
+    TZ: posixTimeZone(new Date().getTimezoneOffset()),
   });
   const pty = mk.attachHostPty(process.pid);
   const ready = new Promise<void>((resolve, reject) => {
@@ -1559,12 +1565,19 @@ async function startOnce(): Promise<void> {
   sealSet = await resolveSealSet(
     stored?.kernelSha256 === kernelSha256 ? stored.pythonSet : undefined,
   );
-  if (stored !== undefined && stored.kernelSha256 !== kernelSha256) {
+  /** Why this page dropped the suspended notebook, if it did. */
+  let discarded: string | undefined;
+  const discard = async (why: string) => {
     await clearSnapshot(NOTEBOOK_KEY);
-    status(
-      "stored image was sealed under a different kernel build; booting fresh",
-    );
     stored = undefined;
+    discarded = `the suspended notebook was discarded: ${why}`;
+    // Said now too: a fresh boot that then fails must not hide why.
+    status(discarded);
+  };
+  if (stored !== undefined && stored.kernelSha256 !== kernelSha256) {
+    await discard(
+      "it was suspended before an update of this site; run its cells again",
+    );
   }
   // A suspend resumes only on its own Python set, which `sealSet` now is
   // while the repository offers it. One sealed with a set withdrawn or
@@ -1582,12 +1595,7 @@ async function startOnce(): Promise<void> {
         "suspended under; reload in a few minutes",
     );
   }
-  if (mismatch !== undefined) {
-    await clearSnapshot(NOTEBOOK_KEY);
-    stored = undefined;
-    // Said now too: a fresh boot that then fails must not hide why.
-    status(`the suspended notebook was discarded: ${mismatch}`);
-  }
+  if (mismatch !== undefined) await discard(mismatch);
   if (stored !== undefined) {
     status("restoring the suspended kernel");
     try {
@@ -1630,11 +1638,10 @@ async function startOnce(): Promise<void> {
       // A refused memory is the browser's, not the image's: a reload
       // restores it, so it is kept, and a fresh boot would be refused too.
       if (isGuestMemoryRefusal(error)) throw error;
-      await clearSnapshot(NOTEBOOK_KEY);
-      status(
-        `stored image could not be restored (${
+      await discard(
+        `it could not be restored (${
           error instanceof Error ? error.message : String(error)
-        }); booting fresh`,
+        })`,
       );
       // Nothing holds this page to the image's own set any more.
       sealSet = await resolveSealSet();
@@ -1646,9 +1653,7 @@ async function startOnce(): Promise<void> {
   post({ type: "notebook-ready" });
   // Said last, so the panel's line keeps it once the boot's own progress
   // is done.
-  if (mismatch !== undefined) {
-    status(`the suspended notebook was discarded: ${mismatch}`);
-  }
+  if (discarded !== undefined) status(discarded);
 }
 
 self.onmessage = async (event: MessageEvent<NotebookKernelToWorker>) => {
