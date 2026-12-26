@@ -61,16 +61,24 @@ container, in `/work`, so a relative path such as `python/app.py` is the file in
 your project directory. Files the container writes (images, checkpoints) stay in
 the container, under `/var/lib/yurt`.
 
-**Without the `yurt` container.** The `yurt` command line is also a download,
-for macOS (Apple Silicon) and Debian or Ubuntu (Linux 6.2 or newer), from the
-[latest release](https://github.com/YurtOS/yurt-playground/releases/latest); the
-daemon starts itself. On macOS, follow _Command line_ under _Run it on your
-machine_ on [play.yurtos.com](https://play.yurtos.com/#install). On Linux, with
-`curl` and `sudo`:
+**Without the `yurt` container.** The `yurt` command line also installs on your
+machine; the daemon starts itself. On macOS (Apple Silicon), with
+[Homebrew](https://brew.sh/):
 
 ```sh
-curl -fLO https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-$(uname -m)-unknown-linux-gnu.deb
-sudo apt install ./yurt-$(uname -m)-unknown-linux-gnu.deb
+brew install yurtos/tap/yurt
+yurt pull playground
+```
+
+On Debian or Ubuntu (Linux 6.2 or newer), with `curl` and `sudo`:
+
+```sh
+U=https://github.com/YurtOS/yurt-playground/releases/latest/download
+K=/usr/share/keyrings/yurt-archive-keyring.asc
+sudo curl -fsSLo $K $U/yurt-archive-keyring.asc
+echo "deb [signed-by=$K] $U/ ./" |
+  sudo tee /etc/apt/sources.list.d/yurt.list
+sudo apt update && sudo apt install yurt
 yurt pull playground
 ```
 
