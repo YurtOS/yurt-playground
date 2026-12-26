@@ -1,10 +1,38 @@
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import {
+  leaderOf,
   sealedUnderNewerIndex,
+  type StoredSnapshot,
+  storeSnapshot,
   verificationHolds,
   VERIFIED_FOR_MS,
   verifiedSetKey,
 } from "../src/snapshot_store.ts";
+
+Deno.test("a store the browser aborts is refused with the transaction's error", async () => {
+  // As Chrome does for a record too large: the put request fires no event.
+  const tx = {
+    error: new DOMException("too large", "DataError") as DOMException | null,
+    onabort: () => {},
+    objectStore: () => ({ put: () => (setTimeout(() => tx.onabort()), {}) }),
+  };
+  const open = {
+    result: { transaction: () => tx, close: () => {} },
+    onsuccess: () => {},
+  };
+  Object.defineProperty(globalThis, "indexedDB", {
+    configurable: true,
+    value: { open: () => (setTimeout(() => open.onsuccess()), open) },
+  });
+  const store = () => storeSnapshot({} as StoredSnapshot);
+  try {
+    await assertRejects(store, DOMException, "too large");
+    tx.error = null;
+    await assertRejects(store, Error, "aborted");
+  } finally {
+    Reflect.deleteProperty(globalThis, "indexedDB");
+  }
+});
 
 Deno.test("a suspend is kept only while the page's index is behind the one it was sealed under", () => {
   // The page reads index 22; the suspend's set came from index 23 (a set
@@ -17,6 +45,15 @@ Deno.test("a suspend is kept only while the page's index is behind the one it wa
   // Sealed before sets, or with no index read now: never kept.
   assertEquals(sealedUnderNewerIndex({}, 22), false);
   assertEquals(sealedUnderNewerIndex({ indexVersion: 23 }, undefined), false);
+});
+
+Deno.test("the watched process of a restored image is the recorded one, not the first", () => {
+  const image = [{ pid: 3 }, { pid: 2 }, { pid: 5 }];
+  assertEquals(leaderOf(image, 2), { pid: 2 });
+  // Sealed before the pid was recorded: the image's one process.
+  assertEquals(leaderOf([{ pid: 2 }], undefined), { pid: 2 });
+  assertThrows(() => leaderOf(image, 9), Error, "does not hold process 9");
+  assertThrows(() => leaderOf([], undefined), Error, "holds no process");
 });
 
 Deno.test("a verification counts for a week, for the same releases, image and repository", () => {

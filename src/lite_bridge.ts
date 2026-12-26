@@ -193,7 +193,7 @@ export function startPlaygroundKernel(
       desktopToken: desktop?.token,
       // A desktop or tablet browser (or a phone on `?memory=1g`) starts
       // from the desktop's snapshot, which holds the Python set and the
-      // kernel, with the kernel's full 1 GiB, and says so if it cannot:
+      // kernel, with at least 1 GiB for the kernel, and says so if it cannot:
       // installing them took a minute or more on every visit, and ran an
       // iPad tab out of memory.
       ...notebookStart(deviceClass(), memoryParam(), desktop !== undefined),

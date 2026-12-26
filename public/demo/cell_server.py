@@ -1,7 +1,9 @@
 """The guest half of the playground's suspend/resume notebook kernel.
 
 One CPython process, fed cells over its stdin and answering over its stdout,
-one JSON object per line. The page-side worker turns those lines into Jupyter
+one JSON object per line. A command a cell starts writes to the same terminal,
+so each frame out begins with FRAME: what is not a frame is that output, even
+when it does not end its line. The page-side worker turns those lines into Jupyter
 messages; nothing here knows about Jupyter. Between cells the process is
 parked in a read(2), and while a cell runs its prints are write(2)s: either is
 a syscall the sandbox seal can unwind the process at, which is what lets the
@@ -17,16 +19,19 @@ Frames out: {"t": "ready"}
 import ast
 import json
 import os
+import signal
 import sys
 import traceback
 import tty
 
 IN = 0
 OUT = 1
+FRAME = "\x1e"
+IN_FRAMES = IN
 
 
 def emit(frame):
-    data = (json.dumps(frame) + "\n").encode()
+    data = (FRAME + json.dumps(frame) + "\n").encode()
     while data:
         n = os.write(OUT, data)
         data = data[n:]
@@ -54,7 +59,7 @@ class Stream:
 def read_line():
     buf = bytearray()
     while True:
-        chunk = os.read(IN, 4096)
+        chunk = os.read(IN_FRAMES, 4096)
         if not chunk:
             return None
         buf.extend(chunk)
@@ -73,6 +78,16 @@ def run_cell(code, namespace):
         if value is not None:
             namespace["_"] = value
             emit({"t": "result", "text": repr(value)})
+
+
+def on_interrupt(signum, frame):
+    """Raise only inside a cell. The host cannot tell: a cell whose `done` it
+    has not read yet is over here, and a raise there would end Python. The stack
+    says it without a flag, which would leave a gap wherever it is set."""
+    while frame is not None:
+        if frame.f_code is run_cell.__code__:
+            raise KeyboardInterrupt
+        frame = frame.f_back
 
 
 def cell_traceback(error):
@@ -96,7 +111,7 @@ def cell_traceback(error):
         current.stack = traceback.StackSummary.from_list([
             frame for frame in ([] if compiler_error else stack)
             if not (frame.filename == __file__
-                    and frame.name in ("main", "run_cell"))
+                    and frame.name in ("main", "run_cell", "on_interrupt"))
         ])
         pending.extend(part for part in (current.__cause__, current.__context__)
                        if part is not None)
@@ -105,11 +120,21 @@ def cell_traceback(error):
 
 
 def main():
+    global IN_FRAMES
     # The pty carries a protocol, not a terminal session: no echo, no
     # CR/LF rewriting, no ^C (the host interrupts with a signal instead).
     tty.setraw(IN)
+    # The cells' own copy, which no command inherits; what a command reads is
+    # empty, or it would take the next cell.
+    IN_FRAMES = os.dup(IN)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, IN)
+    os.close(null)
     sys.stdout = Stream("stdout")
     sys.stderr = Stream("stderr")
+    # asyncio.run handles an interrupt itself only over Python's own handler.
+    signal.default_int_handler = on_interrupt
+    signal.signal(signal.SIGINT, on_interrupt)
     namespace = {"__name__": "__main__", "__builtins__": __builtins__}
     count = 0
     emit({"t": "ready"})
@@ -125,7 +150,11 @@ def main():
             continue
         count += 1
         try:
-            run_cell(frame.get("code", ""), namespace)
+            try:
+                run_cell(frame.get("code", ""), namespace)
+            finally:
+                # The cell may have left a handler of its own.
+                signal.signal(signal.SIGINT, on_interrupt)
         except BaseException as error:  # a cell may raise anything, including SystemExit
             emit({
                 "t": "error",
