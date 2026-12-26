@@ -33,7 +33,7 @@ import {
 import { installCoordinatorWorkerProxy } from "./page_worker_bridge.ts";
 import { playgroundGuestPortIsDirect } from "./guest_port_policy.ts";
 import { sealBytes } from "./seal_bytes.ts";
-import { announceSandbox, anotherSandboxRunning } from "./tab_presence.ts";
+import { claimSandbox } from "./tab_presence.ts";
 import {
   clearSnapshot,
   loadSnapshot,
@@ -286,12 +286,11 @@ self.onmessage = async (event: MessageEvent<SnapshotDemoToWorker>) => {
   try {
     if (!msg.isolated) throw new Error("not crossOriginIsolated");
     const size = { cols: msg.cols, rows: msg.rows };
-    if (await anotherSandboxRunning(300, PRESENCE_CHANNEL)) {
+    if (await claimSandbox(PRESENCE_CHANNEL) === undefined) {
       // Two tabs would restore the same image and then overwrite each
       // other's seals every two seconds; one demo per browser.
       throw new Error("this demo is already running in another tab");
     }
-    announceSandbox(PRESENCE_CHANNEL);
     post({ type: "status", text: "loading kernel" });
     const kernel = await fetchPlaygroundBytes("./yurt_kernel.wasm");
     const kernelSha256 = await sha256Hex(kernel);

@@ -2,6 +2,7 @@ import { assertEquals } from "@std/assert";
 import {
   announceSandbox,
   anotherSandboxRunning,
+  claimSandbox,
   watchForAnotherSandbox,
   whileAnotherSandboxRuns,
 } from "../src/tab_presence.ts";
@@ -294,3 +295,90 @@ Deno.test("a stopped watcher does not report later", async () => {
   await new Promise((r) => setTimeout(r, 400));
   assertEquals(gone, 0, "a probe in flight at stop() still reported");
 });
+
+/** Web Locks as another tab sees them (Deno has none): one holder a name, and
+ * the rest wait until it lets go or their signal aborts. */
+function withLocks(test: () => Promise<void>): () => Promise<void> {
+  const queues = new Map<string, Promise<void>>();
+  const request = async (
+    name: string,
+    { signal }: { signal: AbortSignal },
+    hold: () => Promise<void>,
+  ) => {
+    const before = queues.get(name) ?? Promise.resolve();
+    let done = () => {};
+    const mine = new Promise<void>((resolve) => done = resolve);
+    queues.set(name, before.then(() => mine));
+    let abort = () => {};
+    try {
+      await Promise.race([
+        before,
+        new Promise((_, reject) => {
+          abort = () => reject(signal.reason);
+          signal.addEventListener("abort", abort);
+        }),
+      ]);
+      await hold();
+    } finally {
+      signal.removeEventListener("abort", abort);
+      done();
+    }
+  };
+  return async () => {
+    // One stays open: see tabPair on closing the last one.
+    const open = new BroadcastChannel("yurt-test-open");
+    Object.defineProperty(navigator, "locks", {
+      value: { request },
+      configurable: true,
+    });
+    try {
+      await test();
+    } finally {
+      Reflect.deleteProperty(navigator, "locks");
+      open.close();
+    }
+  };
+}
+
+// Each asked before the other had announced itself, and both started: the
+// second Suspend then replaced the first one's notebook (yurt-playground#550).
+Deno.test(
+  "of two tabs that start at the same moment, one gets the sandbox",
+  withLocks(async () => {
+    const options = { waitMs: 50, timeoutMs: 20 };
+    const claims = await Promise.all([
+      claimSandbox("yurt-test-claim", options),
+      claimSandbox("yurt-test-claim", options),
+    ]);
+    try {
+      assertEquals(claims.map((claim) => claim !== undefined), [true, false]);
+    } finally {
+      claims.forEach((release) => release?.());
+    }
+    // The tab closed, or is on its way out as this one reloads it.
+    const old = await claimSandbox("yurt-test-claim", options);
+    const next = claimSandbox("yurt-test-claim", { ...options, waitMs: 5000 });
+    old!();
+    const release = await next;
+    assertEquals(release !== undefined, true);
+    release!();
+  }),
+);
+
+Deno.test(
+  "a tab that only answers, as before locks, keeps its sandbox",
+  withLocks(async () => {
+    const name = "yurt-test-claim-old";
+    const options = { waitMs: 50, timeoutMs: 300 };
+    const close = neighbour(name);
+    try {
+      assertEquals(await claimSandbox(name, options), undefined);
+    } finally {
+      close();
+    }
+    // And the refused claim holds nothing back.
+    const release = await claimSandbox(name, { ...options, timeoutMs: 20 });
+    assertEquals(release !== undefined, true);
+    release!();
+  }),
+);
