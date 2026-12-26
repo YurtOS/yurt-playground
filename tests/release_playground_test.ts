@@ -752,6 +752,26 @@ Deno.test("a bare --resume does not pass over a newer rehearsal to an older real
   }
 });
 
+Deno.test("a bare --resume --validate takes the rehearsal last worked on, whatever its suffix", async () => {
+  const train = `playground-${today}-5ddc591`;
+  const fixture = await resumeFixture([
+    {
+      train: `${train}.1766700002-validate`,
+      validate: 1,
+      minutesAgo: 60,
+    },
+    { train: `${train}.1766700001-validate`, validate: 1 },
+  ], { runView: "completed/success", watchExit: 0 });
+  try {
+    const { code, output } = await fixture.run("--resume", "--validate");
+    assertEquals(code, 0, output);
+    assertStringIncludes(output, `train   ${train}.1766700001-validate`);
+    assertStringIncludes(output, "REACHED_IMAGE_STEP");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 Deno.test("a bare --resume does not pick a train that started on another day", async () => {
   const fixture = await resumeFixture([
     { train: "playground-2026.09.29-c48d70d", validate: 0 },
@@ -4986,6 +5006,43 @@ Deno.test("a derived label skips one already pinned, since a reused kernel wasm 
   try {
     assertEquals(f.code, 0, f.output);
     assertStringIncludes(f.output, `-${f.shas.kernel.main.slice(0, 7)}.2`);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a derived rehearsal label ends in its start second, and its resume command names it", async () => {
+  const before = Math.floor(Date.now() / 1000);
+  const f = await imageStepFixture({
+    validate: 1,
+    ports: "main",
+    kernel: "main",
+    fresh: true,
+    noTrain: true,
+    failKernelRun: true,
+  });
+  try {
+    assertEquals(f.code, 1, f.output);
+    const label = f.output.match(/train {3}(playground-\S+)-validate /)?.[1] ??
+      "";
+    const epoch = Number(
+      label.match(
+        new RegExp(
+          `^playground-[0-9.]{10}-${f.shas.kernel.main.slice(0, 7)}\\.(\\d+)$`,
+        ),
+      )?.[1],
+    );
+    assertEquals(
+      epoch >= before && epoch <= Date.now() / 1000,
+      true,
+      f.output,
+    );
+    assertEquals(f.dispatches.length, 1, f.calls.join("\n"));
+    assertStringIncludes(f.dispatches[0], `-f train=${label}-validate`);
+    assertStringIncludes(
+      f.output,
+      `scripts/release-playground.sh --resume --train ${label} --validate`,
+    );
   } finally {
     await f.cleanup();
   }

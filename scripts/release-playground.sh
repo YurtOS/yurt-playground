@@ -153,6 +153,10 @@
 #                   the train's own artifacts (the pinned ones may be a
 #                   kernel rev behind the runtime) -- then the prereleases
 #                   are deleted; nothing is pinned, no PR is opened.
+#                   A deleted release's tag name can never be used again, so
+#                   a derived rehearsal label ends in the epoch second it
+#                   started (playground-<date>-<kernel7>.<epoch>-validate). A
+#                   --train label can be rehearsed only once: name another.
 #                   One exception: the image ([2]) is built from main's
 #                   workflow only when --ports-sha and --kernel-sha are both
 #                   in their repositories' main history. Otherwise [2] runs
@@ -650,6 +654,10 @@ elif [ "$pins_only" = 1 ]; then
   [ -n "$kernel_wasm_release" ] && [ -n "$image_release" ] && [ -n "$host_release" ] && [ -n "$cli_release" ] \
     || die "--pins-only needs --kernel-wasm-release, --image-release, --desktop-host-release and --yurt-cli-release"
   train=${train:-$(release_tag "$cli_release")}
+elif [ -z "$train" ] && [ "$validate" = 1 ]; then
+  # Never a label an earlier rehearsal had: its releases are deleted at the
+  # end, and nothing on GitHub then shows that their tag names are used up.
+  train="playground-$(date -u +%Y.%m.%d)-${kernel_sha:0:7}.$(date -u +%s)"
 elif [ -z "$train" ]; then
   base="playground-$(date -u +%Y.%m.%d)-${kernel_sha:0:7}"
   train=$base
@@ -679,7 +687,7 @@ if [ "$pins_only" = 0 ]; then
     if [ "$resume" = 0 ]; then
       for spec in "${rehearsal_releases[@]}"; do
         gh release view "${spec#*:}" --repo "${spec%%:*}" >/dev/null 2>&1 \
-          && die "${spec%%:*} still has ${spec#*:} from an unfinished rehearsal; resume it ($(resume_command)), or delete them (gh release delete ${spec#*:} --repo ${spec%%:*} --yes --cleanup-tag)"
+          && die "${spec%%:*} still has ${spec#*:} from an unfinished rehearsal; resume it ($(resume_command)), or start one under another label (without --train it gets its own): a deleted release's tag name cannot be used again"
       done
     fi
   fi
@@ -1430,15 +1438,15 @@ if [ "$validate" = 1 ]; then
     # With --image-release the train published no image or seal of its own.
     gh release view "${spec#*:}" --repo "${spec%%:*}" >/dev/null 2>&1 || continue
     gh release delete "${spec#*:}" --repo "${spec%%:*}" --yes --cleanup-tag \
-      || die "could not delete ${spec%%:*} ${spec#*:}; delete the rest by hand (the next rehearsal refuses to start until then)"
+      || die "could not delete ${spec%%:*} ${spec#*:}; delete the rest by hand (no later rehearsal does)"
   done
   if [ "$image_ref" != main ] && gh api "repos/$ports_repo/git/refs/heads/$image_ref" >/dev/null 2>&1; then
     gh api -X DELETE "repos/$ports_repo/git/refs/heads/$image_ref" \
-      || die "could not delete $ports_repo's branch $image_ref; delete it by hand (the next rehearsal refuses to start until then)"
+      || die "could not delete $ports_repo's branch $image_ref; delete it by hand (no later rehearsal does)"
   fi
   if [ "$native_ref" != main ] && gh api "repos/$sandbox_repo/git/refs/heads/$native_ref" >/dev/null 2>&1; then
     gh api -X DELETE "repos/$sandbox_repo/git/refs/heads/$native_ref" \
-      || die "could not delete $sandbox_repo's branch $native_ref; delete it by hand (the next rehearsal refuses to start until then)"
+      || die "could not delete $sandbox_repo's branch $native_ref; delete it by hand (no later rehearsal does)"
   fi
   rm -f "$state" # a finished rehearsal leaves nothing behind
   exit 0
