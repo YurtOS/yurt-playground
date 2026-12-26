@@ -88,24 +88,59 @@ async function open(): Promise<IDBDatabase> {
 /** The Suspend/Resume kernel's record of the last set `pkg` verified here. */
 const VERIFIED_SET_KEY = "notebook-verified-set";
 
-/** What a verification covers: the set's releases with their sha256s
- * (`pythonSet`), and the slim image, whose `pkg` and trusted signers judged
- * them. Another of either is verified anew. */
-export function verifiedSetKey(pythonSet: string, slimImage: string): string {
-  return `${slimImage} ${pythonSet}`;
+/** How long a verification counts. `pkg` also checks the index's signature,
+ * which this page cannot: between two verifications, whoever controls the
+ * package host could keep a browser on its last set, hiding that it was
+ * withdrawn. This bounds that. */
+export const VERIFIED_FOR_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** What a verification covers: another of any of these is verified anew. */
+export function verifiedSetKey(verified: {
+  /** The set's releases with their sha256s. */
+  pythonSet: string;
+  /** The slim image's sha256: its `pkg` and trusted signers judged them. */
+  slimImage: string;
+  /** The image's own python was used, and the set's archive not verified. */
+  stdlibFromImage: boolean;
+  /** The repository, and the trust entry it was checked against. */
+  repoUrl: string;
+  repoId: string | undefined;
+}): string {
+  return JSON.stringify([
+    verified.pythonSet,
+    verified.slimImage,
+    verified.stdlibFromImage,
+    verified.repoUrl,
+    verified.repoId ?? null,
+  ]);
+}
+
+/** Whether `record`, as stored, says `key` was verified recently enough. */
+export function verificationHolds(
+  record: unknown,
+  key: string,
+  now = Date.now(),
+): boolean {
+  if (typeof record !== "object" || record === null) return false;
+  const { key: verified, at } = record as { key?: unknown; at?: unknown };
+  return verified === key && typeof at === "number" && at <= now &&
+    now - at < VERIFIED_FOR_MS;
 }
 
 /** Whether `pkg` verified exactly `key` ({@link verifiedSetKey}) in this
- * browser before. The record is as trustworthy as a suspended sandbox, which
- * is kept in the same store and resumed without `pkg`; the archives are
- * checked against the set's sha256s on every start either way. Storage that
- * cannot be read is a no. */
+ * browser in the last {@link VERIFIED_FOR_MS}. The record is as trustworthy
+ * as a suspended sandbox, which is kept in the same store and resumed without
+ * `pkg`; the archives are checked against the set's sha256s on every start
+ * either way. Storage that cannot be read is a no. */
 export async function wasVerified(key: string): Promise<boolean> {
   try {
     const db = await open();
     try {
       const tx = db.transaction(STORE, "readonly");
-      return await request(tx.objectStore(STORE).get(VERIFIED_SET_KEY)) === key;
+      return verificationHolds(
+        await request(tx.objectStore(STORE).get(VERIFIED_SET_KEY)),
+        key,
+      );
     } finally {
       db.close();
     }
@@ -114,14 +149,16 @@ export async function wasVerified(key: string): Promise<boolean> {
   }
 }
 
-/** Record that `pkg` verified `key`, in place of the last one. Storage that
- * refuses it costs the next start a verification, not this one. */
+/** Record that `pkg` verified `key` now, in place of the last one. Storage
+ * that refuses it costs the next start a verification, not this one. */
 export async function recordVerified(key: string): Promise<void> {
   try {
     const db = await open();
     try {
       const tx = db.transaction(STORE, "readwrite");
-      await request(tx.objectStore(STORE).put(key, VERIFIED_SET_KEY));
+      await request(
+        tx.objectStore(STORE).put({ key, at: Date.now() }, VERIFIED_SET_KEY),
+      );
     } finally {
       db.close();
     }

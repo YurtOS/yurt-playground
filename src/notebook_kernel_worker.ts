@@ -48,6 +48,8 @@ import {
   fetchRelease,
   installPackage,
   loadCatalog,
+  PACKAGE_REPO_URL,
+  packageRepoId,
   type PinnedRelease,
   resolveSet,
   TRUSTED_REPOS_PATH,
@@ -1366,10 +1368,17 @@ async function start(isolated: boolean): Promise<void> {
   }
   // A fresh boot runs the set's interpreter and stdlib: verified first. (A
   // resume runs what its snapshot holds, sealed from verified bytes.)
-  // Most of a start's time, so once per set: its archives are still checked
-  // against the sha256s that were verified, wherever they are read.
+  // Most of a start's time, so once a week per set (VERIFIED_FOR_MS): its
+  // archives are still checked against the sha256s that were verified,
+  // wherever they are read.
   if (sealSet !== undefined) {
-    const key = verifiedSetKey(sealSet.id, sealSet.slimImage);
+    const key = verifiedSetKey({
+      pythonSet: sealSet.id,
+      slimImage: sealSet.slimImage,
+      stdlibFromImage: sealSet.stdlibFromImage,
+      repoUrl: PACKAGE_REPO_URL,
+      repoId: await packageRepoId(),
+    });
     if (!await wasVerified(key)) {
       await verifySealSet(sealSet, isolated);
       await recordVerified(key);

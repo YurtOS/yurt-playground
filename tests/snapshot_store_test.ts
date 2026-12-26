@@ -1,6 +1,8 @@
-import { assertEquals, assertNotEquals } from "@std/assert";
+import { assertEquals } from "@std/assert";
 import {
   sealedUnderNewerIndex,
+  verificationHolds,
+  VERIFIED_FOR_MS,
   verifiedSetKey,
 } from "../src/snapshot_store.ts";
 
@@ -17,14 +19,36 @@ Deno.test("a suspend is kept only while the page's index is behind the one it wa
   assertEquals(sealedUnderNewerIndex({ indexVersion: 23 }, undefined), false);
 });
 
-Deno.test("a verification counts only for the same releases under the same slim image", () => {
-  const key = verifiedSetKey("python@1-yurt_1:aa;python-seal@1-yurt_1:bb", "i");
-  assertNotEquals(
-    key,
-    verifiedSetKey("python@1-yurt_1:aa;python-seal@1-yurt_1:cc", "i"),
+Deno.test("a verification counts for a week, for the same releases, image and repository", () => {
+  const verified = {
+    pythonSet: "python@1-yurt_1:aa;python-seal@1-yurt_1:bb",
+    slimImage: "i",
+    stdlibFromImage: false,
+    repoUrl: "https://repo.example/",
+    repoId: undefined,
+  };
+  const key = verifiedSetKey(verified);
+  const at = 1_000_000_000_000;
+  assertEquals(verificationHolds({ key, at }, key, at + 1), true);
+  assertEquals(
+    verificationHolds({ key, at }, key, at + VERIFIED_FOR_MS),
+    false,
   );
-  assertNotEquals(
-    key,
-    verifiedSetKey("python@1-yurt_1:aa;python-seal@1-yurt_1:bb", "j"),
-  );
+  // A clock set back, or a record this page did not write.
+  assertEquals(verificationHolds({ key, at }, key, at - 1), false);
+  for (const record of [undefined, null, key, { key }, { at }]) {
+    assertEquals(verificationHolds(record, key, at), false);
+  }
+  for (
+    const other of [
+      { pythonSet: "python@1-yurt_1:aa;python-seal@1-yurt_1:cc" },
+      { slimImage: "j" },
+      { stdlibFromImage: true },
+      { repoUrl: "https://other.example/" },
+      { repoId: "other" },
+    ]
+  ) {
+    const now = verifiedSetKey({ ...verified, ...other });
+    assertEquals(verificationHolds({ key, at }, now, at), false);
+  }
 });
