@@ -140,7 +140,13 @@ export type NotebookKernelToWorker =
 
 export type SnapshotState =
   | { state: "booting" }
-  | { state: "running"; restoredFrom?: number; sealedAt?: number }
+  /** `notSuspended`: why the Suspend just asked for was refused. */
+  | {
+    state: "running";
+    restoredFrom?: number;
+    sealedAt?: number;
+    notSuspended?: string;
+  }
   | { state: "sealing" }
   | { state: "suspended"; sealedAt: number; bytes: number; ms: number }
   | { state: "resuming" };
@@ -715,9 +721,15 @@ async function sealOnce(): Promise<void> {
       });
     }
   } catch (error) {
-    status(
-      `seal skipped: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    // Not under a waiting Suspend, which says itself how it ends, nor of a
+    // guest a restart has killed.
+    if (!suspending && live === current) {
+      status(
+        `seal skipped: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   } finally {
     storeInFlight = undefined;
     sealing = false;
@@ -1151,7 +1163,7 @@ async function suspend(): Promise<void> {
   post({ type: "snapshot", snapshot: { state: "sealing" } });
   try {
     if (tickInFlight !== undefined) await tickInFlight;
-    // Read after the wait: a restart may have replaced the guest.
+    // Read after the wait: a restart may have taken the guest.
     if (live !== undefined) await sealAndTearDown(live);
   } finally {
     suspending = false;
@@ -1172,8 +1184,11 @@ async function sealAndTearDown(current: Live): Promise<void> {
     const image = await current.mk.sealSandbox({
       deadlineMs: SEAL_DEADLINE_MS,
     });
+    // A restart took this guest: its image is not kept, and what the panel
+    // shows is the restart's.
+    if (live !== current) return;
     const sealedAt = Date.now();
-    await storeSnapshot({
+    storeInFlight = storeSnapshot({
       image,
       pty: current.pty,
       sealedAt,
@@ -1182,6 +1197,8 @@ async function sealAndTearDown(current: Live): Promise<void> {
       indexVersion: sealCatalog?.index.index_version,
       attachments: { cells: structuredClone(cells) },
     }, NOTEBOOK_KEY);
+    await storeInFlight;
+    if (live !== current) return;
     forgotten = false;
     live = undefined;
     stopSealTicks();
@@ -1196,21 +1213,26 @@ async function sealAndTearDown(current: Live): Promise<void> {
       },
     });
   } catch (error) {
+    if (live !== current) return;
     // Still live: read its pty again.
-    if (live === current) {
-      current.stopPump = pumpPtyMaster(current.mk, current.pty, onGuestOutput);
-    }
-    post({ type: "snapshot", snapshot: { state: "running", restoredFrom } });
-    // An error, not a status: the panel keeps it until the next click.
+    current.stopPump = pumpPtyMaster(current.mk, current.pty, onGuestOutput);
+    const reason = error instanceof Error ? error.message : String(error);
+    // In the state, not as an "error" message: that one says the kernel
+    // failed, and the page would give up on it.
     post({
-      type: "error",
-      message:
-        `not suspended: ${
-          error instanceof Error ? error.message : String(error)
-        }. A cell can be suspended when it prints, sleeps or ends; try again ` +
-        "then.",
+      type: "snapshot",
+      snapshot: {
+        state: "running",
+        restoredFrom,
+        notSuspended: `not suspended: ${reason}` +
+          (/timed out/.test(reason)
+            ? ". A cell can be suspended when it prints, sleeps or ends; " +
+              "try again then."
+            : ""),
+      },
     });
   } finally {
+    storeInFlight = undefined;
     sealing = false;
   }
 }
@@ -1265,6 +1287,10 @@ async function restart(): Promise<void> {
     return;
   }
   failAllCells("Kernel restarted before the request completed");
+  // No seal or Suspend takes this guest from here on, and one under way
+  // drops its image; cells sent meanwhile wait for the new guest.
+  live = undefined;
+  post({ type: "snapshot", snapshot: { state: "booting" } });
   current.stopPump();
   try {
     current.mk.killProcess(current.process.pid, SIGKILL);
@@ -1284,13 +1310,13 @@ async function restart(): Promise<void> {
     cells.executionCount = 0;
     post({ type: "snapshot", snapshot: { state: "running" } });
     post({ type: "jupyter-restarted" });
+    runNextCell();
   } catch (error) {
-    post({
-      type: "error",
-      message: `restart failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    });
+    // Also what a later restart is told: there is no guest any more.
+    startFailure = `restart failed: ${
+      error instanceof Error ? error.message : String(error)
+    }`;
+    post({ type: "error", message: startFailure });
   }
 }
 

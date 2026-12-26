@@ -48,7 +48,13 @@ type PlaygroundKernelBridge = {
 
 type SnapshotState =
   | { state: "booting" }
-  | { state: "running"; restoredFrom?: number; sealedAt?: number }
+  /** `notSuspended`: why the Suspend just asked for was refused. */
+  | {
+    state: "running";
+    restoredFrom?: number;
+    sealedAt?: number;
+    notSuspended?: string;
+  }
   | { state: "sealing" }
   | { state: "suspended"; sealedAt: number; bytes: number; ms: number }
   | { state: "resuming" };
@@ -200,6 +206,10 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
     // state moved on; only a message after that is worth keeping. A
     // failure is kept: clearing it left a sandbox that did not boot (an
     // image without python3) with an empty line and no word of why.
+    if (state.state === "running" && state.notSuspended !== undefined) {
+      error = state.notSuspended;
+      statusLine.textContent = error;
+    }
     if (error === undefined) statusLine.textContent = "";
   };
   /** The last failure, shown until the reader acts again. */

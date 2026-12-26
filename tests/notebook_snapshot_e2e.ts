@@ -335,6 +335,37 @@ if (import.meta.main) {
     );
     console.log("notebook snapshot e2e: suspended during a silent cell");
 
+    // Restart while a Suspend waits: the Suspend is dropped with the guest it
+    // was for, and the restarted kernel runs cells.
+    const second = page.locator(".jp-CodeCell").nth(1);
+    await second.locator(".cm-content").fill(
+      "sum(i * i for i in range(2_000_000_000))",
+    );
+    await page.keyboard.press("Shift+Enter");
+    await page.waitForTimeout(1_000);
+    await page.locator(".yurt-snapshot-suspend").click();
+    await page.waitForTimeout(500);
+    await page.locator('[data-jp-item-name="restart"] button').click();
+    await page.locator(".jp-Dialog .jp-mod-accept").click();
+    await waitForPanelState(page, "running", 60_000);
+    await second.locator(".cm-content").fill("print('restarted', 6 * 7)");
+    await page.keyboard.press("Shift+Enter");
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
+          ".jp-OutputArea",
+        )?.textContent?.includes("restarted 42") === true,
+      undefined,
+      { timeout: 40_000 },
+    ).catch(async () =>
+      fail(
+        `no cell runs after a restart during a Suspend (panel: ${await page
+          .locator(".yurt-snapshot-panel").innerText()})`,
+      )
+    );
+    await waitForPanelState(page, "running", 1_000);
+    console.log("notebook snapshot e2e: restarted while a Suspend waited");
+
     // A newer set: a suspend made on the older one does not resume on it.
     const next = Deno.env.get("PLAYGROUND_SLIM_REPO_NEXT");
     if (slim && next !== undefined) {
