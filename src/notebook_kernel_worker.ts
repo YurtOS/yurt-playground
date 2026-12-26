@@ -507,7 +507,7 @@ function answerLocally(
         }
         failCells(interrupted, "KeyboardInterrupt", "");
       }
-      interruptHeld = true;
+      interruptHeld = cells.current !== undefined;
       sendInterrupt();
       reply({ status: "ok" });
       return true;
@@ -1342,8 +1342,8 @@ async function resumeSuspended(
     // The tabs share one record, and this page's cells are not in that guest.
     if (stored.sealedAt !== from.sealedAt) {
       throw new Error(
-        "another tab has replaced the stored image. Restart the kernel to " +
-          "start over",
+        "another tab has suspended its notebook in this one's place. Resume " +
+          "it there first: restarting the kernel here discards it",
       );
     }
     // Only on the set it was suspended with.

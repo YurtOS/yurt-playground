@@ -121,6 +121,8 @@ def main():
     tty.setraw(IN)
     sys.stdout = Stream("stdout")
     sys.stderr = Stream("stderr")
+    # asyncio.run handles an interrupt itself only over Python's own handler.
+    signal.default_int_handler = on_interrupt
     signal.signal(signal.SIGINT, on_interrupt)
     namespace = {"__name__": "__main__", "__builtins__": __builtins__}
     count = 0

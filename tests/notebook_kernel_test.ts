@@ -412,9 +412,24 @@ raise RuntimeError("callback cause") from callback_error`,
       );
       assertEquals(cut.ename, "KeyboardInterrupt");
 
+      // asyncio.run cancels its main task on an interrupt, as in any Python;
+      // a raise inside its loop could leave it waiting forever.
+      const cancelled = await run(
+        `import asyncio
+async def main():
+    print('tick')
+    try:
+        await asyncio.sleep(60)
+    except asyncio.CancelledError:
+        return 0
+1 / asyncio.run(main())`,
+        true,
+      );
+      assertEquals(cancelled.ename, "ZeroDivisionError");
+
       // Between cells an interrupt is not for Python, whatever handler the
       // last cell left behind.
-      for (const handler of ["default_int_handler", "SIG_DFL"]) {
+      for (const handler of ["SIG_IGN", "SIG_DFL"]) {
         await run(
           `import signal; signal.signal(signal.SIGINT, signal.${handler}); 1 / 0`,
         );
