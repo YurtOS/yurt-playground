@@ -147,6 +147,23 @@ if (import.meta.main) {
     if (sealLines > 1) {
       throw new Error(`the seal line wraps onto ${sealLines} lines`);
     }
+    // A second tab is refused, and its Reset leaves this one's image (#550).
+    const second = await context.newPage();
+    await second.goto(page.url());
+    const secondStatus = second.locator("#status");
+    await secondStatus.filter({ hasText: "another tab" }).waitFor({
+      timeout: 30_000,
+    });
+    await second.locator("#reset").click();
+    await secondStatus.filter({ hasText: /dropped|not reset/ }).waitFor({
+      timeout: 10_000,
+    });
+    const answer = await secondStatus.textContent() ?? "";
+    if (!answer.includes("not reset")) {
+      throw new Error(`a refused tab's Reset says: ${answer}`);
+    }
+    await second.close();
+    await page.bringToFront();
     // Forget: the bar stops promising a seal it no longer keeps (#154).
     await page.locator("#reset").click();
     await d.until(

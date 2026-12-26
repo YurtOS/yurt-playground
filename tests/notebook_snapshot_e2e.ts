@@ -414,7 +414,8 @@ if (import.meta.main) {
       await first.locator(".yurt-snapshot-suspend").click();
       await waitForPanelState(first, "suspended", 60_000);
       await restartRefused();
-      await refused.waitForTimeout(5_000);
+      // Longer than it waits for the first tab to go.
+      await refused.waitForTimeout(7_000);
       const said = await refused.locator(".yurt-snapshot-panel").innerText();
       if (!said.includes("another tab")) {
         fail(`the second tab does not say why it is not started: ${said}`);

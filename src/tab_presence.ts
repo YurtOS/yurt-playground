@@ -108,14 +108,14 @@ function holdLock(
  * The question alone lets two tabs opened together both start: neither has
  * announced itself when the other asks (yurt-playground#550). The lock has
  * one holder, and the browser frees it when the tab goes, which for a page
- * being reloaded can be a moment after the new one asks: hence the wait. The
+ * reloaded while busy is up to 2 s after the new one asks: hence the wait. The
  * question is still asked, for a tab opened before there was a lock.
  */
 export async function claimSandbox(
   name: string,
   options: { waitMs?: number; timeoutMs?: number } = {},
 ): Promise<(() => void) | undefined> {
-  const { waitMs = 3000, timeoutMs = 300 } = options;
+  const { waitMs = 5000, timeoutMs = 300 } = options;
   const unlock = await holdLock(name, waitMs);
   if (unlock === undefined) return undefined;
   if (await anotherSandboxRunning(timeoutMs, name)) {

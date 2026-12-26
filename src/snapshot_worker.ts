@@ -86,6 +86,8 @@ let sealing = false;
 /** Set by `reset`: the seal loop is stopped and nothing is stored again
  *  until the page reloads, so "forget" stays forgotten. */
 let forgotten = false;
+/** This tab's claim to the stored image, once asked for. */
+let claim: ReturnType<typeof claimSandbox> | undefined;
 let sealTimer: number | undefined;
 let outputBytes = 0;
 
@@ -276,6 +278,13 @@ self.onmessage = async (event: MessageEvent<SnapshotDemoToWorker>) => {
     return;
   }
   if (msg.type === "reset") {
+    if (claim !== undefined && await claim === undefined) {
+      post({
+        type: "status",
+        text: "not reset: the stored image is another tab's",
+      });
+      return;
+    }
     forgotten = true;
     if (sealTimer !== undefined) clearInterval(sealTimer);
     await clearSnapshot();
@@ -286,7 +295,8 @@ self.onmessage = async (event: MessageEvent<SnapshotDemoToWorker>) => {
   try {
     if (!msg.isolated) throw new Error("not crossOriginIsolated");
     const size = { cols: msg.cols, rows: msg.rows };
-    if (await claimSandbox(PRESENCE_CHANNEL) === undefined) {
+    claim = claimSandbox(PRESENCE_CHANNEL);
+    if (await claim === undefined) {
       // Two tabs would restore the same image and then overwrite each
       // other's seals every two seconds; one demo per browser.
       throw new Error("this demo is already running in another tab");
