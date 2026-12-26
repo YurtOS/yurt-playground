@@ -6,6 +6,7 @@
  * it starts ipykernel. Which builds is the live signed repository's answer,
  * not the page's: the newest complete set (see {@link PYTHON_SET}).
  */
+import { SHORT_BUSY_WAITS_MS } from "./fetch_retry.ts";
 import {
   type Catalog,
   fetchWithProgress,
@@ -215,7 +216,8 @@ const LIVE_INDEX_TIMEOUT_MS = 20_000;
 /** The live repository's catalog, its downloads bounded by `signal`. */
 const defaultCatalogLoad = (signal: AbortSignal) =>
   loadCatalog((url, limit, onBytes) =>
-    fetchWithProgress(url, limit, onBytes, signal)
+    // A stored snapshot or layer is used when the index cannot be had.
+    fetchWithProgress(url, limit, onBytes, signal, SHORT_BUSY_WAITS_MS)
   );
 
 /** The set the live index offers for `set` on `image`, as a layer key
