@@ -1133,12 +1133,21 @@ async function stageAndSpawn(
     const image = await fetchPlaygroundBytes(SLIM_IMAGE_PATH);
     await stageYurtimg(mk, image, new Map(), stagedSystemPath);
     status(`staging Python ${label(seal)}`);
+    const library = new Map<string, Uint8Array>();
     await stageYurtimg(
       mk,
       await fetchRelease(seal, { cache: await sealCache() }),
-      new Map(),
+      library,
       (path) => path.startsWith(`${SEAL_HOME}/lib/`),
     );
+    // Else Python only exits: a repository behind this page has such a one.
+    if (library.size === 0) {
+      throw new Error(
+        `python-seal ${
+          label(seal)
+        } has no standard library: this page needs a newer one than the package repository offers`,
+      );
+    }
   }
   if (cellServer === undefined) {
     cellServer = await fetchDemoFile(CELL_SERVER_PATH);
