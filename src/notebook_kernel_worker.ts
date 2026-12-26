@@ -901,9 +901,13 @@ function sealCache() {
  * already ships is not fetched, so not named: its standard library is
  * staged from the image (src/python_install.ts `sealVerification`). The archives it
  * verified are the bytes this kernel then reads, from the same cache by the
- * same sha256. A refusal is the boot's failure, named.
+ * same sha256. A refusal is the boot's failure, named. Returns the number of
+ * the index pkg checked: not the one the page read before, which nobody did.
  */
-async function verifySealSet(set: SealSet, isolated: boolean): Promise<void> {
+async function verifySealSet(
+  set: SealSet,
+  isolated: boolean,
+): Promise<number> {
   status(`verifying the Python ${set.label} set (pkg install)`);
   const session = await bootPlayground({
     isolated,
@@ -927,6 +931,7 @@ async function verifySealSet(set: SealSet, isolated: boolean): Promise<void> {
       await installedReleases(session.files) ?? [],
       set.stdlibFromImage,
     );
+    let indexVersion: number | undefined;
     await installPackage(
       {
         label: "Suspend/Resume",
@@ -943,8 +948,10 @@ async function verifySealSet(set: SealSet, isolated: boolean): Promise<void> {
         trustedReposPath: TRUSTED_REPOS_PATH,
         // This sandbox goes when the check ends: nothing to recover.
         recoverAfterStall: false,
+        resolved: (_, version) => indexVersion = version,
       },
     );
+    return indexVersion!;
   } catch (error) {
     throw new Error(
       `Suspend/Resume is not available: the Python ${set.label} set did not verify: ${
@@ -1441,8 +1448,7 @@ async function start(isolated: boolean): Promise<void> {
     });
     setIndexVersion = await verifiedUnder(key);
     if (setIndexVersion === undefined) {
-      await verifySealSet(sealSet, isolated);
-      setIndexVersion = sealCatalog!.index.index_version;
+      setIndexVersion = await verifySealSet(sealSet, isolated);
       await recordVerified(key, setIndexVersion);
     }
   }
