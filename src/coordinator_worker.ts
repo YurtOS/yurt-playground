@@ -1196,7 +1196,9 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
               });
               // Before `after`, which reads the layer to keep: none is kept
               // with the slower python3 in it, so the next visit tries again.
-              if (await useBrowserPython(workerPackageHost(session))) {
+              if (
+                await useBrowserPython(workerPackageHost(session), python.set)
+              ) {
                 between.after();
               }
               return key;

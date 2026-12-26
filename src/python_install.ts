@@ -47,39 +47,49 @@ export const PYTHON_SET = [
   BROWSER_PYTHON_PACKAGE,
 ];
 
-/** Puts python-browser's interpreter in the place of python's, once `pkg` has
- * verified and installed both: the same program, built for a browser's
- * engine (yurt-ports ports/python-browser). Moved, not copied: the sandbox's
- * files are the tab's memory. Answers whether python3 is now that build (or
- * there was none to move, as in Go's set): without it python3 is only slower,
- * so a failure is no failed install, but not one to keep for later visits.
- * Throws InstallStalled when the sandbox stops answering for `stallMs`. */
+/** After an install of `set`: puts python-browser's interpreter in the place
+ * of python's, once `pkg` has verified and installed both: the same program,
+ * built for a browser's engine (yurt-ports ports/python-browser). Moved, not
+ * copied: the sandbox's files are the tab's memory. Answers whether python3 is
+ * now that build (or the set has none, as Go's): without it python3 is only
+ * slower, so a failure is no failed install, but not one to keep for later
+ * visits. Throws InstallStalled when the sandbox stops answering for
+ * `stallMs`, wherever in the run that is. */
 export async function useBrowserPython(
   host: Pick<PackageHost, "stageAndRun">,
+  set: readonly string[],
   stallMs = INSTALL_STALL_MS,
 ): Promise<boolean> {
-  const stalled = new AbortController();
-  const wait = () => setTimeout(() => stalled.abort(), stallMs);
-  let timer = wait();
+  if (!set.includes(BROWSER_PYTHON_PACKAGE)) return true;
+  const giveUp = new AbortController();
+  let alive = () => {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Raced, not only signalled: the run reads the signal while its script
+  // runs, not while it starts or cleans up.
+  const stalled = new Promise<never>((_, reject) => {
+    alive = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        reject(new InstallStalled(PYTHON_LABEL, stallMs, true));
+        giveUp.abort();
+      }, stallMs);
+    };
+  });
+  alive();
   try {
-    const { code, stderr } = await host.stageAndRun(
-      [],
-      `[ ! -f ${BROWSER_PYTHON_PATH} ] || ` +
-        `sudo mv -f ${BROWSER_PYTHON_PATH} /usr/local/bin/python3`,
-      {
-        alive: () => {
-          clearTimeout(timer);
-          timer = wait();
-        },
-        signal: stalled.signal,
-      },
-    );
+    const { code, stderr } = await Promise.race([
+      host.stageAndRun(
+        [],
+        `[ ! -f ${BROWSER_PYTHON_PATH} ] || ` +
+          `sudo mv -f ${BROWSER_PYTHON_PATH} /usr/local/bin/python3`,
+        { alive, signal: giveUp.signal },
+      ),
+      stalled,
+    ]);
     if (code !== 0) throw new Error(`mv exited with ${code}: ${stderr}`);
     return true;
   } catch (error) {
-    if (stalled.signal.aborted) {
-      throw new InstallStalled(PYTHON_LABEL, stallMs, true);
-    }
+    if (error instanceof InstallStalled) throw error;
     console.warn("python3 stays the slower build:", error);
     return false;
   } finally {

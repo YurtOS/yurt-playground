@@ -90,11 +90,17 @@ Deno.test("the browser's interpreter takes python3's place; without it python3 s
     await Deno.mkdir(`${root}/bin`);
     await Deno.mkdir(`${root}/lib/yurt`, { recursive: true });
     await Deno.writeTextFile(python3, "ordinary");
-    // A set without it (Go's), or a second run.
-    assertEquals(await useBrowserPython({ stageAndRun: run }), true);
+    // A second run: nothing to move.
+    assertEquals(
+      await useBrowserPython({ stageAndRun: run }, PYTHON_SET),
+      true,
+    );
     assertEquals(await Deno.readTextFile(python3), "ordinary");
     await Deno.writeTextFile(browser, "browser", { mode: 0o755 });
-    assertEquals(await useBrowserPython({ stageAndRun: run }), true);
+    assertEquals(
+      await useBrowserPython({ stageAndRun: run }, PYTHON_SET),
+      true,
+    );
     assertEquals(await Deno.readTextFile(python3), "browser");
     assertEquals((await Deno.stat(python3)).mode! & 0o777, 0o755);
     // Moved: one interpreter in the tab's memory, not two.
@@ -105,13 +111,13 @@ Deno.test("the browser's interpreter takes python3's place; without it python3 s
       await useBrowserPython({
         stageAndRun: () =>
           Promise.resolve({ code: 1, stdout: "", stderr: "no root" }),
-      }),
+      }, PYTHON_SET),
       false,
     );
     assertEquals(
       await useBrowserPython({
         stageAndRun: () => Promise.reject(new Error("no spawn")),
-      }),
+      }, PYTHON_SET),
       false,
     );
     assertEquals(warned.length, 2);
@@ -136,11 +142,29 @@ Deno.test("a sandbox that stops answering during the move is a stalled install",
         });
       }),
   });
-  await assertRejects(() => useBrowserPython(hung(0), 50), InstallStalled);
+  await assertRejects(
+    () => useBrowserPython(hung(0), PYTHON_SET, 50),
+    InstallStalled,
+  );
   // While it beats, it is not stalled.
   const start = performance.now();
-  await assertRejects(() => useBrowserPython(hung(10), 100), InstallStalled);
+  await assertRejects(
+    () => useBrowserPython(hung(10), PYTHON_SET, 100),
+    InstallStalled,
+  );
   assertEquals(performance.now() - start >= 250, true);
+  // A run reads the signal only while its script runs: one that never starts,
+  // or whose clean-up never ends, is given up on as well.
+  const deaf = { stageAndRun: () => new Promise<never>(() => {}) };
+  await assertRejects(
+    () => useBrowserPython(deaf, PYTHON_SET, 50),
+    InstallStalled,
+  );
+});
+
+Deno.test("a set without the browser's interpreter runs nothing after its install", async () => {
+  const stageAndRun = () => Promise.reject(new Error("a run"));
+  assertEquals(await useBrowserPython({ stageAndRun }, ["go"]), true);
 });
 
 Deno.test("only an install with the browser's interpreter is kept for later visits", async () => {
@@ -149,7 +173,7 @@ Deno.test("only an install with the browser's interpreter is kept for later visi
     new URL("../src/coordinator_worker.ts", import.meta.url),
   );
   assertEquals(
-    /if \(await useBrowserPython\(workerPackageHost\(session\)\)\) \{\s*between\.after\(\);\s*\}/
+    /if \(\s*await useBrowserPython\(workerPackageHost\(session\), python\.set\)\s*\) \{\s*between\.after\(\);\s*\}/
       .test(source),
     true,
   );
