@@ -957,8 +957,13 @@ function setLabel(id: string | undefined): string {
 function setMismatch(stored: StoredSnapshot): string | undefined {
   const now = sealSet?.id;
   if (stored.pythonSet === now) return undefined;
-  return `it was suspended with ${setLabel(stored.pythonSet)} and this page ` +
-    `now runs ${setLabel(now)}`;
+  // On a page with sets, one that is still offered is the one this page
+  // runs (resolveSealSet), so this one is not.
+  return `it was suspended with ${setLabel(stored.pythonSet)}` +
+    (stored.pythonSet !== undefined && now !== undefined
+      ? ", which the package repository no longer offers as it was,"
+      : "") +
+    ` and this page now runs ${setLabel(now)}`;
 }
 let cellServer: Uint8Array | undefined;
 let sealing = false;

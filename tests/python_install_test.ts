@@ -524,8 +524,17 @@ Deno.test("a suspended notebook's own set is found while the index offers it, ho
   );
   assertEquals(recordedSealSet(catalog({}, ["yurt_7"]), id, []), undefined);
   // A record this page did not write.
-  for (const bad of ["", "python", `${id};${id}`, "python@3.14.7-yurt_6:zz"]) {
-    assertEquals(recordedSealSet(catalog(), bad, []), undefined, bad);
+  for (
+    const bad of [
+      "",
+      "python",
+      `${id};${id}`,
+      "python@3.14.7-yurt_6:zz",
+      null,
+      7,
+    ]
+  ) {
+    assertEquals(recordedSealSet(catalog(), bad, []), undefined, `${bad}`);
   }
   // The slim image's own python decides: the set must be at its release.
   const image = (build: string) => [{

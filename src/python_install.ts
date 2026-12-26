@@ -61,9 +61,10 @@ export function sealSetId(
  * and for a record that is not such an id: the notebook is then refused. */
 export function recordedSealSet(
   catalog: Catalog,
-  id: string,
+  id: unknown,
   installed: readonly InstalledRelease[],
 ): ReturnType<typeof resolveSet> | undefined {
+  if (typeof id !== "string") return undefined;
   const recorded: InstalledRelease[] = [];
   for (const part of id.split(";")) {
     const release = /^([^@]+)@(.+)-(yurt_\d+):[0-9a-f]{64}$/.exec(part);
