@@ -419,7 +419,8 @@ raise RuntimeError("callback cause") from callback_error`,
 async def main():
     print('tick')
     try:
-        await asyncio.sleep(60)
+        while True:  # a signal just before a sleep waits for its end
+            await asyncio.sleep(0.01)
     except asyncio.CancelledError:
         return 0
 1 / asyncio.run(main())`,

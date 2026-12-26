@@ -1342,8 +1342,8 @@ async function resumeSuspended(
     // The tabs share one record, and this page's cells are not in that guest.
     if (stored.sealedAt !== from.sealedAt) {
       throw new Error(
-        "another tab has suspended its notebook in this one's place. Resume " +
-          "it there first: restarting the kernel here discards it",
+        "another tab has stored its own notebook in this one's place. " +
+          "Restarting the kernel here discards it",
       );
     }
     // Only on the set it was suspended with.
