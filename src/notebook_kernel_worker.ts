@@ -84,6 +84,7 @@ import {
   type StoredSnapshot,
   storeSnapshot,
 } from "./snapshot_store.ts";
+import { splitGuestLine } from "./notebook_frames.ts";
 import { stagedPath, stagedSystemPath } from "./notebook_stage.ts";
 import type { Platform } from "./device.ts";
 import { readYurtimgFile, stageYurtimg, writeRamfsFile } from "./stage.ts";
@@ -478,7 +479,8 @@ function answerLocally(
       reply({ status: "ok", restart: message.content.restart === true });
       return true;
     case "interrupt_request":
-      // The guest is one process: SIGINT raises KeyboardInterrupt in the
+      // Python alone, not a command it runs (subprocess ends its own;
+      // os.system waits for it): SIGINT raises KeyboardInterrupt in the
       // cell, which answers with an error frame like any other.
       if (live !== undefined && cells.current !== undefined) {
         try {
@@ -726,24 +728,17 @@ function onGuestOutput(bytes: Uint8Array): void {
     const line = cells.partialLine.slice(0, newline);
     cells.partialLine = cells.partialLine.slice(newline + 1);
     newline = cells.partialLine.indexOf("\n");
-    if (line.trim() === "") continue;
-    let frame: GuestFrame;
-    try {
-      frame = JSON.parse(line);
-      if (typeof frame !== "object" || frame === null || !("t" in frame)) {
-        throw new Error("not a frame");
-      }
-    } catch {
-      // Not a frame: something wrote to the pty around the protocol (a
-      // Python warning at startup); show it rather than lose it.
+    const { text, frame } = splitGuestLine(line);
+    if (text !== "") {
+      // Written to the pty around the protocol: a command the cell started,
+      // or a Python warning at startup.
       if (cells.current !== undefined) {
-        finishCell({ t: "stream", name: "stderr", text: line + "\n" });
-      } else {
-        status(line);
+        finishCell({ t: "stream", name: "stdout", text });
+      } else if (text.trim() !== "") {
+        status(text.trimEnd());
       }
-      continue;
     }
-    handleFrame(frame);
+    if (frame !== undefined) handleFrame(frame as GuestFrame);
   }
 }
 

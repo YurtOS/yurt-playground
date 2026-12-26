@@ -16,6 +16,7 @@ import {
   type UserProcess,
 } from "@yurt/kernel-host-interface-js";
 import { PYTHON_SEAL_NAME } from "../src/image_parts.ts";
+import { splitGuestLine } from "../src/notebook_frames.ts";
 import { stagedPath } from "../src/notebook_stage.ts";
 import { stageYurtimg, writeRamfsFile } from "../src/stage.ts";
 import { fetchViaHandler, repoRoot, waitFor } from "./ash_harness.ts";
@@ -194,6 +195,14 @@ Deno.test({
     await waitFor(cellsDone(1), "the uname cell", 30_000);
     assert(booted.out.includes("returncode=0"), booted.out);
 
+    // Output that does not end its line leaves the cell's end readable, and a
+    // command that reads its input does not take the next cell.
+    send(mk, "subprocess.run('printf unended; cat', shell=True)");
+    await waitFor(cellsDone(2), "the printf cell", 30_000);
+    const end = booted.out.split("\n").find((l) => l.startsWith("unended"));
+    assertEquals(splitGuestLine(end!).text, "unended");
+    assert(splitGuestLine(end!).frame !== undefined);
+
     // Sealed with the shell and its sleep running under Python.
     send(
       mk,
@@ -201,7 +210,7 @@ Deno.test({
         "shell=True, capture_output=True, text=True).stdout",
     );
     await new Promise((resolve) => setTimeout(resolve, 1_500));
-    assert(!cellsDone(2)(), "the command is still running");
+    assert(!cellsDone(3)(), "the command is still running");
     const sealed = await mk.sealSandbox({ deadlineMs: 20_000 });
     assert(sealed.processes.length > 1, "the command is in the image");
     // Copied on every seal: BusyBox adds about 8 MiB, the whole image ~400.
@@ -222,7 +231,7 @@ Deno.test({
       resumed.runStartAsync().catch(() => {});
     }
     try {
-      await waitFor(cellsDone(2), "the command after restore", 30_000);
+      await waitFor(cellsDone(3), "the command after restore", 30_000);
       assert(
         booted.out.includes("'tick 1\\\\ntick 2\\\\ntick 3\\\\n'"),
         booted.out,
@@ -251,7 +260,7 @@ function errorFrames(out: string): Array<ErrorFrame> {
   const lines = out.split("\n");
   if (!out.endsWith("\n")) lines.pop();
   return lines.filter((line) => line.includes('"t": "error"'))
-    .map((line) => JSON.parse(line) as ErrorFrame);
+    .map((line) => JSON.parse(line.slice(line.indexOf("{"))) as ErrorFrame);
 }
 
 /** A guest error frame, spaced the way the guest's json.dumps writes it. */
