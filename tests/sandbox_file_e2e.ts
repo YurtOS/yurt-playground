@@ -376,7 +376,7 @@ if (import.meta.main) {
           await signInPage(page, { ...base, memoryBytes: 2 ** 32 }, zeros),
           zeros,
         ),
-        /over the 2048 MiB this page loads/,
+        /over the 1984 MiB this page loads/,
       ],
     ];
     for (const [path, expect] of refusals) {

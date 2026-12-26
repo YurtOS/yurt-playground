@@ -527,7 +527,7 @@ Deno.test("kernel memory too large for the device, or not whole pages, is refuse
   // throw a RangeError, not the refusal.
   await refusedUntouched(
     await storedZip(manifestFor(2 ** 33), new Uint8Array()),
-    /kernel memory is 8192 MiB, over the 2048 MiB this page loads/,
+    /kernel memory is 8192 MiB, over the 1984 MiB this page loads/,
   );
   await refusedUntouched(
     await storedZip(
