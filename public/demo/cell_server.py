@@ -17,6 +17,7 @@ Frames out: {"t": "ready"}
 import ast
 import json
 import os
+import signal
 import sys
 import traceback
 import tty
@@ -75,6 +76,16 @@ def run_cell(code, namespace):
             emit({"t": "result", "text": repr(value)})
 
 
+def on_interrupt(signum, frame):
+    """Raise only inside a cell. The host cannot tell: a cell whose `done` it
+    has not read yet is over here, and a raise there would end Python. The stack
+    says it without a flag, which would leave a gap wherever it is set."""
+    while frame is not None:
+        if frame.f_code is run_cell.__code__:
+            raise KeyboardInterrupt
+        frame = frame.f_back
+
+
 def cell_traceback(error):
     """Trim dispatch frames in every displayed exception without changing
     exceptions saved in the cell namespace. SyntaxError keeps its location."""
@@ -96,7 +107,7 @@ def cell_traceback(error):
         current.stack = traceback.StackSummary.from_list([
             frame for frame in ([] if compiler_error else stack)
             if not (frame.filename == __file__
-                    and frame.name in ("main", "run_cell"))
+                    and frame.name in ("main", "run_cell", "on_interrupt"))
         ])
         pending.extend(part for part in (current.__cause__, current.__context__)
                        if part is not None)
@@ -110,6 +121,9 @@ def main():
     tty.setraw(IN)
     sys.stdout = Stream("stdout")
     sys.stderr = Stream("stderr")
+    # asyncio.run handles an interrupt itself only over Python's own handler.
+    signal.default_int_handler = on_interrupt
+    signal.signal(signal.SIGINT, on_interrupt)
     namespace = {"__name__": "__main__", "__builtins__": __builtins__}
     count = 0
     emit({"t": "ready"})
@@ -125,8 +139,14 @@ def main():
             continue
         count += 1
         try:
-            run_cell(frame.get("code", ""), namespace)
+            try:
+                run_cell(frame.get("code", ""), namespace)
+            finally:
+                # The cell may have left a handler of its own.
+                signal.signal(signal.SIGINT, on_interrupt)
         except BaseException as error:  # a cell may raise anything, including SystemExit
+            # Ends a frame the interrupt cut short.
+            os.write(OUT, b"\n")
             emit({
                 "t": "error",
                 "ename": type(error).__name__,
