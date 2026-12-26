@@ -83,6 +83,52 @@ export function anotherSandboxRunning(
   });
 }
 
+/** Hold the Web Lock `name`, waiting up to `waitMs` for its holder to let go.
+ * Returns its release, or undefined while another tab holds it. */
+function holdLock(
+  name: string,
+  waitMs: number,
+): Promise<(() => void) | undefined> {
+  // Safari 15.2-15.3 has none; only the question is left there.
+  if (navigator.locks === undefined) return Promise.resolve(() => {});
+  const signal = AbortSignal.timeout(waitMs);
+  return new Promise((resolve, reject) => {
+    navigator.locks.request(
+      name,
+      { signal },
+      () => new Promise<void>((release) => resolve(release)),
+    ).catch((error) => signal.aborted ? resolve(undefined) : reject(error));
+  });
+}
+
+/**
+ * Take the one sandbox `name` allows per browser, for those that share a
+ * stored image. Returns its release, or undefined if another tab has it.
+ *
+ * The question alone lets two tabs opened together both start: neither has
+ * announced itself when the other asks (yurt-playground#550). The lock has
+ * one holder, and the browser frees it when the tab goes, which for a page
+ * reloaded while busy is up to 2 s after the new one asks: hence the wait. The
+ * question is still asked, for a tab opened before there was a lock.
+ */
+export async function claimSandbox(
+  name: string,
+  options: { waitMs?: number; timeoutMs?: number } = {},
+): Promise<(() => void) | undefined> {
+  const { waitMs = 5000, timeoutMs = 300 } = options;
+  const unlock = await holdLock(name, waitMs);
+  if (unlock === undefined) return undefined;
+  if (await anotherSandboxRunning(timeoutMs, name)) {
+    unlock();
+    return undefined;
+  }
+  const stopAnnouncing = announceSandbox(name);
+  return () => {
+    stopAnnouncing();
+    unlock();
+  };
+}
+
 /** Show a warning while a neighbour answers; return one stop for the whole
  * initial probe and follow-up watcher lifecycle. */
 export function watchForAnotherSandbox(

@@ -365,6 +365,77 @@ if (import.meta.main) {
       visit = await openNotebook();
       await cellSays(visit, "print('kept on', kept + 2)", "kept on 43");
       console.log("notebook snapshot e2e: refused memory cost no notebook");
+
+      // Two tabs whose kernels start at the same moment (#550): one gets the
+      // suspended notebook, and the other can neither replace nor clear it.
+      await visit.locator(".yurt-snapshot-suspend").click();
+      await waitForPanelState(visit, "suspended", 60_000);
+      await visit.close();
+      const held: (() => void)[] = [];
+      const together = async (r: Route) => {
+        await new Promise<void>((resolve) => {
+          held.push(resolve);
+          if (held.length === 2) held.forEach((start) => start());
+        });
+        await r.continue();
+      };
+      await context.route(worker, together);
+      const tabs = await Promise.all([context.newPage(), context.newPage()]);
+      await Promise.all(
+        tabs.map((tab) =>
+          tab.goto(notebookUrl, { waitUntil: "domcontentloaded" })
+        ),
+      );
+      const states = await Promise.all(tabs.map(async (tab) => {
+        const settled = await tab.waitForFunction(
+          () => {
+            const state = document.querySelector<HTMLElement>(
+              ".yurt-snapshot-panel",
+            )?.dataset.state;
+            return state === "running" || state === "failed" ? state : false;
+          },
+          undefined,
+          { timeout: 120_000 },
+        );
+        return await settled.jsonValue();
+      }));
+      await context.unroute(worker, together);
+      if (states.toSorted().join() !== "failed,running") {
+        fail(`two tabs opened together are: ${states.join(" and ")}`);
+      }
+      const first = tabs[states.indexOf("running")];
+      const refused = tabs[states.indexOf("failed")];
+      const restartRefused = async () => {
+        await refused.bringToFront();
+        await refused.locator('[data-jp-item-name="restart"] button').click();
+        await refused.locator(".jp-Dialog .jp-mod-accept").click();
+      };
+      await first.bringToFront();
+      await first.locator(".yurt-snapshot-suspend").click();
+      await waitForPanelState(first, "suspended", 60_000);
+      await restartRefused();
+      // Longer than it waits for the first tab to go.
+      await refused.waitForTimeout(7_000);
+      const said = await refused.locator(".yurt-snapshot-panel").innerText();
+      if (!said.includes("another tab")) {
+        fail(`the second tab does not say why it is not started: ${said}`);
+      }
+      await first.bringToFront();
+      await first.locator(".yurt-snapshot-resume").click();
+      await waitForPanelState(first, "running", 60_000);
+      await cellSays(first, "print('mine', kept + 3)", "mine 44");
+      await first.locator(".yurt-snapshot-suspend").click();
+      await waitForPanelState(first, "suspended", 60_000);
+      await first.close();
+      await restartRefused();
+      await waitForPanelState(refused, "running", 120_000);
+      await cellSays(
+        refused,
+        "print('handed over', kept + 4)",
+        "handed over 45",
+      );
+      visit = refused;
+      console.log("notebook snapshot e2e: two tabs opened together share none");
       await visit.evaluate(() =>
         new Promise<void>((resolve, reject) => {
           const open = indexedDB.open("yurt-snapshot-demo");

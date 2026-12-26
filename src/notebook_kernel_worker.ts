@@ -97,7 +97,7 @@ import type { Platform } from "./device.ts";
 import { readYurtimgFile, stageYurtimg, writeRamfsFile } from "./stage.ts";
 import { workerPackageHost } from "./session_packages.ts";
 import { sealBytes } from "./seal_bytes.ts";
-import { announceSandbox, anotherSandboxRunning } from "./tab_presence.ts";
+import { claimSandbox } from "./tab_presence.ts";
 
 installCoordinatorWorkerProxy(() => playgroundGuestPortIsDirect());
 
@@ -1535,17 +1535,16 @@ async function start(): Promise<void> {
   }
 }
 
-/** Whether this page has told the other tabs of its kernel. */
-let announced = false;
+/** Whether the stored notebook is this page's: no other tab can start. */
+let claimed = false;
 
 async function startOnce(): Promise<void> {
   if (!isolatedPage) throw new Error("not crossOriginIsolated");
-  if (!announced) {
-    if (await anotherSandboxRunning(300, PRESENCE_CHANNEL)) {
+  if (!claimed) {
+    if (await claimSandbox(PRESENCE_CHANNEL) === undefined) {
       throw new Error("this notebook kernel is already running in another tab");
     }
-    announceSandbox(PRESENCE_CHANNEL);
-    announced = true;
+    claimed = true;
   }
   post({ type: "snapshot", snapshot: { state: "booting" } });
   status("loading kernel");
