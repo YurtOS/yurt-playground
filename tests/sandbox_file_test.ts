@@ -1,3 +1,4 @@
+import { DESKTOP_KERNEL_MEMORY_BYTES } from "../src/guest_memory_reservation.ts";
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import type { SandboxSealImage } from "@yurt/kernel-host-interface-js";
 import type { Pins } from "../src/pins.ts";
@@ -526,7 +527,7 @@ Deno.test("kernel memory too large for the device, or not whole pages, is refuse
   // throw a RangeError, not the refusal.
   await refusedUntouched(
     await storedZip(manifestFor(2 ** 33), new Uint8Array()),
-    /kernel memory is 8192 MiB, over the 1024 MiB this page loads/,
+    /kernel memory is 8192 MiB, over the 2048 MiB this page loads/,
   );
   await refusedUntouched(
     await storedZip(
@@ -569,13 +570,10 @@ Deno.test("the page's memory bounds are the kernel host's own", async () => {
       ),
     );
   assertEquals(LOAD_MEMORY_MIN_BYTES, pages("KERNEL_INITIAL_PAGES") * PAGE);
-  // The memory the host creates a kernel with, not the module's declared
-  // maximum (KERNEL_MAXIMUM_PAGES, 4 GiB since yurtos-kernel#5080).
-  assertEquals(
-    LOAD_MEMORY_MAX_BYTES,
-    pages("DEFAULT_KERNEL_MEMORY_MAXIMUM_BYTES", " \\* WASM_PAGE_BYTES") *
-      PAGE,
-  );
+  // All that a desktop's kernel can grow to, within the module's declared
+  // maximum.
+  assertEquals(LOAD_MEMORY_MAX_BYTES, DESKTOP_KERNEL_MEMORY_BYTES);
+  assert(LOAD_MEMORY_MAX_BYTES < pages("KERNEL_MAXIMUM_PAGES") * PAGE);
 });
 
 Deno.test("the memory bounds", () => {

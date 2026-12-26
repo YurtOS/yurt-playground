@@ -55,6 +55,10 @@ export const KERNEL_MEMORY_RESERVATION_BYTES = 1024 * MIB;
  *  and about 225 MiB after `pkg install python` (yurtos-kernel#4239). The
  *  kernel host passes it on as `HostState.kernelMemoryMaximumBytes`. */
 export const SMALL_CAP_KERNEL_MEMORY_BYTES = 512 * MIB;
+/** The kernel's memory maximum on a desktop's V8 or SpiderMonkey, which
+ *  take memory only as the kernel grows into it. Every file is in it: Node, a
+ *  coding agent and its npm packages leave almost nothing of 1 GiB. */
+export const DESKTOP_KERNEL_MEMORY_BYTES = 2048 * MIB;
 /** Room kept free beside the kernel and the guests: a snapshot restore's
  *  buffers and killed guests that linger with their memories. */
 export const RESERVATION_HEADROOM_BYTES = 512 * MIB;
@@ -90,7 +94,11 @@ export function kernelMemoryForRestore(
   plannedBytes: number | undefined,
   imageBytes: number,
 ): number | undefined {
-  if (plannedBytes === undefined) return undefined;
+  // Only a plan below the default has a larger one to fall back to.
+  if (
+    plannedBytes === undefined ||
+    plannedBytes >= KERNEL_MEMORY_RESERVATION_BYTES
+  ) return plannedBytes;
   return imageBytes + RESTORE_KERNEL_HEADROOM_BYTES <= plannedBytes
     ? plannedBytes
     : undefined;
