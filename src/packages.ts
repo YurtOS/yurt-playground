@@ -879,12 +879,50 @@ export type Catalog = {
   index: RepoIndex;
   indexBytes: Uint8Array;
   /** Fetched together with the index, not when the files are staged, so a
-   * republish in between cannot pair them. (Right after a
-   * publish, the host's CDN can still serve files from both commits for a
-   * few minutes; `pkg` refuses such a mix, and a retry later works.) */
+   * republish in between cannot pair them (`signatureFor`). */
   indexBundle: Uint8Array;
   metadata: Map<string, { bytes: Uint8Array; file: PackageFile }>;
 };
+
+/** Whether `bundle` (Sigstore's JSON) says it signs a file with this sha256;
+ * undefined when it cannot be read. No trust in it: `pkg` verifies. */
+function bundleNames(bundle: Uint8Array, sha256: string): boolean | undefined {
+  try {
+    const digest = atob(
+      JSON.parse(new TextDecoder().decode(bundle))
+        .messageSignature.messageDigest.digest,
+    );
+    return Array.from(
+      digest,
+      (c) => c.charCodeAt(0).toString(16).padStart(2, "0"),
+    ).join("") === sha256;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The index's signature. For a few minutes after a publish the host's CDN
+ * can serve a new index.json with the old index.json.bundle, or the reverse:
+ * then the copy stored under the index's sha256, which never changes. Without
+ * that copy `bundle` stays, and `pkg` refuses the mix. */
+async function signatureFor(
+  indexBytes: Uint8Array,
+  bundle: Uint8Array,
+  fetcher: Fetcher,
+  base: string,
+): Promise<Uint8Array> {
+  const sha256 = await sha256Hex(indexBytes);
+  if (bundleNames(bundle, sha256) !== false) return bundle;
+  try {
+    const stored = await fetcher(
+      `${base}index-bundles/${sha256}.bundle`,
+      METADATA_MAX_BYTES,
+    );
+    return bundleNames(stored, sha256) ? stored : bundle;
+  } catch {
+    return bundle;
+  }
+}
 
 /** The repository's index, its signature and every package's metadata: a
  * few KiB, all of which `pkg update` reads. */
@@ -898,7 +936,7 @@ export async function loadCatalog(
   checked = false,
   now: Date = new Date(),
 ): Promise<Catalog> {
-  const [indexBytes, indexBundle] = await Promise.all([
+  const [indexBytes, latestBundle] = await Promise.all([
     fetcher(`${base}index.json`, METADATA_MAX_BYTES),
     fetcher(`${base}index.json.bundle`, METADATA_MAX_BYTES),
   ]);
@@ -909,6 +947,12 @@ export async function loadCatalog(
       throw new Error(`the package index expired at ${index.expires_at}`);
     }
   }
+  const indexBundle = await signatureFor(
+    indexBytes,
+    latestBundle,
+    fetcher,
+    base,
+  );
   const metadata = new Map<string, { bytes: Uint8Array; file: PackageFile }>();
   await Promise.all(
     Object.entries(index.packages).map(async ([name, entry]) => {

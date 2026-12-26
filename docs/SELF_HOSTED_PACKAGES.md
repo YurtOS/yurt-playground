@@ -25,6 +25,7 @@ YurtOS/yurt-packages (copy its `tools/` and `.github/workflows/release.yml`):
 ```text
 index.json                       the package list, schema 1
 index.json.bundle                its Sigstore signature
+index-bundles/<sha256>.bundle    optional: a copy of it under index.json's sha256
 packages/<name>.json             each package's releases: url, sha256, size
 packages/by-hash/<sha256>.json   a copy of it under its sha256: what index.json names
 artifacts/<name>/<version>/<name>-<version>-<build>.yurtpkg
@@ -36,8 +37,14 @@ signing, as YurtOS/yurt-packages' release workflow does:
 
 ```sh
 cosign sign-blob --yes --bundle index.json.bundle index.json
+mkdir -p index-bundles   # optional
+cp index.json.bundle "index-bundles/$(sha256sum index.json | cut -d ' ' -f 1).bundle"
 cosign sign-blob --yes --bundle "$archive.bundle" "$archive"
 ```
+
+The copy in `index-bundles/` never changes, so when a CDN still serves the old
+`index.json.bundle` next to a new `index.json` just after a publish, the page
+and `pkg` find the right signature there.
 
 There is no key to keep. The signature records who signed: a **subject** and an
 **issuer**. Signed from a GitHub Actions workflow they are the workflow's
