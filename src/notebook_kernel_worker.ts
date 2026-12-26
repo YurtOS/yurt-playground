@@ -879,9 +879,11 @@ let sealCatalog: Catalog | undefined;
  * its seals. Not `sealCatalog`'s: this page cannot check the index's signature,
  * and a forged number would make later starts wait for an index that new. */
 let setIndexVersion: number | undefined;
-/** How the last `start` failed. A restart tries it again, unless only a
- * `reload` helps. */
-let startFailure: { message: string; reload: boolean } | undefined;
+/** How the last start or restart failed. A restart starts again, unless only a
+ * `reload` helps; after a failed restart, never from the stored notebook. */
+let startFailure:
+  | { message: string; reload: boolean; restarting: boolean }
+  | undefined;
 
 /** The slim image's Python set for this kernel, or `undefined` on the full
  * image. Throws, naming the set, when the set has no python-seal: the
@@ -1420,34 +1422,28 @@ async function resumeSuspended(
   }
 }
 
-/** The guest a failed restart killed: its kernel is up, so the next restart
- *  tries again in it. */
-let respawnIn: Live | undefined;
-
-/** A restart that has no kernel to spawn in: the notebook was suspended, or
- *  the last such boot failed. */
-let bootOnRestart = false;
-
 async function restart(): Promise<void> {
   if (resumeInFlight !== undefined) await resumeInFlight;
-  if (suspended !== undefined) {
-    suspended = undefined;
-    bootOnRestart = true;
-  }
-  const current = live ?? respawnIn;
-  if (current === undefined && !bootOnRestart) {
-    // The kernel failed to start: start it again, which resumes a stored
-    // notebook. (While it is still starting, its own ready
+  const current = live;
+  if (current === undefined && suspended === undefined) {
+    // The kernel failed to start, or to restart: start it, which resumes a
+    // stored notebook. (While it is still starting, its own ready
     // answers.)
-    if (startFailure?.reload) throw new Error(startFailure.message);
-    if (startFailure !== undefined) await start();
+    if (startFailure === undefined) return;
+    if (startFailure.reload) throw new Error(startFailure.message);
+    // Dropped by the restart that failed, unless that is what failed.
+    if (startFailure.restarting) await clearSnapshot(NOTEBOOK_KEY);
+    // Cells sent since it failed.
+    failAllCells("Kernel restarted before the request completed");
+    cells.executionCount = 0;
+    await start();
     return;
   }
+  suspended = undefined;
   failAllCells("Kernel restarted before the request completed");
   // No seal or Suspend takes this guest from here on, and one under way
   // drops its image; cells sent meanwhile wait for the new guest.
   live = undefined;
-  respawnIn = undefined;
   post({ type: "snapshot", snapshot: { state: "booting" } });
   if (current !== undefined) {
     current.stopPump();
@@ -1471,23 +1467,26 @@ async function restart(): Promise<void> {
     live = current === undefined
       ? await bootFresh(kernelBytes!, kernelSha!)
       : { ...current, ...await spawnCellServer(current.mk) };
-    bootOnRestart = false;
     cells.executionCount = 0;
     post({ type: "snapshot", snapshot: { state: "running" } });
     post({ type: "jupyter-restarted" });
     runNextCell();
   } catch (error) {
-    respawnIn = current;
-    post({
-      type: "snapshot",
-      snapshot: { state: "failed", reload: isGuestMemoryRefusal(error) },
-    });
-    post({
-      type: "error",
+    // The next one is a start from scratch: this set may have been withdrawn,
+    // and the old kernel's memory is needed.
+    startFailure = {
       message: `restart failed: ${
         error instanceof Error ? error.message : String(error)
       }`,
+      reload: isGuestMemoryRefusal(error),
+      restarting: true,
+    };
+    post({
+      type: "snapshot",
+      snapshot: { state: "failed", reload: startFailure.reload },
     });
+    post({ type: "error", message: startFailure.message });
+    current?.mk.dispose();
   }
 }
 
@@ -1531,6 +1530,7 @@ async function start(): Promise<void> {
     startFailure = {
       message: error instanceof Error ? error.message : String(error),
       reload,
+      restarting: false,
     };
     post({ type: "snapshot", snapshot: { state: "failed", reload } });
     throw error;
