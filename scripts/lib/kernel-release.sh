@@ -96,7 +96,10 @@ ensure_kernel_tag() {
   local dir=$1 tag=$2 sha=$3 tagged err
   tagged=$(remote_kernel_tag_commit "$tag") || exit 1
   if [ -z "$tagged" ]; then
-    git -C "$dir" merge-base --is-ancestor "$sha" origin/main 2>/dev/null \
+    # Fetched here too: a --resume with a recorded tag fetched nothing yet.
+    git -C "$dir" fetch -q origin main \
+      || die "could not fetch yurtos-kernel's main into $dir, so $tag was not created; $(resume_command)"
+    git -C "$dir" merge-base --is-ancestor "$sha" origin/main \
       || die "yurtos-kernel $sha is not in the history of origin/main (checkout: $dir), so $tag was not created; a kernel release is only of a commit on main"
     require_full_tier_for_tag "$tag" "$sha" || exit 1
     say "create yurtos-kernel's tag $tag at $sha"
