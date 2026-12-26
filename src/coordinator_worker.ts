@@ -1194,9 +1194,11 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
                 },
                 installing: between.before,
               });
-              // Before `after`: a stored layer holds what this leaves.
-              await useBrowserPython(workerPackageHost(session));
-              between.after();
+              // Before `after`, which reads the layer to keep: none is kept
+              // with the slower python3 in it, so the next visit tries again.
+              if (await useBrowserPython(workerPackageHost(session))) {
+                between.after();
+              }
               return key;
             },
             probe: () => probePython(session.process),

@@ -62,10 +62,11 @@ import {
 } from "../src/snapshot_pin.ts";
 import { BROWSER_PYTHON_PATH, PYTHON_SET } from "../src/python_install.ts";
 
-/** A Python set, less python-browser. A snapshot made before that package
- * lacks it, and is never restored: it no longer matches the live index's key.
- * One made since holds it by construction, and the probe tells whether it is
- * in use (`browserPythonUnused`). */
+/** A Python set, less python-browser: a snapshot made before that package
+ * has none, and is not restored while the live index can be read (it no
+ * longer matches the index's key). One whose set key names it must hold it
+ * ({@link verifySnapshotPins}), and the probe tells whether it is in use
+ * (`browserPythonUnused`). */
 const withoutBrowserPython = (set: readonly string[]) =>
   set.filter((name) => name !== BROWSER_PYTHON_PACKAGE);
 
@@ -216,8 +217,15 @@ export function verifySnapshotPins(
           part.slice(0, part.indexOf("@"))
         ),
       );
+      const held = new Set(pin.contents.packages.map((p) => p.name));
+      if (
+        inKey.has(BROWSER_PYTHON_PACKAGE) !== held.has(BROWSER_PYTHON_PACKAGE)
+      ) {
+        problems.push(
+          `${kind}: only one of its Python set key and its packages has ${BROWSER_PYTHON_PACKAGE}`,
+        );
+      }
       if (TOOL_PACKAGES.some((name) => inKey.has(name))) {
-        const held = new Set(pin.contents.packages.map((p) => p.name));
         for (const name of TOOL_PACKAGES) {
           if (!inKey.has(name)) {
             problems.push(`${kind}: its Python set key lacks ${name}`);

@@ -10,6 +10,8 @@ import { SHORT_BUSY_WAITS_MS } from "./fetch_retry.ts";
 import {
   type Catalog,
   fetchWithProgress,
+  INSTALL_STALL_MS,
+  InstallStalled,
   loadCatalog,
   type PackageHost,
   resolveSet,
@@ -48,20 +50,40 @@ export const PYTHON_SET = [
 /** Puts python-browser's interpreter in the place of python's, once `pkg` has
  * verified and installed both: the same program, built for a browser's
  * engine (yurt-ports ports/python-browser). Moved, not copied: the sandbox's
- * files are the tab's memory. Without it python3 is only slower, so a
- * failure is no failed install. */
+ * files are the tab's memory. Answers whether python3 is now that build (or
+ * there was none to move, as in Go's set): without it python3 is only slower,
+ * so a failure is no failed install, but not one to keep for later visits.
+ * Throws InstallStalled when the sandbox stops answering for `stallMs`. */
 export async function useBrowserPython(
   host: Pick<PackageHost, "stageAndRun">,
-): Promise<void> {
+  stallMs = INSTALL_STALL_MS,
+): Promise<boolean> {
+  const stalled = new AbortController();
+  const wait = () => setTimeout(() => stalled.abort(), stallMs);
+  let timer = wait();
   try {
     const { code, stderr } = await host.stageAndRun(
       [],
       `[ ! -f ${BROWSER_PYTHON_PATH} ] || ` +
         `sudo mv -f ${BROWSER_PYTHON_PATH} /usr/local/bin/python3`,
+      {
+        alive: () => {
+          clearTimeout(timer);
+          timer = wait();
+        },
+        signal: stalled.signal,
+      },
     );
     if (code !== 0) throw new Error(`mv exited with ${code}: ${stderr}`);
+    return true;
   } catch (error) {
+    if (stalled.signal.aborted) {
+      throw new InstallStalled(PYTHON_LABEL, stallMs, true);
+    }
     console.warn("python3 stays the slower build:", error);
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

@@ -233,6 +233,24 @@ Deno.test("the desktop's Python snapshot with go in it is refused", () => {
   );
 });
 
+Deno.test("a snapshot whose set key names python-browser holds it", () => {
+  assertEquals(
+    problemsWith("tabletSnapshot", (pin) => {
+      pin.builtFrom.pythonSet += "+python-browser@3.14.7-yurt_0:6";
+    }),
+    [
+      "tablet: only one of its Python set key and its packages has python-browser",
+    ],
+  );
+  assertEquals(
+    problemsWith("tabletSnapshot", (pin) => {
+      pin.builtFrom.pythonSet += "+python-browser@3.14.7-yurt_0:6";
+      pin.contents.packages.push(release("python-browser", "3.14.7"));
+    }),
+    [],
+  );
+});
+
 Deno.test("a tablet snapshot as large as the desktop's is refused", () => {
   const problems = problemsWith("tabletSnapshot", (pin) => {
     pin.memoryBytes = 546_701_312;

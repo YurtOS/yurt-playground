@@ -1,5 +1,9 @@
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
-import type { Catalog } from "../src/packages.ts";
+import {
+  type Catalog,
+  InstallStalled,
+  type RunWatch,
+} from "../src/packages.ts";
 import { parsePins } from "../src/pins.ts";
 import {
   IndexUnreadable,
@@ -87,23 +91,29 @@ Deno.test("the browser's interpreter takes python3's place; without it python3 s
     await Deno.mkdir(`${root}/lib/yurt`, { recursive: true });
     await Deno.writeTextFile(python3, "ordinary");
     // A set without it (Go's), or a second run.
-    await useBrowserPython({ stageAndRun: run });
+    assertEquals(await useBrowserPython({ stageAndRun: run }), true);
     assertEquals(await Deno.readTextFile(python3), "ordinary");
     await Deno.writeTextFile(browser, "browser", { mode: 0o755 });
-    await useBrowserPython({ stageAndRun: run });
+    assertEquals(await useBrowserPython({ stageAndRun: run }), true);
     assertEquals(await Deno.readTextFile(python3), "browser");
     assertEquals((await Deno.stat(python3)).mode! & 0o777, 0o755);
     // Moved: one interpreter in the tab's memory, not two.
     await assertRejects(() => Deno.stat(browser), Deno.errors.NotFound);
     assertEquals(warned, []);
     // A failure is said, and fails no install.
-    await useBrowserPython({
-      stageAndRun: () =>
-        Promise.resolve({ code: 1, stdout: "", stderr: "no root" }),
-    });
-    await useBrowserPython({
-      stageAndRun: () => Promise.reject(new Error("no spawn")),
-    });
+    assertEquals(
+      await useBrowserPython({
+        stageAndRun: () =>
+          Promise.resolve({ code: 1, stdout: "", stderr: "no root" }),
+      }),
+      false,
+    );
+    assertEquals(
+      await useBrowserPython({
+        stageAndRun: () => Promise.reject(new Error("no spawn")),
+      }),
+      false,
+    );
     assertEquals(warned.length, 2);
   } finally {
     console.warn = warn;
@@ -111,13 +121,35 @@ Deno.test("the browser's interpreter takes python3's place; without it python3 s
   }
 });
 
-Deno.test("a stored Python layer holds the browser's interpreter", async () => {
+Deno.test("a sandbox that stops answering during the move is a stalled install", async () => {
+  // As runStaged (src/session_packages.ts): a run given up on rejects.
+  const hung = (beats: number) => ({
+    stageAndRun: (_files: unknown[], _script: string, watch?: RunWatch) =>
+      new Promise<never>((_, reject) => {
+        let left = beats;
+        const beat = setInterval(() => {
+          if (left-- > 0) watch!.alive();
+        }, 20);
+        watch!.signal.addEventListener("abort", () => {
+          clearInterval(beat);
+          reject(new Error("the install stopped watching this run"));
+        });
+      }),
+  });
+  await assertRejects(() => useBrowserPython(hung(0), 50), InstallStalled);
+  // While it beats, it is not stalled.
+  const start = performance.now();
+  await assertRejects(() => useBrowserPython(hung(10), 100), InstallStalled);
+  assertEquals(performance.now() - start >= 250, true);
+});
+
+Deno.test("only an install with the browser's interpreter is kept for later visits", async () => {
   // A scoped source check (the worker is not loadable in a test).
   const source = await Deno.readTextFile(
     new URL("../src/coordinator_worker.ts", import.meta.url),
   );
   assertEquals(
-    /await useBrowserPython\(workerPackageHost\(session\)\);\s*between\.after\(\);/
+    /if \(await useBrowserPython\(workerPackageHost\(session\)\)\) \{\s*between\.after\(\);\s*\}/
       .test(source),
     true,
   );
@@ -297,7 +329,7 @@ Deno.test("each boot makes its own live answers (coordinator_worker's begin)", a
     true,
   );
   assertEquals(
-    /install: async \(between\) => \{[^]*?resolved: \(releases\) => \{\s*if \(python\.image === undefined\) return;\s*key = layerKey\(python\.image, \[\.\.\.releases\]\);[^]*?installing: between\.before,[^]*?between\.after\(\);\s*return key;/
+    /install: async \(between\) => \{[^]*?resolved: \(releases\) => \{\s*if \(python\.image === undefined\) return;\s*key = layerKey\(python\.image, \[\.\.\.releases\]\);[^]*?installing: between\.before,[^]*?between\.after\(\);\s*\}\s*return key;/
       .test(worker),
     true,
   );
