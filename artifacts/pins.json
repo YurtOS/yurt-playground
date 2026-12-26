@@ -79,5 +79,333 @@
       "releaseRepo": "YurtOS/yurt-ports",
       "release": "playground-image-playground-2026.12.19-8fe11f7"
     }
-  ]
+  ],
+  "snapshot": {
+    "releaseRepo": "YurtOS/yurt-playground",
+    "release": "snapshot-playground-2026.12.26-7f31fe0",
+    "format": 4,
+    "sha256": "6338587c591873e1bd7084a1370433904ec9e755f85a504a10e936052ea8fe19",
+    "size": 62947020,
+    "parts": {
+      "bytes": 20971520,
+      "sha256": [
+        "93ba3e99381f18a54893d7d1212b83763dbe7f079bee1e9c09cc93018901947c",
+        "09e138d92c4777dd190515e1bccf21d2e78c8a9f6e4bd05a80d2d779be84248b",
+        "478155819faa82691cca34d0600207cdd1a0cdb35b7725e26b9e964dbc68b3d3",
+        "aacc1b62ed907222bf65a4dbd76f70b5a0370ef7224d05e741981113dddbaf92"
+      ]
+    },
+    "builtFrom": {
+      "kernelSha256": "b85d18b32a8db648254eb523deed461c55e366d52b97305f47ca7cb24ff6f5ae",
+      "kernelRev": "7f31fe0cdf2a12c733bd0d0a2daad332a7da365b",
+      "sealVersion": 7,
+      "bootSetup": 2,
+      "imageSha256": "b27be0310aa1945723df4795e1f6ea7190bbbbb0d2ee8634a9a4e06df9faab6e",
+      "pythonSealSha256": "5edbfac9303be370564eda2a6e497957881193682a93965a689b9f61526d8328",
+      "pythonSet": "b27be0310aa1945723df4795e1f6ea7190bbbbb0d2ee8634a9a4e06df9faab6e/jq@1.8.2-yurt_1:98ca092d4d429c37+jupyter-kernel@0.0.1-yurt_7:f2f3ad2d6dead03b+make@4.4.1-yurt_2:80a1be2df9fb956c+numpy@2.5.0-yurt_7:ae04a3d83db5765b+python@3.14.7-yurt_7:49933962b2d49bbe+pyzmq@26.4.0-yurt_7:e2bc8a77a0166925+sqlite@3.53.1-yurt_3:0424171e1593e6a7+xz@5.8.1-yurt_2:8025986f34507b68+zsh@5.9.0-yurt_5:f4e5418ece104d1b+zstd@1.5.7-yurt_2:b92407c3030a12ec"
+    },
+    "memoryBytes": 363528192,
+    "contents": {
+      "packages": [
+        {
+          "name": "ca-certificates",
+          "version": "2026.9.25",
+          "build": "yurt_0"
+        },
+        {
+          "name": "jq",
+          "version": "1.8.2",
+          "build": "yurt_1"
+        },
+        {
+          "name": "jupyter-kernel",
+          "version": "0.0.1",
+          "build": "yurt_7"
+        },
+        {
+          "name": "make",
+          "version": "4.4.1",
+          "build": "yurt_2"
+        },
+        {
+          "name": "ncurses",
+          "version": "6.5.0",
+          "build": "yurt_1"
+        },
+        {
+          "name": "numpy",
+          "version": "2.5.0",
+          "build": "yurt_7"
+        },
+        {
+          "name": "pip",
+          "version": "26.1.0",
+          "build": "yurt_1"
+        },
+        {
+          "name": "python",
+          "version": "3.14.7",
+          "build": "yurt_7"
+        },
+        {
+          "name": "pyzmq",
+          "version": "26.4.0",
+          "build": "yurt_7"
+        },
+        {
+          "name": "sqlite",
+          "version": "3.53.1",
+          "build": "yurt_3"
+        },
+        {
+          "name": "xz",
+          "version": "5.8.1",
+          "build": "yurt_2"
+        },
+        {
+          "name": "zsh",
+          "version": "5.9.0",
+          "build": "yurt_5"
+        },
+        {
+          "name": "zstd",
+          "version": "1.5.7",
+          "build": "yurt_2"
+        }
+      ],
+      "remark": "BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 9 more packages (pkg list); also curl"
+    }
+  },
+  "goSnapshot": {
+    "releaseRepo": "YurtOS/yurt-playground",
+    "release": "snapshot-go-playground-2026.12.26-7f31fe0",
+    "format": 4,
+    "sha256": "87af3e130fc7b6d12dc96e44289ebfeeeb5c8b860ded3082b5a982e8dd517b8e",
+    "size": 103889360,
+    "parts": {
+      "bytes": 20971520,
+      "sha256": [
+        "95949d73046c5861e1fcd53ff61ef3ae4c88a4d4a133d7fb51b03eeb0e08abf5",
+        "a614685fc7d88c82c2ec0002eb564838f5aa8d507209da6a29e170908801d9b9",
+        "875dff574dc3937cd937b591df262b576b7cc5e89f622002bc3d5ad2d64e2457",
+        "83cfedfcb1c104ac0c4b5c272dbc9c832b8160042e18f01fab78b75476d59cb4",
+        "c14ed09401cc3efa8efbdd772c7062987f7ad3bac914521b5296e62a23ad8082"
+      ]
+    },
+    "builtFrom": {
+      "kernelSha256": "b85d18b32a8db648254eb523deed461c55e366d52b97305f47ca7cb24ff6f5ae",
+      "kernelRev": "7f31fe0cdf2a12c733bd0d0a2daad332a7da365b",
+      "sealVersion": 7,
+      "bootSetup": 2,
+      "imageSha256": "b27be0310aa1945723df4795e1f6ea7190bbbbb0d2ee8634a9a4e06df9faab6e",
+      "pythonSealSha256": "5edbfac9303be370564eda2a6e497957881193682a93965a689b9f61526d8328",
+      "pythonSet": "b27be0310aa1945723df4795e1f6ea7190bbbbb0d2ee8634a9a4e06df9faab6e/go@1.28.0-devel-yurt_6:a75e5854f0c2b3ea+jq@1.8.2-yurt_1:98ca092d4d429c37+make@4.4.1-yurt_2:80a1be2df9fb956c+sqlite@3.53.1-yurt_3:0424171e1593e6a7+xz@5.8.1-yurt_2:8025986f34507b68+zsh@5.9.0-yurt_5:f4e5418ece104d1b+zstd@1.5.7-yurt_2:b92407c3030a12ec"
+    },
+    "memoryBytes": 500236288,
+    "contents": {
+      "packages": [
+        {
+          "name": "ca-certificates",
+          "version": "2026.9.25",
+          "build": "yurt_0"
+        },
+        {
+          "name": "go",
+          "version": "1.28.0-devel",
+          "build": "yurt_6"
+        },
+        {
+          "name": "jq",
+          "version": "1.8.2",
+          "build": "yurt_1"
+        },
+        {
+          "name": "make",
+          "version": "4.4.1",
+          "build": "yurt_2"
+        },
+        {
+          "name": "ncurses",
+          "version": "6.5.0",
+          "build": "yurt_1"
+        },
+        {
+          "name": "sqlite",
+          "version": "3.53.1",
+          "build": "yurt_3"
+        },
+        {
+          "name": "xz",
+          "version": "5.8.1",
+          "build": "yurt_2"
+        },
+        {
+          "name": "zsh",
+          "version": "5.9.0",
+          "build": "yurt_5"
+        },
+        {
+          "name": "zstd",
+          "version": "1.5.7",
+          "build": "yurt_2"
+        }
+      ],
+      "remark": "BusyBox shell, Go 1.28.0-devel, 8 more packages (pkg list); also curl; no Python, no Jupyter"
+    }
+  },
+  "playwrightSnapshot": {
+    "releaseRepo": "YurtOS/yurt-playground",
+    "release": "snapshot-playwright-playground-2026.12.26-7f31fe0",
+    "format": 4,
+    "sha256": "3b7aae567cacf86ddd579c2b6fc9466d830bee18ad260181aff53b78ef00d237",
+    "size": 51667453,
+    "parts": {
+      "bytes": 20971520,
+      "sha256": [
+        "332b6ba8dd202adaaa3cd3e5b9589a4d2a5f26228b01c33f901e62dd1f2248a4",
+        "83a50282d41b44cf8d8f48f6b7a9daf263696fa82556ebfd03cb94aa1c3c6df0",
+        "a5eab140a330d5d3f5386a102e9250b9000c5fe533b5cdadf0e8a08d2dfa46a6"
+      ]
+    },
+    "builtFrom": {
+      "kernelSha256": "b85d18b32a8db648254eb523deed461c55e366d52b97305f47ca7cb24ff6f5ae",
+      "kernelRev": "7f31fe0cdf2a12c733bd0d0a2daad332a7da365b",
+      "sealVersion": 7,
+      "bootSetup": 2,
+      "imageSha256": "b27be0310aa1945723df4795e1f6ea7190bbbbb0d2ee8634a9a4e06df9faab6e",
+      "pythonSealSha256": "5edbfac9303be370564eda2a6e497957881193682a93965a689b9f61526d8328",
+      "pythonSet": "b27be0310aa1945723df4795e1f6ea7190bbbbb0d2ee8634a9a4e06df9faab6e/jq@1.8.2-yurt_1:98ca092d4d429c37+make@4.4.1-yurt_2:80a1be2df9fb956c+node@22.23.3-yurt_4:3cf83ce674cbe4b6+sqlite@3.53.1-yurt_3:0424171e1593e6a7+xz@5.8.1-yurt_2:8025986f34507b68+zsh@5.9.0-yurt_5:f4e5418ece104d1b+zstd@1.5.7-yurt_2:b92407c3030a12ec"
+    },
+    "memoryBytes": 193003520,
+    "contents": {
+      "packages": [
+        {
+          "name": "ca-certificates",
+          "version": "2026.9.25",
+          "build": "yurt_0"
+        },
+        {
+          "name": "jq",
+          "version": "1.8.2",
+          "build": "yurt_1"
+        },
+        {
+          "name": "make",
+          "version": "4.4.1",
+          "build": "yurt_2"
+        },
+        {
+          "name": "ncurses",
+          "version": "6.5.0",
+          "build": "yurt_1"
+        },
+        {
+          "name": "node",
+          "version": "22.23.3",
+          "build": "yurt_4"
+        },
+        {
+          "name": "sqlite",
+          "version": "3.53.1",
+          "build": "yurt_3"
+        },
+        {
+          "name": "xz",
+          "version": "5.8.1",
+          "build": "yurt_2"
+        },
+        {
+          "name": "zsh",
+          "version": "5.9.0",
+          "build": "yurt_5"
+        },
+        {
+          "name": "zstd",
+          "version": "1.5.7",
+          "build": "yurt_2"
+        }
+      ],
+      "remark": "BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter"
+    }
+  },
+  "tabletSnapshot": {
+    "releaseRepo": "YurtOS/yurt-playground",
+    "release": "snapshot-tablet-playground-2026.12.26-7f31fe0",
+    "format": 4,
+    "sha256": "82c914d43f55b970f667e34a9453dbdc05cb1486017f2353824d95031b100987",
+    "size": 60869662,
+    "parts": {
+      "bytes": 20971520,
+      "sha256": [
+        "2f516692d748946139ecef0daf6dec326b0be8b604c573808f75666ba049f4c7",
+        "5dd6ad5d705f4d942d7d871eafc10ad761bbaae788bb91895e5dfee84cff2009",
+        "18f6cfd4125c9c6803283a5f1abe597e7c6b9826059b5614da33b164b76713da"
+      ]
+    },
+    "builtFrom": {
+      "kernelSha256": "b85d18b32a8db648254eb523deed461c55e366d52b97305f47ca7cb24ff6f5ae",
+      "kernelRev": "7f31fe0cdf2a12c733bd0d0a2daad332a7da365b",
+      "sealVersion": 7,
+      "bootSetup": 2,
+      "imageSha256": "b27be0310aa1945723df4795e1f6ea7190bbbbb0d2ee8634a9a4e06df9faab6e",
+      "pythonSealSha256": "5edbfac9303be370564eda2a6e497957881193682a93965a689b9f61526d8328",
+      "pythonSet": "b27be0310aa1945723df4795e1f6ea7190bbbbb0d2ee8634a9a4e06df9faab6e/jq@1.8.2-yurt_1:98ca092d4d429c37+make@4.4.1-yurt_2:80a1be2df9fb956c+python@3.14.7-yurt_7:49933962b2d49bbe+sqlite@3.53.1-yurt_3:0424171e1593e6a7+xz@5.8.1-yurt_2:8025986f34507b68+zsh@5.9.0-yurt_5:f4e5418ece104d1b+zstd@1.5.7-yurt_2:b92407c3030a12ec"
+    },
+    "memoryBytes": 187301888,
+    "contents": {
+      "packages": [
+        {
+          "name": "ca-certificates",
+          "version": "2026.9.25",
+          "build": "yurt_0"
+        },
+        {
+          "name": "jq",
+          "version": "1.8.2",
+          "build": "yurt_1"
+        },
+        {
+          "name": "make",
+          "version": "4.4.1",
+          "build": "yurt_2"
+        },
+        {
+          "name": "ncurses",
+          "version": "6.5.0",
+          "build": "yurt_1"
+        },
+        {
+          "name": "pip",
+          "version": "26.1.0",
+          "build": "yurt_1"
+        },
+        {
+          "name": "python",
+          "version": "3.14.7",
+          "build": "yurt_7"
+        },
+        {
+          "name": "sqlite",
+          "version": "3.53.1",
+          "build": "yurt_3"
+        },
+        {
+          "name": "xz",
+          "version": "5.8.1",
+          "build": "yurt_2"
+        },
+        {
+          "name": "zsh",
+          "version": "5.9.0",
+          "build": "yurt_5"
+        },
+        {
+          "name": "zstd",
+          "version": "1.5.7",
+          "build": "yurt_2"
+        }
+      ],
+      "remark": "BusyBox shell, Python 3.14.7, 9 more packages (pkg list); also curl; no Jupyter"
+    }
+  }
 }
