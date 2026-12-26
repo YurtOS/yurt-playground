@@ -58,9 +58,8 @@ Deno.test("the watched process of a restored image is the recorded one, not the 
 
 Deno.test("a verification counts for a week, for the same releases, image and repository", () => {
   const verified = {
-    pythonSet: "python@1-yurt_1:aa;python-seal@1-yurt_1:bb",
+    seal: "python-seal@1-yurt_1:bb",
     slimImage: "i",
-    stdlibFromImage: false,
     repoUrl: "https://repo.example/",
     repoId: undefined,
   };
@@ -93,9 +92,8 @@ Deno.test("a verification counts for a week, for the same releases, image and re
   }
   for (
     const other of [
-      { pythonSet: "python@1-yurt_1:aa;python-seal@1-yurt_1:cc" },
+      { seal: "python-seal@1-yurt_1:cc" },
       { slimImage: "j" },
-      { stdlibFromImage: true },
       { repoUrl: "https://other.example/" },
       { repoId: "other" },
     ]

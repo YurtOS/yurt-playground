@@ -11,8 +11,8 @@
  * scripts/install-pinned-artifacts.sh, and the site from jupyterlite/build.sh).
  * Skips without the CPython blob unless PLAYGROUND_REQUIRE_ARTIFACTS is set.
  *
- * On a site that pins a slim image the kernel runs the newest complete
- * Python set's python-seal instead, from the package repository (the live
+ * On a site that pins a slim image the kernel runs the newest python-seal
+ * instead, from the package repository (the live
  * one, or PLAYGROUND_SLIM_REPO=<dir> in the repository's layout). With
  * PLAYGROUND_SLIM_REPO_NEXT=<dir> (the same plus a newer complete set), the
  * scene then suspends, switches to it and reopens: the suspend was made on
@@ -1048,6 +1048,63 @@ if (import.meta.main) {
       console.log("notebook snapshot e2e: interrupted while being stored");
     };
 
+    // A cell that computes with NumPy arrays, its tab closed halfway: it goes
+    // on from the arrays it had, to the result of a run without a break
+    // (YurtOS/yurt-ports#509).
+    const numpyReopened = async () => {
+      // The star import takes every submodule NumPy offers.
+      // A run from the top would give the same sum, but another `run`.
+      const code = `import os, time
+from numpy import *
+import numpy as np
+rng = np.random.default_rng(7)
+a = rng.standard_normal((60, 60)); x = a
+run = os.urandom(8).hex(); print("run", run)
+for i in range(40):
+    x = np.tanh(x @ a / 8) + np.linalg.inv(a + 90 * np.eye(60))
+    print("step", i, flush=True); time.sleep(PAUSE)
+f = np.abs(np.fft.fft(x.ravel()))
+print("sum", repr(float(f.sum())), repr(float(np.sort(x, axis=None)[7])))
+print("ended:", run)`;
+      const printed = async (what: RegExp) =>
+        what.exec(
+          await cellTwo().locator(".jp-OutputArea").first().innerText(),
+        )?.[1] ?? fail(`the NumPy cell did not print ${what}`);
+      const sum = () => printed(/sum (\S+ \S+)/);
+      await runSecond(code.replace("PAUSE", "0"));
+      await secondPrints("ended: ", "a cell that uses NumPy");
+      const whole = await sum();
+      await runSecond(code.replace("PAUSE", "0.25"));
+      await secondPrints("step 8", "the NumPy cell");
+      const run = await printed(/run (\w+)/);
+      // The notebook too: the reopened one finds the cell by its code.
+      await page.keyboard.press("ControlOrMeta+s");
+      await suspendNow();
+      if (/ended: \w/.test(await cellTwo().innerText())) {
+        fail("the NumPy cell ended before the Suspend");
+      }
+      await page.close();
+      page = await openNotebook();
+      const state = await page.locator(".yurt-snapshot-panel").innerText();
+      if (!state.includes("resumed from")) {
+        fail(`the NumPy notebook, reopened, was not resumed: ${state}`);
+      }
+      await secondPrints("ended: ", "the NumPy cell, reopened,");
+      if (await printed(/ended: (\w+)/) !== run) {
+        fail("the NumPy cell ran again from the top after the reopen");
+      }
+      const text = await cellTwo().locator(".jp-OutputArea").first()
+        .innerText();
+      const steps = [...text.matchAll(/step (\d+)/g)].map((m) => Number(m[1]));
+      if (steps.join() !== Array.from({ length: 40 }, (_, i) => i).join()) {
+        fail(`the reopened NumPy cell's steps: ${steps}`);
+      }
+      if (await sum() !== whole) {
+        fail(`NumPy gives ${await sum()} after a reopen, ${whole} without`);
+      }
+      console.log("notebook snapshot e2e: a NumPy cell went on after a reopen");
+    };
+
     // More than the browser stores: it aborts the transaction.
     const tooBig = async () => {
       await runSecond(
@@ -1078,6 +1135,8 @@ if (import.meta.main) {
         interruptedAtItsEnd,
         interruptedWhileStored,
         cellDuringSuspend,
+        // The full image's pinned seal may have no NumPy.
+        ...(slim ? [numpyReopened] : []),
         tooBig,
         failedResume,
         restartSuspended,
@@ -1116,13 +1175,15 @@ if (import.meta.main) {
           notebookKey("suspend-resume.ipynb"),
         );
       const setBefore = await storedSet(page);
-      if (setBefore === undefined) fail("the suspend names no Python set");
+      if (setBefore === undefined) fail("the suspend names no python-seal");
       await page.close();
       repo = next;
       page = await openNotebook();
       const text = await page.locator(".yurt-snapshot-panel").innerText();
       if (!/resumed from/.test(text)) {
-        fail(`a suspend made on the older Python set was not resumed: ${text}`);
+        fail(
+          `a suspend made on the older python-seal was not resumed: ${text}`,
+        );
       }
       await primesAtLeast(page, before.length + 3, 120_000);
       const after = await primesPrinted(page);

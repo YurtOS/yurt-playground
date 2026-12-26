@@ -122,7 +122,7 @@ repository's files, or to Yurt's repository.
 
 - **The notebooks need Python from your repository.** The Python notebook
   installs the Python set, and the Suspend/Resume notebook's kernel installs
-  `python` and `python-seal`, from the configured repository. Publish them (from
+  `python-seal`, from the configured repository. Publish them (from
   YurtOS/yurt-packages, re-signed by you) or those notebooks do not start.
 - **Snapshots still come from Yurt.** The prebuilt snapshots the page offers are
   YurtOS/yurt-playground releases, not packages.

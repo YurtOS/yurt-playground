@@ -11,9 +11,8 @@ import {
   PYTHON_SET,
   pythonInstallRequest,
   pythonInstallState,
-  recordedSealSet,
-  sealSetId,
-  sealVerification,
+  recordedSeal,
+  sealId,
 } from "../src/python_install.ts";
 
 const artifact = {
@@ -350,198 +349,42 @@ Deno.test("a slim image's python entry of another shape is a broken pin", () => 
   }
 });
 
-Deno.test("the Suspend/Resume set verifies only what pkg fetches, and takes an image's own python's stdlib from the image", () => {
-  const python = { name: "python", version: "3.14.7", build: "yurt_0" };
-  const seal = { name: "python-seal", version: "3.14.7", build: "yurt_0" };
-  // Today's slim image: no python; both are verified, the stdlib comes
-  // from the python archive.
-  assertEquals(sealVerification([python, seal], []), {
-    verify: [python, seal],
-    stdlibFromImage: false,
-  });
-  assertEquals(
-    sealVerification([python, seal], [
-      { name: "git", version: "2.55.0", build: "yurt_0" },
-    ]).verify,
-    [python, seal],
-  );
-  // The next slim image: its python is the set's (resolveSet pinned it);
-  // pkg reuses it and fetches only the seal.
-  assertEquals(sealVerification([python, seal], [python]), {
-    verify: [seal],
-    stdlibFromImage: true,
-  });
-  // An image with another python cannot run this set.
-  assertThrows(
-    () => sealVerification([python, seal], [{ ...python, build: "yurt_1" }]),
-    Error,
-    "python 3.14.7-yurt_1 installed, not the set's 3.14.7-yurt_0",
-  );
-  // An installed seal, even at the set's release, would go unverified
-  // while the kernel reads its archive: refused, with or without python.
-  for (const installed of [[seal], [python, seal]]) {
-    assertThrows(
-      () => sealVerification([python, seal], installed),
-      Error,
-      "the slim image has python-seal installed: this kernel reads its archive",
-    );
-  }
-});
-
-Deno.test("the Suspend/Resume set is pinned to the slim image's python too", async () => {
-  const source = await Deno.readTextFile(
-    new URL("../src/notebook_kernel_worker.ts", import.meta.url),
-  );
-  // A scoped source check (the worker is not loadable in a test): the set
-  // is resolved with the pins' installed python, and verified through
-  // sealVerification against the verifying sandbox's own list.
-  assertEquals(
-    /resolveSet\(catalog, \[\.\.\.PYTHON_SET, SEAL_PACKAGE\], installed\)/
-      .test(source),
-    true,
-  );
-  assertEquals(
-    source.includes(
-      "const installed = pythonInstallRequest(pins)?.installed ?? [];",
-    ),
-    true,
-  );
-  assertEquals(
-    /sealVerification\(\s*\[set\.python, set\.seal\],\s*await installedReleases\(session\.files\) \?\? \[\],/
-      .test(source),
-    true,
-  );
-  assertEquals(source.includes("releases: verify,"), true);
-});
-
-Deno.test("the Suspend/Resume set refuses an image that disagrees with its pins about python", () => {
-  const python = { name: "python", version: "3.14.7", build: "yurt_0" };
-  const seal = { name: "python-seal", version: "3.14.7", build: "yurt_0" };
-  // Agreeing: as without the check.
-  assertEquals(sealVerification([python, seal], [python], true).verify, [
-    seal,
-  ]);
-  assertEquals(sealVerification([python, seal], [], false).verify, [
-    python,
-    seal,
-  ]);
-  // The pins name a python the image does not ship: its stdlib would be
-  // looked for in the image, where it is not.
-  assertThrows(
-    () => sealVerification([python, seal], [], true),
-    Error,
-    "does not ship the python its pins name",
-  );
-  assertThrows(
-    () => sealVerification([python, seal], [python], false),
-    Error,
-    "ships a python its pins do not name",
-  );
-});
-
-Deno.test("the Suspend/Resume kernel stages an image-shipped python's stdlib from the image, and checks the pins against the sandbox", async () => {
-  // Scoped source checks: the worker is not loadable in a test.
-  const source = await Deno.readTextFile(
-    new URL("../src/notebook_kernel_worker.ts", import.meta.url),
-  );
-  // The verifying sandbox's list is checked against the pins.
-  assertEquals(
-    /sealVerification\(\s*\[set\.python, set\.seal\],\s*await installedReleases\(session\.files\) \?\? \[\],\s*set\.stdlibFromImage,\s*\)/
-      .test(source),
-    true,
-    "verifySealSet passes the pins' word to sealVerification",
-  );
-  // A fresh boot stages the image's stdlib when it ships python, and the
-  // archive's only when it does not.
-  const boot = source.slice(
-    source.indexOf("async function bootFresh("),
-    source.indexOf("async function restoreStored("),
-  );
-  assertEquals(
-    /,\s*sealSet\.stdlibFromImage \? stagedPath : stagedSystemPath,/
-      .test(boot),
-    true,
-    "the image's stdlib is staged when it ships python",
-  );
-  const archive = boot.indexOf("await fetchRelease(sealSet.python");
-  const guard = boot.lastIndexOf("if (!sealSet.stdlibFromImage) {", archive);
-  assertEquals(archive > 0 && guard > 0, true, "the archive only without");
-  // No block closes between the guard and the fetch.
-  assertEquals(
-    /\n\s*\}\n/.test(boot.slice(guard, archive)),
-    false,
-    "the archive is fetched inside the guard",
-  );
-});
-
-Deno.test("a suspended notebook's own set is found while the index offers it, however new the newest", () => {
-  const release = (name: string, build: string, over = {}) => ({
+Deno.test("a suspended notebook's own Python is found while the index offers it, however new the newest", () => {
+  const release = (build: string, over = {}) => ({
     version: "3.14.7",
     build,
     yanked: false,
-    sha256: `${name}${build}`.replace(/[^0-9a-f]/g, "0").padEnd(64, "0"),
+    sha256: build.replace(/[^0-9a-f]/g, "0").padEnd(64, "0"),
     size: 10,
-    url: `artifacts/${name}/3.14.7/${name}-3.14.7-${build}.yurtpkg`,
+    url: `artifacts/python-seal/3.14.7/python-seal-3.14.7-${build}.yurtpkg`,
     ...over,
   });
-  const catalog = (sealOver = {}, builds = ["yurt_6", "yurt_7"]) =>
+  const catalog = (over = {}, builds = ["yurt_6", "yurt_7"]) =>
     ({
       index: { schema: 1, index_version: 2, expires_at: "", packages: {} },
       indexBytes: new Uint8Array(),
       indexBundle: new Uint8Array(),
-      metadata: new Map(
-        ["python", "python-seal"].map((name) => [name, {
-          bytes: new Uint8Array(),
-          file: {
-            name,
-            versions: builds.map((b) =>
-              release(
-                name,
-                b,
-                name === "python-seal" && b === "yurt_6" ? sealOver : {},
-              )
-            ),
-          },
-        }]),
-      ),
+      metadata: new Map([["python-seal", {
+        bytes: new Uint8Array(),
+        file: {
+          name: "python-seal",
+          versions: builds.map((b) => release(b, b === "yurt_6" ? over : {})),
+        },
+      }]]),
     }) as unknown as Catalog;
-  const id = sealSetId([
-    { name: "python", ...release("python", "yurt_6") },
-    { name: "python-seal", ...release("python-seal", "yurt_6") },
-  ]);
-  const found = recordedSealSet(catalog(), id, []);
-  assertEquals(found?.map((r) => `${r.name}-${r.build}`), [
-    "python-yurt_6",
-    "python-seal-yurt_6",
-  ]);
-  assertEquals(sealSetId(found!), id);
-
-  // Withdrawn, republished with other bytes, or gone: not the set.
-  assertEquals(recordedSealSet(catalog({ yanked: true }), id, []), undefined);
+  const id = sealId(release("yurt_6"));
+  assertEquals(recordedSeal(catalog(), id)?.build, "yurt_6");
+  // Withdrawn, republished with other bytes, or gone: not the one it ran.
+  assertEquals(recordedSeal(catalog({ yanked: true }), id), undefined);
   assertEquals(
-    recordedSealSet(catalog({ sha256: "f".repeat(64) }), id, []),
+    recordedSeal(catalog({ sha256: "f".repeat(64) }), id),
     undefined,
   );
-  assertEquals(recordedSealSet(catalog({}, ["yurt_7"]), id, []), undefined);
+  assertEquals(recordedSeal(catalog({}, ["yurt_7"]), id), undefined);
   // A record this page did not write.
   for (
-    const bad of [
-      "",
-      "python",
-      `${id};${id}`,
-      "python@3.14.7-yurt_6:zz",
-      null,
-      7,
-    ]
+    const bad of ["", "python-seal", `${id};${id}`, `python;${id}`, null, 7]
   ) {
-    assertEquals(recordedSealSet(catalog(), bad, []), undefined, `${bad}`);
+    assertEquals(recordedSeal(catalog(), bad), undefined, `${bad}`);
   }
-  // The slim image's own python decides: the set must be at its release.
-  const image = (build: string) => [{
-    name: "python",
-    version: "3.14.7",
-    build,
-  }];
-  assertEquals(recordedSealSet(catalog(), id, image("yurt_7")), undefined);
-  assertEquals(recordedSealSet(catalog(), id, image("yurt_6")), found);
 });

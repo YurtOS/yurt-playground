@@ -40,11 +40,9 @@ export type StoredSnapshot = {
    *  kernel pin bump the image is dropped rather than installed over a
    *  different build. */
   kernelSha256: string;
-  /** The Python set the image was sealed with, on the slim image (its
-   * python and python-seal releases: `name@version-build:sha256`, joined).
-   * A snapshot resumes only on that very set: a page that now installs
-   * another one refuses it. Absent: sealed with the full image's pinned
-   * seal. */
+  /** The python-seal release the image was sealed with, on the slim image
+   * (`name@version-build:sha256`). A snapshot resumes only on that very one.
+   * Absent: sealed with the full image's pinned seal. */
   pythonSet?: string;
   /** The package index's `index_version` the set was resolved from (it only
    * ever increases: `pkg` refuses a lower one). A page that reads a lower
@@ -125,20 +123,17 @@ export const VERIFIED_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** What a verification covers: another of any of these is verified anew. */
 export function verifiedSetKey(verified: {
-  /** The set's releases with their sha256s. */
-  pythonSet: string;
+  /** The python-seal release with its sha256 (`sealId`). */
+  seal: string;
   /** The slim image's sha256: its `pkg` and trusted signers judged them. */
   slimImage: string;
-  /** The image's own python was used, and the set's archive not verified. */
-  stdlibFromImage: boolean;
   /** The repository, and the trust entry it was checked against. */
   repoUrl: string;
   repoId: string | undefined;
 }): string {
   return JSON.stringify([
-    verified.pythonSet,
+    verified.seal,
     verified.slimImage,
-    verified.stdlibFromImage,
     verified.repoUrl,
     verified.repoId ?? null,
   ]);
@@ -163,7 +158,7 @@ export function verificationHolds(
  * ({@link verifiedSetKey}) in this browser in the last {@link
  * VERIFIED_FOR_MS}. The record is as trustworthy as a suspended sandbox, which
  * is kept in the same store and resumed without `pkg`; the archives are checked
- * against the set's sha256s on every start either way. Storage that cannot be
+ * against the metadata's sha256 on every start either way. Storage that cannot be
  * read is a no. */
 export async function verifiedUnder(key: string): Promise<number | undefined> {
   try {
