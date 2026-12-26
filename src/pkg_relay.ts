@@ -227,8 +227,12 @@ export async function relayReply(
   if (!response.ok) {
     guard.done();
     await response.body?.cancel();
+    // 403 is some hosts' answer for a file that is not there: like a 404,
+    // pkg goes on without an optional one.
     return text(
-      response.status === 404 ? 404 : 502,
+      response.status === 404 || response.status === 403
+        ? response.status
+        : 502,
       `${url}: HTTP ${response.status}`,
     );
   }

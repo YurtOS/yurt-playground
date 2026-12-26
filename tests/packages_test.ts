@@ -2609,3 +2609,50 @@ Deno.test("a set's tools of a non-yurt_N build are held to the set's releases by
   await installPackage({ ...request, installed: [jq] }, options(told));
   assertEquals(toldRuns[1].script, installScript(["zstd@1.5.7"], "official"));
 });
+
+Deno.test("loadCatalog takes the signature stored under the index's sha256 when index.json.bundle is another index's", async () => {
+  const repo = await fakeRepo(new Uint8Array([1]));
+  const indexBytes = await repo(`${PACKAGE_REPO_URL}index.json`);
+  const bundleOf = async (signed: Uint8Array, note: string) => {
+    const digest = new Uint8Array(
+      await crypto.subtle.digest("SHA-256", signed as BufferSource),
+    );
+    return new TextEncoder().encode(JSON.stringify({
+      note,
+      messageSignature: {
+        messageDigest: {
+          algorithm: "SHA2_256",
+          digest: btoa(String.fromCharCode(...digest)),
+        },
+      },
+    }));
+  };
+  const right = await bundleOf(indexBytes, "latest");
+  const old = await bundleOf(new Uint8Array([0]), "old");
+  const stored = await bundleOf(indexBytes, "stored");
+  const html = new TextEncoder().encode("<html>not found</html>");
+  const storedPath = `index-bundles/${await sha256Hex(indexBytes)}.bundle`;
+  for (
+    const [what, latest, atHash, expected, asked] of [
+      ["a pair", right, stored, right, false],
+      ["a mix", old, stored, stored, true],
+      ["a mix, no stored copy", old, undefined, old, true],
+      ["a mix, a page for a missing file", old, html, old, true],
+      ["a mix, another index's stored copy", old, old, old, true],
+      ["not a bundle", html, stored, html, false],
+    ] as const
+  ) {
+    const fetched: string[] = [];
+    const catalog = await loadCatalog((url) => {
+      const path = url.slice(PACKAGE_REPO_URL.length);
+      fetched.push(path);
+      if (path === "index.json.bundle") return Promise.resolve(latest);
+      if (path === storedPath && atHash !== undefined) {
+        return Promise.resolve(atHash);
+      }
+      return repo(url);
+    });
+    assertEquals(catalog.indexBundle, expected, what);
+    assertEquals(fetched.includes(storedPath), asked, what);
+  }
+});
