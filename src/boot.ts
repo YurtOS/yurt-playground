@@ -129,7 +129,8 @@ export type PlaygroundEnv = {
   /** Fail rather than boot the image when the snapshot cannot be restored. */
   snapshotRequired?: boolean;
   /** What the page runs as (src/device.ts): a phone's kernel takes the
-   * small cap's maximum, a desktop's the larger one ({@link plannedPlaygroundHostState}). */
+   * small cap's maximum, a desktop's the larger one
+   * ({@link plannedPlaygroundHostState}). */
   platform?: Platform;
   /** Give the kernel at least the host's default 1 GiB even under a
    * small cap (src/device.ts fullKernelMemory): a tablet, a phone on

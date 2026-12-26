@@ -47,7 +47,7 @@ export const GUEST_MEMORY_RESERVATION_BYTES = 256 * MIB;
  *  81 MiB, a 2000x2000 NumPy matmul 98 MiB), with room to grow. */
 export const MIN_GUEST_MEMORY_RESERVATION_BYTES = 128 * MIB;
 /** The kernel's own shared memory maximum where the tab's cap is large
- *  (the kernel host's default, `KERNEL_MAXIMUM_PAGES`, 16384 wasm pages). */
+ *  (the kernel host's default, `DEFAULT_KERNEL_MEMORY_MAXIMUM_BYTES`). */
 export const KERNEL_MEMORY_RESERVATION_BYTES = 1024 * MIB;
 /** The kernel's memory maximum on a phone whose tab's cap is small (an
  *  iPhone, about 4 GiB): half of it goes back to the guests. The phone
@@ -101,10 +101,7 @@ export function kernelMemoryForRestore(
   if (imageBytes > KERNEL_MEMORY_RESERVATION_BYTES) {
     return DESKTOP_KERNEL_MEMORY_BYTES;
   }
-  if (
-    plannedBytes === undefined ||
-    plannedBytes >= KERNEL_MEMORY_RESERVATION_BYTES
-  ) return plannedBytes;
+  if (plannedBytes === undefined) return undefined;
   return imageBytes + RESTORE_KERNEL_HEADROOM_BYTES <= plannedBytes
     ? plannedBytes
     : undefined;
