@@ -3,6 +3,9 @@
  * longer wait. */
 export const BUSY_WAITS_MS: readonly number[] = [1000, 3000, 6000, 12_000];
 
+/** The waits of a caller that has something else to use meanwhile. */
+export const SHORT_BUSY_WAITS_MS: readonly number[] = [1000, 3000];
+
 /** What a host in front of the files says while the files' own server is
  * busy or restarting. Any other answer is about the request itself. */
 const BUSY = new Set([502, 503, 504]);

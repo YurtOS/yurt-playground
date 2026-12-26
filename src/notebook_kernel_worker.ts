@@ -150,8 +150,8 @@ export type NotebookKernelToWorker =
 export type SnapshotState =
   | { state: "booting" }
   /** The start or restart failed (the "error" message says why). A restart
-   *  tries again. */
-  | { state: "failed" }
+   *  tries again, unless only a `reload` can help. */
+  | { state: "failed"; reload: boolean }
   /** `notSuspended`: why the Suspend just asked for was refused. */
   | {
     state: "running";
@@ -879,8 +879,9 @@ let sealCatalog: Catalog | undefined;
  * its seals. Not `sealCatalog`'s: this page cannot check the index's signature,
  * and a forged number would make later starts wait for an index that new. */
 let setIndexVersion: number | undefined;
-/** Whether the last `start` failed: a restart then tries it again. */
-let startFailed = false;
+/** How the last `start` failed. A restart tries it again, unless only a
+ * `reload` helps. */
+let startFailure: { message: string; reload: boolean } | undefined;
 
 /** The slim image's Python set for this kernel, or `undefined` on the full
  * image. Throws, naming the set, when the set has no python-seal: the
@@ -1015,6 +1016,7 @@ async function verifySealSet(
       `Suspend/Resume is not available: the Python ${set.label} set did not verify: ${
         error instanceof Error ? error.message : String(error)
       }`,
+      { cause: error },
     );
   } finally {
     (session.dispose ?? session.stop)();
@@ -1435,9 +1437,10 @@ async function restart(): Promise<void> {
   const current = live ?? respawnIn;
   if (current === undefined && !bootOnRestart) {
     // The kernel failed to start: start it again, which resumes a stored
-    // notebook as a reload would. (While it is still starting, its own ready
+    // notebook. (While it is still starting, its own ready
     // answers.)
-    if (startFailed) await start();
+    if (startFailure?.reload) throw new Error(startFailure.message);
+    if (startFailure !== undefined) await start();
     return;
   }
   failAllCells("Kernel restarted before the request completed");
@@ -1472,7 +1475,10 @@ async function restart(): Promise<void> {
     runNextCell();
   } catch (error) {
     respawnIn = current;
-    post({ type: "snapshot", snapshot: { state: "failed" } });
+    post({
+      type: "snapshot",
+      snapshot: { state: "failed", reload: isGuestMemoryRefusal(error) },
+    });
     post({
       type: "error",
       message: `restart failed: ${
@@ -1507,15 +1513,24 @@ async function bootVerified(): Promise<Live> {
 }
 
 async function start(): Promise<void> {
-  startFailed = false;
+  startFailure = undefined;
   // A start that is tried again reads the index again: the last one may have
   // failed for an index that was too old.
   sealCatalog = undefined;
+  // And may resolve a newer set, whose interpreter is another one.
+  guestBytes = undefined;
   try {
     await startOnce();
   } catch (error) {
-    startFailed = true;
-    post({ type: "snapshot", snapshot: { state: "failed" } });
+    // Refused memory: this page still holds what the start took, so another
+    // try is refused too, maybe for the kernel's own memory. That error looks
+    // like a broken image, and the stored notebook would be dropped for it.
+    const reload = isGuestMemoryRefusal(error) || !isolatedPage;
+    startFailure = {
+      message: error instanceof Error ? error.message : String(error),
+      reload,
+    };
+    post({ type: "snapshot", snapshot: { state: "failed", reload } });
     throw error;
   }
 }

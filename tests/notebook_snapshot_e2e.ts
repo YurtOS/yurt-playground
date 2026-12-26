@@ -21,7 +21,7 @@
  * whose python-seal archive matches its metadata but not its signature), it
  * first checks that the kernel refuses to start on it.
  */
-import { type Page } from "playwright";
+import { type Page, type Route } from "playwright";
 import { launchBrowser } from "../scripts/browser.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -267,7 +267,8 @@ if (import.meta.main) {
       // one if there is one.
       const busy = "https://raw.githubusercontent.com/**";
       const openWhileBusy = async () => {
-        await context.route(busy, (r) => r.fulfill({ status: 503 }));
+        const answerBusy = (r: Route) => r.fulfill({ status: 503 });
+        await context.route(busy, answerBusy);
         const visit = await context.newPage();
         await visit.goto(notebookUrl, { waitUntil: "domcontentloaded" });
         await waitForPanelState(visit, "failed", 90_000).catch(async () =>
@@ -281,7 +282,7 @@ if (import.meta.main) {
         if (!/HTTP 503/.test(said) || !/[Rr]estart the kernel/.test(said)) {
           fail(`the panel does not say why, or what to do: ${said}`);
         }
-        await context.unroute(busy);
+        await context.unroute(busy, answerBusy);
         await visit.locator('[data-jp-item-name="restart"] button').click();
         await visit.locator(".jp-Dialog .jp-mod-accept").click();
         await waitForPanelState(visit, "running", 420_000).catch(async () =>
@@ -309,6 +310,61 @@ if (import.meta.main) {
       await visit.close();
       visit = await openWhileBusy();
       await cellSays(visit, "print('still', kept + 1)", "still 42");
+
+      // The browser refuses the guest its memory, and then the kernel too:
+      // only a reload helps, and a Restart must not cost the stored notebook.
+      await visit.locator(".yurt-snapshot-suspend").click();
+      await waitForPanelState(visit, "suspended", 60_000);
+      await visit.close();
+      const worker = "**/notebook_kernel.bundle.js*";
+      const refuse = async (r: Route) => {
+        const response = await r.fetch();
+        await r.fulfill({
+          response,
+          body: `{
+            const Memory = WebAssembly.Memory;
+            let made = 0;
+            WebAssembly.Memory = new Proxy(Memory, {
+              construct(target, args) {
+                if (++made > 1) throw new RangeError("could not allocate memory");
+                return Reflect.construct(target, args);
+              },
+            });
+          }\n` + await response.text(),
+        });
+      };
+      await context.route(worker, refuse);
+      visit = await context.newPage();
+      await visit.goto(notebookUrl, { waitUntil: "domcontentloaded" });
+      const failedSaying = async (what: string) => {
+        await visit.waitForFunction(
+          () => {
+            const panel = document.querySelector<HTMLElement>(
+              ".yurt-snapshot-panel",
+            );
+            return panel?.dataset.state === "failed" &&
+              panel.dataset.error !== undefined &&
+              panel.innerText.includes("reload the page");
+          },
+          undefined,
+          { timeout: 60_000 },
+        ).catch(async () =>
+          fail(
+            `${what}: ${await visit.locator(".yurt-snapshot-panel")
+              .innerText()}`,
+          )
+        );
+      };
+      await failedSaying("refused memory does not ask for a reload");
+      await visit.locator('[data-jp-item-name="restart"] button').click();
+      await visit.locator(".jp-Dialog .jp-mod-accept").click();
+      await visit.waitForTimeout(3_000);
+      await failedSaying("a Restart after refused memory");
+      await visit.close();
+      await context.unroute(worker, refuse);
+      visit = await openNotebook();
+      await cellSays(visit, "print('kept on', kept + 2)", "kept on 43");
+      console.log("notebook snapshot e2e: refused memory cost no notebook");
       await visit.evaluate(() =>
         new Promise<void>((resolve, reject) => {
           const open = indexedDB.open("yurt-snapshot-demo");
