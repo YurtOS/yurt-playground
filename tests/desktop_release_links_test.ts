@@ -99,6 +99,13 @@ Deno.test("home page links the installers and CLI packages the desktop release w
   assertStringIncludes(fetchStep, "--pattern playground-image.yurtimg");
   assertStringIncludes(fetchStep, "jq -r .image.sha256 artifacts/pins.json");
   assertStringIncludes(fetchStep, "release/playground.yurtimg.sha256");
+  // The small one, for `yurt pull playground-slim`, held to its own pin.
+  assertStringIncludes(fetchStep, "--pattern playground-slim.yurtimg");
+  assertStringIncludes(
+    fetchStep,
+    "jq -r .browserImage.sha256 artifacts/pins.json",
+  );
+  assertStringIncludes(workflow, "slim=(release/playground-slim.yurtimg");
   // The release train publishes the release the links resolve to, from
   // main only, on dispatch (scripts/release-playground.sh step [5]).
   assertStringIncludes(workflow, "workflow_dispatch");

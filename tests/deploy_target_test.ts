@@ -156,6 +156,15 @@ Deno.test("deploy-pages.yml routes production and previews to separate steps", a
     ["workflow_dispatch"],
     "a trigger other than workflow_dispatch",
   );
+  // The Cloudflare token is a secret of the `cloudflare` environment, which
+  // admits only main: every job that reads it must name that environment.
+  const readers = workflow.slice(workflow.indexOf("\njobs:\n"))
+    .split(/\n(?= {2}[a-z-]+:\n)/)
+    .filter((job) => job.includes("secrets.CLOUDFLARE_API_TOKEN"));
+  assertEquals(readers.length, 2, "jobs that read the Cloudflare token");
+  for (const job of readers) {
+    assertMatch(job, /\n {4}environment: cloudflare\n/);
+  }
   // One deploy per target at a time, never cut off mid-upload, keyed on the
   // target deploy-target.sh decided (the preview's alias, or production).
   assertEquals(
