@@ -86,7 +86,7 @@ import {
   type StoredSnapshot,
   storeSnapshot,
   verifiedSetKey,
-  wasVerified,
+  verifiedUnder,
 } from "./snapshot_store.ts";
 import { stagedPath } from "./notebook_stage.ts";
 import type { Platform } from "./device.ts";
@@ -714,7 +714,7 @@ async function sealOnce(): Promise<void> {
       sealedAt,
       kernelSha256: current.kernelSha256,
       pythonSet: sealSet?.id,
-      indexVersion: sealCatalog?.index.index_version,
+      indexVersion: setIndexVersion,
       attachments: { cells: structuredClone(cells) },
     }, NOTEBOOK_KEY);
     await storeInFlight;
@@ -834,6 +834,10 @@ type SealSet = {
 let sealSet: SealSet | undefined;
 /** The checked catalog `sealSet` was resolved from. */
 let sealCatalog: Catalog | undefined;
+/** The index_version the running guest's set was verified under, stored with
+ * its seals. Not `sealCatalog`'s: this page cannot check the index's signature,
+ * and a forged number would make later starts wait for an index that new. */
+let setIndexVersion: number | undefined;
 /** Why the last `start` failed, for a restart asked for after it. */
 let startFailure: string | undefined;
 
@@ -1200,7 +1204,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
       sealedAt,
       kernelSha256: current.kernelSha256,
       pythonSet: sealSet?.id,
-      indexVersion: sealCatalog?.index.index_version,
+      indexVersion: setIndexVersion,
       attachments: { cells: structuredClone(cells) },
     }, NOTEBOOK_KEY);
     await storeInFlight;
@@ -1380,6 +1384,7 @@ async function start(isolated: boolean): Promise<void> {
     try {
       live = await restoreStored(kernelBytes, stored);
       restoredFrom = stored.sealedAt;
+      setIndexVersion = stored.indexVersion;
       post({
         type: "snapshot",
         snapshot: { state: "running", restoredFrom },
@@ -1434,9 +1439,11 @@ async function start(isolated: boolean): Promise<void> {
       repoUrl: PACKAGE_REPO_URL,
       repoId: await packageRepoId(),
     });
-    if (!await wasVerified(key)) {
+    setIndexVersion = await verifiedUnder(key);
+    if (setIndexVersion === undefined) {
       await verifySealSet(sealSet, isolated);
-      await recordVerified(key);
+      setIndexVersion = sealCatalog!.index.index_version;
+      await recordVerified(key, setIndexVersion);
     }
   }
   live = await bootFresh(kernelBytes, kernelSha256);

@@ -29,15 +29,30 @@ Deno.test("a verification counts for a week, for the same releases, image and re
   };
   const key = verifiedSetKey(verified);
   const at = 1_000_000_000_000;
-  assertEquals(verificationHolds({ key, at }, key, at + 1), true);
   assertEquals(
-    verificationHolds({ key, at }, key, at + VERIFIED_FOR_MS),
-    false,
+    verificationHolds({ key, at, indexVersion: 160 }, key, at + 1),
+    160,
+  );
+  assertEquals(
+    verificationHolds(
+      { key, at, indexVersion: 160 },
+      key,
+      at + VERIFIED_FOR_MS,
+    ),
+    undefined,
   );
   // A clock set back, or a record this page did not write.
-  assertEquals(verificationHolds({ key, at }, key, at - 1), false);
-  for (const record of [undefined, null, key, { key }, { at }]) {
-    assertEquals(verificationHolds(record, key, at), false);
+  assertEquals(
+    verificationHolds({ key, at, indexVersion: 160 }, key, at - 1),
+    undefined,
+  );
+  for (
+    const record of [undefined, null, key, { key }, { key, at }, {
+      at,
+      indexVersion: 160,
+    }]
+  ) {
+    assertEquals(verificationHolds(record, key, at), undefined);
   }
   for (
     const other of [
@@ -49,6 +64,9 @@ Deno.test("a verification counts for a week, for the same releases, image and re
     ]
   ) {
     const now = verifiedSetKey({ ...verified, ...other });
-    assertEquals(verificationHolds({ key, at }, now, at), false);
+    assertEquals(
+      verificationHolds({ key, at, indexVersion: 160 }, now, at),
+      undefined,
+    );
   }
 });
