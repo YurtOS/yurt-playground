@@ -421,8 +421,7 @@ jobs:
   # Renaming the single job they replaced would otherwise have orphaned that
   # requirement: the ruleset would wait for a check nobody reports (#123
   # review). Adding the seven leg names to the ruleset instead would mean a
-  # settings change on every future split, and a leg that is skipped because
-  # the token is absent would block the merge rather than explain itself.
+  # settings change on every future split.
   #
   # A fork's pull request gets no REPO_READ_TOKEN, so its legs never run: this
   # job is then skipped, not green (the ruleset takes a skipped check).
