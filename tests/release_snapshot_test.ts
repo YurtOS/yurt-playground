@@ -308,18 +308,19 @@ Deno.test("a damaged or missing snapshot file is a problem to report, never a th
   const built = {
     kernelSha256: "a".repeat(64),
     kernelRev: "r",
-    sealVersion: 5,
+    sealVersion: 7,
     bootSetup: 1,
     imageSha256: "b".repeat(64),
     pythonSealSha256: null,
     pythonSet: null,
   };
   const seal = {
-    version: 5 as const,
+    version: 7 as const,
     kernelToken: 1n,
     kernelMemory: new Uint8Array(1 << 16).fill(7),
     processes: [],
     hostWaits: [],
+    sharedBackings: [],
     monotonicNs: 0n,
     realtimeOffsetNs: 0n,
     kernelBuildDigest: Uint8Array.from(
@@ -823,7 +824,7 @@ Deno.test("a full check of a snapshot file reads it once", async () => {
   const built = {
     kernelSha256: "a".repeat(64),
     kernelRev: "r",
-    sealVersion: 5,
+    sealVersion: 7,
     bootSetup: 1,
     imageSha256: "b".repeat(64),
     pythonSealSha256: null,
@@ -831,11 +832,12 @@ Deno.test("a full check of a snapshot file reads it once", async () => {
   };
   const file = new Uint8Array(
     await (await encodeSandboxSnapshot({
-      version: 5,
+      version: 7,
       kernelToken: 1n,
       kernelMemory: new Uint8Array(1 << 12),
       processes: [],
       hostWaits: [],
+      sharedBackings: [],
       monotonicNs: 0n,
       realtimeOffsetNs: 0n,
       kernelBuildDigest: Uint8Array.from(
@@ -917,7 +919,7 @@ Deno.test("a snapshot release's notes name everything a restore checks", () => {
   const builtFrom = {
     kernelSha256: "k".repeat(64),
     kernelRev: "rev0123",
-    sealVersion: 5,
+    sealVersion: 7,
     bootSetup: 2,
     imageSha256: "i".repeat(64),
     pythonSealSha256: "p".repeat(64),
@@ -979,18 +981,19 @@ Deno.test("a full check of a snapshot file refuses bytes its zip CRC-32 does not
   const built = {
     kernelSha256: "a".repeat(64),
     kernelRev: "r",
-    sealVersion: 5,
+    sealVersion: 7,
     bootSetup: 1,
     imageSha256: "b".repeat(64),
     pythonSealSha256: null,
     pythonSet: null,
   };
   const seal = {
-    version: 5 as const,
+    version: 7 as const,
     kernelToken: 1n,
     kernelMemory: new Uint8Array(1 << 16).fill(7),
     processes: [],
     hostWaits: [],
+    sharedBackings: [],
     monotonicNs: 0n,
     realtimeOffsetNs: 0n,
     kernelBuildDigest: Uint8Array.from(

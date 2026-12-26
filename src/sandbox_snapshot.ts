@@ -193,6 +193,12 @@ export function sealVersionRefusal(
     return "names a realtimeOffsetNs beyond u64";
   }
   if (!Array.isArray(manifest.hostWaits)) return "names no hostWaits list";
+  if (
+    !Array.isArray(manifest.sharedBackings) ||
+    !manifest.sharedBackings.every((backing) =>
+      typeof backing?.id === "bigint" && backing.bytes instanceof Uint8Array
+    )
+  ) return "names no sharedBackings list";
   return undefined;
 }
 
@@ -254,6 +260,21 @@ export async function encodeSandboxSnapshot(
       `a sandbox snapshot holds no process; this seal has ${image.processes.length}`,
     );
   }
+  // Before anything is encoded: as text, shared memory takes many times its
+  // size, enough to end the tab.
+  const shared = image.sharedBackings.reduce(
+    (sum, { bytes }) => sum + bytes.byteLength,
+    0,
+  );
+  if (shared * 2 > MANIFEST_MAX) {
+    throw new Error(
+      `the sandbox holds ${
+        Math.ceil(shared / 1024)
+      } KiB of shared memory, over the ${
+        MANIFEST_MAX / 2048
+      } KiB a sandbox snapshot takes`,
+    );
+  }
   const { kernelMemory, processes: _processes, rootStore, ...rest } = image;
   const manifest: Manifest = {
     ...rest,
@@ -275,10 +296,18 @@ export async function encodeSandboxSnapshot(
     manifest.memorySha256 = await sha256Sliced(kernelMemory);
     manifest.signature = await sign(manifestSigningBytes(manifest));
   }
+  const manifestBytes = new TextEncoder().encode(
+    JSON.stringify(manifest, replacer),
+  );
+  if (manifestBytes.byteLength > MANIFEST_MAX) {
+    throw new Error(
+      `the sandbox snapshot's manifest is ${manifestBytes.byteLength} bytes, over the ${MANIFEST_MAX} a page reads`,
+    );
+  }
   return await writeZip([
     {
       name: MANIFEST,
-      bytes: new TextEncoder().encode(JSON.stringify(manifest, replacer)),
+      bytes: manifestBytes,
       deflate: false,
     },
     ...(rootStore === undefined
