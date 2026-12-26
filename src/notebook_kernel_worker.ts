@@ -147,7 +147,9 @@ export type SnapshotState =
     sealedAt?: number;
     notSuspended?: string;
   }
-  | { state: "sealing" }
+  /** A Suspend: waiting for the `cell` in progress to make a syscall, taking
+   *  the `image` of an idle guest, or in the `store`. */
+  | { state: "sealing"; step: "cell" | "image" | "store" }
   /** `notResumed`: why the Resume just asked for failed. */
   | {
     state: "suspended";
@@ -492,14 +494,12 @@ function answerLocally(
     case "interrupt_request":
       // The guest is one process: SIGINT raises KeyboardInterrupt in the
       // cell, which answers with an error frame like any other.
-      if (live !== undefined && cells.current !== undefined) {
-        try {
-          live.mk.killProcess(live.process.pid, SIGINT);
-        } catch { /* the guest is gone; its exit is reported elsewhere */ }
-      } else if (live === undefined || live === leaving) {
+      if (live === undefined || live === leaving) {
         // Cells waiting for the Resume: interrupted, they must not run then.
         failCells(cells.queued.splice(0), "KeyboardInterrupt", "");
       }
+      interruptHeld = cells.current !== undefined;
+      sendInterrupt();
       reply({ status: "ok" });
       return true;
     case "execute_request":
@@ -511,6 +511,21 @@ function answerLocally(
       }
       return true;
   }
+}
+
+/** An interrupt the cell in progress has not got yet: with no guest, or one
+ *  being suspended (its image may be taken already), it waits for the Resume. */
+let interruptHeld = false;
+
+/** Send it, if a guest can take it now. Not when the cell has ended since:
+ *  between cells SIGINT would end Python. */
+function sendInterrupt(): void {
+  if (live === undefined || live === leaving || !interruptHeld) return;
+  interruptHeld = false;
+  if (cells.current === undefined) return;
+  try {
+    live.mk.killProcess(live.process.pid, SIGINT);
+  } catch { /* the guest is gone; its exit is reported elsewhere */ }
 }
 
 function enqueueExecute(message: JupyterMessage): void {
@@ -792,6 +807,7 @@ function failAllCells(reason: string): void {
   cells.partialLine = "";
   cells.outputTail = [];
   cells.error = undefined;
+  interruptHeld = false;
   clearRebind();
   stopSealTicks();
   failCells(inFlight, "KernelRestarted", reason);
@@ -1137,6 +1153,9 @@ async function stageAndSpawn(
 async function restoreStored(
   kernel: Uint8Array,
   stored: StoredSnapshot,
+  /** The cells the image was sealed with, for a page that just loaded. The
+   *  page that suspended has them, as changed since (sent, interrupted). */
+  saved?: CellState,
 ): Promise<Live> {
   const restored = await restorePlaygroundKernel(
     kernel,
@@ -1155,22 +1174,10 @@ async function restoreStored(
   try {
     const [process] = restored.processes;
     if (process === undefined) throw new Error("the image holds no process");
-    const saved = stored.attachments?.cells as CellState | undefined;
     if (saved !== undefined) {
       cells.executionCount = saved.executionCount;
-      // This page's own, if it has it: a reopened notebook may have taken the
-      // cell since it was saved (`rebind`).
-      cells.current = saved.current && (cells.current ?? saved.current);
-      // Cells sent since the Suspend wait behind the ones it saved. (Those
-      // here at the time are in both.)
-      const savedCells = [saved.current, ...(saved.queued ?? [])]
-        .map((cell) => cell?.header.msg_id);
-      cells.queued = [
-        ...(saved.queued ?? []),
-        ...cells.queued.filter((cell) =>
-          !savedCells.includes(cell.header.msg_id)
-        ),
-      ];
+      cells.current = saved.current;
+      cells.queued = saved.queued ?? [];
       cells.partialLine = saved.partialLine ?? "";
       // A record from an earlier build (the tail was a string once) is
       // restored without its tail rather than trusted: a wrong shape here
@@ -1214,7 +1221,13 @@ async function suspend(): Promise<void> {
   if (live === undefined || suspending) return;
   suspending = true;
   leaving = live;
-  post({ type: "snapshot", snapshot: { state: "sealing" } });
+  post({
+    type: "snapshot",
+    snapshot: {
+      state: "sealing",
+      step: cells.current === undefined ? "image" : "cell",
+    },
+  });
   try {
     if (tickInFlight !== undefined) await tickInFlight;
     // A restart during the wait took the guest this was for; the new one is
@@ -1225,7 +1238,8 @@ async function suspend(): Promise<void> {
     leaving = undefined;
     if (live === undefined) sealRequested = false;
     else runRequestedSeal();
-    // Not suspended after all: the cells held back for it run now.
+    // Not suspended after all: what was held back for it goes on now.
+    sendInterrupt();
     runNextCell();
   }
 }
@@ -1245,6 +1259,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
     // A restart took this guest: its image is not kept, and what the panel
     // shows is the restart's.
     if (live !== current) return;
+    post({ type: "snapshot", snapshot: { state: "sealing", step: "store" } });
     const sealedAt = Date.now();
     storeInFlight = storeSnapshot({
       image,
@@ -1328,6 +1343,7 @@ async function resumeSuspended(
       type: "snapshot",
       snapshot: { state: "running", restoredFrom },
     });
+    sendInterrupt();
     // A cell queued while the guest was mid-cell waits for that cell; one
     // queued while the guest was idle starts now.
     runNextCell();
@@ -1471,7 +1487,11 @@ async function start(isolated: boolean): Promise<void> {
   if (stored !== undefined) {
     status("restoring the suspended kernel");
     try {
-      live = await restoreStored(kernelBytes, stored);
+      live = await restoreStored(
+        kernelBytes,
+        stored,
+        stored.attachments?.cells as CellState | undefined,
+      );
       restoredFrom = stored.sealedAt;
       post({
         type: "snapshot",

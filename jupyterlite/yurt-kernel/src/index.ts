@@ -55,7 +55,9 @@ type SnapshotState =
     sealedAt?: number;
     notSuspended?: string;
   }
-  | { state: "sealing" }
+  /** A Suspend: waiting for the `cell` in progress to make a syscall, taking
+   *  the `image` of an idle guest, or in the `store`. */
+  | { state: "sealing"; step: "cell" | "image" | "store" }
   /** `notResumed`: why the Resume just asked for failed. */
   | {
     state: "suspended";
@@ -162,7 +164,11 @@ function describeSnapshot(state: SnapshotState): string {
       return parts.length === 0 ? "running" : `running — ${parts.join("; ")}`;
     }
     case "sealing":
-      return "suspending: waiting for the cell to print, sleep or end…";
+      return {
+        cell: "suspending: waiting for the cell to print, sleep or end…",
+        image: "suspending: taking the image…",
+        store: "suspending: storing the image…",
+      }[state.step];
     case "suspended":
       return `suspended: ${
         formatBytes(state.bytes)

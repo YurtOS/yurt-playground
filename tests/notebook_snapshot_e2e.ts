@@ -392,8 +392,10 @@ if (import.meta.main) {
         { timeout: 40_000 },
       ).catch(async () =>
         fail(
-          `${what} (panel: ${await page.locator(".yurt-snapshot-panel")
-            .innerText()})`,
+          `${what} (output: ${await cellTwo().locator(".jp-OutputArea")
+            .first().innerText()}; panel: ${await page.locator(
+              ".yurt-snapshot-panel",
+            ).innerText()})`,
         )
       );
     const panelSays = (text: string) =>
@@ -430,7 +432,7 @@ if (import.meta.main) {
       await suspendNow();
       await runSecond("ran = 1; print('ran anyway')");
       await page.waitForTimeout(500);
-      await page.locator('[data-jp-item-name="interrupt"] button').click();
+      await interruptNow();
       await page.waitForTimeout(500);
       await panelButton("resume").click();
       await waitForPanelState(page, "running", 60_000);
@@ -552,11 +554,135 @@ if (import.meta.main) {
       console.log("notebook snapshot e2e: a failed restart was tried again");
     };
 
+    const interruptNow = () =>
+      page.locator('[data-jp-item-name="interrupt"] button').click();
+    /** A cell in progress until it is interrupted. */
+    const SLEEPS = "import time\nwhile True: time.sleep(0.2)";
+
+    // Queued behind a cell in progress, then interrupted while suspended: it
+    // does not run on Resume. JupyterLite sends the kernel one cell at a time,
+    // so only a reopened notebook queues one: behind the cell it does not have.
+    const interruptedQueue = async () => {
+      await runSecond("import time\nfor _ in range(100): time.sleep(0.2)");
+      await cellTwo().locator(".cm-content").fill("pass");
+      await page.waitForTimeout(1_000);
+      await suspendNow();
+      await page.close();
+      page = await openNotebook();
+      await runSecond("ran_queued = 1");
+      await page.waitForTimeout(500);
+      await suspendNow();
+      await interruptNow();
+      await page.waitForTimeout(500);
+      await panelButton("resume").click();
+      await waitForPanelState(page, "running", 60_000);
+      await runSecond("print('queued ran:', 'ran_queued' in globals())");
+      await secondPrints(
+        "queued ran: False",
+        "a queued cell interrupted while suspended ran on Resume",
+      );
+      console.log("notebook snapshot e2e: an interrupted queue did not run");
+    };
+
+    // The cell in progress is interrupted once it is back, and Python lives.
+    const interruptedInProgress = async () => {
+      await runSecond(SLEEPS);
+      await page.waitForTimeout(1_000);
+      await suspendNow();
+      await interruptNow();
+      await page.waitForTimeout(500);
+      await panelButton("resume").click();
+      await secondPrints(
+        "KeyboardInterrupt",
+        "an interrupt while suspended did not reach the cell in progress",
+      );
+      await runSecond("print('still here', 6 * 7)");
+      await secondPrints("still here 42", "no cell runs after the interrupt");
+      console.log("notebook snapshot e2e: interrupted while suspended");
+    };
+
+    /** Suspend, and what the panel said on the way. `interrupt`: as soon as it
+     * says the image is being stored, the image without the interrupt. */
+    const suspendSaying = async (interrupt: boolean) => {
+      const said = await page.locator(
+        '[data-jp-item-name="interrupt"] button',
+      ).evaluate((button, interrupt) =>
+        new Promise<string[]>((resolve) => {
+          const line = document.querySelector(".yurt-snapshot-state")!;
+          const said: string[] = [];
+          const seen = new MutationObserver(() => {
+            const text = line.textContent!;
+            said.push(text);
+            if (interrupt && text.includes("storing")) {
+              // What JupyterLab's toolbar buttons act on.
+              button.dispatchEvent(
+                new MouseEvent("mousedown", { bubbles: true, composed: true }),
+              );
+            }
+            if (!text.startsWith("suspending")) {
+              seen.disconnect();
+              resolve(said);
+            }
+          });
+          seen.observe(line, { childList: true });
+          document.querySelector<HTMLButtonElement>(".yurt-snapshot-suspend")!
+            .click();
+        }), interrupt);
+      await waitForPanelState(page, "suspended", 1_000);
+      return said.join(" | ");
+    };
+
+    const interruptedWhileStored = async () => {
+      await runSecond(SLEEPS);
+      await page.waitForTimeout(1_000);
+      const said = await suspendSaying(true);
+      if (!/waiting for the cell.*storing/.test(said)) {
+        fail(`the panel during a Suspend with a cell in progress: ${said}`);
+      }
+      await panelButton("resume").click();
+      await secondPrints(
+        "KeyboardInterrupt",
+        "an interrupt while the image was stored was lost",
+      );
+      const idle = await suspendSaying(false);
+      if (/waiting for the cell/.test(idle) || !/storing/.test(idle)) {
+        fail(`the panel during a Suspend with no cell: ${idle}`);
+      }
+      await panelButton("resume").click();
+      await waitForPanelState(page, "running", 60_000);
+      console.log("notebook snapshot e2e: interrupted while being stored");
+    };
+
+    // More than the browser stores: it aborts the transaction.
+    const tooBig = async () => {
+      await runSecond(
+        "import os; big = os.urandom(1 << 20) * 200; print('big', len(big))",
+      );
+      await secondPrints("big 209715200", "the big cell");
+      await panelButton("suspend").click();
+      await panelSays("not suspended");
+      console.log(
+        `notebook snapshot e2e: too big to store: ${await page.locator(
+          ".yurt-snapshot-status",
+        ).innerText()}`,
+      );
+      await restartNow();
+      await waitForPanelState(page, "running", 60_000).catch(() =>
+        fail("a Restart after a failed store never completes")
+      );
+      await runSecond("print('small', 'big' not in globals())");
+      await secondPrints("small True", "no cell runs after the Restart");
+    };
+
     for (
       const scene of [
         suspendedCell,
         interruptedCell,
+        interruptedQueue,
+        interruptedInProgress,
+        interruptedWhileStored,
         cellDuringSuspend,
+        tooBig,
         failedResume,
         restartSuspended,
         failedRestart,
