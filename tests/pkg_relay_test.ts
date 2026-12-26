@@ -139,13 +139,12 @@ Deno.test("relayReply fetches a simple GET: no guest header, no redirect, creden
   assertEquals(init.headers, undefined);
 });
 
-Deno.test("relayReply passes a 404 on and turns other failures into 502", async () => {
-  const notFound = upstream("nope", { status: 404 });
-  assertEquals(
-    (await relayReply(get("/x.json"), { tablet: false, fetch: notFound.fetch }))
-      .status,
-    404,
-  );
+Deno.test("relayReply passes a 404 and a 403 on and turns other failures into 502", async () => {
+  for (const status of [404, 403]) {
+    const { fetch } = upstream("nope", { status });
+    const reply = await relayReply(get("/x.json"), { tablet: false, fetch });
+    assertEquals(reply.status, status);
+  }
   const broken = upstream("oops", { status: 500 });
   const reply = await relayReply(get("/x.json"), {
     tablet: false,
@@ -166,7 +165,13 @@ Deno.test("relayReply sends metadata with its own length, not the upstream's (gz
   // exposes is the compressed size.
   const body = '{"name":"zsh","versions":[]}';
   const { fetch } = upstream(body, { headers: { "content-length": "12" } });
-  for (const path of ["/packages/zsh.json", "/artifacts/zsh.yurtpkg.bundle"]) {
+  for (
+    const path of [
+      "/packages/zsh.json",
+      "/artifacts/zsh.yurtpkg.bundle",
+      `/index-bundles/${"ab12".repeat(16)}.bundle`,
+    ]
+  ) {
     const reply = await relayReply(get(path), { tablet: false, fetch });
     assertEquals(reply.status, 200);
     assert("body" in reply);

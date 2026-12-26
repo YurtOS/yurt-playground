@@ -21,7 +21,8 @@ const GRACE_MS = 30 * 24 * 60 * 60 * 1000;
  * path starts with a dot. */
 const NAME = "[A-Za-z0-9][A-Za-z0-9._+~-]*";
 const FILE = new RegExp(
-  `^(index\\.json(\\.bundle)?|packages/(${NAME}|by-hash/[0-9a-f]{64})\\.json|` +
+  `^(index\\.json(\\.bundle)?|index-bundles/[0-9a-f]{64}\\.bundle|` +
+    `packages/(${NAME}|by-hash/[0-9a-f]{64})\\.json|` +
     `artifacts/${NAME}/${NAME}/${NAME}\\.yurtpkg(\\.bundle)?)$`,
 );
 
