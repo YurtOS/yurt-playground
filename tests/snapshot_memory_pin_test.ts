@@ -14,11 +14,12 @@ import {
 
 function image(memoryBytes: number): SandboxSealImage {
   return {
-    version: 5,
+    version: 7,
     kernelToken: 1n,
     kernelMemory: new Uint8Array(memoryBytes).fill(5),
     processes: [],
     hostWaits: [],
+    sharedBackings: [],
     monotonicNs: 1n,
     realtimeOffsetNs: 0n,
     kernelBuildDigest: Uint8Array.from(
@@ -49,7 +50,7 @@ Deno.test("the check before the memory is allocated is told its size", async () 
   const built = {
     kernelSha256: "ab".repeat(32),
     kernelRev: "r",
-    sealVersion: 5,
+    sealVersion: 7,
     bootSetup: 2,
     imageSha256: "cd".repeat(32),
     pythonSealSha256: null,

@@ -31,7 +31,6 @@ import {
   KernelHostInterface,
   pumpPtyMaster,
   s,
-  type SandboxSealImage,
   type UserProcess,
 } from "@yurt/kernel-host-interface-js";
 import {
@@ -87,6 +86,7 @@ import { stagedPath } from "./notebook_stage.ts";
 import type { Platform } from "./device.ts";
 import { readYurtimgFile, stageYurtimg, writeRamfsFile } from "./stage.ts";
 import { workerPackageHost } from "./session_packages.ts";
+import { sealBytes } from "./seal_bytes.ts";
 import { announceSandbox, anotherSandboxRunning } from "./tab_presence.ts";
 
 installCoordinatorWorkerProxy(() => playgroundGuestPortIsDirect());
@@ -118,7 +118,7 @@ export type NotebookKernelToWorker =
     isolated: boolean;
     /** Seal this often while a cell runs; 0 disables. */
     sealEveryMs?: number;
-    /** Keep the kernel's default 1 GiB maximum even under a small cap: a
+    /** Give the kernel at least the default 1 GiB even under a small cap: a
      * tablet, or a phone on `?memory=1g` (src/device.ts fullKernelMemory). */
     fullKernelMemory?: boolean;
     /** What the kernel plans its memory as (src/device.ts
@@ -189,14 +189,6 @@ function post(message: NotebookKernelFromWorker): void {
 
 function status(text: string): void {
   post({ type: "status", text });
-}
-
-function imageBytes(image: SandboxSealImage): number {
-  return image.kernelMemory.byteLength +
-    image.processes.reduce(
-      (sum, process) => sum + process.memory.byteLength,
-      0,
-    );
 }
 
 // ── The Jupyter side ────────────────────────────────────────────────────
@@ -1109,6 +1101,9 @@ async function bootFresh(
     kernel,
     platformAsked,
     fullKernelMemoryAsked,
+    undefined,
+    undefined,
+    true,
   );
   // A suspended kernel is disposed with its guests, so a watch never
   // outlives the kernel it watches.
@@ -1172,6 +1167,8 @@ async function restoreStored(
     undefined,
     platformAsked,
     fullKernelMemoryAsked,
+    undefined,
+    true,
   ).catch(
     (error) => {
       // Refused before there was a host to watch: say so here.
@@ -1288,7 +1285,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
     suspended = {
       state: "suspended",
       sealedAt,
-      bytes: imageBytes(image),
+      bytes: sealBytes(image),
       ms: Math.round(performance.now() - startedAt),
     };
     post({ type: "snapshot", snapshot: suspended });

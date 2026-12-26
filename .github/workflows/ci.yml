@@ -421,12 +421,14 @@ jobs:
   # Renaming the single job they replaced would otherwise have orphaned that
   # requirement: the ruleset would wait for a check nobody reports (#123
   # review). Adding the seven leg names to the ruleset instead would mean a
-  # settings change on every future split, and a leg that is skipped because
-  # the token is absent would block the merge rather than explain itself.
+  # settings change on every future split.
+  #
+  # A fork's pull request gets no REPO_READ_TOKEN, so its legs never run: this
+  # job is then skipped, not green (the ruleset takes a skipped check).
   integration:
     name: integration (cross-repo)
     needs: [checks, tests, acceptance]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(needs.checks.result == 'success' && needs.checks.outputs.present == 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -449,20 +451,10 @@ jobs:
             echo "fmt / lint did not pass, so the cross-repo legs never ran" >&2
             exit 1
           fi
-          case "$TOKEN_PRESENT" in
-            true) ;;
-            false)
-              # A fork's pull request: GitHub withholds the secret, the legs
-              # are skipped by design, and `checks` has already said so in
-              # the job summary.
-              echo "cross-repo legs did not run: no REPO_READ_TOKEN"
-              exit 0
-              ;;
-            *)
-              echo "checks reported no token verdict ('$TOKEN_PRESENT')" >&2
-              exit 1
-              ;;
-          esac
+          if [ "$TOKEN_PRESENT" != true ]; then
+            echo "checks reported no token verdict ('$TOKEN_PRESENT')" >&2
+            exit 1
+          fi
           # A Markdown-only pull request skips the legs by design (see
           # `checks`); any other skip is a failure.
           if [ "$DOCS_ONLY" = true ] && [ "$TESTS" = skipped ] && [ "$ACCEPTANCE" = skipped ]; then
