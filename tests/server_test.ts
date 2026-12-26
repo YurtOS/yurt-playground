@@ -830,6 +830,7 @@ Deno.test("server: packages from a mounted copy, and nothing else that is there"
     const files: Record<string, string> = {
       "index.json": '{"expires_at":"2026-12-01T00:00:00Z"}',
       "index.json.bundle": "signature",
+      [`index-bundles/${"ab12".repeat(16)}.bundle`]: "signature by hash",
       "packages/zlib.json": "zlib",
       [`packages/by-hash/${"ab12".repeat(16)}.json`]: "by hash",
       "artifacts/a/1.2+b~3/a-1.2+b~3-1.yurtpkg": "archive",
@@ -839,6 +840,8 @@ Deno.test("server: packages from a mounted copy, and nothing else that is there"
       "packages/.hidden.json": "hidden",
       "packages/zlib.json.bundle": "not signed alone",
       "packages/by-hash/zlib.json": "a copy",
+      "index-bundles/zlib.bundle": "not under a sha256",
+      [`index-bundles/${"ab12".repeat(16)}.json`]: "not a bundle",
     };
     for (const [path, text] of Object.entries(files)) {
       await Deno.mkdir(join(repo, path, ".."), { recursive: true });
@@ -854,7 +857,7 @@ Deno.test("server: packages from a mounted copy, and nothing else that is there"
     const session = cookie.split("=")[1].split(".")[0];
     const get = (path: string) => own.ask(path, { headers: { cookie } });
     own.record();
-    const served = Object.keys(files).slice(0, 6);
+    const served = Object.keys(files).slice(0, 7);
     for (const path of [...served, "packages/link.json"]) {
       const response = await get(`/packages/${path}`);
       const text = files[path] ?? "zlib";
@@ -883,6 +886,8 @@ Deno.test("server: packages from a mounted copy, and nothing else that is there"
         "packages/code.json",
         "packages/zlib.json.bundle",
         "packages/by-hash/zlib.json",
+        "index-bundles/zlib.bundle",
+        `index-bundles/${"ab12".repeat(16)}.json`,
         "packages/dir.json",
         "packages/none.json",
         "packages/a/b.json",
