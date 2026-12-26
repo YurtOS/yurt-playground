@@ -40,3 +40,14 @@ export function stagedPath(path: string): boolean {
     rel.startsWith(skipped) || rel.includes(`/${skipped}`)
   );
 }
+
+/** The guest's `TZ` for `Date.getTimezoneOffset()`'s minutes. A POSIX zone: the
+ * guest has no zone files, so a change to or from summer time is not followed. */
+export function posixTimeZone(minutesBehindUtc: number): string {
+  const [h, m] = [
+    Math.floor(Math.abs(minutesBehindUtc) / 60),
+    Math.abs(minutesBehindUtc) % 60,
+  ].map((n) => String(n).padStart(2, "0"));
+  const [name, offset] = minutesBehindUtc > 0 ? ["-", ""] : ["+", "-"];
+  return `<${name}${h}${m}>${offset}${h}:${m}`;
+}

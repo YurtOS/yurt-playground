@@ -18,7 +18,7 @@ import {
 import { PYTHON_SEAL_NAME } from "../src/image_parts.ts";
 import { splitGuestLine } from "../src/notebook_frames.ts";
 import { interruptGroup } from "../src/notebook_interrupt.ts";
-import { stagedPath } from "../src/notebook_stage.ts";
+import { posixTimeZone, stagedPath } from "../src/notebook_stage.ts";
 import { stageYurtimg, writeRamfsFile } from "../src/stage.ts";
 import { fetchViaHandler, repoRoot, waitFor } from "./ash_harness.ts";
 
@@ -545,4 +545,11 @@ async def main():
       mk.dispose();
     }
   },
+});
+
+Deno.test("the notebook's Python gets the reader's time zone", () => {
+  assertEquals(posixTimeZone(0), "<+0000>-00:00");
+  assertEquals(posixTimeZone(-120), "<+0200>-02:00");
+  assertEquals(posixTimeZone(-330), "<+0530>-05:30");
+  assertEquals(posixTimeZone(210), "<-0330>03:30");
 });

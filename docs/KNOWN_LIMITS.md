@@ -45,6 +45,9 @@ it applies to and links its issue when one is public. What does work is in the
 - **Save sandbox is refused while a network connection is open.** While a
   program holds a connection through Yurt's relay, _Save sandbox_ and the
   notebook's Suspend are refused and say why.
+- **A suspended notebook is found by its name.** Rename it and it starts afresh.
+  Notebooks open in one JupyterLab page share one Python, and what is saved
+  there is not resumed on the Notebook page, nor the other way round.
 - **A saved sandbox loads only where it was saved.** _Load sandbox_ takes a file
   saved in the same browser by the same playground release; after a playground
   update, files saved before it are refused, by name, and nothing changes.

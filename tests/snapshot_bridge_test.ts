@@ -25,6 +25,7 @@ Deno.test("after a failed start, two notebooks' restarts start the kernel once",
   Object.assign(globalThis, {
     Worker: FakeWorker,
     document: {},
+    location: { search: "?path=a.ipynb" },
     matchMedia: () => ({ matches: false }),
   });
   try {
