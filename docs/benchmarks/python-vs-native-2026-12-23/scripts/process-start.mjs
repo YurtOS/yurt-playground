@@ -26,9 +26,13 @@ try {
   await page.goto(url, { waitUntil: "commit" });
   const { train, kernelWasm } = await pins;
   if (!train || !kernelWasm?.rev) throw new Error("no train in pins.json");
-  await page.waitForFunction(() => globalThis.yurt?.ready.then(() => true), null, {
-    timeout: 180000,
-  });
+  await page.waitForFunction(
+    () => globalThis.yurt?.ready.then(() => true),
+    null,
+    {
+      timeout: 180000,
+    },
+  );
   // What the page starts on its own (Python, Jupyter) must not compete.
   await page.waitForTimeout(20000);
   console.log(JSON.stringify({

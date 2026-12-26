@@ -18,7 +18,11 @@ const load = async (path) => {
     ),
   );
   headers["cache-control"] = "public, max-age=14400, must-revalidate";
-  return { status: r.status, headers, body: Buffer.from(await r.arrayBuffer()) };
+  return {
+    status: r.status,
+    headers,
+    body: Buffer.from(await r.arrayBuffer()),
+  };
 };
 http.createServer(async (req, res) => {
   try {
