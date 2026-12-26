@@ -1,7 +1,9 @@
 """The guest half of the playground's suspend/resume notebook kernel.
 
 One CPython process, fed cells over its stdin and answering over its stdout,
-one JSON object per line. The page-side worker turns those lines into Jupyter
+one JSON object per line. A command a cell starts writes to the same terminal,
+so each frame out begins with FRAME: what is not a frame is that output, even
+when it does not end its line. The page-side worker turns those lines into Jupyter
 messages; nothing here knows about Jupyter. Between cells the process is
 parked in a read(2), and while a cell runs its prints are write(2)s: either is
 a syscall the sandbox seal can unwind the process at, which is what lets the
@@ -24,10 +26,12 @@ import tty
 
 IN = 0
 OUT = 1
+FRAME = "\x1e"
+IN_FRAMES = IN
 
 
 def emit(frame):
-    data = (json.dumps(frame) + "\n").encode()
+    data = (FRAME + json.dumps(frame) + "\n").encode()
     while data:
         n = os.write(OUT, data)
         data = data[n:]
@@ -55,7 +59,7 @@ class Stream:
 def read_line():
     buf = bytearray()
     while True:
-        chunk = os.read(IN, 4096)
+        chunk = os.read(IN_FRAMES, 4096)
         if not chunk:
             return None
         buf.extend(chunk)
@@ -116,9 +120,16 @@ def cell_traceback(error):
 
 
 def main():
+    global IN_FRAMES
     # The pty carries a protocol, not a terminal session: no echo, no
     # CR/LF rewriting, no ^C (the host interrupts with a signal instead).
     tty.setraw(IN)
+    # The cells' own copy, which no command inherits; what a command reads is
+    # empty, or it would take the next cell.
+    IN_FRAMES = os.dup(IN)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, IN)
+    os.close(null)
     sys.stdout = Stream("stdout")
     sys.stderr = Stream("stderr")
     # asyncio.run handles an interrupt itself only over Python's own handler.
@@ -145,8 +156,6 @@ def main():
                 # The cell may have left a handler of its own.
                 signal.signal(signal.SIGINT, on_interrupt)
         except BaseException as error:  # a cell may raise anything, including SystemExit
-            # Ends a frame the interrupt cut short.
-            os.write(OUT, b"\n")
             emit({
                 "t": "error",
                 "ename": type(error).__name__,

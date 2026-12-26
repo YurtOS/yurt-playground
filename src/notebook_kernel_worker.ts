@@ -75,6 +75,7 @@ import { installCoordinatorWorkerProxy } from "./page_worker_bridge.ts";
 import { playgroundGuestPortIsDirect } from "./guest_port_policy.ts";
 import {
   clearSnapshot,
+  leaderOf,
   loadSnapshot,
   NOTEBOOK_KEY,
   sealedUnderNewerIndex,
@@ -82,7 +83,9 @@ import {
   type StoredSnapshot,
   storeSnapshot,
 } from "./snapshot_store.ts";
-import { stagedPath } from "./notebook_stage.ts";
+import { splitGuestLine, takeLines } from "./notebook_frames.ts";
+import { interruptGroup } from "./notebook_interrupt.ts";
+import { stagedPath, stagedSystemPath } from "./notebook_stage.ts";
 import type { Platform } from "./device.ts";
 import { readYurtimgFile, stageYurtimg, writeRamfsFile } from "./stage.ts";
 import { workerPackageHost } from "./session_packages.ts";
@@ -94,7 +97,6 @@ installCoordinatorWorkerProxy(() => playgroundGuestPortIsDirect());
 const GUEST_PATH = `./${PYTHON_SEAL_NAME}`;
 const CELL_SERVER_PATH = "./demo/cell_server.py";
 const CELL_SERVER_GUEST_PATH = "/usr/local/yurt/cell_server.py";
-const SIGINT = 2;
 const SIGKILL = 9;
 /** A cell that makes no syscall for this long cannot be sealed: the seal
  *  lands at the guest's next syscall, and a pure compute loop never makes
@@ -208,7 +210,9 @@ type CellState = {
   /** Cells queued behind it, in order. */
   queued: ExecuteRequest[];
   /** The tail of the guest's output that has no newline yet. */
-  partialLine: string;
+  partial: Uint8Array[];
+  /** The guest's cell server marks its frames (src/notebook_frames.ts). */
+  marksFrames: boolean;
   /** What the current cell has produced so far (bounded; streams, results
    *  and errors, in order), replayed into the cell a reopened notebook
    *  re-runs to take the continuation. */
@@ -226,7 +230,8 @@ const cells: CellState = {
   executionCount: 0,
   current: undefined,
   queued: [],
-  partialLine: "",
+  partial: [],
+  marksFrames: false,
   outputTail: [],
   error: undefined,
 };
@@ -484,8 +489,8 @@ function answerLocally(
       reply({ status: "ok", restart: message.content.restart === true });
       return true;
     case "interrupt_request":
-      // The guest is one process: SIGINT raises KeyboardInterrupt in the
-      // cell, which answers with an error frame like any other.
+      // SIGINT raises KeyboardInterrupt in the cell, which answers with an
+      // error frame like any other.
       if (live === undefined || live === leaving) {
         // Cells waiting for the Resume: interrupted, they must not run then.
         const interrupted = cells.queued.splice(0);
@@ -525,7 +530,7 @@ function sendInterrupt(): void {
   interruptHeld = false;
   if (cells.current === undefined) return;
   try {
-    live.mk.killProcess(live.process.pid, SIGINT);
+    interruptGroup(live.mk, live.process.pid);
   } catch { /* the guest is gone; its exit is reported elsewhere */ }
 }
 
@@ -738,6 +743,7 @@ async function sealOnce(): Promise<void> {
     storeInFlight = storeSnapshot({
       image,
       pty: current.pty,
+      pid: current.process.pid,
       sealedAt,
       kernelSha256: current.kernelSha256,
       pythonSet: sealSet?.id,
@@ -771,30 +777,19 @@ async function sealOnce(): Promise<void> {
 
 /** Guest output arrives as pty bytes; frames are whole lines. */
 function onGuestOutput(bytes: Uint8Array): void {
-  cells.partialLine += new TextDecoder().decode(bytes);
-  let newline = cells.partialLine.indexOf("\n");
-  while (newline !== -1) {
-    const line = cells.partialLine.slice(0, newline);
-    cells.partialLine = cells.partialLine.slice(newline + 1);
-    newline = cells.partialLine.indexOf("\n");
-    if (line.trim() === "") continue;
-    let frame: GuestFrame;
-    try {
-      frame = JSON.parse(line);
-      if (typeof frame !== "object" || frame === null || !("t" in frame)) {
-        throw new Error("not a frame");
-      }
-    } catch {
-      // Not a frame: something wrote to the pty around the protocol (a
-      // Python warning at startup); show it rather than lose it.
+  for (const line of takeLines(cells.partial, bytes)) {
+    const { text, frame, marked } = splitGuestLine(line, cells.marksFrames);
+    if (marked) cells.marksFrames = true;
+    if (text !== "") {
+      // Written to the pty around the protocol: a command the cell started,
+      // or a Python warning at startup.
       if (cells.current !== undefined) {
-        finishCell({ t: "stream", name: "stderr", text: line + "\n" });
-      } else {
-        status(line);
+        finishCell({ t: "stream", name: "stdout", text });
+      } else if (text.trim() !== "") {
+        status(text.trimEnd());
       }
-      continue;
     }
-    handleFrame(frame);
+    if (frame !== undefined) handleFrame(frame as GuestFrame);
   }
 }
 
@@ -805,7 +800,7 @@ function failAllCells(reason: string): void {
     : [cells.current, ...cells.queued];
   cells.current = undefined;
   cells.queued = [];
-  cells.partialLine = "";
+  cells.partial = [];
   cells.outputTail = [];
   cells.error = undefined;
   interruptHeld = false;
@@ -1127,7 +1122,7 @@ async function stageAndSpawn(
     status("staging the Python stdlib");
     await stageYurtimg(mk, image, new Map(), stagedPath);
   } else {
-    // The slim image's /etc, and the standard library of the set's own
+    // The slim image's /etc and shell commands, and the standard library of the set's own
     // python package: the one this interpreter was built with -- the
     // image's own when it ships that python, else the package archive's.
     status("loading the image");
@@ -1136,7 +1131,7 @@ async function stageAndSpawn(
       mk,
       image,
       new Map(),
-      sealSet.stdlibFromImage ? stagedPath : (path) => path.startsWith("/etc/"),
+      sealSet.stdlibFromImage ? stagedPath : stagedSystemPath,
     );
     if (!sealSet.stdlibFromImage) {
       status(`staging the Python ${sealSet.label} stdlib`);
@@ -1159,7 +1154,7 @@ async function restoreStored(
   stored: StoredSnapshot,
   /** The cells the image was sealed with, for a page that just loaded. The
    *  page that suspended has them, as changed since (sent, interrupted). */
-  saved?: CellState,
+  saved?: CellState & { partialLine?: string },
 ): Promise<Live> {
   const restored = await restorePlaygroundKernel(
     kernel,
@@ -1178,13 +1173,15 @@ async function restoreStored(
   );
   watchGuestMemoryRefusals(restored.host, () => post(memoryRefusedMessage()));
   try {
-    const [process] = restored.processes;
-    if (process === undefined) throw new Error("the image holds no process");
+    const process = leaderOf(restored.processes, stored.pid);
     if (saved !== undefined) {
       cells.executionCount = saved.executionCount;
       cells.current = saved.current;
       cells.queued = saved.queued ?? [];
-      cells.partialLine = saved.partialLine ?? "";
+      cells.partial = saved.partial ??
+        // From an earlier build, which kept it as text.
+        [new TextEncoder().encode(saved.partialLine ?? "")];
+      cells.marksFrames = saved.marksFrames === true;
       // A record from an earlier build (the tail was a string once) is
       // restored without its tail rather than trusted: a wrong shape here
       // throws inside the pty pump and silences the cell for good.
@@ -1270,6 +1267,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
     storeInFlight = storeSnapshot({
       image,
       pty: current.pty,
+      pid: current.process.pid,
       sealedAt,
       kernelSha256: current.kernelSha256,
       pythonSet: sealSet?.id,

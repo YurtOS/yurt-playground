@@ -16,6 +16,8 @@ import {
   type UserProcess,
 } from "@yurt/kernel-host-interface-js";
 import { PYTHON_SEAL_NAME } from "../src/image_parts.ts";
+import { splitGuestLine } from "../src/notebook_frames.ts";
+import { interruptGroup } from "../src/notebook_interrupt.ts";
 import { stagedPath } from "../src/notebook_stage.ts";
 import { stageYurtimg, writeRamfsFile } from "../src/stage.ts";
 import { fetchViaHandler, repoRoot, waitFor } from "./ash_harness.ts";
@@ -174,6 +176,93 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name:
+    "a cell's shell command runs, and seals and resumes while it is running",
+  sanitizeOps: false, // as above
+  sanitizeResources: false,
+  async fn() {
+    const booted = await bootCellServer();
+    if (booted === undefined) return;
+    const { kernel, host: mk, pty, process } = booted;
+    const send = (host: KernelHostInterface, code: string) =>
+      host.ptyMasterWrite(
+        pty,
+        new TextEncoder().encode(JSON.stringify({ t: "exec", code }) + "\n"),
+      );
+    const cellsDone = (count: number) => () =>
+      booted.out.includes(`{"t": "done", "count": ${count}}`);
+    send(mk, "import subprocess\nsubprocess.run(['uname'], check=True)");
+    await waitFor(cellsDone(1), "the uname cell", 30_000);
+    assert(booted.out.includes("returncode=0"), booted.out);
+
+    // Output that does not end its line leaves the cell's end readable, and a
+    // command that reads its input does not take the next cell.
+    send(mk, "subprocess.run('printf unended; cat', shell=True)");
+    await waitFor(cellsDone(2), "the printf cell", 30_000);
+    const end = booted.out.split("\n").find((l) => l.startsWith("unended"));
+    assertEquals(splitGuestLine(end!, true).text, "unended");
+    assert(splitGuestLine(end!, true).frame !== undefined);
+
+    // An interrupt ends what the shell started too, not only the shell.
+    const others = () =>
+      mk.listProcesses().filter((p) =>
+        p.pid !== process.pid && p.state !== "exited"
+      ).length;
+    send(mk, "subprocess.run('sleep 60 | cat', shell=True)");
+    await waitFor(() => others() === 3, "the pipeline to start", 30_000);
+    interruptGroup(mk, process.pid);
+    await waitFor(cellsDone(3), "the interrupted cell", 30_000);
+    assertEquals(errorFrames(booted.out).at(-1)?.ename, "KeyboardInterrupt");
+    await waitFor(() => others() === 0, "the pipeline to end", 10_000);
+
+    // os.system leaves the interrupt to its command, as in any Python.
+    send(mk, "import os; os.system('sleep 60')");
+    await waitFor(() => others() > 0, "os.system to start", 30_000);
+    interruptGroup(mk, process.pid);
+    await waitFor(cellsDone(4), "the os.system cell", 10_000);
+
+    // Sealed with the shell and its sleep running under Python.
+    send(
+      mk,
+      "subprocess.run('for i in 1 2 3; do echo tick $i; sleep 1; done', " +
+        "shell=True, capture_output=True, text=True).stdout",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    assert(!cellsDone(5)(), "the command is still running");
+    const sealed = await mk.sealSandbox({ deadlineMs: 20_000 });
+    assert(sealed.processes.length > 1, "the command is in the image");
+    // Copied on every seal: BusyBox adds about 8 MiB, the whole image ~400.
+    assert(sealed.kernelMemory.byteLength < 48 * 1024 * 1024);
+    booted.stopPump();
+    mk.killProcess(process.pid, 9);
+    mk.dispose();
+
+    const restored = await KernelHostInterface.restore(
+      kernel,
+      sealed,
+      defaultHostState(),
+    );
+    const stopResumed = pumpPtyMaster(restored.host, pty, (bytes) => {
+      booted.out += new TextDecoder().decode(bytes);
+    });
+    for (const resumed of restored.processes) {
+      resumed.runStartAsync().catch(() => {});
+    }
+    try {
+      await waitFor(cellsDone(5), "the command after restore", 30_000);
+      assert(
+        booted.out.includes("'tick 1\\\\ntick 2\\\\ntick 3\\\\n'"),
+        booted.out,
+      );
+    } finally {
+      stopResumed();
+      restored.host.killProcess(process.pid, 9);
+      restored.host.dispose();
+    }
+  },
+});
+
 interface ErrorFrame {
   ename: string;
   traceback: string[];
@@ -190,7 +279,9 @@ function errorFrames(out: string): Array<ErrorFrame> {
   const lines = out.split("\n");
   if (!out.endsWith("\n")) lines.pop();
   return lines.filter((line) => line.includes('"t": "error"'))
-    .map((line) => JSON.parse(line) as ErrorFrame);
+    .map((line) =>
+      JSON.parse(line.slice(line.lastIndexOf("\x1e") + 1)) as ErrorFrame
+    );
 }
 
 /** A guest error frame, spaced the way the guest's json.dumps writes it. */
@@ -270,6 +361,10 @@ Deno.test({
       // interrupt (yurt-ports#150).
       const raised = await run("def f():\n    1 / 0\nf()\n");
       const syntax = await run("1 +\n");
+      // Text outside the frames is shown as the cell's output: there is none.
+      for (const line of booted.out.split("\n").slice(0, -1)) {
+        assertEquals(splitGuestLine(line, true).text, "");
+      }
       await run('saved = ValueError("original")\nraise saved\n');
       const caused = await run('raise RuntimeError("outer") from saved\n');
       const contextual = await run(
