@@ -584,9 +584,17 @@ slower in the newer one. A side-by-side run of the two trains' CLIs on one
 machine, with the same image, agrees: the newer took 1.03x as long (geometric
 mean of four workloads, medians of five rounds). With the precompiled code it
 ships removed, so that it compiled `python3` itself, the newer CLI was level
-with the older (1.00x). That points at the shipped precompiled code but does not
-prove it: single rounds spread more than the difference (0.92-1.11x, and one
-round where the older took twice as long on nbody).
+with the older (1.00x). Single rounds spread more than the difference
+(0.92-1.11x, and one round where the older took twice as long on nbody).
+
+The two rows ran different machine code. A release ships its images' programs
+precompiled for older x86-64 CPUs, without AVX, BMI or LZCNT instructions; a
+program that is not in that set, as `yurt_7` was not on 2026-12-23, is compiled
+for the CPU it runs on. Measured on its own, on another machine (4 vCPUs of an
+Intel Xeon at 2.10 GHz), the shipped code took **1.01x** as long: 16 rounds of
+the same four workloads, 95% interval 1.007-1.017, where a second sandbox with
+the shipped code gave 0.998x. So this accounts for about 1% there; whether it
+explains all of the 3% on the benchmark's machine was not measured.
 
 Start-up is not in these numbers. They are not comparable with each other:
 opening the page to a shell prompt took 4.0-4.7 s, before Python starts and with
@@ -668,8 +676,9 @@ uses NumPy's own loops everywhere.
 ### Reproduce
 
 The scripts and the raw logs (`gce-n2-standard-8.jsonl`, the first run,
-`gce-n2-standard-8-pgo.jsonl`, the second, and the three of 2026-12-26: this
-run, the program starts and the CLIs side by side) are in
+`gce-n2-standard-8-pgo.jsonl`, the second, and the four of 2026-12-26: this run,
+the program starts, the CLIs side by side, and shipped against locally compiled
+code) are in
 [`benchmarks/python-vs-native-2026-12-23/`](benchmarks/python-vs-native-2026-12-23/).
 Everything comes from public downloads. The live page moves to each new train:
 `https://yurt-playground.pages.dev/pins.json` names the one it is on. Use that
