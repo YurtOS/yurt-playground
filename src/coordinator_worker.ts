@@ -73,7 +73,7 @@ import {
   layerKey,
   type LayerStore,
 } from "./python_layer.ts";
-import { liveAnswers } from "./python_install.ts";
+import { liveAnswers, useBrowserPython } from "./python_install.ts";
 import {
   capturePrecompiles,
   captureStagesPlaywright,
@@ -1194,6 +1194,8 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
                 },
                 installing: between.before,
               });
+              // Before `after`: a stored layer holds what this leaves.
+              await useBrowserPython(workerPackageHost(session));
               between.after();
               return key;
             },

@@ -11,6 +11,7 @@ import {
   type Catalog,
   fetchWithProgress,
   loadCatalog,
+  type PackageHost,
   resolveSet,
   SetNotOffered,
 } from "./packages.ts";
@@ -18,9 +19,12 @@ import type { InstalledRelease } from "./installed_list.ts";
 import { parsePins, type Pins } from "./pins.ts";
 import { IndexUnreadable, keyReleases, layerKey } from "./python_layer.ts";
 import { siteUrl } from "./site_url.ts";
-import { TOOL_PACKAGES } from "./snapshot_pin.ts";
+import { BROWSER_PYTHON_PACKAGE, TOOL_PACKAGES } from "./snapshot_pin.ts";
 
 export { IndexUnreadable };
+
+/** Where the python-browser package has its interpreter. */
+const BROWSER_PYTHON_PATH = "/usr/local/lib/yurt/python3-browser.wasm";
 
 /** The progress messages' label: "Python: downloading python 1.2 MiB of
  * 22.6 MiB". */
@@ -28,11 +32,38 @@ export const PYTHON_LABEL = "Python";
 
 /**
  * The Python set, in install order. numpy's and pyzmq's C extensions are
- * linked into python's interpreter, so the four are published together and
- * share one `yurt_N` build, the set's marker; the page installs the newest
- * build all four have, and never a set that is only partly published.
+ * linked into python's interpreter, and python-browser is that interpreter
+ * again, so the five are published together and share one `yurt_N` build,
+ * the set's marker; the page installs the newest build all five have, and
+ * never a set that is only partly published.
  */
-export const PYTHON_SET = ["python", "numpy", "pyzmq", "jupyter-kernel"];
+export const PYTHON_SET = [
+  "python",
+  "numpy",
+  "pyzmq",
+  "jupyter-kernel",
+  BROWSER_PYTHON_PACKAGE,
+];
+
+/** Puts python-browser's interpreter in the place of python's, once `pkg` has
+ * verified and installed both: the same program, built for a browser's
+ * engine (yurt-ports ports/python-browser). Moved, not copied: the sandbox's
+ * files are the tab's memory. Without it python3 is only slower, so a
+ * failure is no failed install. */
+export async function useBrowserPython(
+  host: Pick<PackageHost, "stageAndRun">,
+): Promise<void> {
+  try {
+    const { code, stderr } = await host.stageAndRun(
+      [],
+      `[ ! -f ${BROWSER_PYTHON_PATH} ] || ` +
+        `sudo mv -f ${BROWSER_PYTHON_PATH} /usr/local/bin/python3`,
+    );
+    if (code !== 0) throw new Error(`mv exited with ${code}: ${stderr}`);
+  } catch (error) {
+    console.warn("python3 stays the slower build:", error);
+  }
+}
 
 /** The set's sealable CPython, for the Suspend/Resume kernel: the same
  * `yurt_N` build as the set it belongs to, never installed in a sandbox;
