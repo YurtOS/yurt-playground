@@ -199,6 +199,12 @@ if (import.meta.main) {
     await page.keyboard.press("Shift+Enter");
     await primesAtLeast(page, 5, 120_000);
 
+    // The first periodic seal adds a line to the panel; Suspend must not move
+    // from under the pointer for it.
+    const suspendBox = () =>
+      page.locator(".yurt-snapshot-suspend").boundingBox();
+    const boxBefore = await suspendBox();
+
     // Close the tab once a periodic seal has landed; reopen the notebook:
     // the sandbox is restored from that seal, the plugin re-runs the cell
     // the guest never stopped running, and it continues -- numbering
@@ -210,6 +216,14 @@ if (import.meta.main) {
       undefined,
       { timeout: 60_000 },
     );
+    const boxAfter = await suspendBox();
+    if (JSON.stringify(boxBefore) !== JSON.stringify(boxAfter)) {
+      fail(
+        `the Suspend button moved: ${JSON.stringify(boxBefore)} to ${
+          JSON.stringify(boxAfter)
+        }`,
+      );
+    }
     const atClose = await primesPrinted(page);
     await page.close();
     console.log(
@@ -292,6 +306,65 @@ if (import.meta.main) {
     console.log(
       "notebook snapshot e2e: state survived suspend, resume and interrupt",
     );
+
+    // Suspend pressed while a periodic seal waits on a cell that computes in
+    // silence. The seals come 10 s after the cell starts, so the cell sleeps
+    // up to that and then computes; its end asks for one more seal, and the
+    // Suspend must still land.
+    await page.locator(".jp-CodeCell").nth(1).locator(".cm-content").fill(
+      "import time; time.sleep(9.5); sum(i * i for i in range(40_000_000))",
+    );
+    await page.keyboard.press("Shift+Enter");
+    await page.waitForTimeout(10_500);
+    await page.locator(".yurt-snapshot-suspend").click();
+    await waitForPanelState(page, "suspended", 60_000).catch(async () =>
+      fail(
+        `a Suspend during a silent cell was dropped (panel: ${await page
+          .locator(".yurt-snapshot-panel").innerText()})`,
+      )
+    );
+    await page.locator(".yurt-snapshot-resume").click();
+    await waitForPanelState(page, "running", 60_000);
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
+          ".jp-OutputArea",
+        )?.textContent?.includes("21333332533333340000000") === true,
+      undefined,
+      { timeout: 120_000 },
+    );
+    console.log("notebook snapshot e2e: suspended during a silent cell");
+
+    // Restart while a Suspend waits: the Suspend is dropped with the guest it
+    // was for, and the restarted kernel runs cells.
+    const second = page.locator(".jp-CodeCell").nth(1);
+    await second.locator(".cm-content").fill(
+      "sum(i * i for i in range(2_000_000_000))",
+    );
+    await page.keyboard.press("Shift+Enter");
+    await page.waitForTimeout(1_000);
+    await page.locator(".yurt-snapshot-suspend").click();
+    await page.waitForTimeout(500);
+    await page.locator('[data-jp-item-name="restart"] button').click();
+    await page.locator(".jp-Dialog .jp-mod-accept").click();
+    await waitForPanelState(page, "running", 60_000);
+    await second.locator(".cm-content").fill("print('restarted', 6 * 7)");
+    await page.keyboard.press("Shift+Enter");
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
+          ".jp-OutputArea",
+        )?.textContent?.includes("restarted 42") === true,
+      undefined,
+      { timeout: 40_000 },
+    ).catch(async () =>
+      fail(
+        `no cell runs after a restart during a Suspend (panel: ${await page
+          .locator(".yurt-snapshot-panel").innerText()})`,
+      )
+    );
+    await waitForPanelState(page, "running", 1_000);
+    console.log("notebook snapshot e2e: restarted while a Suspend waited");
 
     // A newer set is published: a suspend made on the older one, whose
     // releases the repository still offers, resumes on the older one (#492).
