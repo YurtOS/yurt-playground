@@ -373,10 +373,10 @@ if (import.meta.main) {
         await craft(
           dir,
           "huge.zip",
-          await signInPage(page, { ...base, memoryBytes: 2 ** 31 }, zeros),
+          await signInPage(page, { ...base, memoryBytes: 2 ** 32 }, zeros),
           zeros,
         ),
-        /over the 1024 MiB this page loads/,
+        /over the 2048 MiB this page loads/,
       ],
     ];
     for (const [path, expect] of refusals) {

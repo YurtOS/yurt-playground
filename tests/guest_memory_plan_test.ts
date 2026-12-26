@@ -460,6 +460,18 @@ Deno.test("a desktop restores a sealed kernel of any size it can have saved", as
     );
   }
   assertEquals(memoryRefusal(2048 * MIB, false), undefined);
+  // The agent's session is one for the browser: a page run as a tablet
+  // (`?platform=tablet`) may be the one that resumes it.
+  const tablet = await plannedPlaygroundHostState(
+    CHROME_UA,
+    undefined,
+    "tablet",
+  );
+  assertEquals(
+    restoreHostState(tablet, 1025 * MIB).kernelMemoryMaximumBytes,
+    2048 * MIB,
+  );
+  assertEquals(restoreHostState(tablet, 1024 * MIB), tablet);
 });
 
 Deno.test("a restore whose sealed kernel would not fit the planned 512 MiB with room to grow uses the default", () => {

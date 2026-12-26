@@ -88,13 +88,17 @@ export const RESTORE_KERNEL_HEADROOM_BYTES = 128 * MIB;
  * kernel host refuses an image larger than its maximum, which the page's
  * fallbacks answer by discarding the saved state. So an image that leaves
  * less than {@link RESTORE_KERNEL_HEADROOM_BYTES} under the planned maximum
- * restores with the default instead.
+ * restores with the default instead, and one over the default, which only a
+ * desktop page can have saved, with {@link DESKTOP_KERNEL_MEMORY_BYTES}
+ * whatever this page runs as.
  */
 export function kernelMemoryForRestore(
   plannedBytes: number | undefined,
   imageBytes: number,
 ): number | undefined {
-  // Only a plan below the default has a larger one to fall back to.
+  if (imageBytes > KERNEL_MEMORY_RESERVATION_BYTES) {
+    return DESKTOP_KERNEL_MEMORY_BYTES;
+  }
   if (
     plannedBytes === undefined ||
     plannedBytes >= KERNEL_MEMORY_RESERVATION_BYTES

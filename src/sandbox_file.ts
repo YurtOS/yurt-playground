@@ -236,7 +236,7 @@ export async function decodeLoadedSnapshot(
 }
 
 /** A seal on its way to the restore, which empties it as it takes the
- * image: nothing else holds the (up to 1 GiB) memory once the new kernel
+ * image: nothing else holds the (up to 2 GiB) memory once the new kernel
  * has its copy. */
 export type SealBox = { image?: PageSeal };
 

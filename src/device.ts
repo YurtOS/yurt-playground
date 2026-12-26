@@ -2,7 +2,8 @@
  * Which kind of device the page runs on. A phone's or tablet's home page
  * runs the shell only, restoring the tablet's snapshot (python alone, no
  * Jupyter). A tablet's Notebook and JupyterLab pages run Jupyter from the
- * desktop's snapshot, in a sandbox of their own with a 1 GiB kernel; a
+ * desktop's snapshot, in a sandbox of their own with a 1 GiB kernel (a desktop's
+ * has more: src/guest_memory_reservation.ts); a
  * phone's boot nothing unless `?memory=1g` ({@link fullKernelMemory}).
  *
  * iPadOS Safari reports a Mac, at any width (a 13" iPad in landscape is
@@ -248,7 +249,7 @@ export function memoryParam(
 
 /**
  * Whether a page running as `platform` gives its kernel the kernel host's
- * default 1 GiB maximum. A desktop and a tablet always do: an iPad's
+ * default 1 GiB maximum or more (DESKTOP_KERNEL_MEMORY_BYTES). A desktop and a tablet always do: an iPad's
  * Notebook ran numpy beside a 1 GiB kernel. A phone's kernel takes the
  * smaller maximum an iPhone tab's cap leaves room for
  * (src/guest_memory_reservation.ts SMALL_CAP_KERNEL_MEMORY_BYTES) and runs
@@ -267,8 +268,8 @@ export function fullKernelMemory(
  * run Jupyter in the tab ({@link fullKernelMemory}), the desktop's snapshot,
  * which holds the Python set and the Jupyter kernel, with no fallback to
  * the image (installing them took a minute or more on every visit, and on
- * an iPad the install ran the tab out of memory) and the kernel's full
- * 1 GiB. A phone without `?memory=1g`, and the desktop app (`nativeApp`,
+ * an iPad the install ran the tab out of memory) and at least the
+ * 1 GiB default for the kernel. A phone without `?memory=1g`, and the desktop app (`nativeApp`,
  * whose sandbox is native), ask for none of it.
  */
 export function notebookStart(

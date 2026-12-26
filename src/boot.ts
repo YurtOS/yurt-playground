@@ -129,9 +129,9 @@ export type PlaygroundEnv = {
   /** Fail rather than boot the image when the snapshot cannot be restored. */
   snapshotRequired?: boolean;
   /** What the page runs as (src/device.ts): a phone's kernel takes the
-   * small cap's maximum ({@link plannedPlaygroundHostState}). */
+   * small cap's maximum, a desktop's the larger one ({@link plannedPlaygroundHostState}). */
   platform?: Platform;
-  /** Keep the kernel host's default 1 GiB kernel maximum even under a
+  /** Give the kernel at least the host's default 1 GiB even under a
    * small cap (src/device.ts fullKernelMemory): a tablet, a phone on
    * `?memory=1g`, and every Notebook page that restores the desktop's
    * snapshot. */
@@ -595,6 +595,9 @@ export function restoreHostState<
     imageBytes,
   );
   if (kernelMemoryMaximumBytes === state.kernelMemoryMaximumBytes) return state;
+  if (kernelMemoryMaximumBytes !== undefined) {
+    return { ...state, kernelMemoryMaximumBytes };
+  }
   const { kernelMemoryMaximumBytes: _dropped, ...rest } = state;
   return rest as T;
 }

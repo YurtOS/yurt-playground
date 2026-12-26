@@ -118,7 +118,7 @@ export type NotebookKernelToWorker =
     isolated: boolean;
     /** Seal this often while a cell runs; 0 disables. */
     sealEveryMs?: number;
-    /** Keep the kernel's default 1 GiB maximum even under a small cap: a
+    /** Give the kernel at least the default 1 GiB even under a small cap: a
      * tablet, or a phone on `?memory=1g` (src/device.ts fullKernelMemory). */
     fullKernelMemory?: boolean;
     /** What the kernel plans its memory as (src/device.ts
