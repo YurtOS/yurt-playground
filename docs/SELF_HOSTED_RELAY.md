@@ -6,8 +6,10 @@ The sandbox in a browser tab has no network of its own. When its user turns
 you can run your own relay and point your page at it, with no change to the
 source.
 
-This page covers the relay only. To serve your own packages, see
-`docs/SELF_HOSTED_PACKAGES.md`.
+[Your own server](SELF_HOSTED_SERVER.md) has a relay in it that takes a list of
+names: use that unless you build and serve the page yourself. (Such a list
+narrows what a sandbox can reach. It does not stop an agent that is trying to
+send data out.) This page covers a relay on its own.
 
 ## What you run
 
