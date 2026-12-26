@@ -206,6 +206,7 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
     // state moved on; only a message after that is worth keeping. A
     // failure is kept: clearing it left a sandbox that did not boot (an
     // image without python3) with an empty line and no word of why.
+    if (state.state === "booting") clearError(); // a restart
     if (state.state === "running" && state.notSuspended !== undefined) {
       error = state.notSuspended;
       statusLine.textContent = error;

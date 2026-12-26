@@ -713,8 +713,9 @@ async function sealOnce(): Promise<void> {
       attachments: { cells: structuredClone(cells) },
     }, NOTEBOOK_KEY);
     await storeInFlight;
-    // A Suspend waiting for this seal has the panel say so.
-    if (!suspending) {
+    // A Suspend waiting for this seal, or a restart that took its guest, has
+    // the panel say so.
+    if (!suspending && live === current) {
       post({
         type: "snapshot",
         snapshot: { state: "running", restoredFrom, sealedAt },
@@ -1275,8 +1276,12 @@ async function resume(): Promise<void> {
   }
 }
 
+/** The guest a failed restart killed: its kernel is up, so the next restart
+ *  tries again in it. */
+let respawnIn: Live | undefined;
+
 async function restart(): Promise<void> {
-  const current = live;
+  const current = live ?? respawnIn;
   if (current === undefined) {
     // Nothing to restart: the kernel failed to start. Said, so the restart
     // that asked does not wait for a ready that never comes. (While it is
@@ -1290,6 +1295,7 @@ async function restart(): Promise<void> {
   // No seal or Suspend takes this guest from here on, and one under way
   // drops its image; cells sent meanwhile wait for the new guest.
   live = undefined;
+  respawnIn = undefined;
   post({ type: "snapshot", snapshot: { state: "booting" } });
   current.stopPump();
   try {
@@ -1301,10 +1307,10 @@ async function restart(): Promise<void> {
   // already storing is waited for, so the clear lands after it.
   sealGeneration++;
   if (storeInFlight !== undefined) await storeInFlight.catch(() => {});
-  await clearSnapshot(NOTEBOOK_KEY);
   restoredFrom = undefined;
   completedPending = undefined;
   try {
+    await clearSnapshot(NOTEBOOK_KEY);
     const { process, pty, stopPump } = await spawnCellServer(current.mk);
     live = { ...current, process, pty, stopPump };
     cells.executionCount = 0;
@@ -1312,11 +1318,13 @@ async function restart(): Promise<void> {
     post({ type: "jupyter-restarted" });
     runNextCell();
   } catch (error) {
-    // Also what a later restart is told: there is no guest any more.
-    startFailure = `restart failed: ${
-      error instanceof Error ? error.message : String(error)
-    }`;
-    post({ type: "error", message: startFailure });
+    respawnIn = current;
+    post({
+      type: "error",
+      message: `restart failed: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    });
   }
 }
 
