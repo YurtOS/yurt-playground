@@ -127,6 +127,8 @@ repository's files, or to Yurt's repository.
   repository. The Python notebook installs `zsh`, `make`, `jq`, `sqlite`, `zstd`
   and `xz` with the set. Publish all of these and the packages they depend on
   (from YurtOS/yurt-packages, re-signed by you) or those notebooks do not start.
+  Resuming a suspended notebook needs only the `python` and `python-seal` it was
+  suspended with.
 - **Snapshots still come from Yurt.** The prebuilt snapshots the page offers are
   YurtOS/yurt-playground releases, not packages.
 - **One repository.** The page fetches from one repository. Your image may trust

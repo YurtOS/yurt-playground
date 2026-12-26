@@ -177,6 +177,7 @@ Deno.test("only an install with the browser's interpreter is kept for later visi
       .test(source),
     true,
   );
+  assertEquals(source.split("between.after").length, 2);
 });
 
 Deno.test("a slim image pin is an artifact pin like the others", () => {

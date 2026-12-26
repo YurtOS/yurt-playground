@@ -218,11 +218,17 @@ export function verifySnapshotPins(
         ),
       );
       const held = new Set(pin.contents.packages.map((p) => p.name));
-      if (
-        inKey.has(BROWSER_PYTHON_PACKAGE) !== held.has(BROWSER_PYTHON_PACKAGE)
-      ) {
+      const browser = `${BROWSER_PYTHON_PACKAGE}@`;
+      const keyed = set.slice(set.indexOf("/") + 1).split("+")
+        .find((part) => part.startsWith(browser))?.split(":")[0];
+      const has = pin.contents.packages
+        .map((p) => `${p.name}@${p.version}-${p.build}`)
+        .find((spec) => spec.startsWith(browser));
+      if (keyed !== has) {
         problems.push(
-          `${kind}: only one of its Python set key and its packages has ${BROWSER_PYTHON_PACKAGE}`,
+          `${kind}: its Python set key has ${
+            keyed ?? `no ${BROWSER_PYTHON_PACKAGE}`
+          }, its packages ${has ?? "none"}`,
         );
       }
       if (TOOL_PACKAGES.some((name) => inKey.has(name))) {
