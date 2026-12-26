@@ -242,7 +242,11 @@ if (import.meta.main) {
     // Said also when the start that dropped it fails, once one works.
     await context.route("**/demo/cell_server.py", (route) => route.abort());
     page = await open(undefined, "failed");
-    if (!/restart/i.test(await panelText(page))) {
+    if (
+      !/restart the kernel.*was discarded: .*; then: /s.test(
+        await panelText(page),
+      )
+    ) {
       fail(`a failed start: ${await panelText(page)}`);
     }
     await context.unroute("**/demo/cell_server.py");

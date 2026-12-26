@@ -1539,13 +1539,12 @@ async function start(): Promise<void> {
     // try is refused too, maybe for the kernel's own memory. That error looks
     // like a broken image, and the stored notebook would be dropped for it.
     const reload = isGuestMemoryRefusal(error) || !isolatedPage;
-    startFailure = {
-      message: error instanceof Error ? error.message : String(error),
-      reload,
-      restarting: false,
-    };
+    // With the notebook it dropped, if it did: after a reload nothing knows.
+    const message = (discarded === undefined ? "" : `${discarded}; then: `) +
+      (error instanceof Error ? error.message : String(error));
+    startFailure = { message, reload, restarting: false };
     post({ type: "snapshot", snapshot: { state: "failed", reload } });
-    throw error;
+    throw new Error(message, { cause: error });
   }
 }
 
