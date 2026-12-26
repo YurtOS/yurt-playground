@@ -275,15 +275,16 @@ reach the internet.
 One line of JSON for each event, on stdout, for your own log system. It never
 holds content, the code, a cookie or a token.
 
-| `event`                      | What it says                                                                                             |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `start`                      | the version and the settings, without the code                                                           |
-| `package index`              | until when your copy's index is good (`expires`), and when `pkg` refuses it (`refused`)                  |
-| `sign-in`, `refused sign-in` | the address; for a sign-in the new session                                                               |
-| `lookup`                     | session, name, whether it was allowed                                                                    |
-| `connection`                 | session, address, port, the listed names that led to it, bytes each way, how long, or why it was refused |
-| `package file`               | session, path, status and size                                                                           |
-| `not recorded`               | how many more of the limited events (below) there were in a minute than are written                      |
+| `event`                      | What it says                                                                                          |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `start`                      | the version and the settings, without the code                                                        |
+| `package index`              | until when your copy's index is good (`expires`), and when `pkg` refuses it (`refused`)               |
+| `sign-in`, `refused sign-in` | the address; for a sign-in the new session                                                            |
+| `lookup`                     | session, name, whether it was allowed                                                                 |
+| `connecting`                 | session, address, port and the listed names that led to it, before a connection is made               |
+| `connection`                 | when it is over: session, address, port, those names, bytes each way, how long, or why it was refused |
+| `package file`               | session, path, status and size                                                                        |
+| `not recorded`               | how many more of the limited events (below) there were in a minute than are written                   |
 
 It shows what left through your server. It does not show what happened inside a
 sandbox: that is in the user's browser, which the user controls.
