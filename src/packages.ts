@@ -1491,8 +1491,9 @@ type InstallOptions = {
   /** {@link INSTALL_RUN_CEILING_MS}; shorter in tests. */
   runCeilingMs?: number;
   /** Told the exact releases a set or pinned list resolved to, from the
-   * install's own index read: what this install puts in the sandbox. */
-  resolved?: (releases: readonly PinnedRelease[]) => void;
+   * install's own index read, and that index's number: what this install
+   * puts in the sandbox, from the index `pkg` checks. */
+  resolved?: (releases: readonly PinnedRelease[], indexVersion: number) => void;
   /** Called after the downloads, right before the run that installs. */
   installing?: () => void;
   /** {@link PROGRESS_EVERY_MS}; shorter in tests. */
@@ -1574,7 +1575,9 @@ async function installWatched(
     : "set" in request
     ? resolveSet(catalog, request.set, request.installed)
     : request.releases;
-  if (exact !== undefined) options.resolved?.(exact);
+  if (exact !== undefined) {
+    options.resolved?.(exact, catalog.index.index_version);
+  }
   const pinned = exact === undefined
     ? undefined
     : new Map(exact.map((release) => [release.name, release]));

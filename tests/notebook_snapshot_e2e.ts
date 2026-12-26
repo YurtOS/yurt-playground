@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { ensureBundle } from "../scripts/serve.ts";
 import { PYTHON_SEAL_NAME } from "../src/image_parts.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
+import { NOTEBOOK_KEY } from "../src/snapshot_store.ts";
 import { PACKAGE_REPO_URL } from "../src/packages.ts";
 import { Buffer } from "node:buffer";
 
@@ -190,6 +191,73 @@ if (import.meta.main) {
         }`,
       );
       await other.close();
+    }
+
+    // A set whose signatures this browser verified is not verified again: a
+    // second visit, with nothing suspended, starts without pkg (#540). Nor is
+    // the index it reads then: its number must not reach the stored image,
+    // which every start under a real, lower one would refuse to touch.
+    if (slim) {
+      await context.addInitScript(() => {
+        const said: string[] = [];
+        Object.assign(globalThis, { yurtPanelSaid: said });
+        setInterval(() => {
+          const text = document.querySelector(".yurt-snapshot-status")
+            ?.textContent;
+          if (text && text !== said.at(-1)) said.push(text);
+        }, 20);
+      });
+      const FORGED = 999_999;
+      // `reads`: how many of the visit's reads of the index are forged. The
+      // first is the page's own; pkg then checks another one.
+      const pkgRan = async (reads: number) => {
+        const index = `${PACKAGE_REPO_URL}index.json`;
+        await context.route(index, async (r) => {
+          const real = repo === undefined
+            ? await (await r.fetch()).body()
+            : Buffer.from(await Deno.readFile(join(repo, "index.json")));
+          await r.fulfill({
+            body: reads-- > 0
+              ? JSON.stringify({
+                ...JSON.parse(real.toString()),
+                index_version: FORGED,
+              })
+              : real,
+            headers: { "access-control-allow-origin": "*" },
+          });
+        });
+        const visit = await openNotebook();
+        await visit.locator(".yurt-snapshot-suspend").click();
+        await waitForPanelState(visit, "suspended", 60_000);
+        const under = await visit.evaluate(async (key) => {
+          const done = <T>(r: IDBRequest<T>) =>
+            new Promise<T>((resolve, reject) => {
+              r.onsuccess = () => resolve(r.result);
+              r.onerror = () => reject(r.error);
+            });
+          const db = await done(indexedDB.open("yurt-snapshot-demo"));
+          const store = db.transaction("images", "readwrite")
+            .objectStore("images");
+          const stored = await done(store.get(key));
+          await done(store.delete(key));
+          db.close();
+          return stored.indexVersion;
+        }, NOTEBOOK_KEY);
+        if (typeof under !== "number" || under === FORGED) {
+          fail(`the image is stored under an unverified index: ${under}`);
+        }
+        await context.unroute(index);
+        const said = await visit.evaluate(() =>
+          (globalThis as unknown as { yurtPanelSaid: string[] }).yurtPanelSaid
+        );
+        await visit.close();
+        return said.some((text) => text.includes("pkg install"));
+      };
+      if (!await pkgRan(1)) fail("the first visit did not verify its set");
+      if (await pkgRan(Infinity)) {
+        fail("a second visit verified the same set again");
+      }
+      console.log("notebook snapshot e2e: a verified set is verified once");
     }
 
     let page = await openNotebook();

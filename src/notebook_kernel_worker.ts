@@ -47,6 +47,8 @@ import {
   fetchRelease,
   installPackage,
   loadCatalog,
+  PACKAGE_REPO_URL,
+  packageRepoId,
   type PinnedRelease,
   resolveSet,
   TRUSTED_REPOS_PATH,
@@ -80,10 +82,13 @@ import {
   leaderOf,
   loadSnapshot,
   NOTEBOOK_KEY,
+  recordVerified,
   sealedUnderNewerIndex,
   sha256Hex,
   type StoredSnapshot,
   storeSnapshot,
+  verifiedSetKey,
+  verifiedUnder,
 } from "./snapshot_store.ts";
 import { splitGuestLine, takeLines } from "./notebook_frames.ts";
 import { interruptGroup } from "./notebook_interrupt.ts";
@@ -749,7 +754,7 @@ async function sealOnce(): Promise<void> {
       sealedAt,
       kernelSha256: current.kernelSha256,
       pythonSet: sealSet?.id,
-      indexVersion: sealCatalog?.index.index_version,
+      indexVersion: setIndexVersion,
       attachments: { cells: structuredClone(cells) },
     }, NOTEBOOK_KEY);
     await storeInFlight;
@@ -867,6 +872,10 @@ type SealSet = {
 let sealSet: SealSet | undefined;
 /** The checked catalog `sealSet` was resolved from. */
 let sealCatalog: Catalog | undefined;
+/** The index_version the running guest's set was verified under, stored with
+ * its seals. Not `sealCatalog`'s: this page cannot check the index's signature,
+ * and a forged number would make later starts wait for an index that new. */
+let setIndexVersion: number | undefined;
 /** Why the last `start` failed, for a restart asked for after it. */
 let startFailure: string | undefined;
 
@@ -947,9 +956,13 @@ function sealCache() {
  * already ships is not fetched, so not named: its standard library is
  * staged from the image (src/python_install.ts `sealVerification`). The archives it
  * verified are the bytes this kernel then reads, from the same cache by the
- * same sha256. A refusal is the boot's failure, named.
+ * same sha256. A refusal is the boot's failure, named. Returns the number of
+ * the index pkg checked: not the one the page read before, which nobody did.
  */
-async function verifySealSet(set: SealSet, isolated: boolean): Promise<void> {
+async function verifySealSet(
+  set: SealSet,
+  isolated: boolean,
+): Promise<number> {
   status(`verifying the Python ${set.label} set (pkg install)`);
   const session = await bootPlayground({
     isolated,
@@ -973,6 +986,7 @@ async function verifySealSet(set: SealSet, isolated: boolean): Promise<void> {
       await installedReleases(session.files) ?? [],
       set.stdlibFromImage,
     );
+    let indexVersion: number | undefined;
     await installPackage(
       {
         label: "Suspend/Resume",
@@ -989,8 +1003,10 @@ async function verifySealSet(set: SealSet, isolated: boolean): Promise<void> {
         trustedReposPath: TRUSTED_REPOS_PATH,
         // This sandbox goes when the check ends: nothing to recover.
         recoverAfterStall: false,
+        resolved: (_, version) => indexVersion = version,
       },
     );
+    return indexVersion!;
   } catch (error) {
     throw new Error(
       `Suspend/Resume is not available: the Python ${set.label} set did not verify: ${
@@ -1296,7 +1312,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
       sealedAt,
       kernelSha256: current.kernelSha256,
       pythonSet: sealSet?.id,
-      indexVersion: sealCatalog?.index.index_version,
+      indexVersion: setIndexVersion,
       attachments: { cells: structuredClone(cells) },
     }, NOTEBOOK_KEY);
     await storeInFlight;
@@ -1464,15 +1480,26 @@ async function restart(): Promise<void> {
   }
 }
 
-/** Whether this page had `pkg` verify the set. Not when it began by resuming:
- *  that runs what its snapshot holds, sealed from verified bytes. */
-let setVerified = false;
-
-/** A fresh boot runs the set's interpreter and stdlib: verified first. */
+/** A fresh boot runs the set's interpreter and stdlib: verified first. (A
+ * resume runs what its snapshot holds, sealed from verified bytes.) Most of a
+ * start's time, so once a week per set (VERIFIED_FOR_MS): its archives are
+ * still checked against the sha256s that were verified, wherever they are
+ * read. */
 async function bootVerified(): Promise<Live> {
-  if (sealSet !== undefined && !setVerified) {
-    await verifySealSet(sealSet, isolatedPage);
-    setVerified = true;
+  if (sealSet !== undefined) {
+    const key = verifiedSetKey({
+      pythonSet: sealSet.id,
+      // A set is only resolved on a site that pins one.
+      slimImage: (await playgroundPins()).browserImage!.sha256,
+      stdlibFromImage: sealSet.stdlibFromImage,
+      repoUrl: PACKAGE_REPO_URL,
+      repoId: await packageRepoId(),
+    });
+    setIndexVersion = await verifiedUnder(key);
+    if (setIndexVersion === undefined) {
+      setIndexVersion = await verifySealSet(sealSet, isolatedPage);
+      await recordVerified(key, setIndexVersion);
+    }
   }
   return await bootFresh(kernelBytes!, kernelSha!);
 }
@@ -1535,6 +1562,7 @@ async function start(isolated: boolean): Promise<void> {
         stored.attachments?.cells as CellState | undefined,
       );
       restoredFrom = stored.sealedAt;
+      setIndexVersion = stored.indexVersion;
       post({
         type: "snapshot",
         snapshot: { state: "running", restoredFrom },

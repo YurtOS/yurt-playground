@@ -4,6 +4,9 @@ import {
   sealedUnderNewerIndex,
   type StoredSnapshot,
   storeSnapshot,
+  verificationHolds,
+  VERIFIED_FOR_MS,
+  verifiedSetKey,
 } from "../src/snapshot_store.ts";
 
 Deno.test("a store the browser aborts is refused with the transaction's error", async () => {
@@ -51,4 +54,56 @@ Deno.test("the watched process of a restored image is the recorded one, not the 
   assertEquals(leaderOf([{ pid: 2 }], undefined), { pid: 2 });
   assertThrows(() => leaderOf(image, 9), Error, "does not hold process 9");
   assertThrows(() => leaderOf([], undefined), Error, "holds no process");
+});
+
+Deno.test("a verification counts for a week, for the same releases, image and repository", () => {
+  const verified = {
+    pythonSet: "python@1-yurt_1:aa;python-seal@1-yurt_1:bb",
+    slimImage: "i",
+    stdlibFromImage: false,
+    repoUrl: "https://repo.example/",
+    repoId: undefined,
+  };
+  const key = verifiedSetKey(verified);
+  const at = 1_000_000_000_000;
+  assertEquals(
+    verificationHolds({ key, at, indexVersion: 160 }, key, at + 1),
+    160,
+  );
+  assertEquals(
+    verificationHolds(
+      { key, at, indexVersion: 160 },
+      key,
+      at + VERIFIED_FOR_MS,
+    ),
+    undefined,
+  );
+  // A clock set back, or a record this page did not write.
+  assertEquals(
+    verificationHolds({ key, at, indexVersion: 160 }, key, at - 1),
+    undefined,
+  );
+  for (
+    const record of [undefined, null, key, { key }, { key, at }, {
+      at,
+      indexVersion: 160,
+    }]
+  ) {
+    assertEquals(verificationHolds(record, key, at), undefined);
+  }
+  for (
+    const other of [
+      { pythonSet: "python@1-yurt_1:aa;python-seal@1-yurt_1:cc" },
+      { slimImage: "j" },
+      { stdlibFromImage: true },
+      { repoUrl: "https://other.example/" },
+      { repoId: "other" },
+    ]
+  ) {
+    const now = verifiedSetKey({ ...verified, ...other });
+    assertEquals(
+      verificationHolds({ key, at, indexVersion: 160 }, now, at),
+      undefined,
+    );
+  }
 });
