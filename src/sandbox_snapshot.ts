@@ -193,6 +193,12 @@ export function sealVersionRefusal(
     return "names a realtimeOffsetNs beyond u64";
   }
   if (!Array.isArray(manifest.hostWaits)) return "names no hostWaits list";
+  if (
+    !Array.isArray(manifest.sharedBackings) ||
+    !manifest.sharedBackings.every((backing) =>
+      typeof backing?.id === "bigint" && backing.bytes instanceof Uint8Array
+    )
+  ) return "names no sharedBackings list";
   return undefined;
 }
 
@@ -275,10 +281,24 @@ export async function encodeSandboxSnapshot(
     manifest.memorySha256 = await sha256Sliced(kernelMemory);
     manifest.signature = await sign(manifestSigningBytes(manifest));
   }
+  const manifestBytes = new TextEncoder().encode(
+    JSON.stringify(manifest, replacer),
+  );
+  if (manifestBytes.byteLength > MANIFEST_MAX) {
+    const shared = image.sharedBackings.reduce(
+      (sum, { bytes }) => sum + bytes.byteLength,
+      0,
+    );
+    throw new Error(
+      `a sandbox snapshot's manifest is over ${MANIFEST_MAX} bytes: the sandbox holds ${
+        (shared / MANIFEST_MAX).toFixed(1)
+      } MiB of shared memory`,
+    );
+  }
   return await writeZip([
     {
       name: MANIFEST,
-      bytes: new TextEncoder().encode(JSON.stringify(manifest, replacer)),
+      bytes: manifestBytes,
       deflate: false,
     },
     ...(rootStore === undefined
