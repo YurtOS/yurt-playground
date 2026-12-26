@@ -48,6 +48,8 @@ type PlaygroundKernelBridge = {
 
 type SnapshotState =
   | { state: "booting" }
+  /** The start or restart failed; a restart tries again. */
+  | { state: "failed" }
   /** `notSuspended`: why the Suspend just asked for was refused. */
   | {
     state: "running";
@@ -148,6 +150,8 @@ function describeSnapshot(state: SnapshotState): string {
   switch (state.state) {
     case "booting":
       return "booting the sandbox…";
+    case "failed":
+      return "not started; restart the kernel to try again";
     case "running": {
       // Both can hold: a resumed kernel keeps sealing while cells run, and
       // the line must say so, or the tab looks unsafe to close.

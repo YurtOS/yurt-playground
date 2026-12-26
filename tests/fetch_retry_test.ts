@@ -1,7 +1,7 @@
-import { assertEquals, assertRejects } from "@std/assert";
-import { fetchRetryingBusy } from "../src/fetch_retry.ts";
+import { assert, assertEquals, assertRejects } from "@std/assert";
+import { BUSY_WAITS_MS, fetchRetryingBusy } from "../src/fetch_retry.ts";
 import { fetchWithProgress } from "../src/packages.ts";
-import { relayReply } from "../src/pkg_relay.ts";
+import { relayReply, STALL_MS } from "../src/pkg_relay.ts";
 
 /** Answers with each status in turn, and counts the requests. */
 function answers(...statuses: number[]) {
@@ -72,4 +72,11 @@ Deno.test("the page's own downloads and pkg's both ask a busy host again", async
   } finally {
     globalThis.fetch = real;
   }
+});
+
+Deno.test("a host busy for 20 seconds is waited out, within the relay's stall limit", () => {
+  const waited = BUSY_WAITS_MS.reduce((sum, ms) => sum + ms, 0);
+  assert(waited >= 20_000, `${waited} ms`);
+  // The relay ends a fetch that long without data; the tries take time too.
+  assert(waited <= STALL_MS - 5_000, `${waited} ms`);
 });

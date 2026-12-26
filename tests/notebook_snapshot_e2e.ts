@@ -118,7 +118,10 @@ if (import.meta.main) {
     // The plugin boots (or restores) the sandbox; the panel says when it
     // is running and the kernel has answered (idle -- or already busy
     // again, when a reopened notebook re-ran its cell in the same turn).
-    await waitForPanelState(page, "running", 420_000).catch(async (error) => {
+    await Promise.race([
+      waitForPanelState(page, "running", 420_000),
+      waitForPanelState(page, "failed", 420_000).then(() => fail("it failed")),
+    ]).catch(async (error) => {
       const panel = await page.locator(".yurt-snapshot-panel").textContent()
         .catch(() => null);
       throw new Error(`the kernel did not start (panel: ${panel}): ${error}`);
@@ -258,6 +261,68 @@ if (import.meta.main) {
         fail("a second visit verified the same set again");
       }
       console.log("notebook snapshot e2e: a verified set is verified once");
+
+      // The package host is busy for longer than the page asks again (#556):
+      // the panel says so, and a Restart starts the notebook, the suspended
+      // one if there is one.
+      const busy = "https://raw.githubusercontent.com/**";
+      const openWhileBusy = async () => {
+        await context.route(busy, (r) => r.fulfill({ status: 503 }));
+        const visit = await context.newPage();
+        await visit.goto(notebookUrl, { waitUntil: "domcontentloaded" });
+        await waitForPanelState(visit, "failed", 90_000).catch(async () =>
+          fail(
+            `a busy package host leaves the panel at: ${await visit.locator(
+              ".yurt-snapshot-panel",
+            ).innerText()}`,
+          )
+        );
+        const said = await visit.locator(".yurt-snapshot-panel").innerText();
+        if (!/HTTP 503/.test(said) || !/[Rr]estart the kernel/.test(said)) {
+          fail(`the panel does not say why, or what to do: ${said}`);
+        }
+        await context.unroute(busy);
+        await visit.locator('[data-jp-item-name="restart"] button').click();
+        await visit.locator(".jp-Dialog .jp-mod-accept").click();
+        await waitForPanelState(visit, "running", 420_000).catch(async () =>
+          fail(
+            `a failed start cannot be tried again: ${await visit.locator(
+              ".yurt-snapshot-panel",
+            ).innerText()}`,
+          )
+        );
+        return visit;
+      };
+      const cellSays = async (visit: Page, code: string, want: string) => {
+        const cell = visit.locator(".jp-CodeCell").nth(1);
+        await cell.locator(".cm-content").fill(code);
+        await visit.keyboard.press("Shift+Enter");
+        await cell.locator(".jp-OutputArea", { hasText: want }).first()
+          .waitFor({ timeout: 40_000 }).catch(async () =>
+            fail(`no "${want}" in: ${await cell.innerText()}`)
+          );
+      };
+      let visit = await openWhileBusy();
+      await cellSays(visit, "kept = 41; print('kept', kept)", "kept 41");
+      await visit.locator(".yurt-snapshot-suspend").click();
+      await waitForPanelState(visit, "suspended", 60_000);
+      await visit.close();
+      visit = await openWhileBusy();
+      await cellSays(visit, "print('still', kept + 1)", "still 42");
+      await visit.evaluate(() =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open("yurt-snapshot-demo");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction("images", "readwrite");
+            tx.objectStore("images").clear();
+            tx.oncomplete = () => resolve(open.result.close());
+            tx.onerror = () => reject(tx.error);
+          };
+        })
+      );
+      await visit.close();
+      console.log("notebook snapshot e2e: a failed start was tried again");
     }
 
     let page = await openNotebook();
