@@ -194,6 +194,39 @@ if (import.meta.main) {
 
     let page = await openNotebook();
 
+    // A shell command, suspended while it runs, finishes once resumed.
+    const second = () => page.locator(".jp-CodeCell").nth(1);
+    const secondCode = await second().locator(".cm-content").innerText();
+    await second().locator(".cm-content").fill(
+      "import subprocess; subprocess.run('for i in 1 2 3 4 5 6; do echo tick $i; sleep 1; done; uname', shell=True, capture_output=True, text=True).stdout",
+    );
+    await page.keyboard.press("Shift+Enter");
+    await page.waitForTimeout(2_000);
+    await page.locator(".yurt-snapshot-suspend").click();
+    await waitForPanelState(page, "suspended", 60_000);
+    await page.locator(".yurt-snapshot-resume").click();
+    await waitForPanelState(page, "running", 60_000);
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
+          ".jp-OutputArea",
+        )?.textContent?.includes(
+          "tick 1\\ntick 2\\ntick 3\\ntick 4\\ntick 5\\ntick 6\\nLinux",
+        ) === true,
+      undefined,
+      { timeout: 60_000 },
+    ).catch(async () =>
+      fail(
+        `the shell command did not finish after a resume: ${await second()
+          .innerText()} (panel: ${await page.locator(".yurt-snapshot-panel")
+          .innerText()})`,
+      )
+    );
+    await second().locator(".cm-content").fill(secondCode);
+    console.log(
+      "notebook snapshot e2e: a shell command finished after suspend and resume",
+    );
+
     // Run the primes cell.
     await page.locator(".jp-CodeCell").first().click();
     await page.keyboard.press("Shift+Enter");
@@ -203,11 +236,15 @@ if (import.meta.main) {
     // the sandbox is restored from that seal, the plugin re-runs the cell
     // the guest never stopped running, and it continues -- numbering
     // unbroken, the primes printed before the seal shown again first.
+    // One sealed since: the shell cell's own seals do not hold this cell.
+    const running = Date.now();
     await page.waitForFunction(
-      () =>
-        document.querySelector<HTMLElement>(".yurt-snapshot-panel")?.dataset
-          .sealedAt !== undefined,
-      undefined,
+      (since) =>
+        Number(
+          document.querySelector<HTMLElement>(".yurt-snapshot-panel")?.dataset
+            .sealedAt,
+        ) > since,
+      running,
       { timeout: 60_000 },
     );
     const atClose = await primesPrinted(page);
