@@ -922,9 +922,10 @@ let sealCatalog: Catalog | undefined;
  * and a forged number would make later starts wait for an index that new. */
 let setIndexVersion: number | undefined;
 /** How the last start or restart failed. A restart starts again, unless only a
- * `reload` helps; after a failed restart, never from the stored notebook. */
+ * `reload` helps; not from the stored notebook (`dropStored`) after a failed
+ * restart, or when that could not be read. */
 let startFailure:
-  | { message: string; reload: boolean; restarting: boolean }
+  | { message: string; reload: boolean; dropStored: boolean }
   | undefined;
 
 /** The python-seal release for this kernel, or `undefined` on the full image.
@@ -1509,8 +1510,9 @@ async function restart(): Promise<void> {
     // answers.)
     if (startFailure === undefined) return;
     if (startFailure.reload) throw new Error(startFailure.message);
-    // Dropped by the restart that failed, unless that is what failed.
-    if (startFailure.restarting) await clearSnapshot(recordKey);
+    // A restart that failed dropped it, unless that is what failed; or it could
+    // not be read.
+    if (startFailure.dropStored) await clearSnapshot(recordKey);
     // Cells sent since it failed.
     failAllCells("Kernel restarted before the request completed");
     cells.executionCount = 0;
@@ -1557,7 +1559,7 @@ async function restart(): Promise<void> {
         error instanceof Error ? error.message : String(error)
       }`,
       reload: isGuestMemoryRefusal(error),
-      restarting: true,
+      dropStored: true,
     };
     post({
       type: "snapshot",
@@ -1606,7 +1608,7 @@ async function start(): Promise<void> {
     // With the notebook it dropped, if it did: after a reload nothing knows.
     const message = (discarded === undefined ? "" : `${discarded}; then: `) +
       (error instanceof Error ? error.message : String(error));
-    startFailure = { message, reload, restarting: false };
+    startFailure = { message, reload, dropStored: unreadable };
     post({ type: "snapshot", snapshot: { state: "failed", reload } });
     throw new Error(message, { cause: error });
   }
@@ -1615,7 +1617,11 @@ async function start(): Promise<void> {
 /** Whether the stored notebook is this page's: no other tab can start. */
 let claimed = false;
 
+/** The start failed at reading the stored notebook: a Restart drops it. */
+let unreadable = false;
+
 async function startOnce(): Promise<void> {
+  unreadable = false;
   if (!isolatedPage) throw new Error("not crossOriginIsolated");
   if (!claimed) {
     if (await claimSandbox(PRESENCE_CHANNEL) === undefined) {
@@ -1628,7 +1634,16 @@ async function startOnce(): Promise<void> {
   kernelBytes = await fetchPlaygroundBytes("./yurt_kernel.wasm");
   const kernelSha256 = await sha256Hex(kernelBytes);
   kernelSha = kernelSha256;
-  let stored = await loadSnapshot(recordKey);
+  let stored = await loadSnapshot(recordKey).catch((error) => {
+    unreadable = true;
+    throw new Error(
+      "the suspended notebook could not be read; reload to try again, or " +
+        `restart the kernel to discard it (${
+          error instanceof Error ? error.message : String(error)
+        })`,
+      { cause: error },
+    );
+  });
   // An image of another kernel build is dropped below, so it is no reason to
   // stay on an older python-seal.
   seal = await resolveSeal(

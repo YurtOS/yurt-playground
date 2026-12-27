@@ -935,6 +935,14 @@ if (import.meta.main) {
     /** A cell in progress until it is interrupted. */
     const SLEEPS = "import time\nwhile True: time.sleep(0.2)";
 
+    /** A cell's error shows before the cell ends, and JupyterLite drops,
+     * without a word, a cell already waiting when one ends in an error. */
+    const secondEnds = () =>
+      page.waitForFunction(() =>
+        !document.querySelectorAll(".jp-CodeCell")[1]
+          ?.querySelector(".jp-InputPrompt")?.textContent?.includes("*")
+      );
+
     // Queued behind a cell in progress, then interrupted while suspended: it
     // does not run on Resume. JupyterLite sends the kernel one cell at a time,
     // so only a reopened notebook queues one: behind the cell it does not have.
@@ -972,6 +980,7 @@ if (import.meta.main) {
         "KeyboardInterrupt",
         "an interrupt while suspended did not reach the cell in progress",
       );
+      await secondEnds();
       await runSecond("print('still here', 6 * 7)");
       await secondPrints("still here 42", "no cell runs after the interrupt");
       console.log("notebook snapshot e2e: interrupted while suspended");
@@ -1039,6 +1048,7 @@ if (import.meta.main) {
         "KeyboardInterrupt",
         "an interrupt while the image was stored was lost",
       );
+      await secondEnds();
       const idle = await suspendSaying(false);
       if (/waiting for the cell/.test(idle) || !/storing/.test(idle)) {
         fail(`the panel during a Suspend with no cell: ${idle}`);
@@ -1107,12 +1117,20 @@ print(f"ended: {run}")`;
 
     // More than the browser stores: it aborts the transaction.
     const tooBig = async () => {
-      await runSecond(
-        "import os; big = os.urandom(1 << 20) * 200; print('big', len(big))",
-      );
-      await secondPrints("big 209715200", "the big cell");
+      await runSecond("big = 1; print('big', big)");
+      await secondPrints("big 1", "the cell before the refused Suspend");
+      const { origin } = new URL(page.url());
+      const devtools = await page.context().newCDPSession(page);
+      await devtools.send("Storage.overrideQuotaForOrigin", {
+        origin,
+        quotaSize: 1 << 20,
+      });
+      // How long Chrome goes by the room it last saw.
+      await page.waitForTimeout(31_000);
       await panelButton("suspend").click();
       await panelSays("not suspended");
+      await devtools.send("Storage.overrideQuotaForOrigin", { origin });
+      await devtools.detach();
       console.log(
         `notebook snapshot e2e: too big to store: ${await page.locator(
           ".yurt-snapshot-status",

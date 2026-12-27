@@ -261,7 +261,7 @@ jobs:
       fail-fast: false
       # Keep in step with scripts/ci-shards.ts; layout_test.ts asserts it.
       matrix:
-        shard: [python, guest, fast]
+        shard: [python, notebook, guest, fast]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
