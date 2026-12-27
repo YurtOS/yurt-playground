@@ -39,6 +39,7 @@ import {
   NETWORK_CONFIG_PATH,
   networkConfigJson,
 } from "../src/network_config.ts";
+import { checkNotebookFile } from "./lib/notebook_release.ts";
 import { checkSnapshotFile, kernelRootIsStore } from "./lib/snapshot_file.ts";
 import {
   PREVIEW_SNAPSHOT_KINDS,
@@ -56,10 +57,10 @@ import {
   withBeacon,
 } from "../src/web_analytics.ts";
 import {
+  pinnedNotebookImage,
   pinnedSnapshot,
-  SNAPSHOT_KIND_NAMES,
-  SNAPSHOT_KINDS,
-  type SnapshotKind,
+  RELEASE_KINDS,
+  type ReleaseKind,
   SnapshotMismatch,
 } from "../src/sandbox_snapshot.ts";
 
@@ -222,14 +223,14 @@ async function writeImageParts(
 export async function snapshotMatchesPins(
   path: string,
   pins: Pins,
-  kind: SnapshotKind = "desktop",
+  kind: ReleaseKind = "desktop",
   /** Whether the kernel's root is a YurtFS store: a page restores only a
    * zip with the store then, and only one without otherwise. */
   rootStore?: boolean,
 ): Promise<boolean> {
   const leftOut = (why: string) => {
     console.warn(
-      `!!! ${SNAPSHOT_KINDS[kind].name} is NOT published: ${why}. ` +
+      `!!! ${RELEASE_KINDS[kind].name} is NOT published: ${why}. ` +
         "scripts/install-pinned-artifacts.sh fetches the pinned one; " +
         "scripts/release-snapshot.ts captures a new one.",
     );
@@ -238,15 +239,20 @@ export async function snapshotMatchesPins(
   rootStore ??= kernelRootIsStore(pins);
   let pin;
   try {
-    pin = pinnedSnapshot(pins, kind, rootStore);
+    pin = kind === "notebook"
+      ? pinnedNotebookImage(pins)
+      : pinnedSnapshot(pins, kind, rootStore);
   } catch (error) {
     if (!(error instanceof SnapshotMismatch)) throw error;
     return leftOut(error.message);
   }
-  const check = await checkSnapshotFile(path, pin.builtFrom, {
-    sha256: pin.sha256,
-    rootStore,
-  });
+  // The notebook's bytes are the pin's when its parts are (below).
+  const check = kind === "notebook"
+    ? await checkNotebookFile(path, pin.builtFrom)
+    : await checkSnapshotFile(path, pin.builtFrom, {
+      sha256: pin.sha256,
+      rootStore,
+    });
   if (!check.ok) return leftOut(check.problem);
   // The page checks each published part against the pin's own sha256
   // for it: a pin whose parts are not this file's would refuse it.
@@ -277,18 +283,17 @@ export type BuildOptions = {
   server?: boolean;
 };
 
-/** The device snapshots a build publishes when it has them: every kind,
+/** The snapshots a build publishes when it has them: every kind,
  * and on a GitHub Pages preview only {@link PREVIEW_SNAPSHOT_KINDS}. */
 export function publishedSnapshotKinds(
   options: BuildOptions,
-): readonly SnapshotKind[] {
+): readonly ReleaseKind[] {
+  const kinds = Object.keys(RELEASE_KINDS) as ReleaseKind[];
   return options.ghPagesPreview
-    ? SNAPSHOT_KIND_NAMES.filter((kind) =>
-      PREVIEW_SNAPSHOT_KINDS.includes(kind)
-    )
+    ? PREVIEW_SNAPSHOT_KINDS
     : options.server
-    ? SNAPSHOT_KIND_NAMES.filter((kind) => kind !== "playwright")
-    : SNAPSHOT_KIND_NAMES;
+    ? kinds.filter((kind) => kind !== "playwright")
+    : kinds;
 }
 
 /** The beacon token a build uses: the committed one when the build asked
@@ -416,12 +421,13 @@ export async function buildStaticSite(
       `${PYTHON_SEAL_NAME} missing; the yurt-snapshot kernel will not boot (scripts/install-pinned-artifacts.sh)`,
     );
   }
-  // Each device's sealed sandbox (src/snapshot_pin.ts SNAPSHOT_KINDS):
-  // the pinned ones, which scripts/install-pinned-artifacts.sh fetched.
-  // Optional; a page without its own boots the image.
+  // Each device's sealed sandbox and the ready notebook (src/snapshot_pin.ts
+  // RELEASE_KINDS): the pinned ones, which scripts/install-pinned-artifacts.sh fetched.
+  // Optional; a page without its own boots the image, and the notebook
+  // starts cold.
   const pins = await loadPins(join(artifactsDir, "pins.json"));
   for (const kind of publishedSnapshotKinds(options)) {
-    const { name, pinKey } = SNAPSHOT_KINDS[kind];
+    const { name, pinKey } = RELEASE_KINDS[kind];
     const snapshotPath = join(publicDir, name);
     const snapshot = await Deno.stat(snapshotPath).then(
       () => true,

@@ -1,15 +1,17 @@
 name: Release snapshots
 
 # The sealed-sandbox snapshots of a release train (desktop, tablet, go,
-# playwright), captured on hosted Linux runners instead of by hand on a Mac
-# (yurt-playground#405): each leg runs scripts/release-snapshot.ts, which
+# playwright) and its ready Suspend/Resume notebook, captured on hosted Linux
+# runners instead of by hand on a Mac (yurt-playground#405): each leg runs scripts/release-snapshot.ts, which
 # boots the page in Playwright's Chromium against the dev server, lets it
 # install its package set and seal the sandbox, checks the file decodes in
 # full and was built from the pins, restores it in Chromium and checks what it
 # holds and does (scripts/verify-snapshots.ts, #513), and only then releases it
 # and writes its pin entry with --pins-out. A failed check fails the leg: no
 # release and no entry for that kind, and no `snapshot-pins` for the train.
-# The last job merges the four entries into one `snapshot-pins` artifact
+# The notebook leg has scripts/notebook-image.ts make its file, and checks that
+# a page starts from it and runs a cell (scripts/lib/notebook_release.ts).
+# The last job merges the five entries into one `snapshot-pins` artifact
 # (`{"snapshot": ..., "tabletSnapshot": ..., ...}`: `jq -s add` of the legs'
 # files, ready to merge into artifacts/pins.json).
 #
@@ -74,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [desktop, tablet, go, playwright]
+        kind: [desktop, tablet, go, playwright, notebook]
     steps:
       - name: Inputs are well-formed
         env:
@@ -213,11 +215,11 @@ jobs:
         run: |
           set -euo pipefail
           ls entries
-          [ "$(ls entries | wc -l)" = 4 ] || { echo "::error::expected the four kinds' entries"; exit 1; }
+          [ "$(ls entries | wc -l)" = 5 ] || { echo "::error::expected the five kinds' entries"; exit 1; }
           mkdir -p out
           jq -s 'add' entries/*.json > out/snapshot-pins.json
-          # Four distinct keys, none lost to the merge.
-          [ "$(jq 'length' out/snapshot-pins.json)" = 4 ] || { echo "::error::the merge lost an entry"; exit 1; }
+          # Five distinct keys, none lost to the merge.
+          [ "$(jq 'length' out/snapshot-pins.json)" = 5 ] || { echo "::error::the merge lost an entry"; exit 1; }
           {
             echo "### snapshot-pins"
             echo

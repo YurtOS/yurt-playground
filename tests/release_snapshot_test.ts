@@ -104,9 +104,9 @@ Deno.test("the deploy fetches every snapshot, CI's jupyterlite and sandbox_file 
     true,
     "through download(), the other blobs' retry",
   );
-  // Every kind the page restores (src/snapshot_pin.ts SNAPSHOT_KINDS).
-  const { SNAPSHOT_KINDS } = await import("../src/sandbox_snapshot.ts");
-  for (const { pinKey, asset } of Object.values(SNAPSHOT_KINDS)) {
+  // Every kind a release makes (src/snapshot_pin.ts RELEASE_KINDS).
+  const { RELEASE_KINDS } = await import("../src/sandbox_snapshot.ts");
+  for (const { pinKey, asset } of Object.values(RELEASE_KINDS)) {
     assertEquals(script.includes(`${pinKey}:${asset}`), true, pinKey);
   }
   assertEquals(

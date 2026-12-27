@@ -29,16 +29,18 @@
  * Usage: deno run -A scripts/release-snapshot.ts [--kind K] [--dry-run] [--resume] [--tag TAG] [--pins-out FILE]
  *        deno run -A scripts/release-snapshot.ts --check-pin [--kind K] [--pins PATH]
  *
- *   --kind     desktop (default), tablet (a phone restores it too), go or
- *              playwright
- *              (src/snapshot_pin.ts SNAPSHOT_KINDS); go's capture installs
+ *   --kind     desktop (default), tablet (a phone restores it too), go,
+ *              playwright or notebook
+ *              (src/snapshot_pin.ts RELEASE_KINDS); go's capture installs
  *              the go package and compiles its standard library into the
  *              build cache, the slow part (captureTimeoutMs); playwright's
  *              installs node and stages playwright-core and the yurt-chrome
- *              module (src/playwright_setup.ts)
+ *              module (src/playwright_setup.ts); notebook's is
+ *              the Suspend/Resume notebook with its Python running, which no
+ *              page captures (scripts/lib/notebook_release.ts)
  *
  *   --dry-run  everything but the release and the pins write
- *   --resume   reuse public/snapshot/sandbox.seal.zip when it is a capture
+ *   --resume   (not for notebook) reuse public/snapshot/sandbox.seal.zip when it is a capture
  *              of this train and of the live Python set (a capture is never
  *              the same bytes twice, so a release cut by an earlier run
  *              matches only its own file)
@@ -74,6 +76,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureBundle, kernelRoot, servePageWithPins } from "./serve.ts";
 import { checkSnapshotFile, kernelRootIsStore } from "./lib/snapshot_file.ts";
+import {
+  captureNotebook,
+  checkNotebookFile,
+  liveNotebookSet,
+  verifyNotebook,
+} from "./lib/notebook_release.ts";
 import { verifyCapturedSnapshot } from "./verify-snapshots.ts";
 import {
   livePythonSet,
@@ -91,10 +99,14 @@ import {
 import {
   checkPythonSet,
   goSetRequest,
+  NOTEBOOK_FORMAT,
+  notebookIdentity,
+  pinnedNotebookImage,
   pinnedSnapshot,
   playwrightSetRequest,
+  RELEASE_KINDS,
+  type ReleaseKind,
   SANDBOX_SNAPSHOT_NAME,
-  SNAPSHOT_KIND_NAMES,
   SNAPSHOT_KINDS,
   snapshotHeaderFacts,
   snapshotIdentity,
@@ -226,13 +238,15 @@ export async function checkoutProblem(
 export async function snapshotPinProblem(
   pins: Pins,
   live: () => Promise<string | null | undefined>,
-  kind: SnapshotKind = "desktop",
+  kind: ReleaseKind = "desktop",
   /** Whether the pinned kernel's root is a YurtFS store: a pin of a zip
    * without one is then refused ({@link kernelRootIsStore}). */
   rootStore?: boolean,
 ): Promise<string | undefined> {
   try {
-    const pin = pinnedSnapshot(pins, kind, rootStore);
+    const pin = kind === "notebook"
+      ? pinnedNotebookImage(pins)
+      : pinnedSnapshot(pins, kind, rootStore);
     const set = await live();
     if (set === undefined) {
       say("the live package index could not be read; the pin is kept");
@@ -255,9 +269,9 @@ export const PIN_REFUSED_MARKER = "snapshot pin refused: ";
 
 /** The page's answer for the Python a snapshot of `kind` under `pins`
  * holds now: the set (desktop), python alone (tablet), Go's go package
- * (go), or node (playwright). */
-export const liveSetOf = (pins: Pins, kind: SnapshotKind = "desktop") => () =>
-  livePythonSet(
+ * (go), node (playwright), or python-seal (notebook). */
+export const liveSetOf = (pins: Pins, kind: ReleaseKind = "desktop") => () =>
+  kind === "notebook" ? liveNotebookSet(pins) : livePythonSet(
     kind === "tablet"
       ? tabletPythonRequest(pins)
       : kind === "go"
@@ -272,12 +286,14 @@ export const liveSetOf = (pins: Pins, kind: SnapshotKind = "desktop") => () =>
  * install). Before the capture, not after its minutes of install. */
 export function captureSetProblem(
   live: string | null | undefined,
-  kind: SnapshotKind = "desktop",
+  kind: ReleaseKind = "desktop",
 ): string | undefined {
   const what = kind === "go"
     ? "go package"
     : kind === "playwright"
     ? "node package"
+    : kind === "notebook"
+    ? "python-seal package"
     : "Python set";
   if (live === undefined) {
     return `cannot read the live package index (20 s): which ${what} is this?`;
@@ -292,10 +308,10 @@ export function captureSetProblem(
  * stay; release-playground.sh asks before carrying it into a train. */
 export async function checkPin(
   path = pinsPath,
-  live: (pins: Pins, kind: SnapshotKind) => () => Promise<
+  live: (pins: Pins, kind: ReleaseKind) => () => Promise<
     string | null | undefined
   > = liveSetOf,
-  kind: SnapshotKind = "desktop",
+  kind: ReleaseKind = "desktop",
   rootStore?: boolean,
 ): Promise<{ ok: true } | { ok: false; problem: string }> {
   const pins = await loadPins(path);
@@ -449,10 +465,10 @@ export async function split(file: Uint8Array, dir: string, asset = ASSET) {
 export function releaseNotes(
   train: string,
   pin: SnapshotPin,
-  kind: SnapshotKind = "desktop",
+  kind: ReleaseKind = "desktop",
 ): string {
   const built = pin.builtFrom;
-  const ASSET = SNAPSHOT_KINDS[kind].asset;
+  const ASSET = RELEASE_KINDS[kind].asset;
   const what = kind === "desktop"
     ? "the Python set was installed and precompiled"
     : kind === "tablet"
@@ -462,17 +478,29 @@ export function releaseNotes(
     : kind === "playwright"
     ? "node was installed and playwright-core and the yurt-chrome module staged in the login home"
     : "nothing was installed";
+  const notebook = kind === "notebook";
   return [
-    kind === "go"
-      ? `The sealed sandbox a desktop page restores for Go (\`?env=go\`) for ${train}: the`
-      : kind === "playwright"
-      ? `The sealed sandbox a desktop page restores for Playwright (\`?env=playwright\`) for ${train}: the`
-      : `The sealed sandbox a ${kind} page restores by default for ${train}: the`,
-    `in-tab Yurt kernel's memory after the slim image booted and ${what},`,
-    "with no process left in it.",
-    "",
-    `This Linux: ${pin.contents?.remark ?? "(not recorded)"}. Kernel memory:`,
-    `${pin.memoryBytes ?? "(not recorded)"} bytes.`,
+    ...(notebook
+      ? [
+        `The sandbox the Suspend/Resume notebook starts from for ${train}: the`,
+        "in-tab Yurt kernel's memory and its Python's, sealed before the first cell.",
+        "",
+        `Kernel memory: ${pin.memoryBytes ?? "(not recorded)"} bytes.`,
+      ]
+      : [
+        kind === "go"
+          ? `The sealed sandbox a desktop page restores for Go (\`?env=go\`) for ${train}: the`
+          : kind === "playwright"
+          ? `The sealed sandbox a desktop page restores for Playwright (\`?env=playwright\`) for ${train}: the`
+          : `The sealed sandbox a ${kind} page restores by default for ${train}: the`,
+        `in-tab Yurt kernel's memory after the slim image booted and ${what},`,
+        "with no process left in it.",
+        "",
+        `This Linux: ${
+          pin.contents?.remark ?? "(not recorded)"
+        }. Kernel memory:`,
+        `${pin.memoryBytes ?? "(not recorded)"} bytes.`,
+      ]),
     "",
     "A restore needs every one of these to be the page's own:",
     "",
@@ -485,7 +513,9 @@ export function releaseNotes(
     `- the Python set installed, as the live index offers it \`${built.pythonSet}\``,
     "",
     `Zip format ${pin.format}, ${
-      pin.store === undefined
+      notebook
+        ? "the kernel's memory, and Python's program and memory"
+        : pin.store === undefined
         ? "the kernel memory alone"
         : `with its YurtFS root store (lineage ${pin.store.identity.lineage}, sequence ${pin.store.identity.sequence})`
     }. \`${ASSET}\` is published in ${
@@ -498,10 +528,17 @@ export function releaseNotes(
         .join(", ")
     }.`,
     "",
-    "Captured locally by `scripts/release-snapshot.ts`: the page served by the",
-    `dev server, \`/?start&snapshot=${
-      SNAPSHOT_KINDS[kind].capture
-    }\` in headless Chromium, from a`,
+    ...(notebook
+      ? [
+        "Made by `scripts/release-snapshot.ts --kind notebook`, which runs",
+        "`scripts/notebook-image.ts` on a python-seal that `pkg` verified, from a",
+      ]
+      : [
+        "Captured locally by `scripts/release-snapshot.ts`: the page served by the",
+        `dev server, \`/?start&snapshot=${
+          SNAPSHOT_KINDS[kind].capture
+        }\` in headless Chromium, from a`,
+      ]),
     "checkout whose artifacts/pins.json names this train.",
   ].join("\n");
 }
@@ -591,17 +628,18 @@ export function mismatchOutcome(
   };
 }
 
-/** `--kind desktop|tablet|go|playwright` (default desktop), taken out of
+/** `--kind desktop|tablet|go|playwright|notebook` (default desktop), taken out of
  * `args`. */
-function kindOption(args: string[]): SnapshotKind {
+function kindOption(args: string[]): ReleaseKind {
   const at = args.indexOf("--kind");
   if (at < 0) return "desktop";
   const value = args[at + 1];
   args.splice(at, 2);
-  if (!SNAPSHOT_KIND_NAMES.includes(value as SnapshotKind)) {
-    die(`--kind takes ${SNAPSHOT_KIND_NAMES.join(", ")}, not ${value}`);
+  const kinds = Object.keys(RELEASE_KINDS);
+  if (!kinds.includes(value)) {
+    die(`--kind takes ${kinds.join(", ")}, not ${value}`);
   }
-  return value as SnapshotKind;
+  return value as ReleaseKind;
 }
 
 async function main(): Promise<void> {
@@ -637,10 +675,8 @@ async function main(): Promise<void> {
   const dryRun = flag("--dry-run");
   const resume = flag("--resume");
   const kind = kindOption(args);
-  const { asset, capture: captureMode, pinKey, tagPrefix } =
-    SNAPSHOT_KINDS[kind];
-  const ASSET = asset;
-  const snapshotPath = join(root, "public", SNAPSHOT_KINDS[kind].name);
+  const { asset: ASSET, name, pinKey, tagPrefix } = RELEASE_KINDS[kind];
+  const snapshotPath = join(root, "public", name);
   let tagArg: string | undefined;
   const tagAt = args.indexOf("--tag");
   if (tagAt >= 0) {
@@ -696,11 +732,16 @@ async function main(): Promise<void> {
   // not this train's.
   const rootStore = kernelRootIsStore(pins);
   const thisTrains = () =>
-    checkSnapshotFile(
-      snapshotPath,
-      { ...snapshotIdentity(pins), pythonSet: live! },
-      { decode: true, rootStore },
-    );
+    kind === "notebook"
+      ? checkNotebookFile(snapshotPath, {
+        ...notebookIdentity(pins),
+        pythonSet: live!,
+      })
+      : checkSnapshotFile(
+        snapshotPath,
+        { ...snapshotIdentity(pins), pythonSet: live! },
+        { decode: true, rootStore },
+      );
   // Publishing: a complete release of this tag is the capture, whatever a
   // new capture would hold (captures are not byte-reproducible), so a rerun
   // or a resume after a partial run converges on what was published. An
@@ -746,18 +787,27 @@ async function main(): Promise<void> {
       }
     }
   }
-  let check = resume || reused ? await thisTrains() : undefined;
+  // Which index_version `pkg` verified a notebook's Python under is only the
+  // capture's word, so a file from elsewhere is not taken; it is made quickly.
+  let check = reused || (resume && kind !== "notebook")
+    ? await thisTrains()
+    : undefined;
   if (check?.ok) {
     say(`${reused ? "published" : "--resume"}: reusing ${snapshotPath}`);
     // A capture bundles the page; step 4 needs it too.
     await ensureBundle();
   } else {
     if (check !== undefined) say(`--resume: capturing again: ${check.problem}`);
-    await capture({
-      query: `start&snapshot=${captureMode}`,
-      out: snapshotPath,
-      timeoutMs: captureTimeoutMs(kind),
-    });
+    if (kind === "notebook") {
+      await ensureBundle();
+      await captureNotebook(raw, live!);
+    } else {
+      await capture({
+        query: `start&snapshot=${SNAPSHOT_KINDS[kind].capture}`,
+        out: snapshotPath,
+        timeoutMs: captureTimeoutMs(kind),
+      });
+    }
     // Step 2.
     check = await thisTrains();
   }
@@ -766,9 +816,15 @@ async function main(): Promise<void> {
   }
   const builtFrom = check.builtFrom;
   say("the capture decodes in full");
-  const facts = await snapshotHeaderFacts(
-    (await Deno.open(snapshotPath)).readable,
-  );
+  const facts: Pick<
+    SnapshotPin,
+    "format" | "memoryBytes" | "contents" | "store"
+  > = "memoryBytes" in check
+    ? {
+      format: NOTEBOOK_FORMAT,
+      memoryBytes: check.memoryBytes as number,
+    }
+    : await snapshotHeaderFacts((await Deno.open(snapshotPath)).readable);
   const file = await Deno.readFile(snapshotPath);
   const dir = await Deno.makeTempDir({ prefix: "yurt-snapshot-" });
   try {
@@ -796,7 +852,8 @@ async function main(): Promise<void> {
 
     // Step 4: throws on any problem, so nothing below runs.
     say("restoring the snapshot to check it");
-    await verifyCapturedSnapshot(kind, pin, raw);
+    if (kind === "notebook") await verifyNotebook(pin, raw);
+    else await verifyCapturedSnapshot(kind, pin, raw);
     say("the restored snapshot passed its checks");
 
     // Step 5.

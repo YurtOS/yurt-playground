@@ -379,9 +379,9 @@ Deno.test("a preview publishes the snapshot a desktop Notebook page requires", a
   assertEquals(notebookStart("desktop", null, false).snapshotRequired, true);
   assertEquals(PREVIEW_SNAPSHOT_KINDS, ["desktop"]);
   const { publishedSnapshotKinds } = await import("../scripts/build-static.ts");
-  const { SNAPSHOT_KIND_NAMES } = await import("../src/sandbox_snapshot.ts");
+  const { RELEASE_KINDS } = await import("../src/snapshot_pin.ts");
   assertEquals(publishedSnapshotKinds({ ghPagesPreview: true }), ["desktop"]);
   // Production publishes every kind it has.
-  assertEquals(publishedSnapshotKinds({}), SNAPSHOT_KIND_NAMES);
-  assertEquals(SNAPSHOT_KIND_NAMES.length, 4);
+  assertEquals([...publishedSnapshotKinds({})], Object.keys(RELEASE_KINDS));
+  assertEquals(publishedSnapshotKinds({}).length, 5);
 });

@@ -77,7 +77,7 @@ export function encodeNotebookImage(
 export async function decodeNotebookImage(
   body: ReadableStream<Uint8Array<ArrayBuffer>>,
   pin: Pick<SnapshotPin, "builtFrom">,
-): Promise<NotebookImage> {
+): Promise<NotebookImage & { builtFrom: BuiltFrom }> {
   const reader = body.getReader();
   const zip = new ZipStreamReader(reader);
   const entry = async (name: string) => {
@@ -111,7 +111,7 @@ export async function decodeNotebookImage(
       throw new Error("the notebook image holds an entry too many");
     }
     await zip.finish();
-    return { image, pty, pid };
+    return { image, pty, pid, builtFrom };
   } catch (error) {
     await reader.cancel(error).catch(() => {});
     throw error;
