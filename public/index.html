@@ -1186,8 +1186,8 @@
                     in about 5&nbsp;s on a desktop).
                     <span id="first-visit-note" data-testid="first-visit-note"
                     >The first visit downloads it once, about 70 MB on a
-                      desktop, 55 MB on a tablet or phone; later visits load it
-                      from the browser's cache.</span>
+                      desktop, tablet or phone; later visits load it from the
+                      browser's cache.</span>
                     <span id="offline-note">Programs in the sandbox have no
                       network until you turn it on<!-- hosted --> (Network,
                       above the terminal), through Yurt's relay; then <code>pip
@@ -1372,7 +1372,7 @@ yurt-playground</pre>
                     <a href="https://brew.sh/">Homebrew</a>, on Apple Silicon:
                   </p>
                   <pre>brew install yurtos/tap/yurt
-yurt pull playground                       # the image (about 90 MB), no account needed
+yurt pull playground                       # the image (about 56 MB), no account needed
 yurt run -it playground                    # a shell in the sandbox
 yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000
 yurt logs -f web                           # Ctrl-C leaves it running
@@ -1424,7 +1424,7 @@ sudo curl -fsSLo $K $U/yurt-archive-keyring.asc
 echo "deb [signed-by=$K] $U/ ./" |
   sudo tee /etc/apt/sources.list.d/yurt.list
 sudo apt update &amp;&amp; sudo apt install yurt
-yurt pull playground                       # the image (about 90 MB), no account needed
+yurt pull playground                       # the image (about 56 MB), no account needed
 yurt run -it playground                    # a shell in the sandbox
 yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000
 yurt logs -f web                           # Ctrl-C leaves it running
@@ -1540,7 +1540,7 @@ yurt stop web web2</pre>
                   <h3>Check the bytes</h3>
                   <p>
                     The site publishes the SHA-256 of the page's main scripts,
-                    the kernel and both guest images (the slim one and the 92 MB
+                    the kernel and both guest images (the slim one and the 56 MB
                     full one). This fetches them again and hashes them here, in
                     your browser, and also compares the kernel's and the images'
                     hashes with the ones this repository pins in <code
@@ -1927,7 +1927,7 @@ yurt stop web web2</pre>
                 data-testid="footer-license"
               >Apache-2.0</a> (guest SDK: MIT).
               <a
-                href="https://github.com/YurtOS/yurt-playground/releases/tag/gpl-sources-playground-2026.12.26-7f31fe0"
+                href="https://github.com/YurtOS/yurt-playground/releases/tag/gpl-sources-playground-2026.12.27-0628091"
                 data-testid="footer-third-party"
               >Third-party licenses and source</a>.
               <!-- /hosted -->

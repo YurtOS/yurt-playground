@@ -51,11 +51,11 @@ it applies to and links its issue when one is public. What does work is in the
 - **A saved sandbox loads only where it was saved.** _Load sandbox_ takes a file
   saved in the same browser by the same playground release; after a playground
   update, files saved before it are refused, by name, and nothing changes.
-- **The first visit is a large download.** A desktop browser downloads a 66.6 MB
+- **The first visit is a large download.** A desktop browser downloads a 65.0 MB
   snapshot with Python and Jupyter, plus the kernel (3 MB compressed), and a
-  tablet or phone a 50.2 MB snapshot on the home page, plus the kernel; a
+  tablet or phone a 64.7 MB snapshot on the home page, plus the kernel; a
   tablet's Notebook and JupyterLab pages restore the desktop snapshot instead.
-  Go's environment (`?env=go`) downloads a 103.7 MB snapshot. Later visits load
+  Go's environment (`?env=go`) downloads a 105.1 MB snapshot. Later visits load
   these from the browser's cache.
 - **Firefox is not supported.** Use Chrome or Edge on a desktop, or Safari on a
   Mac, iPhone or iPad.
@@ -97,9 +97,9 @@ it applies to and links its issue when one is public. What does work is in the
   reach your files. The desktop app does not need it.
 - **The macOS app is not notarized.** macOS blocks its first open. Allow it
   under _System Settings → Privacy & Security → Open Anyway_.
-- **The install is large and needs `sudo`.** The `yurt` command line is a 92.6
-  MB download on macOS (118.5 MB `.deb` on x86_64 Linux, 93.6 MB on arm64), and
-  `yurt pull playground` adds 58.7 MB. Most of it is programs compiled ahead of
+- **The install is large and needs `sudo`.** The `yurt` command line is a 162.5
+  MB download on macOS (198.5 MB `.deb` on x86_64 Linux, 163.6 MB on arm64), and
+  `yurt pull playground` adds 55.9 MB. Most of it is programs compiled ahead of
   time, so that they start fast.
 - **Images and checkpoints belong to a release.** After an upgrade, run
   `yurt pull playground` again. An image or a checkpoint made with a release
