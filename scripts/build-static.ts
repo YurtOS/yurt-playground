@@ -386,7 +386,7 @@ export async function buildStaticSite(
   // Cloudflare Pages refuses files over 25 MiB; the image ships in parts.
   // The full image stays in the site: with no slim pin, the suspend/resume
   // kernel stages its Python standard library from it (on a slim site it
-  // takes it from the set's python package).
+  // takes it from the python-seal package).
   await writeImageParts(IMAGE_NAME);
   // The slim image the browser boots, when the pins name one.
   const slim = await Deno.stat(join(artifactsDir, SLIM_IMAGE_NAME)).then(

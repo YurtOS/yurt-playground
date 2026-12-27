@@ -24,8 +24,8 @@ const PYTHON_STDLIB_SKIPPED = [
 /** What an image has in /bin that is not BusyBox: programs of their own, whose
  *  bytes every seal would copy (`pkg` alone: a package it installed too). */
 const BIN_SKIPPED = ["/bin/pkg", "/bin/make", "/bin/zsh"];
-/** Whether an image entry is staged whatever Python's stdlib comes from:
- *  /etc, and BusyBox with its links, for `subprocess` (about 8 MiB of kernel
+/** Whether an entry of the slim image is staged, which has no Python: /etc,
+ *  and BusyBox with its links, for `subprocess` (about 8 MiB of kernel
  *  memory). */
 export function stagedSystemPath(path: string): boolean {
   return path.startsWith("/etc/") ||

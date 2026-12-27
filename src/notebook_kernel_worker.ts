@@ -22,10 +22,11 @@
  * syscall it was unwound at and carries on — mid-cell, into the same cell
  * output, because the cell's request header rides in the record too.
  *
- * Only the Python stdlib is staged from the playground image (`stagedPath`):
- * the ramfs lives in the kernel's memory and every staged byte is copied on
- * every seal. A classic Worker like the playground's coordinator: `WorkerHost`
- * parks on `Atomics.wait`, which the window thread may not do.
+ * Only what a cell needs is staged: python-seal's own library and NumPy, or
+ * without a slim image the full image's stdlib (`stagedPath`). The ramfs lives
+ * in the kernel's memory and every staged byte is copied on every seal. A
+ * classic Worker like the playground's coordinator: `WorkerHost` parks on
+ * `Atomics.wait`, which the window thread may not do.
  */
 import {
   KernelHostInterface,
@@ -54,15 +55,12 @@ import {
   TRUSTED_REPOS_PATH,
 } from "./packages.ts";
 import {
-  PYTHON_SET,
-  pythonInstallRequest,
-  recordedSealSet,
+  recordedSeal,
+  SEAL_HOME,
   SEAL_PACKAGE,
   SEAL_WASM_PATH,
-  sealSetId,
-  sealVerification,
+  sealId,
 } from "./python_install.ts";
-import { type InstalledRelease, installedReleases } from "./installed_list.ts";
 import { partsFetch, PYTHON_SEAL_NAME } from "./image_parts.ts";
 import type { JupyterHeader, JupyterMessage } from "./jupyter_protocol.ts";
 import type {
@@ -762,7 +760,7 @@ async function sealOnce(): Promise<void> {
       pid: current.process.pid,
       sealedAt,
       kernelSha256: current.kernelSha256,
-      pythonSet: sealSet?.id,
+      pythonSet: seal && sealId(seal),
       indexVersion: setIndexVersion,
       attachments: { cells: structuredClone(cells) },
     }, recordKey);
@@ -859,29 +857,18 @@ let kernelBytes: Uint8Array | undefined;
 let guestBytes: Uint8Array | undefined;
 
 /**
- * On the slim image, the Python set this kernel runs: the newest one in the
- * live index complete with its `python-seal` (the guest) -- or, when the
- * image ships python itself, the one at that python's build -- whose
- * `python` holds the standard library. The catalog is loaded checked (metadata
- * against the index, the index not expired); the index's signature is
- * verified only by the guest's `pkg`, which this kernel does not run. `id` names both releases exactly
- * (`name@version-build:sha256`); a snapshot records it and resumes only
- * under the same id. Undefined on the full image, whose pinned seal and
- * staged standard library are as before.
+ * On the slim image, the python-seal release this kernel runs: the newest in
+ * the live index, which holds all it needs of Python (the interpreter, the
+ * standard library, NumPy). The catalog is loaded checked (metadata against the
+ * index, the index not expired); the index's signature is verified only by the
+ * guest's `pkg` (verifySeal). A snapshot records it (`sealId`) and resumes only
+ * on the same one. Undefined on the full image, whose pinned seal and standard
+ * library are used.
  */
-type SealSet = {
-  id: string;
-  label: string;
-  python: PinnedRelease & { url: string };
-  seal: PinnedRelease & { url: string };
-  /** The slim image ships this python itself (its pin's `python`): the
-   * standard library is staged from the image, not from the archive. */
-  stdlibFromImage: boolean;
-};
-let sealSet: SealSet | undefined;
-/** The checked catalog `sealSet` was resolved from. */
+let seal: PinnedRelease & { url: string } | undefined;
+/** The checked catalog `seal` was resolved from. */
 let sealCatalog: Catalog | undefined;
-/** The index_version the running guest's set was verified under, stored with
+/** The index_version the running guest's release was verified under, stored with
  * its seals. Not `sealCatalog`'s: this page cannot check the index's signature,
  * and a forged number would make later starts wait for an index that new. */
 let setIndexVersion: number | undefined;
@@ -891,91 +878,55 @@ let startFailure:
   | { message: string; reload: boolean; restarting: boolean }
   | undefined;
 
-/** The slim image's Python set for this kernel, or `undefined` on the full
- * image. Throws, naming the set, when the set has no python-seal: the
- * panel says so and the kernel does not start.
+/** The python-seal release for this kernel, or `undefined` on the full image.
+ * Throws when the repository has none: the panel says so and the kernel does
+ * not start.
  *
- * `recorded` is a suspended notebook's set: used, however much newer a set
- * is live, while the repository still offers its releases. Its image is that
- * very interpreter's memory, so no newer one can run it. */
-async function resolveSealSet(
-  recorded?: string,
-): Promise<SealSet | undefined> {
-  const pins = await playgroundPins();
-  if (pins.browserImage === undefined) return undefined;
-  // The python the slim image ships pins the set to its build, as for the
-  // coordinator's install (src/packages.ts resolveSet).
-  const installed = pythonInstallRequest(pins)?.installed ?? [];
-  status("reading the Python set");
+ * `recorded` is a suspended notebook's: used, however much newer one is live,
+ * while the repository still offers it. Its image is that very interpreter's
+ * memory, so no newer one can run it. */
+async function resolveSeal(recorded?: string): Promise<typeof seal> {
+  if ((await playgroundPins()).browserImage === undefined) return undefined;
+  status("reading the package index");
   const catalog = sealCatalog ?? await loadCatalog(undefined, undefined, true);
   sealCatalog = catalog;
-  const own = recorded === undefined
-    ? undefined
-    : recordedSealSet(catalog, recorded, installed);
-  if (own !== undefined) return asSealSet(own[0], own[1], installed);
-  // Complete with its seal: the newest set this kernel can run, which may
-  // be older than the newest the coordinator installs while a seal is
-  // still to be published.
-  let resolved: (PinnedRelease & { url: string })[];
+  const own = recordedSeal(catalog, recorded);
+  if (own !== undefined) return own;
   try {
-    resolved = resolveSet(catalog, [...PYTHON_SET, SEAL_PACKAGE], installed);
+    return resolveSet(catalog, [SEAL_PACKAGE])[0];
   } catch {
     throw new Error(
-      `Suspend/Resume is not available: no Python set in the repository has a ${SEAL_PACKAGE}${
-        installed.length === 0
-          ? ""
-          : ` at the slim image's python ${installed[0].version}-${
-            installed[0].build
-          }`
-      }`,
+      `Suspend/Resume is not available: the repository has no ${SEAL_PACKAGE}`,
     );
   }
-  // The set's own members, by name (each with its own build spelling).
-  return asSealSet(
-    resolved[PYTHON_SET.indexOf("python")],
-    resolved[resolved.length - 1],
-    installed,
-  );
 }
 
-function asSealSet(
-  python: SealSet["python"],
-  seal: SealSet["seal"],
-  installed: readonly InstalledRelease[],
-): SealSet {
-  return {
-    id: sealSetId([python, seal]),
-    label: `${python.version}-${python.build}`,
-    python,
-    seal,
-    stdlibFromImage: installed.length > 0,
-  };
+function label(release: PinnedRelease): string {
+  return `${release.version}-${release.build}`;
 }
 
 /** This kernel's archives: a cache of its own, so the coordinator's
  * install (which keeps only the archives it installed) never drops the
- * seal. The set's verifying install prunes it to the entries it used: the
- * set's two archives, their signatures, and any dependency pkg added. */
+ * seal. The verifying install prunes it to the entries it used. */
 function sealCache() {
   return browserArchiveCache("yurt-python-seal-v1");
 }
 
 /**
- * Have the guest's own `pkg` verify the set before this kernel runs it: a
- * short-lived sandbox on the slim image runs `sudo pkg install python@V-B
- * python-seal@V-B` -- the index's and both archives' Sigstore signatures,
- * their sha256s, their files -- and is then disposed of. A python the image
- * already ships is not fetched, so not named: its standard library is
- * staged from the image (src/python_install.ts `sealVerification`). The archives it
- * verified are the bytes this kernel then reads, from the same cache by the
- * same sha256. A refusal is the boot's failure, named. Returns the number of
- * the index pkg checked: not the one the page read before, which nobody did.
+ * Have the guest's own `pkg` verify the release before this kernel runs it: a
+ * short-lived sandbox on the slim image runs `sudo pkg install
+ * python-seal@V-B` -- the index's and the archive's Sigstore signatures, its
+ * sha256, its files -- and is then disposed of. The archive it verified is the
+ * bytes this kernel then reads, from the same cache by the same sha256. A
+ * refusal is the boot's failure, named, and so is an image that already has the
+ * package, for which pkg would fetch nothing. Returns the number of the index
+ * pkg checked: not the one the page read before, which nobody did.
  */
-async function verifySealSet(
-  set: SealSet,
+async function verifySeal(
+  release: PinnedRelease,
   isolated: boolean,
 ): Promise<number> {
-  status(`verifying the Python ${set.label} set (pkg install)`);
+  status(`verifying Python ${label(release)} (pkg install)`);
   const session = await bootPlayground({
     isolated,
     fetchBytes: (path) => fetchPlaygroundBytes(path),
@@ -991,18 +942,11 @@ async function verifySealSet(
     },
   });
   try {
-    // pkg verifies what it fetches: not a python the image already has
-    // (whose standard library then comes from the image, by its sha256).
-    const { verify } = sealVerification(
-      [set.python, set.seal],
-      await installedReleases(session.files) ?? [],
-      set.stdlibFromImage,
-    );
     let indexVersion: number | undefined;
     await installPackage(
       {
         label: "Suspend/Resume",
-        releases: verify,
+        releases: [release],
         othersAllowed: true,
         verifyAll: true,
       },
@@ -1021,7 +965,9 @@ async function verifySealSet(
     return indexVersion!;
   } catch (error) {
     throw new Error(
-      `Suspend/Resume is not available: the Python ${set.label} set did not verify: ${
+      `Suspend/Resume is not available: Python ${
+        label(release)
+      } did not verify: ${
         error instanceof Error ? error.message : String(error)
       }`,
       { cause: error },
@@ -1031,21 +977,21 @@ async function verifySealSet(
   }
 }
 
-/** How a stored image's set is named to the user. */
+/** How a stored image's python-seal is named to the user. */
 function setLabel(id: string | undefined): string {
   if (id === undefined) return "the full image's pinned interpreter";
-  const python = /python@([^:;]+)/.exec(id)?.[1];
-  return python === undefined ? id : `Python set ${python}`;
+  const python = /^python-seal@([^:]+)/.exec(id)?.[1];
+  return python === undefined ? id : `Python ${python}`;
 }
 
 /** Why `stored` cannot resume here, or `undefined` when it can: it was
- * sealed with another Python set (or before sets) than this page runs. */
+ * sealed with another Python than this page runs. */
 function setMismatch(stored: StoredSnapshot): string | undefined {
-  const now = sealSet?.id;
+  const now = seal && sealId(seal);
   if (stored.pythonSet === now) return undefined;
-  // On a page with sets, one it can use is the one it runs (resolveSealSet).
-  // Why it cannot is not known here: withdrawn, changed, not in an older
-  // index, or not the slim image's python.
+  // One this page can use is the one it runs (resolveSeal).
+  // Why it cannot is not known here: withdrawn, changed, or not in an older
+  // index.
   return `it was suspended with ${setLabel(stored.pythonSet)}` +
     (stored.pythonSet !== undefined && now !== undefined
       ? ", which this page cannot use,"
@@ -1103,12 +1049,11 @@ async function spawnCellServer(
 ): Promise<{ process: UserProcess; pty: number; stopPump: () => void }> {
   if (guestBytes === undefined) {
     status("loading Python");
-    guestBytes = sealSet === undefined
+    guestBytes = seal === undefined
       // Published in parts like the image (Cloudflare Pages' 25 MiB cap).
       ? await fetchDemoFile(GUEST_PATH, partsFetch())
-      // The set's interpreter, read out of its python-seal archive.
       : await readYurtimgFile(
-        await fetchRelease(sealSet.seal, { cache: await sealCache() }),
+        await fetchRelease(seal, { cache: await sealCache() }),
         SEAL_WASM_PATH,
       );
   }
@@ -1117,7 +1062,7 @@ async function spawnCellServer(
     s("python3"),
     s(CELL_SERVER_GUEST_PATH),
   ], {
-    PYTHONHOME: "/usr/local",
+    PYTHONHOME: seal === undefined ? "/usr/local" : SEAL_HOME,
     // The staged stdlib has no __pycache__ and the ramfs is imaged on every
     // seal; compile at import rather than grow the image with .pyc files.
     PYTHONDONTWRITEBYTECODE: "1",
@@ -1176,29 +1121,32 @@ async function stageAndSpawn(
   mk: KernelHostInterface,
   kernelSha256: string,
 ): Promise<Live> {
-  if (sealSet === undefined) {
+  if (seal === undefined) {
     status("loading the image");
     const image = await fetchPlaygroundBytes("./playground.yurtimg");
     status("staging the Python stdlib");
     await stageYurtimg(mk, image, new Map(), stagedPath);
   } else {
-    // The slim image's /etc and shell commands, and the standard library of the set's own
-    // python package: the one this interpreter was built with -- the
-    // image's own when it ships that python, else the package archive's.
+    // The slim image's /etc and shell commands, and the interpreter's own
+    // standard library and NumPy.
     status("loading the image");
     const image = await fetchPlaygroundBytes(SLIM_IMAGE_PATH);
+    await stageYurtimg(mk, image, new Map(), stagedSystemPath);
+    status(`staging Python ${label(seal)}`);
+    const library = new Map<string, Uint8Array>();
     await stageYurtimg(
       mk,
-      image,
-      new Map(),
-      sealSet.stdlibFromImage ? stagedPath : stagedSystemPath,
+      await fetchRelease(seal, { cache: await sealCache() }),
+      library,
+      (path) => path.startsWith(`${SEAL_HOME}/lib/`),
     );
-    if (!sealSet.stdlibFromImage) {
-      status(`staging the Python ${sealSet.label} stdlib`);
-      const python = await fetchRelease(sealSet.python, {
-        cache: await sealCache(),
-      });
-      await stageYurtimg(mk, python, new Map(), stagedPath);
+    // Else Python only exits: a repository behind this page has such a one.
+    if (library.size === 0) {
+      throw new Error(
+        `python-seal ${
+          label(seal)
+        } has no standard library: this page needs a newer one than the package repository offers`,
+      );
     }
   }
   if (cellServer === undefined) {
@@ -1330,7 +1278,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
       pid: current.process.pid,
       sealedAt,
       kernelSha256: current.kernelSha256,
-      pythonSet: sealSet?.id,
+      pythonSet: seal && sealId(seal),
       indexVersion: setIndexVersion,
       attachments: { cells: structuredClone(cells) },
     }, recordKey);
@@ -1401,11 +1349,11 @@ async function resumeSuspended(
           "Restarting the kernel here discards it",
       );
     }
-    // Only on the set it was suspended with.
+    // Only on the Python it was suspended with.
     const mismatch = setMismatch(stored);
     if (mismatch !== undefined) {
       throw new Error(
-        `${mismatch}. Reload the page to continue on this set`,
+        `${mismatch}. Reload the page to continue on this Python`,
       );
     }
     live = await restoreStored(kernelBytes!, stored);
@@ -1484,7 +1432,7 @@ async function restart(): Promise<void> {
     post({ type: "jupyter-restarted" });
     runNextCell();
   } catch (error) {
-    // The next one is a start from scratch: this set may have been withdrawn,
+    // The next one is a start from scratch: this release may have been withdrawn,
     // and the old kernel's memory is needed.
     startFailure = {
       message: `restart failed: ${
@@ -1502,24 +1450,22 @@ async function restart(): Promise<void> {
   }
 }
 
-/** Whatever starts the set's interpreter calls this first. (A resume runs
+/** Whatever starts the interpreter calls this first. (A resume runs
  * what its snapshot holds, sealed from verified bytes.) Most of a
- * start's time, so once a week per set (VERIFIED_FOR_MS): its archives are
- * still checked against the sha256s that were verified, wherever they are
- * read. */
+ * start's time, so once a week per release (VERIFIED_FOR_MS): its archive is
+ * still checked against the sha256 that was verified, wherever it is read. */
 async function ensureVerified(): Promise<void> {
-  if (sealSet !== undefined) {
+  if (seal !== undefined) {
     const key = verifiedSetKey({
-      pythonSet: sealSet.id,
-      // A set is only resolved on a site that pins one.
+      seal: sealId(seal),
+      // One is only resolved on a site that pins one.
       slimImage: (await playgroundPins()).browserImage!.sha256,
-      stdlibFromImage: sealSet.stdlibFromImage,
       repoUrl: PACKAGE_REPO_URL,
       repoId: await packageRepoId(),
     });
     setIndexVersion = await verifiedUnder(key);
     if (setIndexVersion === undefined) {
-      setIndexVersion = await verifySealSet(sealSet, isolatedPage);
+      setIndexVersion = await verifySeal(seal, isolatedPage);
       await recordVerified(key, setIndexVersion);
     }
   }
@@ -1530,7 +1476,7 @@ async function start(): Promise<void> {
   // A start that is tried again reads the index again: the last one may have
   // failed for an index that was too old.
   sealCatalog = undefined;
-  // And may resolve a newer set, whose interpreter is another one.
+  // And may resolve a newer release, whose interpreter is another one.
   guestBytes = undefined;
   try {
     await startOnce();
@@ -1565,9 +1511,9 @@ async function startOnce(): Promise<void> {
   const kernelSha256 = await sha256Hex(kernelBytes);
   kernelSha = kernelSha256;
   let stored = await loadSnapshot(recordKey);
-  // An image of another kernel build is dropped below, so its set is no
-  // reason to stay on an older one.
-  sealSet = await resolveSealSet(
+  // An image of another kernel build is dropped below, so it is no reason to
+  // stay on an older python-seal.
+  seal = await resolveSeal(
     stored?.kernelSha256 === kernelSha256 ? stored.pythonSet : undefined,
   );
   const discard = async (why: string) => {
@@ -1581,9 +1527,9 @@ async function startOnce(): Promise<void> {
       "it was suspended before an update of this site; run its cells again",
     );
   }
-  // A suspend resumes only on its own Python set, which `sealSet` now is
-  // while the repository offers it. One sealed with a set withdrawn or
-  // changed since (or the pinned seal before sets) is invalid here.
+  // A suspend resumes only on its own python-seal, which `seal` now is while
+  // the repository offers it. One sealed with a release withdrawn or changed
+  // since is invalid here.
   const mismatch = stored === undefined ? undefined : setMismatch(stored);
   if (
     mismatch !== undefined &&
@@ -1645,8 +1591,8 @@ async function startOnce(): Promise<void> {
           error instanceof Error ? error.message : String(error)
         })`,
       );
-      // Nothing holds this page to the image's own set any more.
-      sealSet = await resolveSealSet();
+      // Nothing holds this page to the image's own release any more.
+      seal = await resolveSeal();
     }
   }
   await ensureVerified();

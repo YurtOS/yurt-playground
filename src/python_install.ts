@@ -34,116 +34,47 @@ export const PYTHON_LABEL = "Python";
  */
 export const PYTHON_SET = ["python", "numpy", "pyzmq", "jupyter-kernel"];
 
-/** The set's sealable CPython, for the Suspend/Resume kernel: the same
- * `yurt_N` build as the set it belongs to, never installed in a sandbox;
- * that kernel reads its interpreter out of this archive and its standard
- * library out of `python`'s. */
+/** The sealable CPython of the Suspend/Resume kernel, with all that kernel
+ * needs of Python: the same `yurt_N` build as the set, never installed in a
+ * user's sandbox. */
 export const SEAL_PACKAGE = "python-seal";
 export const SEAL_WASM_PATH = "/usr/local/lib/yurt/python3-seal.wasm";
 
-/** The Suspend/Resume kernel's set as a suspended notebook records it: its
- * python and python-seal releases, `name@version-build:sha256`, joined. */
-export function sealSetId(
-  releases: readonly {
-    name: string;
-    version: string;
-    build: string;
-    sha256: string;
-  }[],
+/** The `PYTHONHOME` in it: the standard library, and the Python files of the
+ * NumPy the interpreter has built in. */
+export const SEAL_HOME = "/usr/local/lib/yurt";
+
+/** The python-seal release as a suspended notebook records it. */
+export function sealId(
+  release: { version: string; build: string; sha256: string },
 ): string {
-  return releases.map((r) => `${r.name}@${r.version}-${r.build}:${r.sha256}`)
-    .join(";");
+  return `${SEAL_PACKAGE}@${release.version}-${release.build}:${release.sha256}`;
 }
 
-/** The python and python-seal releases a suspended notebook recorded
- * (`id`, a {@link sealSetId}), while `catalog` still offers exactly them:
- * listed, unyanked, readable, with the same sha256, and at the python the
- * slim image ships (`installed`), if it ships one. `undefined` otherwise,
- * and for a record that is not such an id: the notebook is then refused. */
-export function recordedSealSet(
+/** The python-seal release a suspended notebook recorded (`id`, a
+ * {@link sealId}), while `catalog` still offers exactly it: listed, unyanked,
+ * readable, with the same sha256. `undefined` otherwise, and for a record that
+ * is not such an id: the notebook is then refused. */
+export function recordedSeal(
   catalog: Catalog,
   id: unknown,
-  installed: readonly InstalledRelease[],
-): ReturnType<typeof resolveSet> | undefined {
+): ReturnType<typeof resolveSet>[number] | undefined {
   if (typeof id !== "string") return undefined;
-  const recorded: InstalledRelease[] = [];
-  for (const part of id.split(";")) {
-    const release = /^([^@]+)@(.+)-(yurt_\d+):[0-9a-f]{64}$/.exec(part);
-    if (release === null) return undefined;
-    const [, name, version, build] = release;
-    recorded.push({ name, version, build });
-  }
-  let set: ReturnType<typeof resolveSet>;
+  const recorded = /^python-seal@(.+)-(yurt_\d+):[0-9a-f]{64}$/.exec(id);
+  if (recorded === null) return undefined;
+  const [, version, build] = recorded;
+  let release: ReturnType<typeof resolveSet>[number];
   try {
-    set = resolveSet(catalog, ["python", SEAL_PACKAGE], recorded);
+    [release] = resolveSet(catalog, [SEAL_PACKAGE], [
+      { name: SEAL_PACKAGE, version, build },
+    ]);
   } catch (error) {
     if (error instanceof SetNotOffered) return undefined;
     throw error;
   }
-  const atImage = installed.every((image) =>
-    set.every((r) =>
-      r.name !== image.name ||
-      (r.version === image.version && r.build === image.build)
-    )
-  );
-  // The whole id, sha256s included: a release republished with other bytes
-  // is not the one the notebook ran.
-  return atImage && sealSetId(set) === id ? set : undefined;
-}
-
-/** How the Suspend/Resume kernel's set (python and python-seal, from
- * src/notebook_kernel_worker.ts) is verified in a sandbox of the slim
- * image, given what that sandbox's pkg has installed. pkg reuses an
- * installed release and fetches nothing for it, so a verify-all install
- * may name only what is not installed. An installed python is the image's
- * own, at the set's exact release (resolveSet pinned the set to it): its
- * standard library is staged from the image, which the pins name by its
- * sha256, instead of from the python archive. An installed member at any
- * other release than the set's is an image that cannot run this set, and
- * any other member installed at all is refused: the kernel reads its
- * archive, which pkg would then not verify. */
-export function sealVerification<
-  R extends { name: string; version: string; build: string },
->(
-  releases: readonly R[],
-  installed: readonly InstalledRelease[],
-  /** Whether the pins say the image ships python (`browserImage.python`):
-   * the kernel stages its standard library from the image only then, so
-   * a sandbox that disagrees is refused. */
-  pinsNamePython?: boolean,
-): { verify: R[]; stdlibFromImage: boolean } {
-  const verify: R[] = [];
-  for (const release of releases) {
-    const have = installed.find((r) => r.name === release.name);
-    if (have === undefined) {
-      verify.push(release);
-      continue;
-    }
-    if (have.version !== release.version || have.build !== release.build) {
-      throw new Error(
-        `the slim image has ${release.name} ${have.version}-${have.build} ` +
-          `installed, not the set's ${release.version}-${release.build}`,
-      );
-    }
-    // Only python's archive may go unverified: its standard library then
-    // comes from the image. The kernel reads every other member's archive
-    // itself, so pkg must fetch and verify it.
-    if (release.name !== "python") {
-      throw new Error(
-        `the slim image has ${release.name} installed: this kernel reads ` +
-          `its archive, so pkg must fetch and verify it`,
-      );
-    }
-  }
-  const stdlibFromImage = !verify.some((release) => release.name === "python");
-  if (pinsNamePython !== undefined && pinsNamePython !== stdlibFromImage) {
-    throw new Error(
-      stdlibFromImage
-        ? "the slim image ships a python its pins do not name"
-        : "the slim image does not ship the python its pins name",
-    );
-  }
-  return { verify, stdlibFromImage };
+  // The whole id, sha256 included: a release republished with other bytes is
+  // not the one the notebook ran.
+  return sealId(release) === id ? release : undefined;
 }
 
 /** What the coordinator installs for Python: the set, resolved against the
