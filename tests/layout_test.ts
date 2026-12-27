@@ -78,6 +78,59 @@ Deno.test("every test file runs in exactly one CI shard, and the workflow runs t
   );
 });
 
+Deno.test("the deploy runs every shard, and waits for them", async () => {
+  // Run one after another in the deploy job, the suite outgrew its limit and
+  // a train was not deployed though no test had failed (2026-12-27).
+  const workflow = await workflowSource("deploy-pages.yml");
+  const matrix = workflow.match(/shard: \[([^\]]+)\]/)?.[1];
+  assertEquals(
+    matrix?.split(",").map((s) => s.trim()).sort(),
+    [...SHARDS].sort(),
+    `matrix: ${matrix}`,
+  );
+  // The shard step refuses a commit whose shards are not the matrix's.
+  assertEquals(
+    workflow.includes(`[ "$shards" = "${[...SHARDS].sort().join(" ")}" ]`),
+    true,
+    "the shard step's list",
+  );
+  // Queued before the tests, or the older of two runs could publish last.
+  assertEquals(
+    workflow.slice(0, workflow.indexOf("\njobs:\n")).includes(
+      "\nconcurrency:\n" +
+        "  group: deploy-run-${{ inputs.ref && format('preview-{0}', inputs.ref) || github.ref }}\n" +
+        "  cancel-in-progress: false\n",
+    ),
+    true,
+    "the workflow's concurrency",
+  );
+  const deploy = workflow.slice(workflow.indexOf("\n  deploy:\n"));
+  // The site is built here, so this job needs them whatever the tests have.
+  for (
+    const input of [
+      'YURT_INSTALL_SNAPSHOT: "1"',
+      'YURT_INSTALL_KEPT_IMAGE_CHUNKS: "1"',
+      "ref: ${{ needs.target.outputs.ref }}",
+      "needs.target.outputs.ref != ''",
+    ]
+  ) {
+    assertEquals(deploy.includes(input), true, `the deploy job: ${input}`);
+  }
+  assertEquals(
+    /^\n {2}deploy:\n {4}needs: \[target, secrets-present, tests\]\n/.test(
+      deploy,
+    ),
+    true,
+    "the deploy must wait for the tests",
+  );
+  // `always()` and its kin would let it deploy past a red shard.
+  assertEquals(
+    /\b(always|failure|cancelled)\(\)/.test(deploy),
+    false,
+    "the deploy must not run after a failed shard",
+  );
+});
+
 Deno.test("CI fetches the pinned kernel wasm and playground image for integration tests", async () => {
   const workflow = await workflowSource("ci.yml");
   assertEquals(workflow.includes("repository: YurtOS/yurtos-kernel"), true);
