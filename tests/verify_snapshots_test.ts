@@ -501,12 +501,13 @@ Deno.test("release-snapshot.ts checks the capture before it publishes or pins it
     assertEquals(main.split(text).length, 2, `one ${text} in main`);
     return main.indexOf(text);
   };
-  const check = at("\n    await verifyCapturedSnapshot(kind, pin, raw);\n");
+  const check = at("await verifyCapturedSnapshot(kind, pin, raw);\n");
+  const notebook = at("await verifyNotebook(pin, raw);\n");
   for (
     const later of [
       '"create",',
       "Deno.writeTextFile(pinsOut,",
       "Deno.writeTextFile(pinsPath,",
     ]
-  ) assertEquals(check < at(later), true, later);
+  ) assertEquals(Math.max(check, notebook) < at(later), true, later);
 });

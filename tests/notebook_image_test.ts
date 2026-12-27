@@ -74,6 +74,7 @@ Deno.test("a notebook image round-trips, and one of another build is refused", a
     image: IMAGE,
     pty: 3,
     pid: 1,
+    builtFrom,
   });
   await assertRejects(
     () =>

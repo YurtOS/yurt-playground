@@ -193,10 +193,10 @@
 #                   release-snapshots.yml. Without it, after the pins branch
 #                   is pushed [4] dispatches that workflow (publish=true, at
 #                   the branch head, with the one automatic rerun) whenever
-#                   the pins lack one of the four snapshot entries (desktop,
-#                   tablet, go, playwright; a --check-pin that keeps all four
-#                   dispatches nothing), downloads its `snapshot-pins`
-#                   artifact, merges the entries into artifacts/pins.json,
+#                   the pins lack one of the five snapshot entries (desktop,
+#                   tablet, go, playwright, notebook; a --check-pin that
+#                   keeps all five dispatches nothing), downloads its
+#                   `snapshot-pins` artifact, merges the entries into artifacts/pins.json,
 #                   checks each with --check-pin and pushes the commit to
 #                   the pin PR's branch (yurt-playground#405)
 #   --pins-only     dispatch nothing: regenerate artifacts/pins.json from
@@ -1079,9 +1079,9 @@ rerun_blocker() {
     local tags
     tags=$(gh api "repos/$repo/releases" --paginate --jq '.[].tag_name' 2>/dev/null) || { echo "could not list the snapshot releases"; return; }
     local prefix found=0
-    # The tags release-snapshot.ts publishes: SNAPSHOT_KINDS' tagPrefix, then
+    # The tags release-snapshot.ts publishes: RELEASE_KINDS' tagPrefix, then
     # the train (tests/release_playground_test.ts keeps this list equal to it).
-    for prefix in snapshot- snapshot-tablet- snapshot-go- snapshot-playwright-; do
+    for prefix in snapshot- snapshot-tablet- snapshot-go- snapshot-playwright- snapshot-notebook-; do
       grep -qxF "$prefix$train" <<<"$tags" && found=1
     done
     if [ "$found" = 1 ]; then
@@ -1645,8 +1645,9 @@ desktop_train=$(jq -r '.desktopHost.train // "an unlabelled train"' <<< "$deskto
 # only if release-snapshot.ts --check-pin says it is this train's (well
 # formed, this page's format, built from these pins, of the Python set the
 # live index offers); otherwise it is dropped (scripts/lib/snapshot-pin.sh).
-# Each device's (src/snapshot_pin.ts SNAPSHOT_KINDS), checked by kind.
-snapshots_json=$(jq -c '{snapshot, tabletSnapshot, goSnapshot, playwrightSnapshot}
+# Each device's and the ready notebook's (src/snapshot_pin.ts
+# RELEASE_KINDS), checked by kind.
+snapshots_json=$(jq -c '{snapshot, tabletSnapshot, goSnapshot, playwrightSnapshot, notebookSnapshot}
   | with_entries(select(.value != null))' "$root/artifacts/pins.json")
 # Whether the pinned kernel's root is a YurtFS store (src/pins.ts
 # kernelWasm.rootStore), carried over: the snapshot tools read the rule
@@ -1680,7 +1681,7 @@ jq -n --arg train "$train" --arg kernel_sha "$kernel_sha" \
 # that pin is still absent: a resumed train rebuilds its pins from this
 # run's, which no longer have it, so nothing else would say so again.
 dropped_parts=() dropped_keys=" "
-for kind_entry in snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright; do
+for kind_entry in snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright notebookSnapshot:notebook; do
   snapshot_dropped=0 snapshot_kept=0 snapshot_why=
   keep_snapshot_pin "$root" "${kind_entry%%:*}" "${kind_entry#*:}" ||
     die "$snapshot_error; fix that and $(resume_command)"
@@ -1702,6 +1703,7 @@ if [ "$pins_only" = 0 ]; then
       tabletSnapshot:*) key=tabletSnapshot ;;
       goSnapshot:*) key=goSnapshot ;;
       playwrightSnapshot:*) key=playwrightSnapshot ;;
+      notebookSnapshot:*) key=notebookSnapshot ;;
       # The phone's own kind is gone (it restores the tablet's): a train
       # resumed across that change has nothing to recapture for it.
       phoneSnapshot:*) continue ;;
@@ -1736,15 +1738,15 @@ fi
 
 # ---- the train's snapshots, captured in CI (yurt-playground#405) ----------
 # capture_snapshots_in_ci BRANCH: when the pins on the pushed BRANCH lack one
-# of the four snapshot entries (--check-pin dropped it above), dispatch
+# of the five snapshot entries (--check-pin dropped it above), dispatch
 # release-snapshots.yml for the branch head (publish=true: the snapshot-<train>
 # prereleases are created by the run), merge its `snapshot-pins` artifact into
 # the pins, check every entry as a train does, and push the commit to BRANCH.
-# The workflow captures all four kinds, so all four entries are merged. The
+# The workflow captures all five kinds, so all five entries are merged. The
 # commit is made in a worktree beside the checkout (the kernel sibling
 # ../yurtos-kernel resolves the same), so the caller's checkout and its
 # regenerated pins.json stay as they are.
-snapshot_pin_keys="snapshot tabletSnapshot goSnapshot playwrightSnapshot"
+snapshot_pin_keys="snapshot tabletSnapshot goSnapshot playwrightSnapshot notebookSnapshot"
 snapshot_wt="" snapshot_dl=""
 snapshot_step_cleanup() {
   [ -z "$snapshot_wt" ] || git -C "$root" worktree remove --force "$snapshot_wt" 2>/dev/null || true
@@ -1762,7 +1764,7 @@ capture_snapshots_in_ci() {
     jq -e --arg k "$key" '.[$k] != null' <<<"$pins" >/dev/null || missing="$missing $key"
   done
   if [ -z "$missing" ] && [ "$(step_get snapshots conclusion)" != success ]; then
-    say "the pins keep all four snapshots: no snapshot capture dispatched"
+    say "the pins keep all five snapshots: no snapshot capture dispatched"
     return 0
   fi
   [ -n "$missing" ] && say "the pins on $branch lack$missing: capture the snapshots in CI"
@@ -1796,7 +1798,7 @@ capture_snapshots_in_ci() {
     jq -e --arg k "$key" '.[$k] != null' "$wt/artifacts/pins.json" >/dev/null \
       || die "the merged pins of $branch lack $key after merging run $run_id's snapshot-pins; nothing was pushed"
   done
-  for kind_of in snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright; do
+  for kind_of in snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright notebookSnapshot:notebook; do
     snapshot_dropped=0 snapshot_kept=0 snapshot_why=
     keep_snapshot_pin "$wt" "${kind_of%%:*}" "${kind_of#*:}" || die "$snapshot_error"
     if [ "$snapshot_dropped" != 0 ]; then

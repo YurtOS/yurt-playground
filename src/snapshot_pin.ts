@@ -331,6 +331,25 @@ export function buildMismatch(
 /** Where the page fetches the Suspend/Resume notebook's ready image. */
 export const NOTEBOOK_IMAGE_NAME = "snapshot/notebook.seal.zip";
 
+/** What a release makes and pins (scripts/release-snapshot.ts): each device's
+ * snapshot, and the ready notebook, which no device boots from. */
+export type ReleaseKind = SnapshotKind | "notebook";
+
+export const RELEASE_KINDS: Record<ReleaseKind, {
+  pinKey: (typeof SNAPSHOT_KINDS)[SnapshotKind]["pinKey"] | "notebookSnapshot";
+  name: string;
+  asset: string;
+  tagPrefix: string;
+}> = {
+  ...SNAPSHOT_KINDS,
+  notebook: {
+    pinKey: "notebookSnapshot",
+    name: NOTEBOOK_IMAGE_NAME,
+    asset: "notebook.seal.zip",
+    tagPrefix: "snapshot-notebook-",
+  },
+};
+
 /** The ready notebook image's format (src/notebook_image.ts), no sandbox
  * snapshot's. */
 export const NOTEBOOK_FORMAT = 101;
@@ -360,6 +379,11 @@ export function notebookImageRefusal(
 /** The pinned ready notebook image, when it was made from the site's own pins;
  * else a {@link SnapshotMismatch}. */
 export function pinnedNotebookImage(pins: Pins): SnapshotPin {
+  if (pins.notebookSnapshot === undefined) {
+    throw new SnapshotMismatch(
+      "the site pins no ready notebook (notebookSnapshot)",
+    );
+  }
   let pin: SnapshotPin;
   try {
     pin = parseSnapshotPin(pins.notebookSnapshot);
@@ -376,10 +400,8 @@ export function pinnedNotebookImage(pins: Pins): SnapshotPin {
  * fetchVerifiedSnapshot), so a desktop and a Go page do not evict each
  * other's parts. A malformed entry names none. */
 export function pinnedPartDigests(pins: Pins): string[] {
-  return [
-    ...SNAPSHOT_KIND_NAMES.map((kind) => pins[SNAPSHOT_KINDS[kind].pinKey]),
-    pins.notebookSnapshot,
-  ].flatMap((entry) => {
+  return Object.values(RELEASE_KINDS).flatMap(({ pinKey }) => {
+    const entry = pins[pinKey];
     if (entry === undefined) return [];
     try {
       return parseSnapshotPin(entry).parts.sha256;

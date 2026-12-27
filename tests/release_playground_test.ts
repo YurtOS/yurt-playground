@@ -5190,7 +5190,13 @@ async function snapshotStep(
   await Deno.writeTextFile(
     artifact,
     JSON.stringify(Object.fromEntries(
-      ["snapshot", "tabletSnapshot", "goSnapshot", "playwrightSnapshot"].map((
+      [
+        "snapshot",
+        "tabletSnapshot",
+        "goSnapshot",
+        "playwrightSnapshot",
+        "notebookSnapshot",
+      ].map((
         k,
       ) => [k, entry(k)]),
     )),
@@ -5342,11 +5348,11 @@ Deno.test("the train dispatches release-snapshots.yml for the pins branch head w
       ),
       true,
     );
-    // Each of the four entries was checked by kind.
+    // Each of the five entries was checked by kind.
     assertEquals(
       f.calls.filter((c) => c.startsWith("deno") && c.includes("--check-pin"))
         .length,
-      4,
+      5,
     );
     const pins = await f.pinsOnBranch();
     assertEquals(pins.train, f.train);
@@ -5356,6 +5362,7 @@ Deno.test("the train dispatches release-snapshots.yml for the pins branch head w
         "tabletSnapshot",
         "goSnapshot",
         "playwrightSnapshot",
+        "notebookSnapshot",
       ]
     ) assertEquals(pins[key].release, `snapshot-${key}-${f.train}`);
     assertEquals(await f.commits(), "2");
@@ -5385,12 +5392,13 @@ Deno.test("the pins commit carries the regenerated README snapshot table", async
   assertEquals(table > 0 && add > table, true, pinsCommit);
 });
 
-Deno.test("the train dispatches no snapshot capture when the pins keep all four snapshots", async () => {
+Deno.test("the train dispatches no snapshot capture when the pins keep all five snapshots", async () => {
   const f = await snapshotStep({
     snapshot: heldPin,
     tabletSnapshot: heldPin,
     goSnapshot: heldPin,
     playwrightSnapshot: heldPin,
+    notebookSnapshot: heldPin,
   });
   try {
     assertEquals(f.code, 0, f.output);
@@ -5543,6 +5551,7 @@ Deno.test("a refused captured pin after a recorded snapshot success keeps that s
     tabletSnapshot: heldPin,
     goSnapshot: heldPin,
     playwrightSnapshot: heldPin,
+    notebookSnapshot: heldPin,
   };
   const f = await snapshotStep(held, {
     checkExit: 3,
@@ -5968,6 +5977,7 @@ Deno.test("a snapshots run that failed after a leg published is not rerun; a --r
         "tabletSnapshot",
         "goSnapshot",
         "playwrightSnapshot",
+        "notebookSnapshot",
       ]
     ) assertEquals(pins[key].release, `snapshot-${key}-${f.train}`);
   } finally {
@@ -5975,17 +5985,14 @@ Deno.test("a snapshots run that failed after a leg published is not rerun; a --r
   }
 });
 
-Deno.test("the rerun blocker's snapshot tag prefixes are release-snapshot.ts's (SNAPSHOT_KINDS)", async () => {
-  const { SNAPSHOT_KINDS } = await import("../src/snapshot_pin.ts");
+Deno.test("the rerun blocker's snapshot tag prefixes are release-snapshot.ts's (RELEASE_KINDS)", async () => {
+  const { RELEASE_KINDS } = await import("../src/snapshot_pin.ts");
   const source = await Deno.readTextFile(
     join(repoRoot, "scripts/release-playground.sh"),
   );
   const listed = source.match(/for prefix in ([^;]+); do/)![1].split(" ");
   assertEquals(
     listed.sort(),
-    Object.values(SNAPSHOT_KINDS).map((k) =>
-      (k as { tagPrefix: string }).tagPrefix
-    )
-      .sort(),
+    Object.values(RELEASE_KINDS).map((k) => k.tagPrefix).sort(),
   );
 });

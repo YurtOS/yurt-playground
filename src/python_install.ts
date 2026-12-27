@@ -142,7 +142,7 @@ type PythonSetQuestion = {
 /** How long the live index may take to answer which set it offers; past
  * it, the answer is "cannot tell" (a stored layer, or a snapshot, is then
  * used as when offline). */
-const LIVE_INDEX_TIMEOUT_MS = 20_000;
+export const LIVE_INDEX_TIMEOUT_MS = 20_000;
 
 /** The live repository's catalog, its downloads bounded by `signal`. */
 const defaultCatalogLoad = (signal: AbortSignal) =>

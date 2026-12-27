@@ -14,7 +14,7 @@ import {
 import { fileURLToPath } from "node:url";
 import { documentPolicy, inlineScriptHashes } from "./csp.ts";
 import { PYTHON_SEAL_NAME } from "./image_parts.ts";
-import { NOTEBOOK_IMAGE_NAME, SNAPSHOT_KINDS } from "./snapshot_pin.ts";
+import { RELEASE_KINDS } from "./snapshot_pin.ts";
 import {
   IMAGE_NAME,
   INTEGRITY_FILES,
@@ -100,13 +100,12 @@ const PARTED_FILES: Record<string, string> = {
   [IMAGE_NAME]: join(artifactsDir, IMAGE_NAME),
   [SLIM_IMAGE_NAME]: join(artifactsDir, SLIM_IMAGE_NAME),
   [PYTHON_SEAL_NAME]: join(publicDir, PYTHON_SEAL_NAME),
-  // Each device's sealed sandbox (src/snapshot_pin.ts SNAPSHOT_KINDS).
+  // Each device's sealed sandbox and the ready notebook.
   ...Object.fromEntries(
-    Object.values(SNAPSHOT_KINDS).map((
+    Object.values(RELEASE_KINDS).map((
       { name },
     ) => [name, join(publicDir, name)]),
   ),
-  [NOTEBOOK_IMAGE_NAME]: join(publicDir, NOTEBOOK_IMAGE_NAME),
 };
 
 /** The parts the static build publishes, sliced from the single file so the

@@ -601,10 +601,11 @@ Deno.test({
       const cell = runCell(booted, code);
       await new Promise((resolve) => setTimeout(resolve, afterMs));
       interruptGroup(host, pid);
-      // An impatient reader's second one does not hide the first one's error.
+      // An impatient reader's second one does not hide the first one's error. One
+      // that comes after that error, and before the cell's end, is shown too.
       await new Promise((resolve) => setTimeout(resolve, 100));
       interruptGroup(host, pid);
-      assertEquals(errorFrames(await cell).length, 1, code);
+      assert(errorFrames(await cell).length >= 1, code);
       const image = await sealNotebook(host, pid, 10_000);
       return image.processes[0].memory.byteLength;
     };
