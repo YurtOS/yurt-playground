@@ -237,7 +237,15 @@ type CellState = {
 
 type OutputChunk =
   | { kind: "stream"; name: "stdout" | "stderr"; text: string }
+  /** From an earlier build's record. */
   | { kind: "result"; text: string }
+  /** Any other iopub message; `size` is its content's. */
+  | {
+    kind: "rich";
+    type: string;
+    content: Record<string, unknown>;
+    size: number;
+  }
   | { kind: "error"; ename: string; evalue: string; traceback: string[] };
 
 const cells: CellState = {
@@ -309,6 +317,16 @@ function replay(
           metadata: {},
         });
         break;
+      case "rich":
+        send(
+          parent,
+          "iopub",
+          chunk.type,
+          chunk.type === "execute_result"
+            ? { ...chunk.content, execution_count: executionCount }
+            : chunk.content,
+        );
+        break;
       case "error":
         send(parent, "iopub", "error", {
           ename: chunk.ename,
@@ -351,6 +369,7 @@ function answerCompleted(message: JupyterMessage): boolean {
 }
 
 function chunkSize(chunk: OutputChunk): number {
+  if (chunk.kind === "rich") return chunk.size;
   return chunk.kind === "error"
     ? chunk.traceback.join("").length
     : chunk.text.length;
@@ -601,7 +620,14 @@ function runNextCell(): void {
 type GuestFrame =
   | { t: "ready" }
   | { t: "stream"; name: "stdout" | "stderr"; text: string }
-  | { t: "result"; text: string }
+  /** `text`: from an earlier build's cell server, in a suspended notebook. */
+  | {
+    t: "result";
+    text?: string;
+    data?: Record<string, unknown>;
+    metadata?: Record<string, unknown>;
+  }
+  | { t: "display"; type: string; content: Record<string, unknown> }
   | { t: "error"; ename: string; evalue: string; traceback: string[] }
   | { t: "done"; count: number };
 
@@ -616,6 +642,16 @@ function handleFrame(frame: GuestFrame): void {
   finishCell(frame);
 }
 
+function showRich(
+  cell: ExecuteRequest,
+  type: string,
+  content: Record<string, unknown>,
+): void {
+  const size = JSON.stringify(content).length;
+  rememberOutput({ kind: "rich", type, content, size });
+  if (!cell.silent) send(cell.header, "iopub", type, content);
+}
+
 function finishCell(frame: Exclude<GuestFrame, { t: "ready" }>): void {
   const current = cells.current;
   if (current === undefined) return;
@@ -628,14 +664,14 @@ function finishCell(frame: Exclude<GuestFrame, { t: "ready" }>): void {
       }
       return;
     case "result":
-      rememberOutput({ kind: "result", text: frame.text });
-      if (!current.silent) {
-        send(parent, "iopub", "execute_result", {
-          execution_count: cells.executionCount + 1,
-          data: { "text/plain": frame.text },
-          metadata: {},
-        });
-      }
+      showRich(current, "execute_result", {
+        execution_count: cells.executionCount + 1,
+        data: frame.data ?? { "text/plain": frame.text ?? "" },
+        metadata: frame.metadata ?? {},
+      });
+      return;
+    case "display":
+      showRich(current, frame.type, frame.content);
       return;
     case "error":
       cells.error = {
@@ -789,6 +825,9 @@ async function sealOnce(): Promise<void> {
   }
 }
 
+/** The last line outside a cell: why Python did not start, if it did not. */
+let lastGuestText = "";
+
 /** Guest output arrives as pty bytes; frames are whole lines. */
 function onGuestOutput(bytes: Uint8Array): void {
   for (const line of takeLines(cells.partial, bytes)) {
@@ -800,7 +839,8 @@ function onGuestOutput(bytes: Uint8Array): void {
       if (cells.current !== undefined) {
         finishCell({ t: "stream", name: "stdout", text });
       } else if (text.trim() !== "") {
-        status(text.trimEnd());
+        lastGuestText = text.trim();
+        status(lastGuestText);
       }
     }
     if (frame !== undefined) handleFrame(frame as GuestFrame);
@@ -1079,8 +1119,17 @@ async function spawnCellServer(
       resolve();
     };
     readyWaiters.add(seen);
+    lastGuestText = "";
     process.runStartAsync().then(
-      (code) => reject(new Error(`Python exited ${code} before it was ready`)),
+      // Its last words may still be in the pty.
+      (code) =>
+        setTimeout(() =>
+          reject(
+            new Error(
+              `Python exited ${code} before it was ready` +
+                (lastGuestText && `: ${lastGuestText}`),
+            ),
+          ), 200),
       (error) => reject(error),
     );
   });

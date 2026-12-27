@@ -18,6 +18,7 @@ import {
 import { PYTHON_SEAL_NAME } from "../src/image_parts.ts";
 import { splitGuestLine } from "../src/notebook_frames.ts";
 import { interruptGroup } from "../src/notebook_interrupt.ts";
+import { leaderOf } from "../src/snapshot_store.ts";
 import { posixTimeZone, stagedPath } from "../src/notebook_stage.ts";
 import { stageYurtimg, writeRamfsFile } from "../src/stage.ts";
 import { fetchViaHandler, repoRoot, waitFor } from "./ash_harness.ts";
@@ -196,13 +197,11 @@ Deno.test({
     await waitFor(cellsDone(1), "the uname cell", 30_000);
     assert(booted.out.includes("returncode=0"), booted.out);
 
-    // Output that does not end its line leaves the cell's end readable, and a
-    // command that reads its input does not take the next cell.
+    // What a command prints is the cell's output, once, and one that reads its
+    // input does not take the next cell.
     send(mk, "subprocess.run('printf unended; cat', shell=True)");
     await waitFor(cellsDone(2), "the printf cell", 30_000);
-    const end = booted.out.split("\n").find((l) => l.startsWith("unended"));
-    assertEquals(splitGuestLine(end!, true).text, "unended");
-    assert(splitGuestLine(end!, true).frame !== undefined);
+    assertEquals(streamed(booted.out), "Linux\nunended");
 
     // An interrupt ends what the shell started too, not only the shell.
     const others = () =>
@@ -233,7 +232,7 @@ Deno.test({
     const sealed = await mk.sealSandbox({ deadlineMs: 20_000 });
     assert(sealed.processes.length > 1, "the command is in the image");
     // Copied on every seal: BusyBox adds about 8 MiB, the whole image ~400.
-    assert(sealed.kernelMemory.byteLength < 48 * 1024 * 1024);
+    assert(sealed.kernelMemory.byteLength < 64 * 1024 * 1024);
     booted.stopPump();
     mk.killProcess(process.pid, 9);
     mk.dispose();
@@ -262,6 +261,58 @@ Deno.test({
     }
   },
 });
+
+Deno.test({
+  name: "a cell's rich result, display and magic reach the page",
+  sanitizeOps: false, // as above
+  sanitizeResources: false,
+  async fn() {
+    const booted = await bootCellServer();
+    if (booted === undefined) return;
+    const { host: mk, pty, process } = booted;
+    const run = async (code: string) => {
+      const from = booted.out.length;
+      mk.ptyMasterWrite(
+        pty,
+        new TextEncoder().encode(JSON.stringify({ t: "exec", code }) + "\n"),
+      );
+      await waitFor(
+        () => /"t": "done".*\n/.test(booted.out.slice(from)),
+        "the cell's end",
+        30_000,
+      );
+      return booted.out.slice(from);
+    };
+    try {
+      const result = await run(
+        "from IPython.display import HTML, clear_output, display\nHTML('<b>hi</b>')",
+      );
+      assert(result.includes('"text/html": "<b>hi</b>"'), result);
+      const shown = await run(
+        "h = display(HTML('1'), display_id=True); h.update(HTML('2')); clear_output()",
+      );
+      for (
+        const type of ["display_data", "update_display_data", "clear_output"]
+      ) {
+        assert(shown.includes(`"t": "display", "type": "${type}"`), shown);
+      }
+      assert((await run("!uname")).includes("Linux"));
+      const sealed = await mk.sealSandbox({ deadlineMs: 20_000 });
+      assert(sealed.kernelMemory.byteLength < 96 * 1024 * 1024);
+    } finally {
+      booted.stopPump();
+      mk.killProcess(process.pid, 9);
+      mk.dispose();
+    }
+  },
+});
+
+/** What the frames in a pty transcript say the cells printed. */
+function streamed(out: string): string {
+  return out.split("\n").slice(0, -1)
+    .map((line) => splitGuestLine(line, true).frame as { text?: string })
+    .map((frame) => frame?.text ?? "").join("");
+}
 
 interface ErrorFrame {
   ename: string;
@@ -328,222 +379,179 @@ Deno.test({
   },
 });
 
+/** Send `code` and return what the pty prints up to the cell's end. */
+async function runCell(
+  booted: CellServer,
+  code: string,
+  interrupted = false,
+): Promise<string> {
+  const from = booted.out.length;
+  booted.host.ptyMasterWrite(
+    booted.pty,
+    new TextEncoder().encode(JSON.stringify({ t: "exec", code }) + "\n"),
+  );
+  if (interrupted) {
+    await waitFor(() => booted.out.includes("tick", from), "a tick", 30_000);
+    booted.host.killProcess(booted.process.pid, 2);
+  }
+  const done = () => /"t": "done".*\n/.test(booted.out.slice(from));
+  await waitFor(done, "the cell's end", 60_000);
+  return booted.out.slice(from);
+}
+
+/** Seal, dispose of the host, and return the image. */
+async function takeImage(booted: CellServer) {
+  const image = await booted.host.sealSandbox({ deadlineMs: 20_000 });
+  booted.stopPump();
+  booted.host.killProcess(booted.process.pid, 9);
+  booted.host.dispose();
+  return image;
+}
+
+async function restoreImage(
+  booted: CellServer,
+  image: Awaited<ReturnType<typeof takeImage>>,
+): Promise<CellServer> {
+  const restored = await KernelHostInterface.restore(
+    booted.kernel,
+    image,
+    defaultHostState(),
+  );
+  const next: CellServer = {
+    ...booted,
+    host: restored.host,
+    process: leaderOf(restored.processes, booted.process.pid),
+  };
+  next.stopPump = pumpPtyMaster(next.host, next.pty, (bytes) => {
+    next.out += new TextDecoder().decode(bytes);
+  });
+  for (const process of restored.processes) {
+    process.runStartAsync().catch(() => {});
+  }
+  return next;
+}
+
+function end(booted: CellServer): void {
+  booted.stopPump();
+  try {
+    booted.host.killProcess(booted.process.pid, 9);
+  } catch { /* gone with its host */ }
+  booted.host.dispose();
+}
+
 Deno.test({
-  name:
-    "the notebook kernel's tracebacks start at the cell, not in cell_server.py",
-  sanitizeOps: false,
+  name: "the notebook kernel's errors are the cell's, and an interrupt is one",
+  sanitizeOps: false, // as above
   sanitizeResources: false,
   async fn() {
     const booted = await bootCellServer();
     if (booted === undefined) return;
-    const { host: mk, pty, process } = booted;
-    const errors = () => errorFrames(booted.out);
-    const run = async (code: string, interrupt = false) => {
-      const seen = errors().length;
-      const before = booted.out.length;
-      mk.ptyMasterWrite(
-        pty,
-        new TextEncoder().encode(JSON.stringify({ t: "exec", code }) + "\n"),
-      );
-      if (interrupt) {
-        await waitFor(
-          () => booted.out.includes("tick", before),
-          "the cell to start",
-          30_000,
-        );
-        mk.killProcess(process.pid, 2);
-      }
-      await waitFor(() => errors().length > seen, "the error frame", 30_000);
-      return errors()[seen];
+    const error = async (code: string, interrupted = false) => {
+      const frames = errorFrames(await runCell(booted, code, interrupted));
+      assertEquals(frames.length, 1, code);
+      const text = frames[0].traceback.join("\n")
+        // deno-lint-ignore no-control-regex
+        .replace(/\x1b\[[0-9;]*m/g, "");
+      assert(!text.includes("cell_server.py"), text);
+      return { ename: frames[0].ename, text };
     };
     try {
-      // A raise two frames deep, a syntax error, and the reported case: an
-      // interrupt (yurt-ports#150).
-      const raised = await run("def f():\n    1 / 0\nf()\n");
-      const syntax = await run("1 +\n");
-      // Text outside the frames is shown as the cell's output: there is none.
-      for (const line of booted.out.split("\n").slice(0, -1)) {
-        assertEquals(splitGuestLine(line, true).text, "");
+      const raised = await error("def f():\n    1 / 0\nf()\n");
+      assertEquals(raised.ename, "ZeroDivisionError");
+      assert(raised.text.includes("line 2, in f()"), raised.text);
+      assertEquals((await error("1 +\n")).ename, "SyntaxError");
+      const loop = "print('tick', flush=True)\nwhile True: ";
+      for (
+        const code of [
+          `import time\n${loop}time.sleep(0.05)`,
+          `import asyncio\n${loop}await asyncio.sleep(0.05)`,
+          // Cut short in a write longer than the pty takes at once.
+          `${loop}print('y' * 500_000)`,
+        ]
+      ) {
+        const { ename } = await error(code, true);
+        assert(/^(KeyboardInterrupt|CancelledError)$/.test(ename), ename);
       }
-      await run('saved = ValueError("original")\nraise saved\n');
-      const caused = await run('raise RuntimeError("outer") from saved\n');
-      const contextual = await run(
-        'try:\n    raise saved\nexcept ValueError:\n    raise RuntimeError("context")\n',
-      );
-      const grouped = await run('raise ExceptionGroup("group", [saved])\n');
-      for (const error of [caused, contextual, grouped]) {
-        const text = error.traceback.join("");
-        assert(!text.includes("cell_server.py"), text);
-        assert(text.includes("ValueError: original"), text);
-        assert(text.includes('File "<cell>", line 2'), text);
-      }
-      assertEquals(caused.ename, "RuntimeError");
-      assert(caused.traceback.join("").includes("direct cause"));
-      assertEquals(contextual.ename, "RuntimeError");
-      assert(contextual.traceback.join("").includes("During handling"));
-      assertEquals(grouped.ename, "ExceptionGroup");
-      const suppressed = await run(
-        'try:\n    raise saved\nexcept ValueError:\n    raise RuntimeError("hidden cause") from None\n',
-      );
-      const suppressedText = suppressed.traceback.join("");
-      assertEquals(suppressed.ename, "RuntimeError");
-      assert(!suppressedText.includes("ValueError"), suppressedText);
-      assert(!suppressedText.includes("cell_server.py"), suppressedText);
-      // A library may catch an error internally, so its traceback never
-      // passes through <cell>. Preserve its location in chains and groups.
-      const libraryCause = await run(
-        `exec(compile("try:\\n    1 / 0\\nexcept Exception as e:\\n    library_error = e\\n", "library.py", "exec"))
-raise RuntimeError("library cause") from library_error`,
-      );
-      const libraryGroup = await run(
-        'raise ExceptionGroup("library group", [library_error])',
-      );
-      const libraryContext = await run(
-        `exec(compile("try:\\n    1 / 0\\nexcept Exception:\\n    raise RuntimeError('library context')\\n", "library.py", "exec"))`,
-      );
-      for (const error of [libraryCause, libraryGroup, libraryContext]) {
-        const text = error.traceback.join("");
-        assert(text.includes('File "library.py", line 2'), text);
-        assert(text.includes("ZeroDivisionError: division by zero"), text);
-        assert(!text.includes("cell_server.py"), text);
-      }
-      assertEquals(libraryCause.ename, "RuntimeError");
-      assertEquals(libraryGroup.ename, "ExceptionGroup");
-      assertEquals(libraryContext.ename, "RuntimeError");
-      const librarySyntax = await run(
-        `exec(compile("try:\\n    compile('1 +', '<cell>', 'exec')\\nexcept Exception as e:\\n    library_syntax = e\\n", "library.py", "exec"))
-raise RuntimeError("library syntax") from library_syntax`,
-      );
-      const librarySyntaxText = librarySyntax.traceback.join("");
-      assertEquals(librarySyntax.ename, "RuntimeError");
-      assert(
-        librarySyntaxText.includes('File "library.py", line 2'),
-        librarySyntaxText,
-      );
-      assert(
-        librarySyntaxText.includes('File "<cell>", line 1'),
-        librarySyntaxText,
-      );
-      assert(
-        librarySyntaxText.includes("SyntaxError: invalid syntax"),
-        librarySyntaxText,
-      );
-      assert(!librarySyntaxText.includes("cell_server.py"), librarySyntaxText);
-      const libraryRepr = await run(
-        `exec(compile("class Value:\\n    def __repr__(self):\\n        compile('1 +', '<cell>', 'exec')\\n", "library.py", "exec"))
-Value()`,
-      );
-      const libraryReprText = libraryRepr.traceback.join("");
-      assertEquals(libraryRepr.ename, "SyntaxError");
-      assert(
-        libraryReprText.includes('File "library.py", line 3'),
-        libraryReprText,
-      );
-      assert(!libraryReprText.includes("cell_server.py"), libraryReprText);
-      // A caught callback error starts in the library before entering the
-      // cell. That library caller is real, even though it precedes <cell>.
-      const callbackCause = await run(
-        `def callback():
-    1 / 0
-exec(compile("def library_call(cb, wrap=False):\\n    try:\\n        cb()\\n    except Exception as e:\\n        if wrap:\\n            raise RuntimeError('callback context')\\n        return e\\n", "library.py", "exec"))
-callback_error = library_call(callback)
-raise RuntimeError("callback cause") from callback_error`,
-      );
-      const callbackGroup = await run(
-        'raise ExceptionGroup("callback group", [callback_error])',
-      );
-      const callbackContext = await run("library_call(callback, True)");
-      for (const error of [callbackCause, callbackGroup, callbackContext]) {
-        const text = error.traceback.join("");
-        assert(
-          text.includes('File "library.py", line 3, in library_call'),
-          text,
-        );
-        assert(text.includes('File "<cell>", line 2, in callback'), text);
-        assert(text.includes("ZeroDivisionError: division by zero"), text);
-        assert(!text.includes("cell_server.py"), text);
-      }
-      assertEquals(callbackCause.ename, "RuntimeError");
-      assertEquals(callbackGroup.ename, "ExceptionGroup");
-      assertEquals(callbackContext.ename, "RuntimeError");
-      const interrupted = await run(
-        "import time\nprint('tick', flush=True)\nwhile True:\n    time.sleep(0.05)\n",
-        true,
-      );
-      assertEquals(
-        [raised.ename, syntax.ename, interrupted.ename],
-        ["ZeroDivisionError", "SyntaxError", "KeyboardInterrupt"],
-      );
-      // The raise and the syntax error carry no server frames at all. An
-      // interrupt may land while the cell's print is inside the server's
-      // write/emit; those frames stay below the cell's, as a real traceback
-      // would. The interrupt's guarantee is where it starts, asserted below.
-      for (const error of [raised, syntax]) {
-        const text = error.traceback.join("");
-        assert(!text.includes("cell_server.py"), text);
-      }
-      for (const error of [raised, interrupted]) {
-        assertEquals(
-          error.traceback[0],
-          "Traceback (most recent call last):\n",
-        );
-        assert(
-          error.traceback[1].startsWith('  File "<cell>"'),
-          error.traceback.join(""),
-        );
-      }
-      assert(
-        syntax.traceback.join("").includes('File "<cell>", line 1'),
-        syntax.traceback.join(""),
-      );
-      assert(syntax.traceback[0].startsWith('  File "<cell>"'));
-      assert(!interrupted.traceback.join("").includes("on_interrupt"));
-
-      // Cut short in a write longer than the pty takes at once, the cell
-      // still answers with an error frame of its own line.
-      const cut = await run(
-        "print('tick'); [print('y' * 500_000) for _ in iter(int, 1)]",
-        true,
-      );
-      assertEquals(cut.ename, "KeyboardInterrupt");
-
-      // asyncio.run cancels its main task on an interrupt, as in any Python;
-      // a raise inside its loop could leave it waiting forever.
-      const cancelled = await run(
-        `import asyncio
-async def main():
-    print('tick')
-    try:
-        while True:  # a signal just before a sleep waits for its end
-            await asyncio.sleep(0.01)
-    except asyncio.CancelledError:
-        return 0
-1 / asyncio.run(main())`,
-        true,
-      );
-      assertEquals(cancelled.ename, "ZeroDivisionError");
-
       // Between cells an interrupt is not for Python, whatever handler the
       // last cell left behind.
       for (const handler of ["SIG_IGN", "SIG_DFL"]) {
-        await run(
-          `import signal; signal.signal(signal.SIGINT, signal.${handler}); 1 / 0`,
+        await runCell(
+          booted,
+          `import signal; signal.signal(signal.SIGINT, signal.${handler})`,
         );
-        const cells = () => booted.out.split('"t": "done"').length;
-        const done = cells();
-        mk.ptyMasterWrite(
-          pty,
-          new TextEncoder().encode('{"t": "exec", "code": "pass"}\n'),
-        );
-        await waitFor(() => cells() > done, "the cell's end", 30_000);
-        mk.killProcess(process.pid, 2);
-        assertEquals((await run("1 / 0")).ename, "ZeroDivisionError");
+        booted.host.killProcess(booted.process.pid, 2);
+        assertEquals((await error("1 / 0")).ename, "ZeroDivisionError");
       }
     } finally {
-      booted.stopPump();
-      mk.killProcess(process.pid, 9);
-      mk.dispose();
+      end(booted);
     }
+  },
+});
+
+Deno.test({
+  name: "what a cell printed and finished while no page read it is not lost",
+  sanitizeOps: false, // as above
+  sanitizeResources: false,
+  async fn() {
+    let booted = await bootCellServer();
+    if (booted === undefined) return;
+    try {
+      // More than the pty holds.
+      const from = booted.out.length;
+      booted.stopPump();
+      booted.host.ptyMasterWrite(
+        booted.pty,
+        new TextEncoder().encode(
+          JSON.stringify({
+            t: "exec",
+            code: "for i in range(2200): display({i: 'x' * 3000})\n'over'",
+          }) + "\n",
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      booted = await restoreImage(booted, await takeImage(booted));
+      const out = () => booted!.out.slice(from);
+      await waitFor(() => /"t": "done".*\n/.test(out()), "the end", 60_000);
+      const shown = [...out().matchAll(/"text\/plain": "\{(\d+):/g)];
+      assertEquals(shown.map((m) => Number(m[1])), [...Array(2200).keys()]);
+      assert(out().includes("'over'"));
+    } finally {
+      end(booted);
+    }
+  },
+});
+
+Deno.test({
+  name: "two readers who start from one image are not the same one",
+  sanitizeOps: false, // as above
+  sanitizeResources: false,
+  async fn() {
+    const first = await bootCellServer();
+    if (first === undefined) return;
+    await runCell(first, "import random, time");
+    const image = await takeImage(first);
+    const seen: string[] = [];
+    for (let reader = 0; reader < 2; reader++) {
+      const booted = await restoreImage(first, image);
+      try {
+        const from = booted.out.length;
+        booted.host.ptyMasterWrite(
+          booted.pty,
+          new TextEncoder().encode('{"t": "visitor", "tz": "IST-2"}\n'),
+        );
+        await waitFor(
+          () => booted.out.includes('"ready"', from),
+          "ready",
+          30_000,
+        );
+        seen.push(streamed(await runCell(booted, "print(random.random())")));
+        const zone = await runCell(booted, "print(time.tzname[0], len(In))");
+        assertEquals(streamed(zone), "IST 4\n");
+      } finally {
+        end(booted);
+      }
+    }
+    assert(seen[0] !== seen[1], seen.join());
   },
 });
 

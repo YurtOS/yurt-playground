@@ -31,9 +31,57 @@ export function stagedSystemPath(path: string): boolean {
   return path.startsWith("/etc/") ||
     (path.startsWith("/bin/") && !BIN_SKIPPED.includes(path));
 }
-/** Whether an image entry is staged for the guest. */
+const SITE_PACKAGES = `${PYTHON_STDLIB}site-packages/`;
+/** What the cell server's ipykernel imports of the jupyter-kernel package. Not
+ *  debugpy, jedi and parso, which it does without: half of the package. */
+const JUPYTER_MODULES = [
+  "IPython",
+  "asttokens",
+  "comm",
+  "dateutil",
+  "decorator",
+  "executing",
+  "ipykernel",
+  "ipython_pygments_lexers.py",
+  "jupyter_client",
+  "jupyter_core",
+  "matplotlib_inline",
+  "nest_asyncio.py",
+  "packaging",
+  "pexpect",
+  "platformdirs",
+  "prompt_toolkit",
+  "ptyprocess",
+  "pure_eval",
+  "pygments",
+  "six.py",
+  "stack_data",
+  "tornado",
+  "traitlets",
+  "typing_extensions.py",
+  "wcwidth",
+  "yurt_shell_cells.py",
+];
+/** Whether an entry of the jupyter-kernel package is staged: those modules, the
+ *  psutil stub, and the config that has `!cmd` spawn. */
+export function stagedJupyterPath(path: string): boolean {
+  if (path === "/usr/share/yurt-jupyter/psutil.py") return true;
+  if (path.startsWith("/usr/local/etc/ipython/")) return true;
+  if (!path.startsWith(SITE_PACKAGES)) return false;
+  const rel = path.slice(SITE_PACKAGES.length);
+  // It reads its own version there, and does not import without one.
+  if (/^prompt_toolkit-[^/]+\/METADATA$/.test(rel)) return true;
+  return JUPYTER_MODULES.includes(rel.split("/")[0]) &&
+    !/\/(tests?|__pycache__)\/|\.pyi$/.test(rel) &&
+    // The lexers a traceback and a Python cell use; the rest are 4 MB.
+    (!rel.startsWith("pygments/lexers/") ||
+      /\/(__init__|_mapping|python)\.py$/.test(rel));
+}
+/** Whether an entry of the full image is staged for the guest. */
 export function stagedPath(path: string): boolean {
-  if (stagedSystemPath(path)) return true;
+  if (stagedSystemPath(path) || stagedJupyterPath(path)) return true;
+  // python-seal has its own.
+  if (path.startsWith(`${SITE_PACKAGES}zmq/`)) return true;
   if (!path.startsWith(PYTHON_STDLIB)) return false;
   const rel = path.slice(PYTHON_STDLIB.length);
   return !PYTHON_STDLIB_SKIPPED.some((skipped) =>
