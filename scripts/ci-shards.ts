@@ -2,7 +2,8 @@
 // shard, not for their sum (yurt-playground#123). Every shard pays the
 // site-inputs setup (~1m20), so the split is worth it only where a shard is
 // minutes long: `python` is one file that boots three sandboxes and runs for
-// ~5 minutes on a runner, `guest` is the rest of the sandbox-booting files
+// ~5 minutes on a runner, `notebook` one that starts ipykernel several times,
+// `guest` is the rest of the sandbox-booting files
 // (~2 min), and `fast` is everything else (~10 s).
 //
 // The shards must cover what `deno test` discovers exactly once -- a file in
@@ -13,6 +14,8 @@
  * everything the others do not take. */
 export const NAMED_SHARDS: Record<string, string[]> = {
   python: ["tests/python_test.ts"],
+  // Starts ipykernel once per test: minutes on a runner, too long beside `guest`.
+  notebook: ["tests/notebook_kernel_test.ts"],
   // `jupyter_test.ts` is deliberately absent: since its two production
   // backoffs were fixed it is a 16 ms unit test and belongs with the fast
   // ones (#123 review).
@@ -22,7 +25,6 @@ export const NAMED_SHARDS: Record<string, string[]> = {
     // Boots the in-tab sandbox, like the others here.
     "tests/linux_remark_boot_test.ts",
     "tests/layer_records_boot_test.ts",
-    "tests/notebook_kernel_test.ts",
     "tests/pkg_relay_boot_test.ts",
     "tests/stage_test.ts",
     "tests/vi_test.ts",

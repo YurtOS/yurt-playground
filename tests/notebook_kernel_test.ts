@@ -2,9 +2,10 @@
  * The suspend/resume notebook kernel's guest half, on the JS host in Deno:
  * the sealable CPython runs `cell_server.py` over a raw pty, a cell that
  * prints primes is sealed mid-loop, the sandbox is torn down, and the restore
- * continues the loop at the next prime. Needs the pinned blobs and
- * public/demo/python3-seal.wasm (scripts/install-pinned-artifacts.sh); skips
- * without them unless PLAYGROUND_REQUIRE_ARTIFACTS is set.
+ * continues the loop at the next prime. Runs what the page runs: the pinned
+ * slim image (scripts/install-pinned-artifacts.sh; skips without it unless
+ * PLAYGROUND_REQUIRE_ARTIFACTS is set) and the python-seal the package
+ * repository offers.
  */
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { join } from "node:path";
@@ -12,7 +13,6 @@ import {
   defaultHostState,
   KernelHostInterface,
   pumpPtyMaster,
-  s,
   type UserProcess,
 } from "@yurt/kernel-host-interface-js";
 import {
@@ -21,13 +21,18 @@ import {
 } from "../src/notebook_image.ts";
 import { loadPins } from "../src/pins.ts";
 import { notebookIdentity } from "../src/snapshot_pin.ts";
-import { PYTHON_SEAL_NAME } from "../src/image_parts.ts";
+import { fetchRelease, loadCatalog, resolveSet } from "../src/packages.ts";
+import { SEAL_PACKAGE, SEAL_WASM_PATH } from "../src/python_install.ts";
 import { splitGuestLine } from "../src/notebook_frames.ts";
-import { sealNotebook } from "../src/notebook_guest.ts";
+import {
+  sealNotebook,
+  spawnNotebook,
+  stageNotebook,
+} from "../src/notebook_guest.ts";
 import { interruptGroup } from "../src/notebook_interrupt.ts";
 import { leaderOf } from "../src/snapshot_store.ts";
-import { posixTimeZone, stagedPath } from "../src/notebook_stage.ts";
-import { stageYurtimg, writeRamfsFile } from "../src/stage.ts";
+import { posixTimeZone } from "../src/notebook_stage.ts";
+import { readYurtimgFile } from "../src/stage.ts";
 import { fetchViaHandler, repoRoot, waitFor } from "./ash_harness.ts";
 
 const PRIMES = `import time
@@ -40,12 +45,11 @@ while True:
         time.sleep(0.1)
 `;
 
-async function readOptional(path: string): Promise<Uint8Array | undefined> {
-  try {
-    return await Deno.readFile(path);
-  } catch {
-    return undefined;
-  }
+/** The archive the page would run now, fetched once. */
+let archive: Promise<Uint8Array> | undefined;
+async function publishedPython(): Promise<Uint8Array> {
+  const catalog = await loadCatalog(undefined, undefined, true);
+  return await fetchRelease(resolveSet(catalog, [SEAL_PACKAGE])[0]);
 }
 
 /** The cell server booted on the JS host, past its "ready" frame. */
@@ -60,39 +64,45 @@ interface CellServer {
 }
 
 /**
- * Stages the image and `cell_server.py`, starts the sealable CPython on a raw
- * pty, and waits for "ready". Returns undefined when the blobs are absent,
+ * Stages the image, Python and `cell_server.py`, starts them on a raw pty, and
+ * waits for "ready". Returns undefined when the blobs are absent,
  * which fails instead when PLAYGROUND_REQUIRE_ARTIFACTS is set.
  */
 async function bootCellServer(): Promise<CellServer | undefined> {
-  const guest = await readOptional(join(repoRoot, "public", PYTHON_SEAL_NAME));
-  let kernel: Uint8Array | undefined;
-  let image: Uint8Array | undefined;
+  let kernel: Uint8Array;
+  let image: Uint8Array;
   try {
     kernel = await fetchViaHandler("./yurt_kernel.wasm");
-    image = await fetchViaHandler("./playground.yurtimg");
-  } catch { /* no pinned blobs */ }
-  if (guest === undefined || kernel === undefined || image === undefined) {
+    image = await Deno.readFile(
+      join(repoRoot, "artifacts/playground-slim.yurtimg"),
+    );
+  } catch (error) {
     if (Deno.env.get("PLAYGROUND_REQUIRE_ARTIFACTS")) {
-      throw new Error("the notebook kernel test needs the blobs");
+      throw new Error("the notebook kernel test needs the blobs", {
+        cause: error,
+      });
     }
-    console.log("skipped: needs the pinned blobs and python3-seal.wasm");
+    console.log("skipped: needs the pinned blobs");
     return undefined;
   }
-  const server = await Deno.readFile(
-    join(repoRoot, "public/demo/cell_server.py"),
-  );
-  const host = await KernelHostInterface.load(kernel, defaultHostState());
-  await stageYurtimg(host, image, new Map(), stagedPath);
-  writeRamfsFile(host, "/usr/local/yurt/cell_server.py", server);
-  const process = await host.spawnUserProcessWithArgsAsync(guest, [
-    s("python3"),
-    s("/usr/local/yurt/cell_server.py"),
-  ], {
-    PYTHONHOME: "/usr/local",
-    PYTHONDONTWRITEBYTECODE: "1",
-    TERM: "dumb",
+  archive ??= publishedPython().catch((error) => {
+    archive = undefined;
+    throw error;
   });
+  const python = await archive;
+  const host = await KernelHostInterface.load(kernel, defaultHostState());
+  await stageNotebook(
+    host,
+    image,
+    python,
+    await Deno.readFile(join(repoRoot, "public/demo/cell_server.py")),
+  );
+  const process = await spawnNotebook(
+    host,
+    await readYurtimgFile(python, SEAL_WASM_PATH),
+    true,
+    "UTC0",
+  );
   const pty = host.attachHostPty(process.pid);
   const booted: CellServer = {
     kernel,
@@ -518,7 +528,7 @@ Deno.test({
       await new Promise((resolve) => setTimeout(resolve, 5_000));
       booted = await restoreImage(booted, await takeImage(booted));
       const out = () => booted!.out.slice(from);
-      await waitFor(() => /"t": "done".*\n/.test(out()), "the end", 60_000);
+      await waitFor(() => /"t": "done".*\n/.test(out()), "the end", 120_000);
       const shown = [...out().matchAll(/"text\/plain": "\{(\d+):/g)];
       assertEquals(shown.map((m) => Number(m[1])), [...Array(2200).keys()]);
       assert(out().includes("'over'"));
@@ -551,7 +561,7 @@ threading.Thread(target=late).start()`,
       await waitFor(
         () => booted.out.includes("all said"),
         "the thread",
-        40_000,
+        120_000,
       );
       assertEquals(streamed(await runCell(booted, "print('next')")), "next\n");
 
@@ -597,16 +607,19 @@ Deno.test({
     const booted = await bootCellServer();
     if (booted === undefined) return;
     const { host, process: { pid } } = booted;
-    const interrupted = async (code: string, afterMs: number) => {
+    const interrupted = async (
+      code: string,
+      afterMs: number,
+      againMs = 100,
+    ) => {
       const cell = runCell(booted, code);
       await new Promise((resolve) => setTimeout(resolve, afterMs));
       interruptGroup(host, pid);
-      // An impatient reader's second one does not hide the first one's error. One
-      // that comes after that error, and before the cell's end, is shown too.
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // An impatient reader's second one does not hide the first one's error.
+      await new Promise((resolve) => setTimeout(resolve, againMs));
       interruptGroup(host, pid);
-      assert(errorFrames(await cell).length >= 1, code);
-      const image = await sealNotebook(host, pid, 10_000);
+      assertEquals(errorFrames(await cell).length, 1, code);
+      const image = await sealNotebook(host, pid, 20_000);
       return image.processes[0].memory.byteLength;
     };
     try {
@@ -617,6 +630,18 @@ Deno.test({
       // Interrupts inside a print, wherever they land in it.
       for (let time = 0; time < 5; time++) {
         await interrupted("while True: print('y')", 300 + 70 * time);
+      }
+      // Later ones too, wherever they land in what shows the first one.
+      for (const again of [160, 220, 280, 400]) {
+        await interrupted("while True: print('y')", 300, again);
+      }
+      // The error of a script that %run ran is not lost to it either.
+      await runCell(
+        booted,
+        `open("/tmp/loop.py", "w").write("while True: print('y')")`,
+      );
+      for (const again of [100, 160]) {
+        await interrupted("%run /tmp/loop.py", 500, again);
       }
       // Faster than the page reads: unbounded, this passes 1 GB.
       const bytes = await interrupted("while True: print('y' * 500_000)", 5000);

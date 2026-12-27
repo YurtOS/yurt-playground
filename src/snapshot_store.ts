@@ -1,9 +1,8 @@
 /**
  * Where the continuous-snapshot demo keeps its newest sandbox image: one
  * IndexedDB record, overwritten on every seal. IndexedDB structured-clones
- * the image as is (`Uint8Array`s and the `bigint` kernel token), holds far
- * more than the ~10 MB an image weighs, and outlives the tab — which is the
- * whole demo.
+ * the image (its large memories as `Blob`s: {@link inBlobs}), and outlives the
+ * tab — which is the whole demo.
  */
 import type { SandboxSealImage } from "@yurt/kernel-host-interface-js";
 
@@ -199,15 +198,77 @@ export async function recordVerified(
   } catch { /* verified again next time */ }
 }
 
+/** Bytes from this size on are stored as a `Blob`. */
+const BLOB_FROM = 16 << 20;
+
+function isPlain(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null &&
+    Object.getPrototypeOf(value) === Object.prototype;
+}
+
+/** `value` with every large `Uint8Array` in it as a `Blob`: Chrome refuses a
+ * record over 127 MiB, which a notebook with ipykernel is, and keeps a record's
+ * Blobs outside that count. An array found twice, as a program two processes
+ * run, is one Blob. */
+function inBlobs(value: unknown, made = new Map<Uint8Array, Blob>()): unknown {
+  if (value instanceof Uint8Array) {
+    if (value.byteLength < BLOB_FROM) return value;
+    const blob = made.get(value) ??
+      new Blob([value as Uint8Array<ArrayBuffer>]);
+    made.set(value, blob);
+    return blob;
+  }
+  if (Array.isArray(value)) return value.map((of) => inBlobs(of, made));
+  if (!isPlain(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([name, of]) => [name, inBlobs(of, made)]),
+  );
+}
+
+/** What {@link inBlobs} was given. A record from before it has no Blobs. */
+async function outOfBlobs(
+  value: unknown,
+  read = new Map<Blob, Promise<Uint8Array>>(),
+): Promise<unknown> {
+  if (value instanceof Blob) {
+    const bytes = read.get(value) ??
+      value.arrayBuffer().then((buffer) => new Uint8Array(buffer));
+    read.set(value, bytes);
+    return await bytes;
+  }
+  if (Array.isArray(value)) {
+    return await Promise.all(value.map((of) => outOfBlobs(of, read)));
+  }
+  if (!isPlain(value)) return value;
+  return Object.fromEntries(
+    await Promise.all(
+      Object.entries(value).map(async (
+        [name, of],
+      ) => [name, await outOfBlobs(of, read)]),
+    ),
+  );
+}
+
 export async function storeSnapshot(
   snapshot: StoredSnapshot,
   key = KEY,
 ): Promise<void> {
+  const image = inBlobs(snapshot.image);
+  await put({ ...snapshot, image }, key).catch((error) => {
+    // Safari stores no Blob in a private window, but has no such limit.
+    if (error?.name === "QuotaExceededError") throw error;
+    return put(snapshot, key).catch(() => {
+      throw error;
+    });
+  });
+}
+
+async function put(record: unknown, key: string): Promise<void> {
   const db = await open();
   try {
     const tx = db.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).put(snapshot, key);
-    // Not the put request: for an image larger than the browser stores, Chrome
+    tx.objectStore(STORE).put(record, key);
+    // Not the put request: for a record larger than the browser stores, Chrome
     // aborts the transaction and the request fires no event.
     await new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
@@ -226,7 +287,11 @@ export async function loadSnapshot(
   try {
     const tx = db.transaction(STORE, "readonly");
     const found = await request(tx.objectStore(STORE).get(key));
-    return (found ?? undefined) as StoredSnapshot | undefined;
+    if (found === undefined) return undefined;
+    return {
+      ...found,
+      image: await outOfBlobs(found.image),
+    } as StoredSnapshot;
   } finally {
     db.close();
   }

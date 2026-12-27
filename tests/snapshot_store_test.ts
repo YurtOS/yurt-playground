@@ -1,6 +1,13 @@
-import { assertEquals, assertRejects, assertThrows } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStrictEquals,
+  assertThrows,
+} from "@std/assert";
 import {
   leaderOf,
+  loadSnapshot,
   sealedUnderNewerIndex,
   type StoredSnapshot,
   storeSnapshot,
@@ -29,6 +36,97 @@ Deno.test("a store the browser aborts is refused with the transaction's error", 
     await assertRejects(store, DOMException, "too large");
     tx.error = null;
     await assertRejects(store, Error, "aborted");
+  } finally {
+    Reflect.deleteProperty(globalThis, "indexedDB");
+  }
+});
+
+Deno.test("an image's large memories are stored as Blobs, and read back as they were", async () => {
+  const records = new Map<string, Record<string, unknown>>();
+  let refuses: string | undefined;
+  const answer = (result?: unknown) => {
+    const request = { result, onsuccess: () => {} };
+    setTimeout(() => request.onsuccess());
+    return request;
+  };
+  const db = {
+    close: () => {},
+    transaction: () => {
+      const tx = {
+        error: new DOMException("no Blobs here", refuses),
+        oncomplete: () => {},
+        onabort: () => {},
+        objectStore: () => ({
+          put: (value: Record<string, unknown>, key: string) => {
+            // deno-lint-ignore no-explicit-any
+            const { kernelMemory } = value.image as any;
+            if (refuses !== undefined && kernelMemory instanceof Blob) {
+              return setTimeout(() => tx.onabort());
+            }
+            records.set(key, value);
+            setTimeout(() => tx.oncomplete());
+          },
+          get: (key: string) => answer(records.get(key)),
+        }),
+      };
+      return tx;
+    },
+  };
+  Object.defineProperty(globalThis, "indexedDB", {
+    configurable: true,
+    value: { open: () => answer(db) },
+  });
+  try {
+    const large = () => new Uint8Array(20 << 20).fill(7);
+    const program = large();
+    const image = () => ({
+      version: 7,
+      kernelToken: 5n,
+      kernelBuildDigest: new Uint8Array([1, 2]),
+      kernelMemory: large(),
+      processes: [
+        { pid: 2, memory: large(), stack: new Uint32Array([3]), program },
+        { pid: 3, program },
+      ],
+      hostWaits: [],
+    });
+    const snapshot = {
+      image: image(),
+      pty: 1,
+      sealedAt: 2,
+      kernelSha256: "k",
+      attachments: { cells: [undefined, null, "x"] },
+    } as unknown as StoredSnapshot;
+    await storeSnapshot(snapshot, "blobs");
+    // deno-lint-ignore no-explicit-any
+    const stored = records.get("blobs")!.image as any;
+    assert(stored.kernelMemory instanceof Blob);
+    assert(stored.processes[0].memory instanceof Blob);
+    assertEquals(stored.kernelBuildDigest, new Uint8Array([1, 2]));
+    // The caller's image is not touched.
+    assertEquals(snapshot.image as unknown, image());
+    const loaded = await loadSnapshot("blobs");
+    assertEquals(loaded, snapshot);
+    // What two processes share is stored and read once.
+    assertStrictEquals(
+      stored.processes[0].program,
+      stored.processes[1].program,
+    );
+    // deno-lint-ignore no-explicit-any
+    const [one, two] = loaded!.image.processes as any[];
+    assertStrictEquals(one.program, two.program);
+    // Safari in a private window stores no Blob: as arrays, then.
+    refuses = "UnknownError";
+    await storeSnapshot(snapshot, "private");
+    assertEquals(records.get("private"), snapshot as unknown);
+    // But where there is no room, there is none for those either.
+    refuses = "QuotaExceededError";
+    await assertRejects(() => storeSnapshot(snapshot, "full"), DOMException);
+    assertEquals(records.has("full"), false);
+    // A record from before this, with its memories in it.
+    records.set("old", { ...snapshot });
+    assertEquals(await loadSnapshot("old"), snapshot);
+    assertEquals(await loadSnapshot("none"), undefined);
   } finally {
     Reflect.deleteProperty(globalThis, "indexedDB");
   }
