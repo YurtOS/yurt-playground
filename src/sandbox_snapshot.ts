@@ -95,13 +95,13 @@ type Manifest = Omit<SandboxSealImage, "kernelMemory" | "processes"> & {
 
 /** The manifest's JSON: a bigint as `{"$bigint": decimal}`, bytes (the
  * seal's `kernelBuildDigest`) as `{"$bytes": lowercase hex}`. */
-function replacer(_key: string, value: unknown): unknown {
+export function replacer(_key: string, value: unknown): unknown {
   if (typeof value === "bigint") return { $bigint: value.toString() };
   if (value instanceof Uint8Array) return { $bytes: hex(value) };
   return value;
 }
 
-function reviver(_key: string, value: unknown): unknown {
+export function reviver(_key: string, value: unknown): unknown {
   if (
     value === null || typeof value !== "object" ||
     Object.keys(value).length !== 1

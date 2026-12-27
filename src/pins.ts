@@ -59,6 +59,9 @@ export type Pins = {
   tabletSnapshot?: unknown;
   goSnapshot?: unknown;
   playwrightSnapshot?: unknown;
+  /** The Suspend/Resume notebook's ready image (src/notebook_image.ts), kept as
+   * written like `snapshot`. */
+  notebookSnapshot?: unknown;
 };
 
 /** What a sandbox snapshot was built from: a restore needs the same of
@@ -91,6 +94,9 @@ export type SnapshotIdentity = {
 export type BuiltFrom = SnapshotIdentity & {
   /** null on a site that installs no Python (the full image has it). */
   pythonSet: string | null;
+  /** The ready notebook image's: the index_version its Python was verified
+   * under. */
+  indexVersion?: number;
 };
 
 export type SnapshotPin = {
@@ -276,6 +282,7 @@ export function parsePins(raw: unknown): Pins {
     tabletSnapshot?: unknown;
     goSnapshot?: unknown;
     playwrightSnapshot?: unknown;
+    notebookSnapshot?: unknown;
     keptImageChunks?: unknown;
   };
   const pins: Pins = {
@@ -335,6 +342,9 @@ export function parsePins(raw: unknown): Pins {
   if (value.playwrightSnapshot !== undefined) {
     pins.playwrightSnapshot = value.playwrightSnapshot;
   }
+  if (value.notebookSnapshot !== undefined) {
+    pins.notebookSnapshot = value.notebookSnapshot;
+  }
   if (value.keptImageChunks !== undefined) {
     pins.keptImageChunks = value.keptImageChunks;
   }
@@ -386,6 +396,9 @@ export function parseSnapshotPin(raw: unknown): SnapshotPin {
     (typeof built.pythonSet !== "string" || built.pythonSet === "")
   ) fail("builtFrom.pythonSet must be a string or null");
   if (
+    built.indexVersion !== undefined && !Number.isInteger(built.indexVersion)
+  ) fail("builtFrom.indexVersion must be an integer");
+  if (
     (value.memoryBytes !== undefined || (value.format as number) >= 4) &&
     (!Number.isInteger(value.memoryBytes) || (value.memoryBytes as number) <= 0)
   ) fail("memoryBytes must be a positive integer");
@@ -429,6 +442,9 @@ export function parseSnapshotPin(raw: unknown): SnapshotPin {
       imageSha256: built.imageSha256 as string,
       pythonSealSha256: built.pythonSealSha256 as string | null,
       pythonSet: built.pythonSet as string | null,
+      ...(built.indexVersion === undefined
+        ? {}
+        : { indexVersion: built.indexVersion as number }),
     },
     ...(value.memoryBytes === undefined
       ? {}

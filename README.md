@@ -364,10 +364,12 @@ The "Is this really running in your browser?" section on the home page has
 checks you can do yourself, including re-hashing files the page downloaded
 against the published pins.
 
-A second kernelspec, _Python 3 (Yurt, suspend/resume)_, runs one CPython process
-built so the sandbox can be sealed: its notebook has Suspend and Resume buttons,
-and a cell that is printing when you suspend carries on at the same line when
-you resume, from the image in the browser's IndexedDB.
+A second kernelspec, _Python 3 (Yurt, suspend/resume)_, runs `ipykernel` on a
+CPython built so the sandbox can be sealed: its notebook has Suspend and Resume
+buttons, and a cell that is printing when you suspend carries on at the same
+line when you resume, from the image in the browser's IndexedDB. Like any
+Jupyter kernel it is inside an event loop: in a cell, `await` a coroutine rather
+than calling `asyncio.run()`.
 
 ## Installing more
 

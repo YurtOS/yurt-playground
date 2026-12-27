@@ -255,13 +255,13 @@ jobs:
     runs-on: ubuntu-24.04
     # Above the step cap plus setup, so a slow leg fails at the step -- with
     # its log tail and a named timeout -- rather than as a bare cancelled
-    # job (#123 review round 2). The slowest leg seen took 5.0 min in all.
-    timeout-minutes: 10
+    # job (#123 review round 2). The slowest leg (notebook) took 6.2 min in all.
+    timeout-minutes: 13
     strategy:
       fail-fast: false
       # Keep in step with scripts/ci-shards.ts; layout_test.ts asserts it.
       matrix:
-        shard: [python, guest, fast]
+        shard: [python, notebook, guest, fast]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -278,7 +278,7 @@ jobs:
         working-directory: playground
         run: deno check "**/*.ts"
       - name: test
-        timeout-minutes: 7
+        timeout-minutes: 10
         working-directory: playground
         env:
           YURT_KERNEL_ROOT: ../yurtos-kernel
