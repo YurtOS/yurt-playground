@@ -771,6 +771,17 @@ if (import.meta.main) {
             ).innerText()})`,
         )
       );
+    const secondEnds = () =>
+      page.waitForFunction(
+        () =>
+          /\[\d+\]/.test(
+            document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
+              ".jp-InputPrompt",
+            )?.textContent ?? "",
+          ),
+        undefined,
+        { timeout: 40_000 },
+      );
     const panelSays = (text: string) =>
       page.waitForFunction(
         (want) =>
@@ -802,6 +813,9 @@ if (import.meta.main) {
 
     // Interrupted while it waits for the Resume: it does not run then.
     const interruptedCell = async () => {
+      // The cell before it has to end first, which is a little after its output:
+      // until then JupyterLite keeps this one, and the interrupt is the other's.
+      await secondEnds();
       await suspendNow();
       await runSecond("ran = 1; print('ran anyway')");
       await page.waitForTimeout(500);
