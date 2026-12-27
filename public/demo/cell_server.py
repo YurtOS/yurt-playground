@@ -18,6 +18,7 @@ Frames out: {"t": "ready"}
             {"t": "error", "ename": "...", "evalue": "...", "traceback": [...]}
             {"t": "done", "count": N}                 after every cell
 """
+import contextlib
 import json
 import os
 import random
@@ -56,7 +57,6 @@ try:
     import ipykernel.kernelbase
     from ipykernel.iostream import IOPubThread, OutStream
     from ipykernel.kernelapp import IPKernelApp
-    from ipykernel.zmqshell import ZMQDisplayPublisher
     from IPython.core.interactiveshell import InteractiveShell
     from jupyter_client import BlockingKernelClient
     from jupyter_client.channels import ZMQSocketChannel
@@ -94,22 +94,40 @@ class Kernel(IPKernelApp):
 
 stream_write = OutStream.write
 interrupted = False
+raised = float("-inf")
+
+
+def interrupt():
+    global interrupted, raised
+    interrupted, raised = False, time.monotonic()
+    raise KeyboardInterrupt
 
 
 def on_interrupt(signum, frame):
     """Raise only inside a cell: ipykernel, interrupted around one, would
     never answer it. And not inside its write(), which can leave its lock held,
-    and every later output waiting: write() below raises once that is over."""
+    and every later output waiting: write() below raises once that is over. Nor
+    from a second click, while the cell shows the first one's error, which
+    would be lost. A later one may: showing it can run the cell's own code."""
     global interrupted
-    writing = False
+    writing = over = False
     while frame is not None:
-        if frame.f_code is stream_write.__code__:
+        code, caller = frame.f_code, frame.f_back
+        if code is stream_write.__code__:
             writing = True
-        elif frame.f_code is InteractiveShell.run_cell_async.__code__:
-            if not writing:
-                raise KeyboardInterrupt
-            interrupted = True
-        frame = frame.f_back
+        elif code is InteractiveShell.showtraceback.__code__:
+            # Called by IPython, not by the cell.
+            over = (time.monotonic() - raised < 3 and caller is not None
+                    and caller.f_code.co_filename == code.co_filename)
+        elif code is InteractiveShell.run_cell_async.__code__:
+            if not over:
+                if not writing:
+                    interrupt()
+                interrupted = True
+                return
+            # The one that ran it, if any, is not over.
+            over = False
+        frame = caller
 
 
 # The bytes of output the kernel sent and serve() has read. Each has one writer,
@@ -130,21 +148,30 @@ def keep_pace():
         time.sleep(0.01)
 
 
+def size(message):
+    return sum(memoryview(part).nbytes for part in message)
+
+
 def send(thread, message, *args, really_send=IOPubThread._really_send, **kwargs):
     global sent
     really_send(thread, message, *args, **kwargs)
-    sent += sum(map(len, message))
+    sent += size(message)
+
+
+def send_multipart(thread, message, *args, send_multipart=IOPubThread.send_multipart, **kwargs):
+    # An interrupt while a cell's error waited would lose it.
+    if not message[0].endswith(b".error"):
+        keep_pace()
+    send_multipart(thread, message, *args, **kwargs)
 
 
 def write(stream, string):
-    global interrupted
     keep_pace()
     try:
         length = stream_write(stream, string)
     finally:
         if interrupted and threading.current_thread() is threading.main_thread():
-            interrupted = False
-            raise KeyboardInterrupt
+            interrupt()
     # Not sent yet, so not counted yet.
     stream.unsent = getattr(stream, "unsent", 0) + len(string)
     if stream.unsent > AHEAD // 16:
@@ -153,16 +180,11 @@ def write(stream, string):
     return length
 
 
-def publish(publisher, *args, publish=ZMQDisplayPublisher.publish, **kwargs):
-    keep_pace()
-    publish(publisher, *args, **kwargs)
-
-
 class Output(ZMQSocketChannel):
     def _recv(self, **kwargs):
         global received
         message = self.socket.recv_multipart(**kwargs)
-        received += sum(map(len, message))
+        received += size(message)
         return self.session.deserialize(self.session.feed_identities(message)[1])
 
 
@@ -260,7 +282,9 @@ PID = os.getpid()
 kernel = Kernel.instance(ip="127.0.0.1", connection_file=CONNECTION_FILE)
 kernel.initialize(["--HistoryManager.enabled=False"])
 kernel.shell.ask_exit = refuse_exit
+# It keeps all that cells ever print, for %notebook.
+kernel.shell._tee = lambda channel: contextlib.nullcontext()
 server = threading.Thread(target=serve_and_exit, daemon=True)
-OutStream.write, ZMQDisplayPublisher.publish = write, publish
+OutStream.write, IOPubThread.send_multipart = write, send_multipart
 server.start()
 kernel.start()

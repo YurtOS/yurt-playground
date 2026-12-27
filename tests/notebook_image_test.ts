@@ -138,7 +138,7 @@ Deno.test("NOTEBOOK_SETUP is bumped with what the image holds", async () => {
     { setup: NOTEBOOK_SETUP, holds: now },
     {
       setup: 1,
-      holds: "0ba9bade4b887ab3cb5fcd24df548b2422289daa3b1f328c17dc6bfffa6c4b7a",
+      holds: "16306d650d46b84ec97bd6cd40691e3393eee202fb2c1f3f464b932a69283c06",
     },
     "bump NOTEBOOK_SETUP (src/snapshot_pin.ts) and write both here",
   );

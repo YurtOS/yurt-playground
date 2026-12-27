@@ -601,7 +601,10 @@ Deno.test({
       const cell = runCell(booted, code);
       await new Promise((resolve) => setTimeout(resolve, afterMs));
       interruptGroup(host, pid);
-      assert((await cell).includes('"error"'), code);
+      // An impatient reader's second one does not hide the first one's error.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      interruptGroup(host, pid);
+      assertEquals(errorFrames(await cell).length, 1, code);
       const image = await sealNotebook(host, pid, 10_000);
       return image.processes[0].memory.byteLength;
     };
@@ -616,7 +619,7 @@ Deno.test({
       }
       // Faster than the page reads: unbounded, this passes 1 GB.
       const bytes = await interrupted("while True: print('y' * 500_000)", 5000);
-      assert(bytes < 300e6, `${bytes} bytes`);
+      assert(bytes < 200e6, `${bytes} bytes`);
       assertEquals(streamed(await runCell(booted, "print('next')")), "next\n");
     } finally {
       end(booted);
