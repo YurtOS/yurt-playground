@@ -233,6 +233,42 @@ Deno.test("the desktop's Python snapshot with go in it is refused", () => {
   );
 });
 
+Deno.test("a snapshot whose set key names python-browser holds it", () => {
+  assertEquals(
+    problemsWith("tabletSnapshot", (pin) => {
+      pin.builtFrom.pythonSet += "+python-browser@3.14.7-yurt_0:6";
+    }),
+    [
+      "tablet: its Python set key has python-browser@3.14.7-yurt_0, its packages none",
+    ],
+  );
+  // A version may hold a "+" of its own.
+  assertEquals(
+    problemsWith("tabletSnapshot", (pin) => {
+      pin.builtFrom.pythonSet += "+python-browser@3.14.7+a.b-yurt_0:6";
+      pin.contents.packages.push(release("python-browser", "3.14.7+a.b"));
+    }),
+    [],
+  );
+  // Another build of it than the key's is not the set the key names.
+  assertEquals(
+    problemsWith("tabletSnapshot", (pin) => {
+      pin.builtFrom.pythonSet += "+python-browser@3.14.7-yurt_1:6";
+      pin.contents.packages.push(release("python-browser", "3.14.7"));
+    }),
+    [
+      "tablet: its Python set key has python-browser@3.14.7-yurt_1, its packages python-browser@3.14.7-yurt_0",
+    ],
+  );
+  assertEquals(
+    problemsWith("tabletSnapshot", (pin) => {
+      pin.builtFrom.pythonSet += "+python-browser@3.14.7-yurt_0:6";
+      pin.contents.packages.push(release("python-browser", "3.14.7"));
+    }),
+    [],
+  );
+});
+
 Deno.test("a tablet snapshot as large as the desktop's is refused", () => {
   const problems = problemsWith("tabletSnapshot", (pin) => {
     pin.memoryBytes = 546_701_312;
@@ -259,6 +295,7 @@ Deno.test("the Playwright snapshot is optional, holds node and loads playwright-
     restoredBytes: null,
     processes: [],
     python: false,
+    browserPythonUnused: false,
     go: false,
     playwright: false,
     goCompiled: null,
@@ -292,6 +329,7 @@ Deno.test("a live probe is held to its kind", () => {
     restoredBytes: 1,
     processes: [],
     python: true,
+    browserPythonUnused: false,
     go: false,
     playwright: false,
     goCompiled: null,
@@ -303,6 +341,9 @@ Deno.test("a live probe is held to its kind", () => {
     df: "",
   };
   assertEquals(verifySnapshotProbe(probe), []);
+  assertEquals(verifySnapshotProbe({ ...probe, browserPythonUnused: true }), [
+    "tablet: python3 is not the browser's build",
+  ]);
   assertEquals(verifySnapshotProbe({ ...probe, python: false }), [
     "tablet: python3 is not on the PATH",
   ]);
@@ -328,6 +369,7 @@ Deno.test("a live probe of Go's snapshot needs go and a warm build cache", () =>
     restoredBytes: 1,
     processes: [],
     python: false,
+    browserPythonUnused: false,
     go: true,
     playwright: false,
     goCompiled: [],
@@ -367,6 +409,7 @@ Deno.test("a live probe of Go's snapshot refuses a slow up-to-date build", () =>
     restoredBytes: 1,
     processes: [],
     python: false,
+    browserPythonUnused: false,
     go: true,
     playwright: false,
     goCompiled: [],
@@ -424,6 +467,7 @@ const GO_PROBE: SnapshotProbe = {
   restoredBytes: 420_000_000,
   processes: [],
   python: false,
+  browserPythonUnused: false,
   go: true,
   playwright: false,
   goCompiled: [],

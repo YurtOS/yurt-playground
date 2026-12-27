@@ -25,7 +25,7 @@ import {
   parseInstalledList,
 } from "./installed_list.ts";
 import { COMMAND_DIRS } from "./image_tools.ts";
-import { TOOL_PACKAGES } from "./snapshot_pin.ts";
+import { BROWSER_PYTHON_PACKAGE, TOOL_PACKAGES } from "./snapshot_pin.ts";
 import {
   DEFAULT_PACKAGE_REPO_URL,
   loadPackageRepoId,
@@ -987,6 +987,11 @@ export const NOT_LISTED: ReadonlyMap<string, string> = new Map([
     // Not something to run: the page installs and verifies it itself
     // (src/python_install.ts, src/notebook_kernel_worker.ts).
     "the Suspend/Resume kernel's sealable interpreter, which that kernel fetches itself",
+  ],
+  [
+    BROWSER_PYTHON_PACKAGE,
+    // src/python_install.ts useBrowserPython.
+    "python's interpreter for browsers, which the page installs with python",
   ],
 ]);
 

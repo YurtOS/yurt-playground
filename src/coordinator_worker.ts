@@ -73,7 +73,7 @@ import {
   layerKey,
   type LayerStore,
 } from "./python_layer.ts";
-import { liveAnswers } from "./python_install.ts";
+import { liveAnswers, useBrowserPython } from "./python_install.ts";
 import {
   capturePrecompiles,
   captureStagesPlaywright,
@@ -1194,7 +1194,13 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
                 },
                 installing: between.before,
               });
-              between.after();
+              // Before `after`, which reads the layer to keep: none is kept
+              // with the slower python3 in it, so the next visit tries again.
+              if (
+                await useBrowserPython(workerPackageHost(session), python.set)
+              ) {
+                between.after();
+              }
               return key;
             },
             probe: () => probePython(session.process),
