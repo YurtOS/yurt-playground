@@ -524,8 +524,12 @@ Deno.test({
       assert(!out.includes("HTTP request failed"), out);
       assertStringIncludes(out, "failed to update official");
       assertStringIncludes(out, "verif");
+      // pkg asks for the signature of the very index it got, by its sha256,
+      // and takes index.json.bundle from a repository without that one.
+      const digest = await sha256Hex(files["index.json"]);
       assertEquals(upstream.asked, [
         `${PACKAGE_REPO_URL}index.json`,
+        `${PACKAGE_REPO_URL}index-bundles/${digest}.bundle`,
         `${PACKAGE_REPO_URL}index.json.bundle`,
       ]);
     } finally {
