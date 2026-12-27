@@ -21,6 +21,8 @@ Frames out: {"t": "ready"}
 import json
 import os
 import random
+import signal
+import socket
 import sys
 import threading
 import time
@@ -50,10 +52,15 @@ os.dup2(null, 0)
 sys.modules["debugpy"] = sys.modules["jedi"] = None
 
 try:
+    import zmq
     import ipykernel.kernelbase
+    from ipykernel.iostream import IOPubThread, OutStream
     from ipykernel.kernelapp import IPKernelApp
+    from ipykernel.zmqshell import ZMQDisplayPublisher
     from IPython.core.interactiveshell import InteractiveShell
     from jupyter_client import BlockingKernelClient
+    from jupyter_client.channels import ZMQSocketChannel
+    from tornado.ioloop import IOLoop
 except ImportError as error:
     reason = str(error).partition("\n")[0]
     sys.exit(f"this Python cannot run a notebook, which needs pyzmq and ipykernel: {reason}")
@@ -63,14 +70,105 @@ class Kernel(IPKernelApp):
     def log_connection_info(self):
         """Nobody else connects."""
 
+    def init_iopub(self, context):
+        # No limit, here and in serve(): past one, zmq drops messages, and
+        # without the one that ends a cell the cell never ends. AHEAD is the
+        # limit.
+        context.setsockopt(zmq.SNDHWM, 0)
+        super().init_iopub(context)
+
+    def start(self):
+        # ipykernel's threads started with SIGINT blocked (below) and keep it so:
+        # once one has taken an interrupt, the sandbox can fail to suspend.
+        # Only this thread takes them, from here on.
+        IOLoop.current().add_callback(signal.pthread_sigmask, signal.SIG_UNBLOCK, [signal.SIGINT])
+        # A cell's own thread may still, which does not end the loop's wait: the
+        # byte Python writes for a signal does.
+        woken, wake = socket.socketpair()
+        woken.setblocking(False)
+        wake.setblocking(False)
+        IOLoop.current().asyncio_loop.add_reader(woken, woken.recv, 4096)
+        signal.set_wakeup_fd(wake.detach(), warn_on_full_buffer=False)
+        super().start()
+
+
+stream_write = OutStream.write
+interrupted = False
+
 
 def on_interrupt(signum, frame):
     """Raise only inside a cell: ipykernel, interrupted around one, would
-    never answer it."""
+    never answer it. And not inside its write(), which can leave its lock held,
+    and every later output waiting: write() below raises once that is over."""
+    global interrupted
+    writing = False
     while frame is not None:
-        if frame.f_code is InteractiveShell.run_cell_async.__code__:
-            raise KeyboardInterrupt
+        if frame.f_code is stream_write.__code__:
+            writing = True
+        elif frame.f_code is InteractiveShell.run_cell_async.__code__:
+            if not writing:
+                raise KeyboardInterrupt
+            interrupted = True
         frame = frame.f_back
+
+
+# The bytes of output the kernel sent and serve() has read. Each has one writer,
+# the IOPub thread and serve()'s, so neither needs a lock: an interrupt can leave
+# one held.
+sent = received = 0
+# How far ahead of the page a cell may write. Past it the cell waits, as a program
+# does for a slow terminal: the output would pile up in memory, and an
+# interrupted cell ends only once the page has all of it.
+AHEAD = 1 << 20
+
+
+def keep_pace():
+    # A forked child's counts stand still, and the two threads must not wait for
+    # themselves.
+    while (sent - received > AHEAD and os.getpid() == PID
+           and threading.current_thread() not in (server, kernel.iopub_thread.thread)):
+        time.sleep(0.01)
+
+
+def send(thread, message, *args, really_send=IOPubThread._really_send, **kwargs):
+    global sent
+    really_send(thread, message, *args, **kwargs)
+    sent += sum(map(len, message))
+
+
+def write(stream, string):
+    global interrupted
+    keep_pace()
+    try:
+        length = stream_write(stream, string)
+    finally:
+        if interrupted and threading.current_thread() is threading.main_thread():
+            interrupted = False
+            raise KeyboardInterrupt
+    # Not sent yet, so not counted yet.
+    stream.unsent = getattr(stream, "unsent", 0) + len(string)
+    if stream.unsent > AHEAD // 16:
+        stream.unsent = 0
+        stream.flush()
+    return length
+
+
+def publish(publisher, *args, publish=ZMQDisplayPublisher.publish, **kwargs):
+    keep_pace()
+    publish(publisher, *args, **kwargs)
+
+
+class Output(ZMQSocketChannel):
+    def _recv(self, **kwargs):
+        global received
+        message = self.socket.recv_multipart(**kwargs)
+        received += sum(map(len, message))
+        return self.session.deserialize(self.session.feed_identities(message)[1])
+
+
+def refuse_exit():
+    """`exit` and `quit`, which would stop the kernel: an error, as sys.exit()."""
+    raise SystemExit
 
 
 def emit(frame):
@@ -102,13 +200,32 @@ def new_visitor(tz):
         sys.modules["numpy.random"].seed()
 
 
+def lines(client):
+    """The lines of IN. What cells still write once they are done, from a thread,
+    is read here and dropped: it would pile up."""
+    poller = zmq.Poller()
+    poller.register(IN, zmq.POLLIN)
+    poller.register(client.iopub_channel.socket, zmq.POLLIN)
+    rest = b""
+    while True:
+        if IN not in dict(poller.poll()):
+            client.get_iopub_msg()
+            continue
+        data = os.read(IN, 65536)
+        if not data:
+            return
+        *whole, rest = (rest + data).split(b"\n")
+        yield from whole
+
+
 def serve():
-    client = BlockingKernelClient(connection_file=CONNECTION_FILE)
+    client = BlockingKernelClient(connection_file=CONNECTION_FILE, iopub_channel_class=Output)
+    client.context.setsockopt(zmq.RCVHWM, 0)
     client.load_connection_file()
     client.start_channels()
     client.wait_for_ready(timeout=120)
     emit({"t": "ready"})
-    for line in os.fdopen(IN, "rb"):
+    for line in lines(client):
         try:
             frame = json.loads(line)
         except ValueError:
@@ -137,7 +254,13 @@ def serve_and_exit():
 os.dup2(null, 1)
 os.dup2(null, 2)
 ipykernel.kernelbase.default_int_handler = on_interrupt
+signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGINT])
+IOPubThread._really_send = send
+PID = os.getpid()
 kernel = Kernel.instance(ip="127.0.0.1", connection_file=CONNECTION_FILE)
 kernel.initialize(["--HistoryManager.enabled=False"])
-threading.Thread(target=serve_and_exit, daemon=True).start()
+kernel.shell.ask_exit = refuse_exit
+server = threading.Thread(target=serve_and_exit, daemon=True)
+OutStream.write, ZMQDisplayPublisher.publish = write, publish
+server.start()
 kernel.start()

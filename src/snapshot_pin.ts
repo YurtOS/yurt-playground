@@ -328,13 +328,58 @@ export function buildMismatch(
     : `sandbox snapshot was built from ${differs.join("; ")}`;
 }
 
+/** Where the page fetches the Suspend/Resume notebook's ready image. */
+export const NOTEBOOK_IMAGE_NAME = "snapshot/notebook.seal.zip";
+
+/** The ready notebook image's format (src/notebook_image.ts), no sandbox
+ * snapshot's. */
+export const NOTEBOOK_FORMAT = 101;
+
+/** Bump it when public/demo/cell_server.py or src/notebook_guest.ts changes, so
+ * a page never starts an image that holds the older one
+ * (tests/notebook_image_test.ts). */
+export const NOTEBOOK_SETUP = 1;
+
+/** What a ready notebook image made under `pins` records. */
+export function notebookIdentity(
+  pins: Parameters<typeof snapshotIdentity>[0],
+): SnapshotIdentity {
+  return { ...snapshotIdentity(pins), bootSetup: NOTEBOOK_SETUP };
+}
+
+export function notebookImageRefusal(
+  { format, builtFrom }: { format: number; builtFrom: BuiltFrom },
+  expected: SnapshotIdentity | BuiltFrom,
+): string | undefined {
+  if (format !== NOTEBOOK_FORMAT) {
+    return `the notebook image is format ${format}, not ${NOTEBOOK_FORMAT}`;
+  }
+  return buildMismatch(builtFrom, expected);
+}
+
+/** The pinned ready notebook image, when it was made from the site's own pins;
+ * else a {@link SnapshotMismatch}. */
+export function pinnedNotebookImage(pins: Pins): SnapshotPin {
+  let pin: SnapshotPin;
+  try {
+    pin = parseSnapshotPin(pins.notebookSnapshot);
+  } catch (error) {
+    throw new SnapshotMismatch((error as Error).message);
+  }
+  const why = notebookImageRefusal(pin, notebookIdentity(pins));
+  if (why !== undefined) throw new SnapshotMismatch(why);
+  return pin;
+}
+
 /** Every part sha256 the site's snapshot pins name, of every kind: what
  * the page's part cache keeps (src/sandbox_snapshot.ts
  * fetchVerifiedSnapshot), so a desktop and a Go page do not evict each
  * other's parts. A malformed entry names none. */
 export function pinnedPartDigests(pins: Pins): string[] {
-  return SNAPSHOT_KIND_NAMES.flatMap((kind) => {
-    const entry = pins[SNAPSHOT_KINDS[kind].pinKey];
+  return [
+    ...SNAPSHOT_KIND_NAMES.map((kind) => pins[SNAPSHOT_KINDS[kind].pinKey]),
+    pins.notebookSnapshot,
+  ].flatMap((entry) => {
     if (entry === undefined) return [];
     try {
       return parseSnapshotPin(entry).parts.sha256;

@@ -6,7 +6,7 @@
  * public/demo/python3-seal.wasm (scripts/install-pinned-artifacts.sh); skips
  * without them unless PLAYGROUND_REQUIRE_ARTIFACTS is set.
  */
-import { assert, assertEquals, assertThrows } from "@std/assert";
+import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { join } from "node:path";
 import {
   defaultHostState,
@@ -15,8 +15,15 @@ import {
   s,
   type UserProcess,
 } from "@yurt/kernel-host-interface-js";
+import {
+  decodeNotebookImage,
+  encodeNotebookImage,
+} from "../src/notebook_image.ts";
+import { loadPins } from "../src/pins.ts";
+import { notebookIdentity } from "../src/snapshot_pin.ts";
 import { PYTHON_SEAL_NAME } from "../src/image_parts.ts";
 import { splitGuestLine } from "../src/notebook_frames.ts";
+import { sealNotebook } from "../src/notebook_guest.ts";
 import { interruptGroup } from "../src/notebook_interrupt.ts";
 import { leaderOf } from "../src/snapshot_store.ts";
 import { posixTimeZone, stagedPath } from "../src/notebook_stage.ts";
@@ -522,6 +529,102 @@ Deno.test({
 });
 
 Deno.test({
+  name:
+    "a cell answers after output between cells, exit, and an await interrupted",
+  sanitizeOps: false, // as above
+  sanitizeResources: false,
+  async fn() {
+    const booted = await bootCellServer();
+    if (booted === undefined) return;
+    try {
+      // More than zmq queues by default, all of it after its cell is done.
+      await runCell(
+        booted,
+        `import asyncio, os, threading, time
+def late():
+    time.sleep(0.5)
+    for i in range(3000):
+        print(i, flush=True)
+    os.write(next(fd for fd in range(3, 9) if os.isatty(fd)), b"all said\\n")
+threading.Thread(target=late).start()`,
+      );
+      await waitFor(
+        () => booted.out.includes("all said"),
+        "the thread",
+        40_000,
+      );
+      assertEquals(streamed(await runCell(booted, "print('next')")), "next\n");
+
+      assert((await runCell(booted, "exit()")).includes('"SystemExit"'));
+      assertEquals(
+        streamed(await runCell(booted, "print('still')")),
+        "still\n",
+      );
+
+      const started = Date.now();
+      const waiting = runCell(booted, "await asyncio.sleep(40)");
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      interruptGroup(booted.host, booted.process.pid);
+      assert((await waiting).includes('"error"'));
+      assert(
+        Date.now() - started < 20_000,
+        "the interrupt waited for the cell",
+      );
+
+      // A dead one is not stored: it would replace the last good image.
+      booted.host.ptyMasterWrite(
+        booted.pty,
+        new TextEncoder().encode('{"t": "exec", "code": "os._exit(3)"}\n'),
+      );
+      const { host, process: { pid } } = booted;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await assertRejects(
+        () => sealNotebook(host, pid, 20_000),
+        Error,
+        "Python has exited",
+      );
+    } finally {
+      end(booted);
+    }
+  },
+});
+
+Deno.test({
+  name: "an interrupted cell ends, stays small and can be suspended",
+  sanitizeOps: false, // as above
+  sanitizeResources: false,
+  async fn() {
+    const booted = await bootCellServer();
+    if (booted === undefined) return;
+    const { host, process: { pid } } = booted;
+    const interrupted = async (code: string, afterMs: number) => {
+      const cell = runCell(booted, code);
+      await new Promise((resolve) => setTimeout(resolve, afterMs));
+      interruptGroup(host, pid);
+      assert((await cell).includes('"error"'), code);
+      const image = await sealNotebook(host, pid, 10_000);
+      return image.processes[0].memory.byteLength;
+    };
+    try {
+      // The second one is where a thread of ipykernel's took the signal.
+      for (let time = 0; time < 3; time++) {
+        await interrupted("import asyncio; await asyncio.sleep(40)", 700);
+      }
+      // Interrupts inside a print, wherever they land in it.
+      for (let time = 0; time < 5; time++) {
+        await interrupted("while True: print('y')", 300 + 70 * time);
+      }
+      // Faster than the page reads: unbounded, this passes 1 GB.
+      const bytes = await interrupted("while True: print('y' * 500_000)", 5000);
+      assert(bytes < 300e6, `${bytes} bytes`);
+      assertEquals(streamed(await runCell(booted, "print('next')")), "next\n");
+    } finally {
+      end(booted);
+    }
+  },
+});
+
+Deno.test({
   name: "two readers who start from one image are not the same one",
   sanitizeOps: false, // as above
   sanitizeResources: false,
@@ -529,10 +632,20 @@ Deno.test({
     const first = await bootCellServer();
     if (first === undefined) return;
     await runCell(first, "import random, time");
-    const image = await takeImage(first);
+    // Through the file a site serves (src/notebook_image.ts).
+    const built = notebookIdentity(
+      await loadPins(join(repoRoot, "artifacts/pins.json")),
+    );
+    const builtFrom = { ...built, pythonSet: null };
+    const file = await encodeNotebookImage(
+      { image: await takeImage(first), pty: first.pty, pid: first.process.pid },
+      builtFrom,
+    );
     const seen: string[] = [];
     for (let reader = 0; reader < 2; reader++) {
-      const booted = await restoreImage(first, image);
+      const read = await decodeNotebookImage(file.stream(), { builtFrom });
+      assertEquals([read.pty, read.pid], [first.pty, first.process.pid]);
+      const booted = await restoreImage(first, read.image);
       try {
         const from = booted.out.length;
         booted.host.ptyMasterWrite(

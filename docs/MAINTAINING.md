@@ -463,8 +463,18 @@ needs the internet, so it is not a CI scene.
 ## The suspend/resume kernel
 
 The _Python 3 (Yurt, suspend/resume)_ kernelspec runs a CPython built so the
-sandbox can be sealed (`scripts/build-python-seal.sh`);
-`src/notebook_kernel_worker.ts` is the whole kernel.
+sandbox can be sealed (`scripts/build-python-seal.sh`). In it
+`public/demo/cell_server.py` runs `ipykernel` and passes cells and output over
+the terminal to `src/notebook_kernel_worker.ts`, which speaks Jupyter's protocol
+to the page.
+
+A first start restores the **ready image** (`notebookSnapshot` in the pins):
+this sandbox sealed before its first cell. `scripts/notebook-image.ts` makes it
+and prints its pin. The page starts cold, with a console note, when it pins
+none, when the image was made from other pins, when the package index no longer
+offers its `python-seal`, or when it does not come up. Bump `NOTEBOOK_SETUP`
+(`src/snapshot_pin.ts`) when what it holds changes; a test says when. No release
+makes or publishes the image yet.
 
 ## Snapshots
 

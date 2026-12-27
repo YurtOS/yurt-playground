@@ -14,7 +14,7 @@ import {
 import { fileURLToPath } from "node:url";
 import { documentPolicy, inlineScriptHashes } from "./csp.ts";
 import { PYTHON_SEAL_NAME } from "./image_parts.ts";
-import { SNAPSHOT_KINDS } from "./snapshot_pin.ts";
+import { NOTEBOOK_IMAGE_NAME, SNAPSHOT_KINDS } from "./snapshot_pin.ts";
 import {
   IMAGE_NAME,
   INTEGRITY_FILES,
@@ -106,6 +106,7 @@ const PARTED_FILES: Record<string, string> = {
       { name },
     ) => [name, join(publicDir, name)]),
   ),
+  [NOTEBOOK_IMAGE_NAME]: join(publicDir, NOTEBOOK_IMAGE_NAME),
 };
 
 /** The parts the static build publishes, sliced from the single file so the

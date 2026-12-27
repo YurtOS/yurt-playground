@@ -31,7 +31,6 @@
 import {
   KernelHostInterface,
   pumpPtyMaster,
-  s,
   type UserProcess,
 } from "@yurt/kernel-host-interface-js";
 import {
@@ -56,7 +55,6 @@ import {
 } from "./packages.ts";
 import {
   recordedSeal,
-  SEAL_HOME,
   SEAL_PACKAGE,
   SEAL_WASM_PATH,
   sealId,
@@ -91,12 +89,16 @@ import {
 import { splitGuestLine, takeLines } from "./notebook_frames.ts";
 import { interruptGroup } from "./notebook_interrupt.ts";
 import {
-  posixTimeZone,
-  stagedPath,
-  stagedSystemPath,
-} from "./notebook_stage.ts";
+  sealNotebook,
+  spawnNotebook,
+  stageNotebook,
+} from "./notebook_guest.ts";
+import { decodeNotebookImage, usableNotebookImage } from "./notebook_image.ts";
+import { posixTimeZone } from "./notebook_stage.ts";
+import { fetchVerifiedSnapshot } from "./sandbox_snapshot.ts";
+import { NOTEBOOK_IMAGE_NAME, pinnedPartDigests } from "./snapshot_pin.ts";
 import type { Platform } from "./device.ts";
-import { readYurtimgFile, stageYurtimg, writeRamfsFile } from "./stage.ts";
+import { readYurtimgFile } from "./stage.ts";
 import { workerPackageHost } from "./session_packages.ts";
 import { sealBytes } from "./seal_bytes.ts";
 import { claimSandbox } from "./tab_presence.ts";
@@ -105,7 +107,6 @@ installCoordinatorWorkerProxy(() => playgroundGuestPortIsDirect());
 
 const GUEST_PATH = `./${PYTHON_SEAL_NAME}`;
 const CELL_SERVER_PATH = "./demo/cell_server.py";
-const CELL_SERVER_GUEST_PATH = "/usr/local/yurt/cell_server.py";
 const SIGKILL = 9;
 /** A cell that makes no syscall for this long cannot be sealed: the seal
  *  lands at the guest's next syscall, and a pure compute loop never makes
@@ -584,6 +585,9 @@ function enqueueExecute(message: JupyterMessage): void {
 /** Hand the guest the next queued cell, when it is idle and we are live. Not
  *  a guest being suspended: its image may be taken already, and the cell would
  *  go with the guest. It waits for the Resume. */
+/** Guests that are gone: a write to their terminal does not fail. */
+const exited = new WeakSet<UserProcess>();
+
 function runNextCell(): void {
   if (live === undefined || live === leaving || cells.current !== undefined) {
     return;
@@ -603,6 +607,9 @@ function runNextCell(): void {
   }
   const frame = JSON.stringify({ t: "exec", code: next.code }) + "\n";
   try {
+    if (exited.has(live.process)) {
+      throw new Error("Python has exited; restart the kernel");
+    }
     live.mk.ptyMasterWrite(live.pty, new TextEncoder().encode(frame));
   } catch (error) {
     finishCell({
@@ -783,9 +790,11 @@ async function sealOnce(): Promise<void> {
   sealing = true;
   const generation = sealGeneration;
   try {
-    const image = await current.mk.sealSandbox({
-      deadlineMs: SEAL_DEADLINE_MS,
-    });
+    const image = await sealNotebook(
+      current.mk,
+      current.process.pid,
+      SEAL_DEADLINE_MS,
+    );
     if (live !== current || forgotten || generation !== sealGeneration) {
       return;
     }
@@ -1069,11 +1078,13 @@ function attachGuest(
   const stopPump = pumpPtyMaster(mk, pty, onGuestOutput);
   process.runStartAsync().then(
     (code) => {
+      exited.add(process);
       if (live?.process !== process) return;
       status(`the Python process exited with ${code}`);
       failAllCells(`the kernel's Python process exited with ${code}`);
     },
     (error) => {
+      exited.add(process);
       if (live?.process !== process) return;
       const reason = error instanceof Error ? error.message : String(error);
       status(`the Python process failed: ${reason}`);
@@ -1081,6 +1092,11 @@ function attachGuest(
     },
   );
   return stopPump;
+}
+
+/** The reader's clock, as in the panel's times. */
+function readerTimeZone(): string {
+  return posixTimeZone(new Date().getTimezoneOffset());
 }
 
 /** Spawn the cell server in `mk`; resolves once it has said `ready`. */
@@ -1098,20 +1114,12 @@ async function spawnCellServer(
       );
   }
   status("starting Python");
-  const process = await mk.spawnUserProcessWithArgsAsync(guestBytes, [
-    s("python3"),
-    s(CELL_SERVER_GUEST_PATH),
-  ], {
-    PYTHONHOME: seal === undefined ? "/usr/local" : SEAL_HOME,
-    // The staged stdlib has no __pycache__ and the ramfs is imaged on every
-    // seal; compile at import rather than grow the image with .pyc files.
-    PYTHONDONTWRITEBYTECODE: "1",
-    HOME: "/root",
-    PATH: "/usr/local/bin:/bin",
-    TERM: "dumb",
-    // The reader's clock, as in the panel's times.
-    TZ: posixTimeZone(new Date().getTimezoneOffset()),
-  });
+  const process = await spawnNotebook(
+    mk,
+    guestBytes,
+    seal !== undefined,
+    readerTimeZone(),
+  );
   const pty = mk.attachHostPty(process.pid);
   const ready = new Promise<void>((resolve, reject) => {
     const seen = () => {
@@ -1170,38 +1178,24 @@ async function stageAndSpawn(
   mk: KernelHostInterface,
   kernelSha256: string,
 ): Promise<Live> {
-  if (seal === undefined) {
-    status("loading the image");
-    const image = await fetchPlaygroundBytes("./playground.yurtimg");
-    status("staging the Python stdlib");
-    await stageYurtimg(mk, image, new Map(), stagedPath);
-  } else {
-    // The slim image's /etc and shell commands, and the interpreter's own
-    // standard library and NumPy.
-    status("loading the image");
-    const image = await fetchPlaygroundBytes(SLIM_IMAGE_PATH);
-    await stageYurtimg(mk, image, new Map(), stagedSystemPath);
+  cellServer ??= await fetchDemoFile(CELL_SERVER_PATH);
+  status("loading the image");
+  const image = await fetchPlaygroundBytes(
+    seal === undefined ? "./playground.yurtimg" : SLIM_IMAGE_PATH,
+  );
+  let archive: Uint8Array | undefined;
+  if (seal !== undefined) {
     status(`staging Python ${label(seal)}`);
-    const library = new Map<string, Uint8Array>();
-    await stageYurtimg(
-      mk,
-      await fetchRelease(seal, { cache: await sealCache() }),
-      library,
-      (path) => path.startsWith(`${SEAL_HOME}/lib/`),
-    );
-    // Else Python only exits: a repository behind this page has such a one.
-    if (library.size === 0) {
-      throw new Error(
-        `python-seal ${
-          label(seal)
-        } has no standard library: this page needs a newer one than the package repository offers`,
-      );
-    }
+    archive = await fetchRelease(seal, { cache: await sealCache() });
   }
-  if (cellServer === undefined) {
-    cellServer = await fetchDemoFile(CELL_SERVER_PATH);
+  try {
+    await stageNotebook(mk, image, archive, cellServer);
+  } catch (error) {
+    if (seal === undefined) throw error;
+    throw new Error(`python-seal ${label(seal)}: ${(error as Error).message}`, {
+      cause: error,
+    });
   }
-  writeRamfsFile(mk, CELL_SERVER_GUEST_PATH, cellServer);
   const { process, pty, stopPump } = await spawnCellServer(mk);
   return { mk, pty, process, stopPump, kernelSha256 };
 }
@@ -1269,6 +1263,79 @@ async function restoreStored(
   }
 }
 
+/** How long the ready image's Python may take to greet its reader. */
+const GREETING_MS = 15_000;
+
+/** Start from the ready notebook image the site pins, or return `undefined` for
+ * a cold boot: there is none, it is of another build or a Python the index no
+ * longer offers, or it did not come up. */
+async function startReady(
+  kernel: Uint8Array,
+  kernelSha256: string,
+): Promise<Live | undefined> {
+  const pins = await playgroundPins();
+  if (pins.notebookSnapshot === undefined) return undefined;
+  let restored: Live | undefined;
+  let greeted: (() => void) | undefined;
+  try {
+    const offered = (id: string) => recordedSeal(sealCatalog!, id);
+    const pin = usableNotebookImage(
+      pins,
+      seal !== undefined,
+      (id) => offered(id) !== undefined,
+    );
+    status("loading the ready notebook");
+    const ready = await decodeNotebookImage(
+      await fetchVerifiedSnapshot(
+        `./${NOTEBOOK_IMAGE_NAME}`,
+        pin,
+        undefined,
+        undefined,
+        undefined,
+        pinnedPartDigests(pins),
+      ),
+      pin,
+    );
+    status("starting Python");
+    restored = await restoreStored(kernel, {
+      ...ready,
+      sealedAt: 0,
+      kernelSha256,
+    });
+    // Every reader starts from the same image: this one's clock and random
+    // numbers are their own.
+    await new Promise<void>((resolve, reject) => {
+      readyWaiters.add(greeted = resolve);
+      setTimeout(() => reject(new Error("Python did not answer")), GREETING_MS);
+      restored!.mk.ptyMasterWrite(
+        restored!.pty,
+        new TextEncoder().encode(
+          JSON.stringify({ t: "visitor", tz: readerTimeZone() }) + "\n",
+        ),
+      );
+    });
+    // A restart verifies and starts this same release.
+    if (seal !== undefined) {
+      seal = offered(pin.builtFrom.pythonSet!);
+      setIndexVersion = pin.builtFrom.indexVersion;
+    }
+    return restored;
+  } catch (error) {
+    if (restored !== undefined) teardown(restored);
+    cells.partial = [];
+    // The browser's refusal, which a cold boot would get too.
+    if (isGuestMemoryRefusal(error)) throw error;
+    console.warn(
+      `[notebook] not started from the ready image: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return undefined;
+  } finally {
+    if (greeted !== undefined) readyWaiters.delete(greeted);
+  }
+}
+
 function teardown(current: Live): void {
   current.stopPump();
   try {
@@ -1313,9 +1380,11 @@ async function sealAndTearDown(current: Live): Promise<void> {
   // line would show now and again from the resumed guest.
   current.stopPump();
   try {
-    const image = await current.mk.sealSandbox({
-      deadlineMs: SEAL_DEADLINE_MS,
-    });
+    const image = await sealNotebook(
+      current.mk,
+      current.process.pid,
+      SEAL_DEADLINE_MS,
+    );
     // A restart took this guest: its image is not kept, and what the panel
     // shows is the restart's.
     if (live !== current) return;
@@ -1644,8 +1713,11 @@ async function startOnce(): Promise<void> {
       seal = await resolveSeal();
     }
   }
-  await ensureVerified();
-  live = await bootFresh(kernelBytes!, kernelSha!);
+  live = await startReady(kernelBytes, kernelSha256);
+  if (live === undefined) {
+    await ensureVerified();
+    live = await bootFresh(kernelBytes, kernelSha256);
+  }
   post({ type: "snapshot", snapshot: { state: "running" } });
   post({ type: "notebook-ready" });
   // Said last, so the panel's line keeps it once the boot's own progress

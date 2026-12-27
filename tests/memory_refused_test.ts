@@ -282,7 +282,9 @@ Deno.test("a refused restore shows the banner and keeps the stored image", () =>
     );
     // The start path drops an image it cannot restore and boots fresh;
     // not for a refusal, which a reload fixes.
-    const keep = text.indexOf("if (isGuestMemoryRefusal(error)) throw error;");
+    const keep = text.lastIndexOf(
+      "if (isGuestMemoryRefusal(error)) throw error;",
+    );
     assert(keep !== -1, `${worker} rethrows a refused restore`);
     // `discard`, in the notebook's worker, clears it and says why.
     const clear = keep + text.slice(keep).search(
