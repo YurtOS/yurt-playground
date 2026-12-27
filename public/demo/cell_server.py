@@ -107,27 +107,32 @@ def on_interrupt(signum, frame):
     """Raise only inside a cell: ipykernel, interrupted around one, would
     never answer it. And not inside its write(), which can leave its lock held,
     and every later output waiting: write() below raises once that is over. Nor
-    from a second click, while the cell shows the first one's error, which
-    would be lost. A later one may: showing it can run the cell's own code."""
+    from a second click, once the cell's code has ended and IPython shows the
+    first one's error, which would be lost. A later one may: showing it can run
+    the cell's own code."""
     global interrupted
-    writing = over = False
+    writing = running = showing = False
+    called = None
     while frame is not None:
-        code, caller = frame.f_code, frame.f_back
+        code = frame.f_code
         if code is stream_write.__code__:
             writing = True
+        elif code is InteractiveShell.run_code.__code__:
+            # It calls the cell's code, or IPython's own.
+            running = called is not None and called.co_filename != code.co_filename
         elif code is InteractiveShell.showtraceback.__code__:
-            # Called by IPython, not by the cell.
-            over = (time.monotonic() - raised < 3 and caller is not None
-                    and caller.f_code.co_filename == code.co_filename)
+            # Called by IPython, for %run's script too, not by the cell.
+            showing = (frame.f_back is not None
+                       and frame.f_back.f_code.co_filename == code.co_filename)
         elif code is InteractiveShell.run_cell_async.__code__:
-            if not over:
+            if running and not showing or time.monotonic() - raised >= 3:
                 if not writing:
                     interrupt()
                 interrupted = True
                 return
-            # The one that ran it, if any, is not over.
-            over = False
-        frame = caller
+            # The one that ran it, if any, is still running.
+            showing = False
+        called, frame = code, frame.f_back
 
 
 # The bytes of output the kernel sent and serve() has read. Each has one writer,
@@ -241,6 +246,7 @@ def lines(client):
 
 
 def serve():
+    global raised
     client = BlockingKernelClient(connection_file=CONNECTION_FILE, iopub_channel_class=Output)
     client.context.setsockopt(zmq.RCVHWM, 0)
     client.load_connection_file()
@@ -256,6 +262,8 @@ def serve():
             new_visitor(frame["tz"])
             emit({"t": "ready"})
         elif frame.get("t") == "exec":
+            # No click was for this one yet.
+            raised = float("-inf")
             reply = client.execute_interactive(
                 frame.get("code", ""), allow_stdin=False, stop_on_error=False,
                 output_hook=on_output)

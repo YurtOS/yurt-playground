@@ -656,6 +656,16 @@ if (import.meta.main) {
       undefined,
       { timeout: 60_000 },
     );
+    /** A cell's error shows before the cell ends, and JupyterLite drops,
+     * without a word, a cell already waiting when one ends in an error. */
+    const cellEnds = (cell: number) =>
+      page.waitForFunction(
+        (cell) =>
+          !document.querySelectorAll(".jp-CodeCell")[cell]
+            ?.querySelector(".jp-InputPrompt")?.textContent?.includes("*"),
+        cell,
+      );
+    await cellEnds(0);
     const total = (await primesPrinted(page)).length;
     await page.locator(".jp-CodeCell").nth(1).click();
     await page.keyboard.press("Shift+Enter");
@@ -935,14 +945,6 @@ if (import.meta.main) {
     /** A cell in progress until it is interrupted. */
     const SLEEPS = "import time\nwhile True: time.sleep(0.2)";
 
-    /** A cell's error shows before the cell ends, and JupyterLite drops,
-     * without a word, a cell already waiting when one ends in an error. */
-    const secondEnds = () =>
-      page.waitForFunction(() =>
-        !document.querySelectorAll(".jp-CodeCell")[1]
-          ?.querySelector(".jp-InputPrompt")?.textContent?.includes("*")
-      );
-
     // Queued behind a cell in progress, then interrupted while suspended: it
     // does not run on Resume. JupyterLite sends the kernel one cell at a time,
     // so only a reopened notebook queues one: behind the cell it does not have.
@@ -980,7 +982,7 @@ if (import.meta.main) {
         "KeyboardInterrupt",
         "an interrupt while suspended did not reach the cell in progress",
       );
-      await secondEnds();
+      await cellEnds(1);
       await runSecond("print('still here', 6 * 7)");
       await secondPrints("still here 42", "no cell runs after the interrupt");
       console.log("notebook snapshot e2e: interrupted while suspended");
@@ -1048,7 +1050,7 @@ if (import.meta.main) {
         "KeyboardInterrupt",
         "an interrupt while the image was stored was lost",
       );
-      await secondEnds();
+      await cellEnds(1);
       const idle = await suspendSaying(false);
       if (/waiting for the cell/.test(idle) || !/storing/.test(idle)) {
         fail(`the panel during a Suspend with no cell: ${idle}`);

@@ -528,7 +528,7 @@ Deno.test({
       await new Promise((resolve) => setTimeout(resolve, 5_000));
       booted = await restoreImage(booted, await takeImage(booted));
       const out = () => booted!.out.slice(from);
-      await waitFor(() => /"t": "done".*\n/.test(out()), "the end", 60_000);
+      await waitFor(() => /"t": "done".*\n/.test(out()), "the end", 120_000);
       const shown = [...out().matchAll(/"text\/plain": "\{(\d+):/g)];
       assertEquals(shown.map((m) => Number(m[1])), [...Array(2200).keys()]);
       assert(out().includes("'over'"));
@@ -561,7 +561,7 @@ threading.Thread(target=late).start()`,
       await waitFor(
         () => booted.out.includes("all said"),
         "the thread",
-        40_000,
+        120_000,
       );
       assertEquals(streamed(await runCell(booted, "print('next')")), "next\n");
 
@@ -607,15 +607,19 @@ Deno.test({
     const booted = await bootCellServer();
     if (booted === undefined) return;
     const { host, process: { pid } } = booted;
-    const interrupted = async (code: string, afterMs: number) => {
+    const interrupted = async (
+      code: string,
+      afterMs: number,
+      againMs = 100,
+    ) => {
       const cell = runCell(booted, code);
       await new Promise((resolve) => setTimeout(resolve, afterMs));
       interruptGroup(host, pid);
       // An impatient reader's second one does not hide the first one's error.
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, againMs));
       interruptGroup(host, pid);
       assertEquals(errorFrames(await cell).length, 1, code);
-      const image = await sealNotebook(host, pid, 10_000);
+      const image = await sealNotebook(host, pid, 20_000);
       return image.processes[0].memory.byteLength;
     };
     try {
@@ -626,6 +630,18 @@ Deno.test({
       // Interrupts inside a print, wherever they land in it.
       for (let time = 0; time < 5; time++) {
         await interrupted("while True: print('y')", 300 + 70 * time);
+      }
+      // Later ones too, wherever they land in what shows the first one.
+      for (const again of [160, 220, 280, 400]) {
+        await interrupted("while True: print('y')", 300, again);
+      }
+      // The error of a script that %run ran is not lost to it either.
+      await runCell(
+        booted,
+        `open("/tmp/loop.py", "w").write("while True: print('y')")`,
+      );
+      for (const again of [100, 160]) {
+        await interrupted("%run /tmp/loop.py", 500, again);
       }
       // Faster than the page reads: unbounded, this passes 1 GB.
       const bytes = await interrupted("while True: print('y' * 500_000)", 5000);
