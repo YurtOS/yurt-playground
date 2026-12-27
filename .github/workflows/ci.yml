@@ -17,8 +17,8 @@ name: CI
 # read Markdown): see the `docs` step in `checks`.
 #
 # A push to main runs everything: every acceptance scene and the test shards
-# (deploy-pages.yml's own deno test does not set PLAYGROUND_REQUIRE_ARTIFACTS,
-# so it cannot stand in for them), unless the merged pull request already ran
+# (deploy-pages.yml runs those shards too, but only when a deploy is asked
+# for, so it cannot stand in for them), unless the merged pull request already ran
 # them: when its run of this workflow tested this very tree green (one
 # commit, its head up to date with main, main green before it;
 # scripts/ci-push-skip.sh), the push skips the test shards and the
