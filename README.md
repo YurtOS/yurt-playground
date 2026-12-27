@@ -21,9 +21,9 @@ own.
   prompt in about 2 s and Jupyter ready in about 4.5 s on a desktop (measured in
   Chromium; WebKit, Safari's engine, takes about 7 s to Jupyter; see
   [Benchmarks](docs/BENCHMARKS.md)).
-- **First visit.** A desktop browser downloads a 66.6 MB snapshot with Python
+- **First visit.** A desktop browser downloads a 65.0 MB snapshot with Python
   and Jupyter once, plus the kernel (3 MB compressed). A tablet or phone
-  downloads a 50.2 MB snapshot with Python on the home page, plus the kernel. A
+  downloads a 64.7 MB snapshot with Python on the home page, plus the kernel. A
   repeat visit takes them from the browser's cache.
 - **Memory.** A desktop browser's sandbox has almost 2 GiB for its files and the
   kernel, 1 GiB in Safari and in the Suspend notebook. Every file is in the
@@ -37,7 +37,7 @@ own.
   first `go run` of a small program (one that imports `fmt`, `bufio`, `os`,
   `strings`) takes about 4 s instead of about 10 minutes, and a repeated one
   about 2 s (measured in headless Chromium). It holds no Python or Jupyter,
-  downloads a 103.7 MB snapshot once, and is never offered on a phone or tablet.
+  downloads a 105.1 MB snapshot once, and is never offered on a phone or tablet.
 
 The Notebook and JupyterLab links at the top of the page open the full Jupyter
 interfaces. What changed in each release is in
@@ -71,7 +71,7 @@ and [Benchmarks](docs/BENCHMARKS.md) has the dated numbers.
 
 ### What is in the sandbox
 
-The browser boots the **slim image** (its release file is 6.3 MB): BusyBox
+The browser boots the **slim image** (its release file is 7.2 MB): BusyBox
 1.37.0 (151 applets, `ash` among them), `curl`, `openssl`, CA certificates, the
 `pkg` package client and a passwordless `sudo` for the default user. `zsh`,
 `make`, `jq`, `sqlite3`, `zstd` and `xz` are packages: every snapshot installs
@@ -80,10 +80,10 @@ set. By default it restores a snapshot of that image instead of booting it: on a
 desktop with the Python set installed (or, when Go is chosen, with `go` and a
 warm build cache instead), on a tablet or phone with Python alone.
 
-The desktop app and `yurt run playground` boot the **full image** (a 49.5 MB
-download): the slim image plus the Python set, Node.js, Datasette and `zsh`,
-`make`, `jq`, `sqlite3`, `zstd` and `xz`. Gemini CLI is a package in both:
-`sudo pkg install gemini-cli`.
+The desktop app and `yurt run playground` boot the **full image** (a 55.9 MB
+download): the slim image plus the Python set, Node.js, Datasette and `bash`,
+`zsh`, `make`, `jq`, `sqlite3`, `zstd` and `xz`. Gemini CLI is a package in
+both: `sudo pkg install gemini-cli`.
 
 The Python set is CPython 3.14.7 with pip 26.1, NumPy 2.5.0, and the Jupyter
 kernel (`ipykernel` 7.2.0, IPython 9.13.0, pyzmq 26.4.0).
@@ -424,10 +424,10 @@ The desktop's holds the Python set and starts the Notebook, the tablet's, which 
 
 | Kind | Restored by | Release | Download | Kernel memory | RAM to restore (peak) | This Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g` | not pinned: boots the image | | | | |
-| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | not pinned: boots the image | | | | |
-| go | desktop browser that chose Go: `?platform=desktop&env=go` | not pinned: boots the image | | | | |
-| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | not pinned: the desktop's, with a live install | | | | |
+| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g` | `snapshot-playground-2026.12.27-0628091` | 65.0 MB in 4 parts | 349.0 MiB | ? | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 9 more packages (pkg list); also curl |
+| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.27-0628091` | 64.7 MB in 4 parts | 181.5 MiB | ? | BusyBox shell, Python 3.14.7, 9 more packages (pkg list); also curl; no Jupyter |
+| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.27-0628091` | 105.1 MB in 6 parts | 479.4 MiB | ? | BusyBox shell, Go 1.28.0-devel, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.27-0628091` | 58.4 MB in 3 parts | 193.6 MiB | ? | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
 
 <!-- deno-fmt-ignore-end -->
 <!-- snapshot-table:end -->
@@ -438,7 +438,7 @@ phone's kernel the 1 GiB a tablet's has and lets its Notebook and JupyterLab
 restore the desktop's snapshot (the home page carries it on to those links),
 `?env=go` restores Go's snapshot on a desktop browser (and is ignored, with a
 note, anywhere else), and `?snapshot=0` boots the slim image instead of
-restoring a snapshot. Each download comes with the kernel (11.7 MB as a file).
+restoring a snapshot. Each download comes with the kernel (13.4 MB as a file).
 
 The RAM figures above are the higher of two peak renderer RSS measurements
 during a cold and a warm restore, including the page and its workers. Sampling

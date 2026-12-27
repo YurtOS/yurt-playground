@@ -28,7 +28,7 @@ What you can use today.
 - **A ready sandbox in seconds, on every device.** Since 2026-10-29 the page
   restores a snapshot of a booted sandbox made for its device instead of booting
   and installing: a desktop browser gets the shell, Python and Jupyter (a prompt
-  in about 4 s, Jupyter in about 7 s once the 143.1 MB snapshot is downloaded;
+  in about 4 s, Jupyter in about 7 s once the 65.0 MB snapshot is downloaded;
   see [Benchmarks](BENCHMARKS.md)), a tablet or phone the shell and Python. The
   first visit downloads the snapshot once; later visits take it from the
   browser's cache. `?snapshot=0` boots the slim image instead.
@@ -37,7 +37,7 @@ What you can use today.
   a sticky Ctrl, history and cursor keys and Paste, which the on-screen keyboard
   lacks.
 - **A slim browser image that installs Python itself.** The slim image holds the
-  shell, `curl`, `sudo` and `pkg` (its release file is 6.3 MB), and every page
+  shell, `curl`, `sudo` and `pkg` (its release file is 7.2 MB), and every page
   that runs Python installs the newest Python set from the signed package
   repository with the sandbox's own `pkg`, the first time it needs it
   ([2026.10.27](https://yurtos.github.io/yurt-playground/#playground-2026.10.27-3d32068)).
@@ -71,7 +71,7 @@ What you can use today.
 - **Upload files** from your device into the browser sandbox
   ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068)).
 - **Desktop app** for macOS (Apple Silicon) and Debian/Ubuntu. The sandbox runs
-  natively, boots in seconds and has real network access. Its image (a 49.5 MB
+  natively, boots in seconds and has real network access. Its image (a 55.9 MB
   download) is the slim image plus the Python set, Node.js, Datasette and the
   command-line tools; the CPython headers and static library are the
   `python-dev` package.
@@ -190,10 +190,10 @@ Bigger directions. Each needs design work, and the order is not fixed.
   `go build` takes about 17 minutes.
 - **Gemini CLI is slow to start the first time in the browser**, after it is
   installed; it starts faster in the desktop app.
-- **The first visit downloads a lot**: a 143.1 MB snapshot with Python and
-  Jupyter on a desktop, and an 84.1 MB snapshot with Python on a tablet or
-  phone, each plus the kernel (11.7 MB as a file). A later visit takes them from
-  the browser's cache.
+- **The first visit downloads a lot**: a 65.0 MB snapshot with Python and
+  Jupyter on a desktop, and a 64.7 MB snapshot with Python on a tablet or phone,
+  each plus the kernel (13.4 MB as a file). A later visit takes them from the
+  browser's cache.
 
 ## How it ships
 
