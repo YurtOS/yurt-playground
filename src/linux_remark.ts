@@ -55,17 +55,17 @@ export function linuxRemark(
   return missing === undefined ? held : `${held}; ${missing}`;
 }
 
-/** The terminal's first line: what this is, and what to type first. The
- * package it offers is one the sandbox does not have yet. */
+/** The terminal's first line: what this is, and what to type first. It
+ * offers git where the sandbox does not have it and can install packages. */
 export function terminalGreeting(
   releases: readonly InstalledRelease[],
+  installs: boolean,
 ): string {
   const has = (name: string) => releases.some((r) => r.name === name);
-  const offer = ["git", "btop"].find((name) => !has(name));
   const tries = [
     "ls",
     ...(has("python") ? ["python3"] : []),
-    ...(offer === undefined ? [] : [`sudo apt install ${offer}`]),
+    ...(has("git") || !installs ? [] : ["sudo apt install git"]),
   ];
   return `Linux shell${has("python") ? " with Python" : ""}. Try: ${
     tries.join(", ")

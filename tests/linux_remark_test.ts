@@ -78,16 +78,17 @@ Deno.test("the remark names the tools the image has outside pkg, after the packa
 
 Deno.test("the terminal's first line offers only what works in this sandbox", () => {
   assertEquals(
-    terminalGreeting([release("python", "3.14.7")]),
+    terminalGreeting([release("python", "3.14.7")], true),
     "Linux shell with Python. Try: ls, python3, sudo apt install git",
   );
-  // The phone's: no Python, git already there.
+  // No Python, git already there.
   assertEquals(
-    terminalGreeting([release("git", "2.55.0")]),
-    "Linux shell. Try: ls, sudo apt install btop",
-  );
-  assertEquals(
-    terminalGreeting([release("git", "2.55.0"), release("btop", "1.4.8")]),
+    terminalGreeting([release("git", "2.55.0")], true),
     "Linux shell. Try: ls",
+  );
+  // No packages can be installed.
+  assertEquals(
+    terminalGreeting([release("python", "3.14.7")], false),
+    "Linux shell with Python. Try: ls, python3",
   );
 });

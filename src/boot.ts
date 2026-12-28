@@ -290,7 +290,7 @@ export const DEFAULT_ENV: Record<string, string> = {
   HOME: LOGIN_HOME,
   // The user's own programs last (`pip install --user` puts its scripts
   // in ~/.local/bin), as the image's /etc/profile has it, which only
-  // interactive shells read (ENV below).
+  // the terminal's shell reads (TERMINAL_ENV).
   PATH: `/bin:/usr/bin:/usr/local/bin:${LOGIN_HOME}/.local/bin`,
   PYTHONHOME: "/usr/local",
   PWD: LOGIN_HOME,
@@ -301,8 +301,14 @@ export const DEFAULT_ENV: Record<string, string> = {
   // image does (the page runs /bin/sh directly, not as a login shell), and
   // terminal programs check for one: btop refuses to start without it.
   LANG: "C.UTF-8",
-  // Read by interactive shells only: the image's profile says which package
-  // has a command that is not there (yurt-ports#550).
+};
+
+/** What the terminal's shell also gets: an interactive `sh` reads the file
+ * ENV names, and the image's profile says which package has a command that
+ * is not there (yurt-ports#550). Not for the page's other commands: to a
+ * program ENV often means "development or production". */
+export const TERMINAL_ENV: Record<string, string> = {
+  ...DEFAULT_ENV,
   ENV: "/etc/profile",
 };
 
@@ -1363,20 +1369,27 @@ async function startShell(
 
   /** `/bin/sh` with `argv`, as the login user in the login home, leading
    * its own process group unless `ownGroup` is false. */
-  const spawnShell = async (argv: string[], { ownGroup = true } = {}) => {
+  const spawnShell = async (
+    argv: string[],
+    { ownGroup = true, vars = DEFAULT_ENV } = {},
+  ) => {
     if (disposed) throw new Error("the sandbox is disposed");
     spawning++;
     try {
-      return await spawnShellNow(argv, ownGroup);
+      return await spawnShellNow(argv, ownGroup, vars);
     } finally {
       spawning--;
     }
   };
-  const spawnShellNow = async (argv: string[], ownGroup: boolean) => {
+  const spawnShellNow = async (
+    argv: string[],
+    ownGroup: boolean,
+    vars: Record<string, string>,
+  ) => {
     const process = await mk.spawnUserProcessWithArgsAsync(
       shell,
       argv.map((arg) => s(arg)),
-      { ...DEFAULT_ENV },
+      { ...vars },
     );
     setPidCredentials(mk, process.pid, LOGIN_UID, LOGIN_GID);
     // Its own process group, which everything it starts inherits, so
@@ -1472,11 +1485,16 @@ async function startShell(
     return remark;
   };
   sayRemark();
-  env.term.write(`\x1b[2m${terminalGreeting(releasesIn(mk))}\x1b[0m\r\n`);
+  env.term.write(
+    `\x1b[2m${terminalGreeting(releasesIn(mk), relayServes)}\x1b[0m\r\n`,
+  );
   env.show("starting ash");
   // Not a group leader: attaching the terminal makes the login shell a
   // session leader, which the kernel refuses a group leader (EPERM).
-  const user = await spawnShell(["/bin/sh"], { ownGroup: false });
+  const user = await spawnShell(["/bin/sh"], {
+    ownGroup: false,
+    vars: TERMINAL_ENV,
+  });
   const pty = mk.attachHostPty(user.pid);
   mk.ptySetWinsize(pty, env.term.rows, env.term.cols);
   const encoder = new TextEncoder();
