@@ -87,6 +87,13 @@ import {
   verifiedUnder,
 } from "./snapshot_store.ts";
 import { splitGuestLine, takeLines } from "./notebook_frames.ts";
+import {
+  emptyTail,
+  type OutputTail,
+  rememberOutput,
+  savedTail,
+  tailToShow,
+} from "./notebook_output_tail.ts";
 import { interruptGroup } from "./notebook_interrupt.ts";
 import {
   sealNotebook,
@@ -117,9 +124,6 @@ const SEAL_DEADLINE_MS = 15_000;
  *  much of the cell (#109). The seal does not stop the cell: the leaders
  *  unwind at their next syscall and carry on. */
 const DEFAULT_SEAL_EVERY_MS = 10_000;
-/** How much of the running cell's output rides in the seal, so a reopened
- *  notebook can show what the cell had printed before it continues. */
-const OUTPUT_TAIL_LIMIT = 256 * 1024;
 const PROTOCOL_VERSION = "5.3";
 /** Its own presence channel: the home page's sandbox may run alongside. */
 const PRESENCE_CHANNEL = "yurt-notebook-snapshot";
@@ -228,26 +232,12 @@ type CellState = {
   partial: Uint8Array[];
   /** The guest's cell server marks its frames (src/notebook_frames.ts). */
   marksFrames: boolean;
-  /** What the current cell has produced so far (bounded; streams, results
-   *  and errors, in order), replayed into the cell a reopened notebook
-   *  re-runs to take the continuation. */
-  outputTail: OutputChunk[];
+  /** What the current cell has produced so far (bounded), replayed into the
+   *  cell a reopened notebook re-runs to take the continuation. */
+  outputTail: OutputTail;
   /** The error the cell raised, if any: what its execute_reply reports. */
   error: { ename: string; evalue: string; traceback: string[] } | undefined;
 };
-
-type OutputChunk =
-  | { kind: "stream"; name: "stdout" | "stderr"; text: string }
-  /** From an earlier build's record. */
-  | { kind: "result"; text: string }
-  /** Any other iopub message; `size` is its content's. */
-  | {
-    kind: "rich";
-    type: string;
-    content: Record<string, unknown>;
-    size: number;
-  }
-  | { kind: "error"; ename: string; evalue: string; traceback: string[] };
 
 const cells: CellState = {
   executionCount: 0,
@@ -255,7 +245,7 @@ const cells: CellState = {
   queued: [],
   partial: [],
   marksFrames: false,
-  outputTail: [],
+  outputTail: emptyTail(),
   error: undefined,
 };
 
@@ -272,7 +262,7 @@ let completedPending:
   | {
     code: string;
     executionCount: number;
-    outputTail: OutputChunk[];
+    outputTail: OutputTail;
     error: { ename: string; evalue: string; traceback: string[] } | undefined;
   }
   | undefined;
@@ -303,10 +293,10 @@ function clearRebind(
 /** Send the recorded frames of a cell to `parent`, in order. */
 function replay(
   parent: JupyterHeader,
-  chunks: OutputChunk[],
+  output: OutputTail,
   executionCount: number,
 ): void {
-  for (const chunk of chunks) {
+  for (const chunk of tailToShow(output)) {
     switch (chunk.kind) {
       case "stream":
         send(parent, "iopub", "stream", { name: chunk.name, text: chunk.text });
@@ -367,38 +357,6 @@ function answerCompleted(message: JupyterMessage): boolean {
   });
   publishStatus(parent, "idle");
   return true;
-}
-
-function chunkSize(chunk: OutputChunk): number {
-  if (chunk.kind === "rich") return chunk.size;
-  return chunk.kind === "error"
-    ? chunk.traceback.join("").length
-    : chunk.text.length;
-}
-
-function rememberOutput(chunk: OutputChunk): void {
-  const tail = cells.outputTail;
-  const last = tail.at(-1);
-  if (
-    chunk.kind === "stream" && last?.kind === "stream" &&
-    last.name === chunk.name
-  ) {
-    last.text += chunk.text;
-  } else {
-    tail.push(chunk);
-  }
-  let total = tail.reduce((sum, item) => sum + chunkSize(item), 0);
-  while (total > OUTPUT_TAIL_LIMIT && tail.length > 0) {
-    const excess = total - OUTPUT_TAIL_LIMIT;
-    const first = tail[0];
-    if (first.kind !== "stream" || first.text.length <= excess) {
-      tail.shift();
-      total -= chunkSize(first);
-    } else {
-      first.text = first.text.slice(excess);
-      total -= excess;
-    }
-  }
 }
 
 /** A reopened notebook re-runs the cell the guest never stopped running:
@@ -595,7 +553,7 @@ function runNextCell(): void {
   const next = cells.queued.shift();
   if (next === undefined) return;
   cells.current = next;
-  cells.outputTail = [];
+  cells.outputTail = emptyTail();
   cells.error = undefined;
   startSealTicks();
   publishStatus(next.header, "busy");
@@ -655,7 +613,7 @@ function showRich(
   content: Record<string, unknown>,
 ): void {
   const size = JSON.stringify(content).length;
-  rememberOutput({ kind: "rich", type, content, size });
+  rememberOutput(cells.outputTail, { kind: "rich", type, content, size });
   if (!cell.silent) send(cell.header, "iopub", type, content);
 }
 
@@ -665,7 +623,11 @@ function finishCell(frame: Exclude<GuestFrame, { t: "ready" }>): void {
   const parent = current.header;
   switch (frame.t) {
     case "stream":
-      rememberOutput({ kind: "stream", name: frame.name, text: frame.text });
+      rememberOutput(cells.outputTail, {
+        kind: "stream",
+        name: frame.name,
+        text: frame.text,
+      });
       if (!current.silent) {
         send(parent, "iopub", "stream", { name: frame.name, text: frame.text });
       }
@@ -686,7 +648,7 @@ function finishCell(frame: Exclude<GuestFrame, { t: "ready" }>): void {
         evalue: frame.evalue,
         traceback: frame.traceback,
       };
-      rememberOutput({ kind: "error", ...cells.error });
+      rememberOutput(cells.outputTail, { kind: "error", ...cells.error });
       if (!current.silent) {
         send(parent, "iopub", "error", {
           ename: frame.ename,
@@ -709,7 +671,7 @@ function finishCell(frame: Exclude<GuestFrame, { t: "ready" }>): void {
       publishStatus(parent, "idle");
       clearRebind({ executionCount: frame.count, error });
       cells.current = undefined;
-      cells.outputTail = [];
+      cells.outputTail = emptyTail();
       // The state after the cell -- its variables -- is worth keeping too.
       stopSealTicks();
       void sealTick();
@@ -864,7 +826,7 @@ function failAllCells(reason: string): void {
   cells.current = undefined;
   cells.queued = [];
   cells.partial = [];
-  cells.outputTail = [];
+  cells.outputTail = emptyTail();
   cells.error = undefined;
   interruptHeld = false;
   clearRebind();
@@ -1234,14 +1196,7 @@ async function restoreStored(
         // From an earlier build, which kept it as text.
         [new TextEncoder().encode(saved.partialLine ?? "")];
       cells.marksFrames = saved.marksFrames === true;
-      // A record from an earlier build (the tail was a string once) is
-      // restored without its tail rather than trusted: a wrong shape here
-      // throws inside the pty pump and silences the cell for good.
-      cells.outputTail = Array.isArray(saved.outputTail)
-        ? saved.outputTail.filter((chunk) =>
-          chunk !== null && typeof chunk === "object" && "kind" in chunk
-        )
-        : [];
+      cells.outputTail = savedTail(saved.outputTail);
       cells.error = saved.error;
     }
     const stopPump = attachGuest(restored.host, stored.pty, process);

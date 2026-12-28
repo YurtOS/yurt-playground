@@ -83,7 +83,10 @@
 #                   be off yurtos-kernel main: a commit of a branch that left
 #                   main at a released kernel, on top of the pinned
 #                   one, and changed only packages/kernel/src/dispatch and
-#                   net since (every other commit must be on main, as ever). [2] is skipped: the pinned image and seal
+#                   net since (every other commit must be on main, as ever).
+#                   yurt-sandbox's sources must be those the pinned binaries
+#                   were built from: checked before the first dispatch.
+#                   [2] is skipped: the pinned image and seal
 #                   stay. [3] compiles neither runtime nor programs: it
 #                   takes the pinned host's and CLI's binaries (reuse_train,
 #                   desktopHost.binariesTrain), swaps the kernel, runs the
@@ -211,7 +214,10 @@
 #                   keeps all five dispatches nothing), downloads its
 #                   `snapshot-pins` artifact, merges the entries into artifacts/pins.json,
 #                   checks each with --check-pin and pushes the commit to
-#                   the pin PR's branch (yurt-playground#405)
+#                   the pin PR's branch (yurt-playground#405). Five entries
+#                   already on the branch, one replaced there by hand
+#                   included, are kept when --check-pin accepts each, also by
+#                   a --resume after a capture; a refused one stops the train
 #   --pins-only     dispatch nothing: regenerate artifacts/pins.json from
 #                   existing releases (--kernel-wasm-release, --image-release,
 #                   --desktop-host-release, --yurt-cli-release, and
@@ -674,8 +680,13 @@ if [ "$kernel_only" = 1 ] && [ "$resume" = 0 ]; then
   # browser-only train may change the image alone). Its release's notes say.
   notes=$(gh release view "desktop-host-$reuse_train" --repo "$(jq -r '.desktopHost.releaseRepo // "YurtOS/yurt-sandbox"' "$root/artifacts/pins.json")" --json body --jq .body) \
     || die "could not read the notes of desktop-host-$reuse_train, whose binaries --kernel-only repacks"
+  [[ "$notes" != *", repacked for yurtos-kernel "* ]] \
+    || die "desktop-host-$reuse_train is itself a repack: its train built no binaries that --kernel-only could repack. Cut a full train"
   [[ "$notes" == *" built from yurt-sandbox "*" + ${image_release##*@}, "* ]] \
     || die "desktop-host-$reuse_train was not built, with its CLI, for the pinned image ${image_release##*@}: cut a full train"
+  [[ "$notes" =~ \ built\ from\ yurt-sandbox\ ([0-9a-f]{40})\  ]] \
+    || die "the notes of desktop-host-$reuse_train name no yurt-sandbox commit (40 hex) its binaries were built from: cut a full train"
+  binaries_sandbox_sha=${BASH_REMATCH[1]}
 fi
 if [ -n "$image_release" ] && [ -z "$ports_sha" ]; then
   # A hand-cut image: its ports rev is whatever pins.json already records,
@@ -940,6 +951,24 @@ decide_native_ref() {
   native_publish=false
   say "native  built from yurt-sandbox $native_ref, not published ($off_main not on main)"
 }
+# check_repack_sources: yurt-sandbox's sources are those the binaries a
+# kernel-only train repacks were built from (binaries_sandbox_sha, from their
+# release's notes). The paths are the ones yurt-sandbox's
+# scripts/repack-desktop-host.sh compares, which refuses in [3]: too late, [1]
+# has cut a permanent kernel release by then. That script stays the authority;
+# when its list changes, change this one.
+check_repack_sources() {
+  local changed
+  on_main "$sandbox_dir" "$binaries_sandbox_sha" \
+    || die "yurt-sandbox $binaries_sandbox_sha, which the binaries of desktop-host-$reuse_train were built from, is not in yurt-sandbox main's history (checkout: $sandbox_dir): cut a full train"
+  changed=$(git -C "$sandbox_dir" diff --name-only --no-renames "$binaries_sandbox_sha" "$sandbox_sha" -- \
+    src vendor .cargo Cargo.toml Cargo.lock rust-toolchain.toml \
+    scripts/build-desktop-host.sh scripts/precompile-release-aot.sh) \
+    || die "cannot compare yurt-sandbox $binaries_sandbox_sha with $sandbox_sha in $sandbox_dir. Nothing was dispatched"
+  [ -z "$changed" ] \
+    || die "yurt-sandbox's sources changed since $binaries_sandbox_sha, which the binaries of desktop-host-$reuse_train were built from, so [3] could not repack them: cut a full train, or name an earlier yurt-sandbox commit with --sandbox-sha. Nothing was dispatched. Changed by $sandbox_sha:
+$changed"
+}
 # A browser-only train has no [3], but its kernel wasm is published and
 # pinned all the same: a real one builds only a kernel commit on main, as
 # decide_native_ref (and, with an image to build, decide_image_ref) holds
@@ -950,6 +979,7 @@ if [ "$pins_only" = 0 ] && [ "$resume" = 0 ] && [ "$browser_only" = 1 ] && [ "$v
 fi
 if [ "$pins_only" = 0 ] && [ "$resume" = 0 ] && [ "$browser_only" = 0 ] && [ "$reuse_native" = 0 ]; then
   decide_native_ref
+  [ "$kernel_only" = 0 ] || check_repack_sources
   if [ "$native_ref" != main ] && gh api "repos/$sandbox_repo/git/refs/heads/$native_ref" >/dev/null 2>&1; then
     die "$sandbox_repo still has the branch $native_ref from an unfinished rehearsal; resume it ($(resume_command)), or delete it (gh api -X DELETE repos/$sandbox_repo/git/refs/heads/$native_ref)"
   fi
@@ -1804,11 +1834,15 @@ fi
 # release-snapshots.yml for the branch head (publish=true: the snapshot-<train>
 # prereleases are created by the run), merge its `snapshot-pins` artifact into
 # the pins, check every entry as a train does, and push the commit to BRANCH.
+# When the branch has all five, each is checked there and kept, whatever run is
+# recorded: one replaced by hand is newer than that run's. A refused one stops
+# the train; the recorded capture is not put over it.
 # The workflow captures all five kinds, so all five entries are merged. The
 # commit is made in a worktree beside the checkout (the kernel sibling
 # ../yurtos-kernel resolves the same), so the caller's checkout and its
 # regenerated pins.json stay as they are.
 snapshot_pin_keys="snapshot tabletSnapshot goSnapshot playwrightSnapshot notebookSnapshot"
+snapshot_pin_kinds="snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright notebookSnapshot:notebook"
 snapshot_wt="" snapshot_dl=""
 snapshot_step_cleanup() {
   [ -z "$snapshot_wt" ] || git -C "$root" worktree remove --force "$snapshot_wt" 2>/dev/null || true
@@ -1816,6 +1850,25 @@ snapshot_step_cleanup() {
   [ -z "$snapshot_dl" ] || rm -rf "$snapshot_dl"
   git -C "$root" worktree prune 2>/dev/null || true
   snapshot_wt="" snapshot_dl=""
+}
+# add_snapshot_worktree BRANCH HEAD: snapshot_wt, a worktree of the pins branch.
+add_snapshot_worktree() {
+  local wt installed
+  wt="$(dirname "$root")/.snapshot-pins-$train"
+  # Every exit path -- a die included -- drops the worktree (a registered
+  # one left behind makes the next `worktree add` of the same path fail on
+  # a --resume) and the download.
+  trap snapshot_step_cleanup EXIT
+  snapshot_wt=$wt
+  rm -rf "$wt"
+  git -C "$root" worktree prune
+  git -C "$root" worktree add -q --detach "$wt" "$2" || die "cannot add a worktree for $1"
+  # What [4] installed and the page's payload: the commit's hook boots and
+  # builds with them, and they are not in git.
+  for installed in artifacts/yurt_kernel.wasm artifacts/playground.yurtimg \
+    artifacts/playground-slim.yurtimg artifacts/image-chunks public/jupyter; do
+    [ ! -e "$root/$installed" ] || ln -s "$root/$installed" "$wt/$installed"
+  done
 }
 capture_snapshots_in_ci() {
   local branch=$1 head pins key missing="" run_id dl wt kind_of
@@ -1825,11 +1878,23 @@ capture_snapshots_in_ci() {
   for key in $snapshot_pin_keys; do
     jq -e --arg k "$key" '.[$k] != null' <<<"$pins" >/dev/null || missing="$missing $key"
   done
-  if [ -z "$missing" ] && [ "$(step_get snapshots conclusion)" != success ]; then
-    say "the pins keep all five snapshots: no snapshot capture dispatched"
+  if [ -z "$missing" ]; then
+    add_snapshot_worktree "$branch" "$head"
+    for kind_of in $snapshot_pin_kinds; do
+      snapshot_dropped=0 snapshot_kept=0 snapshot_why=
+      keep_snapshot_pin "$snapshot_wt" "${kind_of%%:*}" "${kind_of#*:}" \
+        || die "$snapshot_error; fix that and $(resume_command)"
+      [ "$snapshot_kept" = 1 ] \
+        || die "the ${kind_of%%:*} pin on $branch was refused by --check-pin (${snapshot_why:-no verdict}); the branch is unchanged. Put a pin it accepts on the branch and $(resume_command); or remove that entry there and resume, which $([ -n "$(step_get snapshots run_id)" ] && echo "takes all five from the capture this train recorded" || echo "captures all five"); or start a new train with a new --train label"
+    done
+    trap - EXIT
+    snapshot_step_cleanup
+    say "the pins on $branch keep all five snapshots: no snapshot capture dispatched"
+    # The reminder to capture by hand no longer applies.
+    step_set snapshot dropped null
     return 0
   fi
-  [ -n "$missing" ] && say "the pins on $branch lack$missing: capture the snapshots in CI"
+  say "the pins on $branch lack$missing: capture the snapshots in CI"
   dispatch_and_watch snapshots YurtOS/yurt-playground release-snapshots.yml \
     -f "playground_sha=$head" -f "train=$train" -f "publish=true"
   run_id=$(step_get snapshots run_id)
@@ -1842,21 +1907,8 @@ capture_snapshots_in_ci() {
     jq -e --arg k "$key" '.[$k].release != null and (.[$k].sha256 | test("^[0-9a-f]{64}$"))' "$dl/snapshot-pins.json" >/dev/null \
       || die "run $run_id's snapshot-pins has no valid $key entry"
   done
-  wt="$(dirname "$root")/.snapshot-pins-$train"
-  # Every exit path -- a die included -- drops the worktree (a registered
-  # one left behind makes the next `worktree add` of the same path fail on
-  # a --resume) and the download.
-  snapshot_wt=$wt
-  rm -rf "$wt"
-  git -C "$root" worktree prune
-  git -C "$root" worktree add -q --detach "$wt" "$head" || die "cannot add a worktree for $branch"
-  # What [4] installed and the page's payload: the commit's hook boots and
-  # builds with them, and they are not in git.
-  local installed
-  for installed in artifacts/yurt_kernel.wasm artifacts/playground.yurtimg \
-    artifacts/playground-slim.yurtimg artifacts/image-chunks public/jupyter; do
-    [ ! -e "$root/$installed" ] || ln -s "$root/$installed" "$wt/$installed"
-  done
+  add_snapshot_worktree "$branch" "$head"
+  wt=$snapshot_wt
   # Fails closed: a merge that did not run (jq failed) must not leave the
   # pins as they were and look like "already on the branch".
   jq -s '.[0] + .[1]' "$wt/artifacts/pins.json" "$dl/snapshot-pins.json" > "$wt/artifacts/pins.json.new" \
@@ -1867,7 +1919,7 @@ capture_snapshots_in_ci() {
     jq -e --arg k "$key" '.[$k] != null' "$wt/artifacts/pins.json" >/dev/null \
       || die "the merged pins of $branch lack $key after merging run $run_id's snapshot-pins; nothing was pushed"
   done
-  for kind_of in snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright notebookSnapshot:notebook; do
+  for kind_of in $snapshot_pin_kinds; do
     snapshot_dropped=0 snapshot_kept=0 snapshot_why=
     keep_snapshot_pin "$wt" "${kind_of%%:*}" "${kind_of#*:}" || die "$snapshot_error"
     if [ "$snapshot_dropped" != 0 ]; then

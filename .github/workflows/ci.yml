@@ -329,6 +329,7 @@ jobs:
           slim,
           browser_bridge,
           sandbox_file,
+          saved_machine,
           memory_budget,
           storage_blocked,
           server_page,
