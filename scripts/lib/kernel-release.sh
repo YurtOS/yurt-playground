@@ -92,13 +92,22 @@ require_full_tier_for_tag() {
 # yurtos-kernel's scripts/require-kernel-release-dispatch.sh takes off main.
 # Says why not on stderr.
 kernel_fixes_only() {
-  local dir=$1 sha=$2 base other
+  local dir=$1 sha=$2 base other tag released=""
   base=$(git -C "$dir" merge-base "$sha" origin/main) \
     || { echo "yurtos-kernel $sha is not in $dir, or shares no history with main" >&2; return 1; }
   git -C "$dir" fetch -q --force origin 'refs/tags/kernel-v*:refs/tags/kernel-v*' \
     || { echo "could not fetch the kernel-v* tags into $dir" >&2; return 1; }
-  [ -n "$(git -C "$dir" tag --points-at "$base" 'kernel-v*')" ] \
-    || { echo "yurtos-kernel $sha left main at $base, which no kernel-v* release names" >&2; return 1; }
+  # A tag comes before its release, and stays when the release is refused.
+  for tag in $(git -C "$dir" tag --points-at "$base" 'kernel-v*'); do
+    if other=$(gh api "repos/YurtOS/yurtos-kernel/releases/tags/$tag" --jq .tag_name 2>&1); then
+      released=$tag
+    elif [[ "$other" != *'(HTTP 404)'* ]]; then
+      echo "could not look up yurtos-kernel's release $tag: $other" >&2
+      return 1
+    fi
+  done
+  [ -n "$released" ] \
+    || { echo "yurtos-kernel $sha left main at $base, which no kernel-v* release is of" >&2; return 1; }
   other=$(git -C "$dir" diff --name-only --no-renames "$base" "$sha" -- . ':(exclude)packages/kernel/') || return 1
   [ -z "$other" ] || { printf 'yurtos-kernel %s changes more than packages/kernel/ since %s:\n%s\n' "$sha" "$base" "$other" >&2; return 1; }
 }
@@ -106,9 +115,10 @@ kernel_fixes_only() {
 # yurtos-kernel's TAG at SHA: kept when it already names SHA, created
 # otherwise, and only for a commit in the history of DIR's origin/main (or,
 # for a kernel-only train, kernel_fixes_only): the release run refuses any
-# other, which would leave a tag without a release. A tag that names another commit stops the train. A failed create
-# is judged by what the tag names afterwards: it may exist by now (made
-# meanwhile, or by a request whose answer was lost).
+# other, which would leave a tag without a release. A tag that names another
+# commit stops the train. A failed create is judged by what the tag names
+# afterwards: it may exist by now (made meanwhile, or by a request whose
+# answer was lost).
 ensure_kernel_tag() {
   local dir=$1 tag=$2 sha=$3 tagged err
   tagged=$(remote_kernel_tag_commit "$tag") || exit 1

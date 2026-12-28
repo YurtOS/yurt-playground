@@ -244,6 +244,9 @@ async function kernelReleaseFor(opts: {
   /** The files that commit changes, and whether the train is --kernel-only. */
   changes?: readonly string[];
   kernelOnly?: boolean;
+  /** The release of kernel-v0.0.5, where the commit left main: published
+   * (the default), absent, or its lookup fails. */
+  baseRelease?: "absent" | "error";
   /** What main's scripts/verify-full-tier.sh does: passes (the default),
    * refuses, or cannot be fetched. */
   verifier?: "refuse" | "missing";
@@ -311,6 +314,12 @@ case "$*" in
     echo '{}';;
   "api repos/YurtOS/yurtos-kernel/commits/refs/tags/"*)
     t=\${2#repos/YurtOS/yurtos-kernel/commits/refs/tags/}; tagged "$t";;
+  "api repos/YurtOS/yurtos-kernel/releases/tags/kernel-v0.0.5 "*)
+    case ${opts.baseRelease ?? "published"} in
+      published) echo kernel-v0.0.5;;
+      absent) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+      *) echo "gh: HTTP 502" >&2; exit 1;;
+    esac;;
   "api repos/YurtOS/yurtos-kernel/releases/tags/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
   "api -H Accept: application/vnd.github.raw repos/YurtOS/yurtos-kernel/contents/scripts/verify-full-tier.sh?ref=main")
     case ${opts.verifier ?? "pass"} in
@@ -528,6 +537,28 @@ for (
         changes: ["packages/kernel/a.rs", "packages/runtime-wasmtime/b.rs"],
       },
       "packages/runtime-wasmtime/b.rs",
+      0,
+    ],
+    [
+      "kernel fixes on a tagged kernel that was never released",
+      {
+        offMain: true,
+        kernelOnly: true,
+        changes: ["packages/kernel/a.rs"],
+        baseRelease: "absent",
+      },
+      "which no kernel-v* release is of",
+      0,
+    ],
+    [
+      "kernel fixes whose base release cannot be looked up",
+      {
+        offMain: true,
+        kernelOnly: true,
+        changes: ["packages/kernel/a.rs"],
+        baseRelease: "error",
+      },
+      "could not look up yurtos-kernel's release kernel-v0.0.5",
       0,
     ],
     [
@@ -1477,6 +1508,11 @@ ${
     repo=\${2#repos/YurtOS/}; repo=\${repo%%/*}
     [ -d "${refs}/\$repo/\${2#repos/YurtOS/*/git/refs/heads/}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; };;
   "api repos/YurtOS/yurtos-kernel/git/ref/tags/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+${
+      opts.kernelOnly && !opts.kernelUntagged
+        ? `  "api repos/YurtOS/yurtos-kernel/releases/tags/kernel-v0.0.1 --jq .tag_name") echo kernel-v0.0.1;;`
+        : ""
+    }
   "api repos/YurtOS/yurtos-kernel/releases/tags/${kernelTag} --jq .tag_name")
     n=$(($(cat "${dir}/release-looks" 2>/dev/null || echo 0) + 1))
     echo "$n" > "${dir}/release-looks"
@@ -1862,7 +1898,7 @@ Deno.test("a kernel-only train stops on kernel fixes that no release is under", 
   const f = await kernelOnlyTrain({ kernelUntagged: true });
   try {
     assertEquals(f.code, 1, f.output);
-    assertStringIncludes(f.output, "which no kernel-v* release names");
+    assertStringIncludes(f.output, "which no kernel-v* release is of");
     assertEquals(f.dispatches, []);
     assertEquals(f.stateLeft, false, "a refused train left its state file");
   } finally {
