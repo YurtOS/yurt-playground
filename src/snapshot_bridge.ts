@@ -22,6 +22,7 @@ import type {
 } from "./notebook_kernel_worker.ts";
 import { watchServerSession } from "./server_session.ts";
 import { siteUrl } from "./site_url.ts";
+import { paceStreams } from "./stream_pace.ts";
 
 export type { SnapshotState };
 
@@ -103,11 +104,17 @@ export function startSnapshotKernel(
   let ready = arm();
   const askRestart = (): Promise<void> => {
     const next = arm();
+    // The page may stop listening for the cell once it restarts.
+    output.flush();
     worker.postMessage({ type: "jupyter-restart" });
     return next;
   };
+  const output = paceStreams((message, channel) => {
+    for (const listener of messageListeners) listener(message, channel);
+  });
   worker.onmessage = (event: MessageEvent<NotebookKernelFromWorker>) => {
     const msg = event.data;
+    if (msg.type !== "jupyter-message") output.flush();
     switch (msg.type) {
       case "status":
         for (const listener of statusListeners) listener(msg.text);
@@ -126,9 +133,7 @@ export function startSnapshotKernel(
         resolveReady();
         return;
       case "jupyter-message":
-        for (const listener of messageListeners) {
-          listener(msg.message, msg.channel);
-        }
+        output.add(msg.message, msg.channel);
         return;
       case "snapshot":
         snapshot = msg.snapshot;
