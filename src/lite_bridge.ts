@@ -6,12 +6,7 @@
  * `jupyterlite/` extension at runtime, so every sandbox concern stays in the
  * deno-built bundles.
  */
-import {
-  deviceClass,
-  memoryParam,
-  notebookPlanPlatform,
-  notebookStart,
-} from "./device.ts";
+import { deviceClass, notebookPlanPlatform, notebookStart } from "./device.ts";
 import { desktopInfo } from "./native.ts";
 import { announceSandbox, anotherSandboxRunning } from "./tab_presence.ts";
 import {
@@ -22,7 +17,7 @@ import {
 import { attachGuestWorkerFactory } from "./page_worker_bridge.ts";
 import {
   type BridgeState,
-  refuseOnPhone,
+  guardPhoneBoot,
   showBridgeState,
 } from "./bridge_status.ts";
 import { PYTHON_MISSING_TEXT } from "./notebook.ts";
@@ -85,7 +80,7 @@ export function startPlaygroundKernel(
   coordinatorUrl = siteUrl("./coordinator.bundle.js"),
 ): PlaygroundKernelBridge {
   if (bridge !== undefined) return bridge;
-  refuseOnPhone(document);
+  const bootOver = guardPhoneBoot(document, "ipykernel");
   const worker = new Worker(coordinatorUrl);
   watchServerSession(worker, forgetRelayToken);
   attachGuestWorkerFactory(worker);
@@ -122,6 +117,7 @@ export function startPlaygroundKernel(
     } else if (msg.type === "error") {
       for (const listener of statusListeners) listener(msg.message);
       show({ state: "error", text: msg.message });
+      bootOver();
       rejectReady(new Error(msg.message));
     } else if (msg.type === "python-missing") {
       const text = msg.error === undefined
@@ -129,11 +125,13 @@ export function startPlaygroundKernel(
         : `installing Python failed: ${msg.error}`;
       for (const listener of statusListeners) listener(text);
       show({ state: "python-missing", error: msg.error });
+      bootOver();
       rejectReady(new Error(text));
     } else if (
       msg.type === "notebook-ready" || msg.type === "jupyter-restarted"
     ) {
       show({ state: "ready" });
+      bootOver();
       resolveReady();
     } else if (msg.type === "jupyter-message") {
       for (const listener of messageListeners) {
@@ -151,6 +149,7 @@ export function startPlaygroundKernel(
   worker.onerror = (event) => {
     const message = event.message || "coordinator worker failed";
     show({ state: "error", text: message });
+    bootOver();
     rejectReady(new Error(message));
   };
   // The desktop app's launcher answers /desktop.json and the sandbox is
@@ -191,12 +190,12 @@ export function startPlaygroundKernel(
       isolated: globalThis.crossOriginIsolated === true,
       kernelPorts: desktop?.kernelPorts,
       desktopToken: desktop?.token,
-      // A desktop or tablet browser (or a phone on `?memory=1g`) starts
+      // A browser, a phone's included, starts
       // from the desktop's snapshot, which holds the Python set and the
       // kernel, with at least 1 GiB for the kernel, and says so if it cannot:
       // installing them took a minute or more on every visit, and ran an
       // iPad tab out of memory.
-      ...notebookStart(deviceClass(), memoryParam(), desktop !== undefined),
+      ...notebookStart(desktop !== undefined),
       platform: notebookPlanPlatform(deviceClass()),
       python: desktop !== undefined
         ? undefined

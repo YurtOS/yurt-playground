@@ -547,16 +547,16 @@ Deno.test("the tablet snapshot an iPhone restores fits the 512 MiB kernel with r
   );
 });
 
-Deno.test("an iPhone's kernel takes 512 MiB unless ?memory=1g; an iPad's keeps 1 GiB either way", async () => {
-  // The owner's call: only an iPhone uses 512 MiB, and `?memory=1g` gives it
-  // the iPad's 1 GiB to try Jupyter (src/device.ts fullKernelMemory).
+Deno.test("an iPhone's and an iPad's kernel keep 1 GiB; ?memory=512m gives an iPhone's the smaller one", async () => {
+  // The owner's call, after an iPhone ran Jupyter beside 1 GiB (#572):
+  // 1 GiB on every device (src/device.ts fullKernelMemory).
   const smallCap = (phone: boolean) =>
     planGuestMemory(() => Promise.resolve(IOS_EMPTY_TAB_BYTES), phone);
   const cases = [
-    { ua: IPHONE_UA, platform: "phone", asked: null, kernel: 512 * MIB },
-    { ua: IPHONE_UA, platform: "phone", asked: "1g", kernel: undefined },
+    { ua: IPHONE_UA, platform: "phone", asked: null, kernel: undefined },
+    { ua: IPHONE_UA, platform: "phone", asked: "512m", kernel: 512 * MIB },
     { ua: IPAD_UA, platform: "tablet", asked: null, kernel: undefined },
-    { ua: IPAD_UA, platform: "tablet", asked: "1g", kernel: undefined },
+    { ua: IPAD_UA, platform: "tablet", asked: "512m", kernel: undefined },
   ] as const;
   const reservations = new Set<number | undefined>();
   for (const { ua, platform, asked, kernel } of cases) {

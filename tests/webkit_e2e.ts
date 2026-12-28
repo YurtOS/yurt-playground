@@ -82,7 +82,7 @@ async function terminalBarFits(page: Page): Promise<void> {
 }
 
 /** A phone's home page starts no Jupyter, so it shows no Python cell, with
- * or without `?memory=1g`: a disabled Run there looked broken. The phone
+ * or without `?memory=512m`: a disabled Run there looked broken. The phone
  * note says python3 runs in the terminal; the Notebook and JupyterLab
  * links stay. */
 export async function phoneHasNoPythonCell(page: Page): Promise<void> {
@@ -270,8 +270,8 @@ if (import.meta.main) {
     await terminalBarFits(phone);
     await touchKeysReachable(phone);
     await phoneHasNoPythonCell(phone);
-    // `?memory=1g` gives the kernel more memory, not a Jupyter.
-    await phone.goto(`${server.url}/?memory=1g`, {
+    // `?memory=512m` gives the kernel less memory, and changes no cell.
+    await phone.goto(`${server.url}/?memory=512m`, {
       waitUntil: "domcontentloaded",
     });
     await phone.waitForFunction(() =>

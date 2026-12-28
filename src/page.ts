@@ -56,12 +56,10 @@ import {
   type Env,
   fullKernelMemory,
   isFirefox,
-  largeMemoryAsked,
   memoryParam,
   type Platform,
   platformSnapshotKind,
   withEnv,
-  withMemory,
   withPlatform,
 } from "./device.ts";
 import {
@@ -864,7 +862,7 @@ function boot(
       snapshotKind: kind,
       tablet: smallDevice,
       platform,
-      // A tablet's kernel, and a phone's on `?memory=1g`, keep 1 GiB.
+      // Every kernel keeps 1 GiB but a phone's on `?memory=512m`.
       fullKernelMemory: fullKernelMemory(platform, memoryParam()),
       snapshot: snapshotMode(),
       snapshotId: uploadedSnapshotId(),
@@ -1347,20 +1345,10 @@ async function runPage(): Promise<void> {
   // started. An in-tab model beside the sandbox crashed the iPad. Jupyter
   // runs on the Notebook and JupyterLab pages instead, each restoring the
   // desktop's snapshot in a sandbox of its own (src/lite_bridge.ts), as
-  // does a phone's on `?memory=1g`. The desktop app runs natively and
+  // do a phone's. The desktop app runs natively and
   // keeps everything.
   const device = platform;
   const shellOnly = desktop === undefined && device === "tablet";
-  const memoryAsked = memoryParam();
-  // The Notebook and JupyterLab links carry `?memory=1g` on to their pages.
-  for (const testid of ["choose-notebook", "choose-lab"]) {
-    const link = document.querySelector<HTMLAnchorElement>(
-      `[data-testid=${testid}]`,
-    );
-    if (link && largeMemoryAsked(memoryAsked)) {
-      link.href = withMemory(link.href, memoryAsked);
-    }
-  }
   // The panel's installs run in the coordinator, capped like the tab's
   // other installs (16 MiB on a phone or tablet: boot's `smallDevice`).
   wirePackages();

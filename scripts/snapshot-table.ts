@@ -24,7 +24,7 @@ export const TABLE_END = "<!-- snapshot-table:end -->";
 
 const DEVICE = {
   desktop:
-    "desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g`",
+    "desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone",
   tablet:
     "home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone`",
   go: "desktop browser that chose Go: `?platform=desktop&env=go`",

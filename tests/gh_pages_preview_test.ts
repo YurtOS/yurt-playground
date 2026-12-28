@@ -375,8 +375,8 @@ Deno.test("a preview publishes the snapshot a desktop Notebook page requires", a
   const bridge = await Deno.readTextFile(path("../src/lite_bridge.ts"));
   assertStringIncludes(bridge, "...notebookStart(");
   const { notebookStart } = await import("../src/device.ts");
-  assertEquals(notebookStart("desktop", null, false).snapshotKind, "desktop");
-  assertEquals(notebookStart("desktop", null, false).snapshotRequired, true);
+  assertEquals(notebookStart(false).snapshotKind, "desktop");
+  assertEquals(notebookStart(false).snapshotRequired, true);
   assertEquals(PREVIEW_SNAPSHOT_KINDS, ["desktop"]);
   const { publishedSnapshotKinds } = await import("../scripts/build-static.ts");
   const { RELEASE_KINDS } = await import("../src/snapshot_pin.ts");

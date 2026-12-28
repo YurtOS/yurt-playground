@@ -144,10 +144,10 @@ Bigger directions. Each needs design work, and the order is not fixed.
 - **More of the playground on tablets and phones.** iPad and iPhone browsers
   limit the processes and memory one tab can use, which is why a long shell
   session can still run out of memory
-  ([#200](https://github.com/YurtOS/yurt-playground/issues/200)). Tablets now
-  run the Notebook and JupyterLab from the desktop's snapshot, in a sandbox of
-  their own beside a 1 GiB kernel, but not Jupyter on the home page next to the
-  shell; phones run Jupyter only on `?memory=1g`. The goal is both by default.
+  ([#200](https://github.com/YurtOS/yurt-playground/issues/200)). Tablets and
+  phones now run the Notebook and JupyterLab from the desktop's snapshot, in a
+  sandbox of their own beside a 1 GiB kernel, but not Jupyter on the home page
+  next to the shell. The goal is both.
 - **Ctrl-C for CPU-bound Python.** Ctrl-C and `kill -INT` reaching a Python
   program that is busy computing, so `KeyboardInterrupt` works.
 - **A faster JavaScript engine (experimental).** Node on Yurt runs
@@ -182,9 +182,8 @@ Bigger directions. Each needs design work, and the order is not fixed.
   it are written to disk at sync points (an explicit `sync`, or when the sandbox
   stops). Host folders you mount are on disk directly.
 - **Tablets and phones run the shell and Python** on the home page, with no
-  Jupyter there, and an agent whose model runs on OpenRouter. A tablet's
-  Notebook and JupyterLab pages restore the desktop's snapshot in a sandbox of
-  their own; a phone's start no sandbox unless the URL says `?memory=1g`.
+  Jupyter there, and an agent whose model runs on OpenRouter. Their Notebook and
+  JupyterLab pages restore the desktop's snapshot in a sandbox of their own.
 - **Go is a package, not part of the image.** Go programs run on one thread, and
   signals reach them only between system calls; in the browser the first
   `go build` takes about 17 minutes.
