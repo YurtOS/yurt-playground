@@ -94,6 +94,13 @@ import {
   savedTail,
   tailToShow,
 } from "./notebook_output_tail.ts";
+import {
+  cellIdOf,
+  claims,
+  maybeFrom,
+  notebookOf,
+  renameIn,
+} from "./notebook_claim.ts";
 import { interruptGroup } from "./notebook_interrupt.ts";
 import {
   sealNotebook,
@@ -149,6 +156,8 @@ export type NotebookKernelToWorker =
     channel: JupyterRequestChannel;
   }
   | { type: "jupyter-restart" }
+  /** The page renamed a notebook. */
+  | { type: "notebook-renamed"; from: string; to: string }
   /** Seal, store, and tear the sandbox down. */
   | { type: "suspend" }
   /** Bring the stored sandbox back. */
@@ -194,7 +203,14 @@ export type NotebookKernelFromWorker =
   | { type: "snapshot"; snapshot: SnapshotState }
   /** A restored sandbox is mid-cell: the notebook can re-run that cell to
    *  take the continuation (see `rebind`). */
-  | { type: "pending-cell"; code: string; executionCount: number }
+  | {
+    type: "pending-cell";
+    code: string;
+    executionCount: number;
+    /** The path of the notebook the cell is in, if known. */
+    notebook?: string;
+    cellId?: string;
+  }
   /** That cell finished (or died) before anyone re-ran it. `answerable`:
    *  a re-run of it is answered from the record (its output and count)
    *  rather than executed again -- the notebook should still run it to
@@ -219,6 +235,9 @@ type ExecuteRequest = {
   code: string;
   silent: boolean;
   storeHistory: boolean;
+  /** The path of the notebook it is in, if it said. */
+  notebook?: string;
+  cellId?: string;
 };
 
 /** What a seal has to carry for the cells to continue where they were. */
@@ -250,8 +269,8 @@ const cells: CellState = {
 };
 
 /** Set when a restore brought back a cell in progress whose notebook is
- *  gone (a reopened page): the next execute_request for the same code is
- *  bound to that cell rather than run again. */
+ *  gone (a reopened page): the next execute_request for the same code from
+ *  the same notebook is bound to that cell rather than run again. */
 let rebindPending = false;
 
 /** The pending cell finished before anyone re-ran it. The plugin is told,
@@ -261,6 +280,7 @@ let rebindPending = false;
 let completedPending:
   | {
     code: string;
+    notebook?: string;
     executionCount: number;
     outputTail: OutputTail;
     error: { ename: string; evalue: string; traceback: string[] } | undefined;
@@ -279,6 +299,7 @@ function clearRebind(
   if (finished !== undefined && cells.current !== undefined) {
     completedPending = {
       code: cells.current.code,
+      notebook: cells.current.notebook,
       executionCount: finished.executionCount,
       outputTail: cells.outputTail,
       error: finished.error,
@@ -332,10 +353,10 @@ function replay(
 /** Answer the crossed re-run of a cell that has already finished. */
 function answerCompleted(message: JupyterMessage): boolean {
   const done = completedPending;
+  // Another notebook's cell leaves the record for the one it belongs to.
+  if (done === undefined || !maybeFrom(message, done.notebook)) return false;
   completedPending = undefined;
-  if (done === undefined || String(message.content.code ?? "") !== done.code) {
-    return false;
-  }
+  if (!claims(message, done)) return false;
   const parent = message.header;
   const silent = message.content.silent === true;
   publishStatus(parent, "busy");
@@ -365,13 +386,15 @@ function answerCompleted(message: JupyterMessage): boolean {
 function rebind(message: JupyterMessage): boolean {
   const current = cells.current;
   if (
-    !rebindPending || current === undefined ||
-    String(message.content.code ?? "") !== current.code
+    !rebindPending || current === undefined || !claims(message, current)
   ) {
     return false;
   }
   rebindPending = false;
   current.header = message.header;
+  // An older page stored no notebook, and one without cell ids gets new ones.
+  current.notebook = notebookOf(message) ?? current.notebook;
+  current.cellId = cellIdOf(message) ?? current.cellId;
   current.silent = message.content.silent === true;
   current.storeHistory = message.content.store_history !== false;
   publishStatus(current.header, "busy");
@@ -528,14 +551,16 @@ function sendInterrupt(): void {
 
 function enqueueExecute(message: JupyterMessage): void {
   if (rebind(message) || answerCompleted(message)) return;
-  // Any other cell means the notebook moved on; the continuation stays
-  // orphaned as before rather than hijacking an unrelated request.
-  rebindPending = false;
+  // Any other cell of its notebook means the notebook moved on; the
+  // continuation stays orphaned rather than hijacking an unrelated request.
+  if (maybeFrom(message, cells.current?.notebook)) rebindPending = false;
   cells.queued.push({
     header: message.header,
     code: String(message.content.code ?? ""),
     silent: message.content.silent === true,
     storeHistory: message.content.store_history !== false,
+    notebook: notebookOf(message),
+    cellId: cellIdOf(message),
   });
   runNextCell();
 }
@@ -1665,6 +1690,8 @@ async function startOnce(): Promise<void> {
         post({
           type: "pending-cell",
           code: cells.current.code,
+          notebook: cells.current.notebook,
+          cellId: cells.current.cellId,
           executionCount: cells.executionCount + 1,
         });
       }
@@ -1717,6 +1744,11 @@ self.onmessage = async (event: MessageEvent<NotebookKernelToWorker>) => {
         return;
       case "jupyter-restart":
         await restart();
+        return;
+      case "notebook-renamed":
+        for (const cell of [cells.current, ...cells.queued, completedPending]) {
+          renameIn(cell, msg.from, msg.to);
+        }
         return;
       case "suspend":
         await suspend();
