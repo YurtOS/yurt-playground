@@ -209,7 +209,7 @@ export function mountNotebook(
       status.textContent = error === undefined
         ? PYTHON_MISSING_TEXT
         : "installing Python failed";
-      hint.textContent = "the shell above runs without it";
+      hint.textContent = "the terminal runs without it";
       missing.hidden = false;
       install.hidden = false;
       install.textContent = error === undefined ? "Install" : "Try again";
@@ -224,7 +224,7 @@ export function mountNotebook(
       stop.hidden = true;
       status.textContent = text;
       hint.textContent =
-        "Python installs as packages; the shell above runs meanwhile";
+        "Python installs as packages; the terminal runs meanwhile";
       missing.hidden = true;
       install.onclick = null;
     },

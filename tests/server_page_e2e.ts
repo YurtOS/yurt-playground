@@ -180,7 +180,8 @@ async function visit(browser: Browser, repoId?: string, image?: string) {
       views.push(await button.getAttribute("data-view-button") ?? "");
       await button.click();
     }
-    await page.locator('[data-view-button="proof"]').click();
+    await page.locator('[data-view-button="about"]').click();
+    await page.getByTestId("proof-toggle").click();
     await page.locator("#verify-files").click();
     await page.waitForFunction(() =>
       document.getElementById("verify-commit")?.textContent !== ""
@@ -355,7 +356,7 @@ if (import.meta.main) {
     );
     expect(
       "the page offers its shell, and nothing that needs another host",
-      named.views.join() === "shell,suspend,proof,about",
+      named.views.join() === "shell,about",
       named.views,
     );
     expect(
@@ -441,7 +442,7 @@ if (import.meta.main) {
     );
     expect(
       "an own image starts, without what goes with the site's",
-      own.views.join() === "shell,proof,about" && !own.jupyter && named.jupyter,
+      own.views.join() === "shell,about" && !own.jupyter && named.jupyter,
       [own.views, own.jupyter, named.jupyter],
     );
     expect(

@@ -999,37 +999,6 @@ export const NOT_LISTED: ReadonlyMap<string, string> = new Map([
   ],
 ]);
 
-/** One package's row in the panel, and its Install button. */
-export type PackageRow = {
-  row: { hidden: boolean };
-  button: {
-    dataset: { package?: string };
-    textContent: string | null;
-    disabled: boolean;
-  };
-};
-
-/** The panel's rows, by what the sandbox is known to have: what pkg
- * installed (`installed`) says Installed and cannot be clicked; what the
- * image has outside pkg (`inImage`, {@link packagesInImage}) and what is
- * {@link NOT_LISTED} is not listed at all; no button can be clicked while
- * an install runs. */
-export function markInstalled(
-  rows: Iterable<PackageRow>,
-  installed: ReadonlySet<string>,
-  inImage: ReadonlySet<string>,
-  busy: boolean,
-): void {
-  for (const { row, button } of rows) {
-    const name = button.dataset.package ?? "";
-    const has = installed.has(name);
-    // pkg's list first: a command pkg put there is pkg's, not the image's.
-    row.hidden = NOT_LISTED.has(name) || (!has && inImage.has(name));
-    button.textContent = has ? "Installed" : "Install";
-    button.disabled = busy || has;
-  }
-}
-
 /**
  * The catalog packages the sandbox already has outside pkg: those whose
  * command is there (src/image_tools.ts) and that pkg's installed list
@@ -1082,7 +1051,8 @@ export async function packagesInImage(
   return new Set(result.stdout.split("\n").filter((line) => asked.has(line)));
 }
 
-/** What the menu lists for each package: its latest release and size. */
+/** What the panel lists for each package: its latest release's version,
+ * without our own build number (`-yurt_3`), and size. */
 export function catalogRows(catalog: Catalog): {
   name: string;
   version: string;
@@ -1093,10 +1063,9 @@ export function catalogRows(catalog: Catalog): {
     .filter((row) => row.release !== undefined)
     .map(({ name, release }) => ({
       name,
-      version: `${release!.version}-${release!.build}`,
+      version: release!.version,
       size: release!.size,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    }));
 }
 
 /** `pkg`'s cause for a failure: it names the cause first and sums up last

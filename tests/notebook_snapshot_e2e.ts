@@ -1131,6 +1131,71 @@ print(f"ended: {run}")`;
       console.log("notebook snapshot e2e: a NumPy cell went on after a reopen");
     };
 
+    // A cell whose output is past 256 KB, then past what is kept, its tab
+    // closed while it runs.
+    const longOutputReopened = async () => {
+      // How long it all takes is up to the machine: it fails once the output
+      // stands still.
+      const printsUpTo = async (text: string, what: string) => {
+        const seen = await page.evaluateHandle(() => ({ length: -1, at: 0 }));
+        const end = await page.waitForFunction(
+          ({ text, seen }) => {
+            const shown = document.querySelectorAll(".jp-CodeCell")[1]
+              ?.querySelector(".jp-OutputArea")?.textContent ?? "";
+            if (shown.includes(text)) return "printed";
+            if (shown.length !== seen.length) {
+              seen.length = shown.length;
+              seen.at = performance.now();
+            }
+            return performance.now() - seen.at > 40_000 &&
+              `stands still at: ${shown.slice(-200)}`;
+          },
+          { text, seen },
+          { timeout: 180_000, polling: 250 },
+        ).then((value) => value.jsonValue());
+        if (end !== "printed") fail(`${what} ${end}`);
+      };
+      for (const lines of [10_000, 50_000]) {
+        const code = `import time
+for i in range(${lines}): print("line", i, "." * 80)
+print("all " + "printed", flush=True)
+for i in range(140): print("tick", i, flush=True); time.sleep(0.25)
+print("cell " + "ended")`;
+        await runSecond(code);
+        await printsUpTo("all printed", "a cell with long output");
+        await page.keyboard.press("ControlOrMeta+s");
+        await suspendNow();
+        if ((await cellTwo().textContent())!.includes("cell ended")) {
+          fail("the cell with long output ended before the Suspend");
+        }
+        await page.close();
+        page = await openNotebook();
+        await printsUpTo("cell ended", "the cell with long output, reopened");
+        const text = await cellTwo().locator(".jp-OutputArea").first()
+          .evaluate((area) => area.textContent!);
+        const shown = [...text.matchAll(/line (\d+) \.{80}\n/g)]
+          .map((m) => Number(m[1]));
+        const missing = /oldest ([\d,]+) characters/.exec(text)?.[1];
+        const first = shown[0];
+        if (
+          shown.length < 10_000 || shown.at(-1) !== lines - 1 ||
+          shown.some((line, i) => line !== first + i) ||
+          (lines === 10_000
+            ? first !== 0 || missing !== undefined
+            : first === 0 || missing === undefined)
+        ) {
+          fail(
+            `of ${lines} lines the reopened notebook shows ${shown.length} ` +
+              `from ${first}; missing: ${missing}`,
+          );
+        }
+        console.log(
+          `notebook snapshot e2e: ${shown.length} of ${lines} lines shown ` +
+            `after a reopen; characters missing: ${missing ?? 0}`,
+        );
+      }
+    };
+
     // More than the browser stores: it aborts the transaction.
     const tooBig = async () => {
       await runSecond("big = 1; print('big', big)");
@@ -1171,6 +1236,7 @@ print(f"ended: {run}")`;
         cellDuringSuspend,
         // The full image's pinned seal may have no NumPy.
         ...(slim ? [numpyReopened] : []),
+        longOutputReopened,
         tooBig,
         failedResume,
         restartSuspended,

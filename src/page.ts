@@ -26,6 +26,7 @@ import {
 import { mountAgentPane } from "./agent_pane.ts";
 import { restoreAfterSignIn } from "./openrouter.ts";
 import { mountSidebar } from "./sidebar.ts";
+import { mountTabs } from "./tabs.ts";
 import { UPLOAD_DIR, uploadFiles } from "./upload.ts";
 import {
   captureRefusal,
@@ -37,12 +38,17 @@ import {
   catalogRows,
   formatBytes,
   loadCatalog,
-  markInstalled,
-  type PackageRow,
   packagesInImage,
   plannedInstalls,
+  sizeRefusal,
   TRUSTED_REPOS_PATH,
 } from "./packages.ts";
+import {
+  groupPackages,
+  installedMessage,
+  PACKAGE_INFO,
+  PANDAS,
+} from "./package_info.ts";
 import {
   type InstallReply,
   InstallsStopped,
@@ -87,6 +93,16 @@ import {
 } from "./agent_api.ts";
 import type { ExecOptions } from "./executions.ts";
 import { type SandboxFileMessage, sandboxFileOk } from "./sandbox_file.ts";
+import { snapshotIdentity } from "./snapshot_pin.ts";
+import {
+  answered,
+  keepMachine,
+  keptMachine,
+  machineToOffer,
+  sameBuild,
+  type SavedMachine,
+  savedWhen,
+} from "./saved_machine.ts";
 import { siteUrl } from "./site_url.ts";
 import {
   answerTokenRequest,
@@ -113,6 +129,7 @@ type FromWorker =
   | { type: "snapshot-captured"; blob: Blob; ms: number }
   | { type: "linux-remark"; remark: string }
   | { type: "suspended"; why?: string }
+  | { type: "sandbox-fresh" }
   | SandboxFileMessage
   | {
     type: "yurt-reply";
@@ -155,10 +172,24 @@ function switchSandboxes(desktop: DesktopInfo | undefined): void {
   );
   document.querySelector("[data-testid=view-agent]")?.addEventListener(
     "click",
-    () => {
-      // A saved chat comes back on a load at the Agent tab.
+    (event) => {
+      // A saved chat comes back on a load at the agent.
       if (agentBusy()) return;
-      if (startedAs === "shell" || savedAgentChat()) reloadOnPurpose();
+      if (startedAs !== "shell" && !savedAgentChat()) return;
+      if (
+        startedAs === "shell" &&
+        !confirm(
+          "The agent starts a machine of its own, and the one here ends. " +
+            "What you did not save is lost. Go on?",
+        )
+      ) {
+        event.preventDefault();
+        return;
+      }
+      // The link's own way there would cancel the reload.
+      event.preventDefault();
+      history.replaceState(null, "", "#agent");
+      reloadOnPurpose();
     },
   );
 }
@@ -195,6 +226,11 @@ let sandboxFile:
   | undefined;
 /** What the coordinator says about a save or a load; set once wired. */
 let sandboxFileHeard: (message: SandboxFileMessage) => void = () => {};
+/** The saved machine this page started on (Continue), or last saved. Another
+ * one in the browser's storage is not this page's to replace unasked. */
+let ownMachine: number | undefined;
+/** The saved machine Continue is opening: this page's once it runs. */
+let continuing: number | undefined;
 
 /** A package install in the in-tab sandbox, once it boots: the coordinator
  * runs it (src/packages.ts), one install at a time with the automatic Python
@@ -208,6 +244,9 @@ let packageInstall:
 let askInstalled = () => {};
 /** Show the Packages panel's marks, and its note; set once it is wired. */
 let renderInstalled: (known: ReadonlySet<string>) => void = () => {};
+/** Whether pandas is installed, told with every report of pkg's list;
+ * `gone` when the sandbox was replaced. */
+let lookForPandas: (gone: boolean) => void = () => {};
 let showInstalledNote: (note: string) => void = () => {};
 /** What pkg has installed in this sandbox, as the coordinator reports it
  * (`pkg-installed`), and the panel's own installs (src/installed_list.ts). */
@@ -226,6 +265,28 @@ let platform: Platform = "desktop";
  * chooseEnv): `?env=go`, or the start screen's choice, restores the Go
  * snapshot instead of the Python one. Python's on every other page. */
 let env: Env = "python";
+
+/** What the buttons under the terminal type into it. */
+const TRY_PYTHON = `python3 -c 'print("Hello from Linux in your browser")'`;
+const TRY_PANDAS = "pip install pandas";
+/** pip finds a pandas wheel for this Python. */
+const PANDAS_PUBLISHED = true;
+
+/** The start screen's two lines, for a sandbox in this tab: what the
+ * machine comes with, and what a first visit downloads. */
+function sayWhatStarts(): void {
+  const [ready, size] = env === "go"
+    ? ["Go and its standard library are ready to use.", 100]
+    : env === "playwright"
+    ? ["Playwright is ready to drive this browser.", 70]
+    : platform === "desktop"
+    ? ["Python, NumPy and Jupyter are ready to use.", 70]
+    : ["Python is ready to use.", 50];
+  byId("start-ready").textContent = ready;
+  byId("first-visit-note").textContent =
+    `The first visit downloads about ${size} MB. Nothing you do here runs on ` +
+    "a server.";
+}
 /** The site pins a Playwright snapshot (src/snapshot_pin.ts): a Playwright
  * page restores it; without one it boots the desktop's and installs live
  * (src/playwright_demo.ts). */
@@ -283,7 +344,19 @@ const yurtState = (() => {
       byId("upload-files").hidden = false;
       byId("save-sandbox").hidden = sandboxFile === undefined;
       byId("load-sandbox").hidden = sandboxFile === undefined;
+      byId("save-machine").hidden = !keepsMachine();
       byId("packages-toggle").hidden = packageInstall === undefined;
+      // Go's machine has no Python, and an operator's own image may not.
+      byId("try").hidden = env === "go" ||
+        "ownImage" in document.documentElement.dataset;
+      // Leaving would end this machine: the ways to another one open a tab.
+      for (
+        const link of document.querySelectorAll<HTMLAnchorElement>(
+          "[data-testid=choose-notebook], #examples h3 a:not([href^='#'])",
+        )
+      ) {
+        link.target = "_blank";
+      }
       resolveReady();
     },
     failed(message: string) {
@@ -436,6 +509,8 @@ function boot(
   noPython: boolean,
   status: StatusLine,
   smallDevice: boolean,
+  /** The saved machine to start on (src/saved_machine.ts). */
+  saved?: Blob,
 ): void {
   const kernelPorts = desktop?.kernelPorts;
   // A refusal belongs to the session that had it.
@@ -672,6 +747,7 @@ function boot(
       installs?.answer(msg);
     }
     if (msg.type === "pkg-installed") {
+      lookForPandas("reset" in msg);
       installedPanel.report(msg);
     }
     // A capture ends in the sealed sandbox, with no Jupyter to wait for.
@@ -703,6 +779,8 @@ function boot(
         announced = true;
       }
     }
+    // New files: not the saved machine, which a Save would replace unasked.
+    if (msg.type === "sandbox-fresh") ownMachine = continuing = undefined;
     if (msg.type === "sandbox-saved" || msg.type === "sandbox-done") {
       sandboxFileHeard(msg);
     }
@@ -767,6 +845,25 @@ function boot(
     suspendAnswer?.(message);
   };
   term.onData((text) => worker.postMessage({ type: "in", text }));
+  for (
+    const [id, command] of [
+      ["try-python", TRY_PYTHON],
+      ["try-pandas", TRY_PANDAS],
+    ]
+  ) {
+    byId(id).onclick = () => {
+      // What it types shows in the terminal, whichever tab is up.
+      byId("tab-terminal").click();
+      worker.postMessage({ type: "in", text: `${command}\r` });
+      document.querySelector<HTMLElement>("#term textarea")?.focus();
+    };
+  }
+  // pip needs the sandbox's own network, which not every page has, and
+  // NumPy, which a phone and a tablet lack (the Packages panel adds it).
+  void relayPromise.then((relay) =>
+    byId("try-pandas").hidden = !PANDAS_PUBLISHED || relay === undefined ||
+      smallDevice
+  );
   term.onResize((size) =>
     worker.postMessage({ type: "resize", rows: size.rows, cols: size.cols })
   );
@@ -811,6 +908,7 @@ function boot(
       : undefined;
     worker.postMessage({
       type: "start",
+      saved,
       chunkPort,
       cdpBridge: cdpRelay !== undefined,
       // Only the agent's sandbox is sealed; the shell's never reads that seal.
@@ -879,11 +977,32 @@ function boot(
           open: byId("network-open"),
           cut: byId("network-cut") as HTMLButtonElement,
           note: byId("network-note"),
+          offer: {
+            line: byId("network-offer"),
+            turnOn: byId("network-turn-on") as HTMLButtonElement,
+            explain: byId("network-explain") as HTMLButtonElement,
+          },
         },
         networkOn,
         (message) => worker.postMessage(message),
       );
     }
+  });
+}
+
+/** The bar's More: what is needed less often, on a line of its own. */
+function wireMore(): void {
+  const toggle = byId("more-toggle");
+  const tools = byId("more-tools");
+  const show = (open: boolean) => {
+    tools.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+  };
+  toggle.addEventListener("click", () => show(tools.hidden));
+  tools.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    show(false);
+    toggle.focus();
   });
 }
 
@@ -950,6 +1069,11 @@ function downloadBlob(blob: Blob, name: string): void {
  * for the acceptance test. */
 function wireSandboxFile(status: StatusLine): void {
   const save = byId("save-sandbox") as HTMLButtonElement;
+  const keep = byId("save-machine") as HTMLButtonElement;
+  /** The Save in flight keeps its file in the browser, not in a download. */
+  let keeping = false;
+  /** How that went: why it did not, or undefined. */
+  let kept: Promise<string | undefined> | undefined;
   const load = byId("load-sandbox") as HTMLButtonElement;
   const input = byId("load-input") as HTMLInputElement;
   const mark = document.documentElement.dataset;
@@ -958,7 +1082,10 @@ function wireSandboxFile(status: StatusLine): void {
   // Save needs a running sandbox; Load does not (after a failed one it is
   // the way back).
   const render = () => {
-    save.disabled = inFlight || !yurtState.isRunning();
+    // Not before Continue is over, either: until then the page does not know
+    // whether the saved machine is the one that runs.
+    save.disabled = keep.disabled = inFlight || continuing !== undefined ||
+      !yurtState.isRunning();
     load.disabled = inFlight;
   };
   yurtState.onChange(render);
@@ -966,6 +1093,45 @@ function wireSandboxFile(status: StatusLine): void {
     inFlight = on;
     mark.sandboxFile = on ? "busy" : "idle";
     render();
+  };
+  keep.addEventListener("click", async () => {
+    if (sandboxFile === undefined || keep.disabled) return;
+    busy(true);
+    // Another tab's, or one from before a New machine: not lost unasked.
+    let question: string | undefined;
+    try {
+      const other = await answered(keptMachine(), 5_000);
+      if (other !== undefined && other.savedAt !== ownMachine) {
+        question =
+          `Replace the machine you saved on ${savedWhen(other.savedAt)}? ` +
+          "This browser keeps one.";
+      }
+    } catch {
+      question = "This page could not check whether this browser already " +
+        "keeps a machine. Save this one, in place of any other?";
+    }
+    if (question !== undefined && !confirm(question)) {
+      busy(false);
+      return;
+    }
+    keeping = true;
+    status.notice("saving this machine");
+    sandboxFile({ type: "sandbox-save" });
+  });
+  /** Keep a Save's file in the browser; why it could not, or undefined. */
+  const keepFile = async (file: Blob): Promise<string | undefined> => {
+    try {
+      const pins = await fetchSitePins();
+      if (pins === undefined) throw new Error("this page's build is unknown");
+      const savedAt = Date.now();
+      await keepMachine({ file, savedAt, build: snapshotIdentity(pins) });
+      ownMachine = savedAt;
+      // Asks the browser not to clear it when space runs out.
+      void navigator.storage?.persist?.().catch(() => {});
+      return undefined;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
   };
   save.addEventListener("click", () => {
     if (sandboxFile === undefined || save.disabled) return;
@@ -989,10 +1155,46 @@ function wireSandboxFile(status: StatusLine): void {
       console.log(
         `[sandbox] saved ${message.name}: ${message.blob.size} bytes`,
       );
-      downloadBlob(message.blob, message.name);
+      // Signed for this tab alone, it would take the place of one that opens.
+      if (keeping && message.keyScope === "session") {
+        kept = Promise.resolve("this browser keeps no data for this site");
+      } else if (keeping) kept = keepFile(message.blob);
+      else downloadBlob(message.blob, message.name);
       return;
     }
     if (message.type !== "sandbox-done") return;
+    if (keeping && message.action === "save") {
+      keeping = false;
+      const stored = kept;
+      kept = undefined;
+      void (async () => {
+        const unkept = await stored;
+        // It was kept, but what runs now is a fresh one.
+        if (message.outcome === "fresh") ownMachine = undefined;
+        const failed = message.saved === true && unkept !== undefined;
+        const ok = sandboxFileOk(message) && !failed;
+        mark.sandboxFileDone = JSON.stringify({
+          ...message,
+          kept: message.saved === true && !failed,
+        });
+        busy(false);
+        status.notice(
+          failed
+            ? `not saved: ${unkept}. More has Save to a file`
+            : ok
+            ? "saved in this browser: Continue opens it next time"
+            : `save: ${message.why ?? "failed"}${
+              message.outcome === "refused" ? " (nothing changed)" : ""
+            }`,
+          { error: !ok },
+        );
+      })();
+      return;
+    }
+    if (message.action === "load" && message.outcome !== "refused") {
+      ownMachine = message.outcome === "restored" ? continuing : undefined;
+    }
+    continuing = undefined;
     const ok = sandboxFileOk(message);
     console.log(
       `[sandbox] ${message.action} ${message.outcome} in ${message.ms} ms${
@@ -1015,6 +1217,38 @@ function wireSandboxFile(status: StatusLine): void {
       { error: !ok },
     );
   };
+}
+
+/** The page's Save keeps the machine in this browser: the in-tab one, with the
+ * Python the start screen's Continue starts on. */
+const keepsMachine = () => sandboxFile !== undefined && env === "python";
+
+/** The start screen's two ways in, once this browser keeps a machine: Continue
+ * it, or start a new one. One that another build of the page saved is named,
+ * not offered: this one cannot open it. */
+function offerSaved(
+  machine: SavedMachine | undefined,
+  pins: Awaited<ReturnType<typeof fetchSitePins>>,
+  open: (machine: SavedMachine) => void,
+): void {
+  if (machine === undefined || pins === undefined) return;
+  const note = byId("saved-note");
+  note.hidden = false;
+  const when = savedWhen(machine.savedAt);
+  if (!sameBuild(machine.build, snapshotIdentity(pins))) {
+    note.textContent =
+      `The machine you saved on ${when} was made by another version of this ` +
+      "page, which this one can't open.";
+    return;
+  }
+  note.textContent = `Your files and packages, as saved on ${when}.`;
+  // Not a first visit, and the machine has what it was saved with.
+  byId("start-ready").hidden = true;
+  byId("first-visit-note").hidden = true;
+  const button = byId("continue-saved") as HTMLButtonElement;
+  button.hidden = false;
+  byId("start-sandbox").textContent = "New machine";
+  button.addEventListener("click", () => open(machine), { once: true });
 }
 
 /** The "Download home" control: `yurt.fs.export()` in a process of its
@@ -1106,51 +1340,136 @@ function wireUpload(status: StatusLine): void {
   });
 }
 
+/** Install pandas with pip, over the sandbox's own network. A phone's or a
+ * tablet's Python comes without NumPy, which pip would build from source:
+ * `addNumpy` installs ours first. */
+async function pipInstallPandas(addNumpy: () => Promise<unknown>) {
+  const { yurt } = globalThis as unknown as { yurt: Yurt };
+  const numpy = await yurt.exec("python3 -c 'import numpy'");
+  if (!("code" in numpy) || numpy.code !== 0) await addNumpy();
+  const result = await yurt.exec(TRY_PANDAS, { timeoutMs: 5 * 60_000 });
+  if ("code" in result && result.code === 0) return;
+  const cause = result.stderr.split("\n").find((line) => /^ERROR/.test(line));
+  throw new Error(
+    `${TRY_PANDAS} failed: ${cause ?? "it did not finish"}`,
+  );
+}
+
 /** The "Packages" control: the repository's packages, each with an
- * Install (src/packages.ts). One install at a time; progress and the
- * outcome land in the panel's own status line. */
+ * Install (src/packages.ts), and pandas from pip. One install at a time;
+ * progress and the outcome land in the panel's own status line. */
 function wirePackages(): void {
   const toggle = byId("packages-toggle") as HTMLButtonElement;
   const panel = byId("packages");
+  const search = byId("packages-search") as HTMLInputElement;
   const state = byId("packages-state");
-  const list = byId("packages-list");
+  const libraries = byId("packages-libraries") as HTMLDetailsElement;
+  const network = byId("network-toggle") as HTMLButtonElement;
   // Its own line: the terminal's status is rewritten by the boot (Jupyter
   // starts after the shell), which would bury an install's outcome.
   const status = byId("packages-status");
   // Its own line, so it never replaces an install's outcome; gone with the
   // next read that works.
   const installedError = byId("packages-installed-error");
-  // Truly empty (not the markup's whitespace), so it collapses (:empty).
-  installedError.textContent = "";
+  // Truly empty (not the markup's whitespace), so they collapse (:empty).
+  status.textContent = installedError.textContent = "";
   let catalog: Awaited<ReturnType<typeof loadCatalog>> | undefined;
   // What the image has outside pkg: not listed (the remark above the
   // terminal names the tools, src/linux_remark.ts).
   let inImage: ReadonlySet<string> = new Set();
-  const rows: PackageRow[] = [];
+  const rows = new Map<
+    string,
+    {
+      row: HTMLElement;
+      button: HTMLButtonElement;
+      done: HTMLElement;
+      tooBig: boolean;
+    }
+  >();
   let busy = false;
+  // pip's, so not in pkg's list.
+  let hasPandas = false;
   // The sandbox stopped answering (src/install_request.ts): the panel
   // keeps that failure, with its reload note, and installs nothing more.
   let stopped = false;
-  renderInstalled = (known) =>
-    markInstalled(rows, known, inImage, busy || stopped);
+  const networkOff = () => network.getAttribute("aria-pressed") !== "true";
+  const fill = (list: Element, names: string[]) => {
+    const want = names.map((name) => rows.get(name)!.row);
+    // Only on a change: a row put back loses the keyboard's focus.
+    if (
+      want.length !== list.children.length ||
+      want.some((row, at) => row !== list.children[at])
+    ) list.replaceChildren(...want);
+  };
+  renderInstalled = (known) => {
+    if (rows.size === 0) return;
+    const installed = new Set(known);
+    if (hasPandas) installed.add(PANDAS);
+    // pandas needs pip, and a page that has a network to turn on.
+    const names = [...rows.keys()].filter((name) =>
+      name !== PANDAS || hasPandas ||
+      (!network.hidden && (known.has("pip") || inImage.has("pip")))
+    );
+    const groups = groupPackages(names, installed, inImage, search.value);
+    fill(byId("packages-programs"), groups.programs);
+    fill(libraries.querySelector("ul")!, groups.libraries);
+    libraries.hidden = groups.libraries.length === 0;
+    fill(byId("packages-installed").querySelector("ul")!, groups.installed);
+    byId("packages-installed").hidden = groups.installed.length === 0;
+    state.textContent = Object.values(groups).flat().length === 0
+      ? "No package matches."
+      : "";
+    for (const [name, { button, done, tooBig }] of rows) {
+      done.hidden = !(button.hidden = installed.has(name) || tooBig);
+      done.textContent = installed.has(name)
+        ? "Installed"
+        : `Too big for a ${deviceClass()}`;
+      button.disabled = busy || stopped;
+      if (name === PANDAS) {
+        button.textContent = networkOff() ? "Turn on network" : "Install";
+        button.setAttribute("aria-label", `${button.textContent} for pandas`);
+      }
+    }
+    const note = rows.get(PANDAS)?.row.querySelector<HTMLElement>(".needs");
+    if (note) note.hidden = hasPandas || !networkOff();
+  };
   showInstalledNote = (note) => installedError.textContent = note;
+  search.addEventListener("input", () => {
+    libraries.open = search.value.trim() !== "";
+    installedPanel.render();
+  });
+  new MutationObserver(() => installedPanel.render()).observe(network, {
+    attributeFilter: ["aria-pressed", "hidden"],
+  });
   const install = async (name: string) => {
     if (packageInstall === undefined || busy || stopped) return;
+    if (name === PANDAS && networkOff()) return network.click();
     busy = true;
     panel.dataset.install = "running";
+    // The button goes once it is installed; the outcome is told here.
+    status.textContent = `Installing ${name}`;
+    status.focus({ preventScroll: true });
     installedPanel.render();
     const started = installedPanel.installStarted();
     try {
-      const output = await packageInstall(
-        name,
-        (message) => status.textContent = message,
-      );
-      status.textContent = /^nothing to install$/m.test(output)
-        ? `${name} is already installed`
-        : `installed ${name}`;
-      // Marked now; the coordinator's read of pkg's installed list, which
-      // follows, replaces the guess.
-      installedPanel.installed(started, plannedInstalls(output, name));
+      if (name === PANDAS) {
+        const say = "Installing pandas. It can take a minute or two.";
+        status.textContent = say;
+        await pipInstallPandas(async () => {
+          await packageInstall!("numpy", (m) => status.textContent = m);
+          status.textContent = say;
+        });
+        hasPandas = true;
+      } else {
+        const output = await packageInstall(
+          name,
+          (message) => status.textContent = message,
+        );
+        // Marked now; the coordinator's read of pkg's installed list, which
+        // follows, replaces the guess.
+        installedPanel.installed(started, plannedInstalls(output, name));
+      }
+      status.textContent = installedMessage(name);
       panel.dataset.install = "done";
     } catch (error) {
       status.textContent = error instanceof Error
@@ -1162,6 +1481,17 @@ function wirePackages(): void {
       busy = false;
       installedPanel.render();
     }
+  };
+  lookForPandas = (gone) => {
+    if (gone) hasPandas = false;
+    if (gone || busy || panel.hidden) return;
+    const { yurt } = globalThis as unknown as { yurt: Yurt };
+    yurt.exec("ls -d /home/user/.local/lib/python3.*/site-packages/pandas")
+      .then((found) => {
+        hasPandas = "code" in found && found.code === 0;
+        installedPanel.render();
+      })
+      .catch((error) => console.warn(`Packages: ${error}`));
   };
   let loading = false;
   const show = async () => {
@@ -1188,10 +1518,13 @@ function wirePackages(): void {
     } finally {
       loading = false;
     }
-    const offered = catalogRows(catalog);
+    const offered: { name: string; version: string; size: number }[] = [
+      ...catalogRows(catalog),
+      { name: PANDAS, version: "", size: 12_000_000 },
+    ];
     try {
       inImage = await packagesInImage(
-        offered.map((row) => row.name),
+        [...catalog.metadata.keys()],
         (cmd) => yurt.exec(cmd),
       );
     } catch (error) {
@@ -1199,28 +1532,40 @@ function wirePackages(): void {
       // why an install over the image's own files is refused.
       console.warn(`Packages: every package listed: ${error}`);
     }
-    state.hidden = true;
-    for (const row of offered) {
-      const tr = document.createElement("tr");
-      tr.dataset.package = row.name;
-      const name = document.createElement("td");
-      name.textContent = row.name;
-      const version = document.createElement("td");
-      version.textContent = row.version;
-      const size = document.createElement("td");
-      size.className = "size";
-      size.textContent = formatBytes(row.size);
-      const action = document.createElement("td");
+    for (const { name, version, size } of offered) {
+      const info = PACKAGE_INFO.get(name);
+      const row = document.createElement("li");
+      row.dataset.package = name;
+      const text = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = name;
+      text.append(title);
+      const say = (words: string) => {
+        const small = document.createElement("small");
+        small.textContent = words;
+        text.append(" ", small);
+        return small;
+      };
+      say(`${version} ${formatBytes(size)}`.trim());
+      if (info) text.append(document.createElement("br"), info.about);
+      if (info?.command) say(`(type ${info.command})`);
+      if (name === PANDAS) {
+        const needs = say("Network must be on.");
+        needs.className = "needs";
+        needs.prepend(document.createElement("br"));
+      }
       const button = document.createElement("button");
       button.type = "button";
       button.className = "bar-action";
       button.textContent = "Install";
-      button.dataset.package = row.name;
-      button.addEventListener("click", () => install(row.name));
-      action.append(button);
-      rows.push({ row: tr, button });
-      tr.append(name, version, size, action);
-      list.append(tr);
+      button.setAttribute("aria-label", `Install ${name}`);
+      button.dataset.package = name;
+      button.addEventListener("click", () => install(name));
+      const done = document.createElement("span");
+      row.append(text, button, done);
+      const tooBig =
+        sizeRefusal(size, deviceClass() !== "desktop") !== undefined;
+      rows.set(name, { row, button, done, tooBig });
     }
     installedPanel.render();
   };
@@ -1288,7 +1633,9 @@ async function runPage(): Promise<void> {
     byId("lead").textContent =
       "A Linux sandbox running natively on this machine, shown in this tab, " +
       "with network access.";
-    byId("offline-note").hidden = true;
+    byId("start-ready").textContent = "Python and Jupyter are ready to use.";
+    byId("first-visit-note").textContent =
+      "It runs on this computer, in the Yurt app.";
   }
   // Go or Python (`?env=`), once it is known whether this is the desktop
   // app: a desktop browser's choice only, on a site that pins Go's
@@ -1379,6 +1726,8 @@ async function runPage(): Promise<void> {
     // The operator's own image: no slim image beside it, and no snapshot.
     void fetchSitePins().then((pins) => {
       if (pins === undefined || pins.browserImage !== undefined) return;
+      document.documentElement.dataset.ownImage = "";
+      byId("start-ready").textContent = "Your own image, ready to use.";
       for (
         const part of document.querySelectorAll<HTMLElement>(
           "[data-stock-image]",
@@ -1408,7 +1757,10 @@ async function runPage(): Promise<void> {
       const link = document.querySelector<HTMLElement>(
         `[data-testid=${testid}]`,
       );
-      if (link) link.hidden = env === "go" || playwrightSandbox();
+      if (link === null) continue;
+      // An example goes whole, not its link alone.
+      (link.closest<HTMLElement>("article") ?? link).hidden = env === "go" ||
+        playwrightSandbox();
     }
   };
   applyEnv();
@@ -1418,6 +1770,11 @@ async function runPage(): Promise<void> {
   // With the boot refused there is no sandbox to start, so the pane says
   // so instead of offering a Run that does nothing (#197).
   // Not on a self-hosted server's page: every model is on another host.
+  // Asked before the page can start one, a start waits for that.
+  let startAsked = false;
+  let startNew = () => {
+    startAsked = true;
+  };
   if (!SERVER_PAGE) {
     void mountAgentPane(byId("agent"), {
       // The agent never drives a sandbox that can drive this browser.
@@ -1427,7 +1784,7 @@ async function runPage(): Promise<void> {
         }
         return (globalThis as unknown as { yurt: Yurt }).yurt;
       },
-      start: () => document.getElementById("start-sandbox")?.click(),
+      start: () => startNew(),
       // Playwright's sandbox hides the pane (applyEnv) and its yurt() refuses;
       // no fixed note, so switching back to Python leaves a working pane.
       unavailable: refused || captureRefused !== undefined
@@ -1447,7 +1804,7 @@ async function runPage(): Promise<void> {
   }
   const start = document.getElementById("start");
   let playwrightNote: string | undefined;
-  const begin = async () => {
+  const begin = async (saved?: Blob) => {
     // The env the start uses: its snapshot pin, settled now.
     playwrightPinned = env === "playwright" && await playwrightPin;
     if (start) start.hidden = true;
@@ -1473,6 +1830,7 @@ async function runPage(): Promise<void> {
       noPython || env === "go" || playwrightSandbox(),
       status,
       device !== "desktop",
+      saved,
     );
     // The agent's own tab gets no endpoint (boot), so no setup either.
     if (env === "playwright" && !agentOnlySandbox(desktop)) {
@@ -1499,55 +1857,22 @@ async function runPage(): Promise<void> {
       );
     }
   };
-  // A desktop browser's start screen offers Python or Go, once the site
-  // pins Go's snapshot (without it Go's page boots the image, with no go
-  // in it); the choice is written into the URL (`?env=go`), so a reload
-  // keeps it.
+  // What the examples offer here: Go once the site pins its snapshot, and
+  // Playwright in a Chromium browser, which its extension needs.
+  if (desktop === undefined) sayWhatStarts();
   if (desktop === undefined && platform === "desktop") {
-    const choice = byId("env-choice");
-    // Playwright needs no snapshot of its own; Go's choice (hidden in the
-    // markup) is shown once the site's pins name Go's snapshot.
-    // Shown only when there is something besides Python to choose:
-    // Playwright in a Chromium browser, or Go once the pins name it.
-    const chromium = /Chrome\//.test(navigator.userAgent);
-    choice.hidden = !chromium || SERVER_PAGE;
-    // Playwright drives a Chromium browser through its extension: no choice
-    // in Safari or Firefox.
-    const playwright = choice.querySelector<HTMLElement>(
-      "[data-testid=env-playwright]",
-    )?.closest("label");
-    if (playwright && !/Chrome\//.test(navigator.userAgent)) {
-      playwright.hidden = true;
-      const get = choice.querySelector<HTMLElement>("[data-testid=bridge-get]");
-      if (get) get.hidden = true;
+    for (const other of ["go", "playwright"] as const) {
+      const link = document.querySelector<HTMLAnchorElement>(
+        `[data-testid=env-${other}]`,
+      );
+      // The other settings of this URL stay; its section does not.
+      if (link) link.href = withEnv(location.href.split("#")[0], other);
     }
+    const playwright = document.getElementById("env-playwright");
+    if (playwright) playwright.hidden = !/Chrome\//.test(navigator.userAgent);
     void fetchSitePins().then((pins) => {
-      const go = choice.querySelector<HTMLElement>("[data-testid=env-go]")
-        ?.closest("label");
-      if (go && pins?.goSnapshot !== undefined) {
-        go.hidden = false;
-        choice.hidden = false;
-      }
+      byId("env-go").hidden = pins?.goSnapshot === undefined;
     }).catch(() => {});
-    for (
-      const radio of choice.querySelectorAll<HTMLInputElement>(
-        "input[name=env]",
-      )
-    ) {
-      radio.checked = radio.value === env;
-      radio.addEventListener("change", () => {
-        if (!radio.checked) return;
-        env = radio.value === "go" || radio.value === "playwright"
-          ? radio.value
-          : "python";
-        history.replaceState(
-          history.state,
-          "",
-          withEnv(location.href, env),
-        );
-        applyEnv();
-      });
-    }
   }
   if (desktop === undefined) {
     if (device === "tablet") byId("mobile-note").hidden = false;
@@ -1585,8 +1910,23 @@ async function runPage(): Promise<void> {
     return;
   }
   const startButton = byId("start-sandbox") as HTMLButtonElement;
-  startButton.addEventListener("click", () => void begin(), { once: true });
+  let started = false;
+  if (desktop === undefined && env === "python") {
+    offerSaved(await machineToOffer(), await fetchSitePins(), (machine) => {
+      if (started) return;
+      started = true;
+      continuing = machine.savedAt;
+      void begin(machine.file);
+    });
+  }
+  startNew = () => {
+    if (started) return;
+    started = true;
+    void begin();
+  };
+  startButton.addEventListener("click", startNew);
   startButton.disabled = false;
+  if (startAsked) startNew();
 }
 
 forgetChatOnRefresh();
@@ -1594,4 +1934,6 @@ forgetChatOnRefresh();
 // reads the fragment to choose its tab.
 restoreAfterSignIn();
 mountSidebar();
+mountTabs();
+wireMore();
 void runPage();

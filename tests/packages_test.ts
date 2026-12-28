@@ -11,6 +11,7 @@ import {
   browserTrustedRepos,
   CACHE_ROOT,
   type Catalog,
+  catalogRows,
   type Fetcher,
   fetchWithProgress,
   IMAGE_TRUSTED_REPOS_PATH,
@@ -21,8 +22,6 @@ import {
   InstallStalled,
   latestRelease,
   loadCatalog,
-  markInstalled,
-  NOT_LISTED,
   onlyStaged,
   PACKAGE_REPO_URL,
   type PackageFile,
@@ -100,6 +99,12 @@ Deno.test("the list shows the highest version, then build, never yanked", () => 
   };
   const picked = latestRelease(file)!;
   assertEquals([picked.version, picked.build], ["1.10.0", "yurt_2"]);
+  // The panel shows it without our build number.
+  const metadata = new Map([["x", { bytes: new Uint8Array(), file }]]);
+  assertEquals(
+    catalogRows({ metadata } as unknown as Catalog).map((row) => row.version),
+    ["1.10.0"],
+  );
   // A pre-release sorts below its release, whatever its build (semver).
   const pre = latestRelease({
     name: "x",
@@ -1627,77 +1632,6 @@ Deno.test("a checked catalog refuses metadata the index does not name, and an ex
     Error,
     "expired",
   );
-});
-
-/** A package's row as the panel makes it, with its Install button. */
-function packageRow(name: string) {
-  return {
-    row: { hidden: false },
-    button: {
-      dataset: { package: name } as { package?: string },
-      textContent: "Install" as string | null,
-      disabled: false,
-    },
-  };
-}
-
-/** The rows listed, as the user sees them: name, button text, clickable. */
-function shown(rows: ReturnType<typeof packageRow>[]) {
-  return rows.filter(({ row }) => !row.hidden).map(({ button }) => [
-    button.dataset.package,
-    button.textContent,
-    !button.disabled,
-  ]);
-}
-
-Deno.test("markInstalled marks the known packages Installed, disabled, and the rest Install", () => {
-  const rows = [packageRow("git"), packageRow("rtk"), packageRow("numpy")];
-  markInstalled(rows, new Set(["numpy", "git"]), new Set(), false);
-  assertEquals(shown(rows), [
-    ["git", "Installed", false],
-    ["rtk", "Install", true],
-    ["numpy", "Installed", false],
-  ]);
-  // While an install runs, none can be clicked; what is installed stays so.
-  markInstalled(rows, new Set(["numpy", "git", "rtk"]), new Set(), true);
-  assertEquals(shown(rows), [
-    ["git", "Installed", false],
-    ["rtk", "Installed", false],
-    ["numpy", "Installed", false],
-  ]);
-  markInstalled(rows, new Set(), new Set(), true);
-  assertEquals(shown(rows), [
-    ["git", "Install", false],
-    ["rtk", "Install", false],
-    ["numpy", "Install", false],
-  ]);
-});
-
-Deno.test("markInstalled leaves out what the image has outside pkg, and python-seal", () => {
-  const rows = ["busybox", "python-dev", "python-seal", "rtk", "zsh"].map(
-    packageRow,
-  );
-  markInstalled(rows, new Set(), new Set(["zsh", "busybox"]), false);
-  assertEquals(shown(rows), [
-    ["python-dev", "Install", true],
-    ["rtk", "Install", true],
-  ]);
-  // pkg's list wins over the image: a command pkg put there is listed
-  // Installed. python-seal stays out, even once installed.
-  markInstalled(
-    rows,
-    new Set(["rtk", "python-seal"]),
-    new Set(["zsh", "rtk"]),
-    false,
-  );
-  assertEquals(shown(rows), [
-    ["busybox", "Install", true],
-    ["python-dev", "Install", true],
-    ["rtk", "Installed", false],
-  ]);
-  // Each package left out by name says why.
-  assertEquals([...NOT_LISTED.keys()], ["python-seal", "python-browser"]);
-  for (const why of NOT_LISTED.values()) assert(why.length > 0);
 });
 
 /** Runs a probe with the host's own shell. */

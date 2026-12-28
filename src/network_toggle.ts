@@ -221,6 +221,13 @@ export function wireNetworkToggle(
     open: HTMLElement;
     cut: HTMLButtonElement;
     note: HTMLElement;
+    /** The home page's: shown when a program needed the network while it was
+     * off, with a button that turns it on and one that says what that means. */
+    offer?: {
+      line: HTMLElement;
+      turnOn: HTMLButtonElement;
+      explain: HTMLButtonElement;
+    };
   },
   initiallyOn: boolean,
   send: (
@@ -229,7 +236,7 @@ export function wireNetworkToggle(
   /** Where the choice is kept for the page's own reload; null: nowhere. */
   storage: Storage | null = pageSessionStorage(),
 ): NetworkControls {
-  const { toggle, open, cut, note } = elements;
+  const { toggle, open, cut, note, offer } = elements;
   let on = initiallyOn;
   const render = (count: number) => {
     toggle.hidden = false;
@@ -247,13 +254,21 @@ export function wireNetworkToggle(
     remember(storage ?? undefined, on);
     send({ type: "network", on });
     render(0);
+    if (offer) offer.line.hidden = true;
   };
+  if (offer) {
+    offer.turnOn.onclick = () => {
+      if (!on) toggle.click();
+    };
+    offer.explain.onclick = () => note.hidden = false;
+  }
   cut.onclick = () => send({ type: "network-cut" });
   render(0);
   return {
     show(status) {
       on = status.enabled;
       render(status.open);
+      if (offer) offer.line.hidden = on || !status.missed;
     },
   };
 }
