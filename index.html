@@ -262,8 +262,38 @@
       </article>
       <!-- A new release goes here: copy the entry below, keep "open" on the new
            one only, and remove it from the one before. -->
-      <article class="pane" id="playground-2026.12.28-59b754b.2">
+      <article class="pane" id="playground-NEXT">
         <details open>
+        <summary>
+        <h1>playground-NEXT</h1>
+        <span class="date">DATE · browser and desktop · kernel VERSION, build COMMIT</span>
+        </summary>
+        <p class="summary">matplotlib draws, Rust opens ready to use, Firefox works, and notebooks run on phones.</p>
+        <h2>Highlights</h2>
+        <ul>
+          <li><strong>Plots.</strong> <code>pip install matplotlib</code> works, in the browser with Network on. The Suspend/Resume notebook has matplotlib ready, and a cell that is drawing carries on after you close the tab and come back.</li>
+          <li><strong><code>pip install pandas</code> on a phone.</strong> NumPy has a wheel of its own now, so <code>pip</code> no longer tries to build it.</li>
+          <li><strong>Rust.</strong> <code>?env=rust</code> opens a sandbox with <code>rustc</code>, Cargo and a small project already built, in a desktop browser. It is also a package: <code>sudo pkg install rust</code>.</li>
+          <li><strong>Firefox</strong> 150 and newer, on a computer and on Android.</li>
+          <li><strong>Notebook and JupyterLab on phones and tablets.</strong></li>
+          <li><strong>A simpler start.</strong> The Packages panel has a search, the terminal's first line says what to type, and a missing command says how to install it. <code>apt install</code> knows Yurt's own names, such as <code>node</code> and <code>go</code>.</li>
+          <li><strong>Packages come from Cloudflare,</strong> at <code>packages.yurtos.com</code>, in the browser and in the sandbox. The signatures and their check are the same as before.</li>
+          <li>The Suspend/Resume notebook's Python has the packages' metadata again, so <code>importlib.metadata.version("ipykernel")</code> answers.</li>
+        </ul>
+        <h2>Desktop app and <code>yurt</code> command line</h2>
+        <ul>
+          <li><strong><code>fork()</code> inside a ctypes or libffi callback works.</strong> It crashed the program with exit code 132.</li>
+          <li><strong>Checkpoints and saved sandboxes from earlier releases do not restore.</strong> Take the checkpoint again with this release.</li>
+        </ul>
+        <h2>Known problems</h2>
+        <ul>
+          <li>Pillow and matplotlib do not write JPEG, WebP or AVIF; the error names the format. PNG, SVG and PDF work.</li>
+          <li>In the browser, Ctrl-C does not stop a Python program that is busy computing; reload the page to get the terminal back.</li>
+        </ul>
+        </details>
+      </article>
+      <article class="pane" id="playground-2026.12.28-59b754b.2">
+        <details>
         <summary>
         <h1>playground-2026.12.28-59b754b.2</h1>
         <span class="date">2026-12-28 · browser and desktop · kernel 0.0.39, build 59b754b</span>
