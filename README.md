@@ -21,9 +21,9 @@ own.
   prompt in about 2 s and Jupyter ready in about 4.5 s on a desktop (measured in
   Chromium; WebKit, Safari's engine, takes about 7 s to Jupyter; see
   [Benchmarks](docs/BENCHMARKS.md)).
-- **First visit.** A desktop browser downloads a 65.0 MB snapshot with Python
+- **First visit.** A desktop browser downloads a 70.3 MB snapshot with Python
   and Jupyter once, plus the kernel (3 MB compressed). A tablet or phone
-  downloads a 64.7 MB snapshot with Python on the home page, plus the kernel. A
+  downloads a 52.1 MB snapshot with Python on the home page, plus the kernel. A
   repeat visit takes them from the browser's cache.
 - **Memory.** A desktop browser's sandbox has almost 2 GiB for its files and the
   kernel, 1 GiB in Safari and in the Suspend notebook. Every file is in the
@@ -64,8 +64,8 @@ going, in [the roadmap](docs/ROADMAP.md).
 
 In the browser, files live in the tab's memory: a reload starts a fresh sandbox
 (_Download home_ saves your home directory first). Planned, not done yet: files
-that survive a reload, Python native extensions loaded at run time, and Jupyter
-on phones by default. The [roadmap](docs/ROADMAP.md) has the rest, and
+that survive a reload, and Python native extensions loaded at run time. The
+[roadmap](docs/ROADMAP.md) has the rest, and
 [Known limits](docs/KNOWN_LIMITS.md) lists what does not work yet in one place,
 and [Benchmarks](docs/BENCHMARKS.md) has the dated numbers.
 
@@ -420,7 +420,7 @@ playground from your own machine, for yourself or for others, see
 
 Train `playground-2026.12.28-59b754b.2`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
 
-The desktop's holds the Python set and starts the Notebook, the tablet's, which a phone's home page restores too (a tablet's Notebook and JupyterLab restore the desktop's), the interpreter alone; Go's, which a desktop browser restores when Go is chosen, holds the go package and its standard library already compiled, and no Python. A snapshot is sealed with no process in it, so nothing runs or is imported until a restore starts the shell (and, on a desktop, Jupyter). `deno run -A scripts/verify-snapshots.ts [--files] [--live]` checks each against its kind.
+The desktop's holds the Python set and starts the Notebook, the tablet's, which a phone's home page restores too (the Notebook and JupyterLab there restore the desktop's), the interpreter alone; Go's, which a desktop browser restores when Go is chosen, holds the go package and its standard library already compiled, and no Python. A snapshot is sealed with no process in it, so nothing runs or is imported until a restore starts the shell (and, on a desktop, Jupyter). `deno run -A scripts/verify-snapshots.ts [--files] [--live]` checks each against its kind.
 
 | Kind | Restored by | Release | Download | Kernel memory | RAM to restore (peak) | This Linux |
 | --- | --- | --- | --- | --- | --- | --- |

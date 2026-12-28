@@ -2,8 +2,9 @@
  * Browser acceptance for the Jupyter Notebook interface: the JupyterLite
  * frontend at /jupyter/ drives the real ipykernel inside the sandbox through
  * the Yurt kernel plugin. Also checks the home page's gating: a phone gets
- * the choices plus a note, its Notebook page boots no sandbox, and a page served without COOP/COEP lands on the
- * unsupported page. And that output runs no script in the page's origin
+ * the choices plus a note and starts both notebooks' kernels (or says why the
+ * browser cut the last start off), and a page served without COOP/COEP lands on
+ * the unsupported page. And that output runs no script in the page's origin
  * (yurt-sandbox#382): neither a guest's `display(Javascript(...))` nor the
  * stored outputs of a supplied notebook whose cells claim to be trusted.
  * And that HTML output cannot navigate or restyle the page: it renders in a
@@ -954,10 +955,13 @@ if (import.meta.main) {
     // A tab the browser closed while the kernel was starting is loaded again
     // with the boot still marked: that load says why and starts nothing.
     await phonePage.goto(`${server.url}/`, { waitUntil: "load" });
-    await phonePage.evaluate(
-      (key) => sessionStorage.setItem(key, "1"),
-      phoneBootKey("ipykernel"),
-    );
+    // Leaving a page while its kernel starts, as just now, is no cut-off.
+    const left = await phonePage.evaluate((key) => {
+      const mark = sessionStorage.getItem(key);
+      sessionStorage.setItem(key, "1");
+      return mark;
+    }, phoneBootKey("ipykernel"));
+    if (left !== null) fail("a phone page left mid-start counts as cut off");
     kernels.length = 0;
     await phonePage.goto(
       `${server.url}/jupyter/notebooks/index.html?path=welcome.ipynb`,
