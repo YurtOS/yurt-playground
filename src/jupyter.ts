@@ -129,6 +129,13 @@ export function buildKernelLaunchCommand(
   return line.join(" ");
 }
 
+/** Python looks for the user's packages only where the directory exists when
+ * it starts. Without this, what a first `%pip install` puts there cannot be
+ * imported until the kernel restarts. */
+export const USER_PACKAGES_LINE =
+  `for d in /usr/local/lib/python3.*; do [ ! -d "$d" ] || ` +
+  `mkdir -p "$HOME/.local/lib/\${d##*/}/site-packages" 2>/dev/null; done`;
+
 /** The shell line that starts the kernel in the background and records
  * its pid. Typed at the prompt, so ipykernel is job [1] of the user's own
  * interactive shell and `kill %1` kills it (yurt-playground#82) -- what a
@@ -143,7 +150,7 @@ export function buildKernelStartLine(
 ): string {
   // A leftover file from an earlier launch is removed first: ipykernel
   // reloads an existing --f file and would keep its old key and ports.
-  return `rm -f ${connectionFile}; ${
+  return `${USER_PACKAGES_LINE}; rm -f ${connectionFile}; ${
     buildKernelLaunchCommand(key, connectionFile, ports)
   } >${logFile} 2>&1 & echo $! > ${pidFile}`;
 }
@@ -161,7 +168,7 @@ export function buildKernelOwnProcessLine(
   logFile = JUPYTER_LOG_FILE,
   pidFile = JUPYTER_PID_FILE,
 ): string {
-  return `echo $$ > ${pidFile}; rm -f ${connectionFile}; exec ${
+  return `echo $$ > ${pidFile}; ${USER_PACKAGES_LINE}; rm -f ${connectionFile}; exec ${
     buildKernelLaunchCommand(key, connectionFile, ports)
   } >${logFile} 2>&1`;
 }

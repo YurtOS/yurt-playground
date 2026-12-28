@@ -71,7 +71,7 @@
         color: var(--text);
         margin-bottom: 8px;
       }
-      /* src/page.ts sends Firefox here as #firefox: its reason, instead of
+      /* src/page.ts sends an old Firefox here as #firefox: its reason, instead of
          the isolation one. */
       #firefox:not(:target) {
         display: none;
@@ -93,19 +93,20 @@
       <section class="pane">
         <h1>This page cannot boot the machine</h1>
         <p id="firefox" data-testid="unsupported-firefox">
-          Firefox is not supported: the machine's workers do not start in it.
+          This Firefox is too old: the machine's workers do not start in it.
+          Update it to Firefox 150 or newer.
         </p>
         <!-- hosted -->
         <p>
           Open the playground at
-          <a href="https://play.yurtos.com/">play.yurtos.com</a> in Chrome or
-          Edge on a desktop, or in Safari on a Mac, iPhone or iPad. Or run it on
-          your computer: the
+          <a href="https://play.yurtos.com/">play.yurtos.com</a> in Chrome, Edge
+          or Firefox (150 or newer) on a desktop or Android, or in Safari on a
+          Mac, iPhone or iPad. Or run it on your computer: the
           <a href="https://github.com/YurtOS/yurt-playground/releases/latest"
           >desktop app and the command line</a> need none of this.
         </p>
         <!-- /hosted -->
-        <!-- server <p>Open this page in Chrome or Edge on a desktop, or in Safari on a Mac, iPhone or iPad.</p> /server -->
+        <!-- server <p>Open this page in Chrome, Edge or Firefox (150 or newer) on a desktop or Android, or in Safari on a Mac, iPhone or iPad.</p> /server -->
         <details id="isolation">
           <summary>Why this happened</summary>
           <p>

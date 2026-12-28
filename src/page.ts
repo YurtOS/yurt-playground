@@ -61,7 +61,7 @@ import {
   deviceClass,
   type Env,
   fullKernelMemory,
-  isFirefox,
+  isOldFirefox,
   memoryParam,
   type Platform,
   platformSnapshotKind,
@@ -475,6 +475,17 @@ function rememberBooting(status: string | undefined): void {
     // Storage blocked: the boot still runs, a cut-off one is just unexplained.
   }
 }
+/** Leaving or reloading mid-boot is the visitor's doing, and fires `pagehide`;
+ * a tab that the browser killed does not. */
+addEventListener("pagehide", () => {
+  if (bootStatus !== undefined) cutOffBoot();
+});
+addEventListener("pageshow", (event) => {
+  // Back from the back/forward cache: the boot goes on.
+  if ((event as PageTransitionEvent).persisted && bootStatus !== undefined) {
+    rememberBooting(bootStatus);
+  }
+});
 function cutOffBoot(): string | undefined {
   try {
     const status = sessionStorage.getItem(BOOTING_KEY) ?? undefined;
@@ -1689,11 +1700,11 @@ async function runPage(): Promise<void> {
     notes.push(chosenEnv.note);
     showNotes();
   }
-  if (desktop === undefined && isFirefox(navigator.userAgent)) {
-    status.failure("Firefox is not supported");
-    yurtState.failed("Firefox is not supported");
+  if (desktop === undefined && isOldFirefox(navigator.userAgent)) {
+    status.failure("this Firefox is too old");
+    yurtState.failed("Firefox older than 150 is not supported");
     globalThis.location.replace("./unsupported.html#firefox");
-    throw new Error("Firefox is not supported");
+    throw new Error("Firefox older than 150 is not supported");
   }
   if (desktop === undefined && globalThis.crossOriginIsolated !== true) {
     status.failure("need COOP/COEP");

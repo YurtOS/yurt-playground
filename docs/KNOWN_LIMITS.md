@@ -64,8 +64,6 @@ it applies to and links its issue when one is public. What does work is in the
   Notebook and JupyterLab pages restore the desktop snapshot instead. Go's
   environment (`?env=go`) downloads a 102.3 MB snapshot. Later visits load these
   from the browser's cache.
-- **Firefox is not supported.** Use Chrome or Edge on a desktop, or Safari on a
-  Mac, iPhone or iPad.
 - **Tablets and phones have little memory for one tab.**
   - A phone's Notebook and JupyterLab pages were tried on an iPhone with 6 GB or
     more, not yet on one with 4 GB or less. Where the browser closes the page
