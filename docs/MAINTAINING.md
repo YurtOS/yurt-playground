@@ -311,6 +311,19 @@ many browser-only ones pile up. `--check` shows the desktop app as `BEHIND` (not
 installers again. Leave yurt-sandbox's `scripts/desktop-host-pins.env` at the
 desktop's train meanwhile: it describes the host, not the page.
 
+`--kernel-only --kernel-sha SHA` cuts a train that takes kernel fixes and
+nothing else that main has since the last one. Make a branch of yurtos-kernel at
+the pinned kernel (`kernelWasm.rev`, a released `kernel-v*`), put the reviewed
+fixes on it, push it, and dispatch the full CI tier on it
+(`scripts/verify-full-tier.sh SHA` prints the commands). Only `packages/kernel/`
+may change. The image and the seal stay, and the host and CLI of the pinned
+train are repacked with the new kernel, not compiled: yurt-sandbox's
+`scripts/repack-desktop-host.sh` refuses when the fixes also change what the
+runtime takes from the kernel crate, and yurt-sandbox's own sources must be as
+they were for that train. The packages, the snapshots and the installers are
+made and tested as for a full train, and the steps above are the same. The fixes
+must also reach yurtos-kernel main, or the next full train loses them.
+
 Before its first dispatch, a new train (a browser-only one included, not a
 `--resume` or `--pins-only`) checks the guest SDK its kernel rev pins
 (`guest_sdk_release` in yurtos-kernel's `toolchain/sdk.lock`, `rust_release` in

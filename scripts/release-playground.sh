@@ -78,6 +78,19 @@
 #                   own (older) kernel, and nothing tests the new image on
 #                   the new kernel natively: cut a full train before many
 #                   browser-only ones pile up
+#   --kernel-only   a train that takes kernel fixes and nothing else: [1] and
+#                   the repacking half of [3]. Needs --kernel-sha, which may
+#                   be off yurtos-kernel main: a commit of a branch that left
+#                   main at a released kernel and changed only
+#                   packages/kernel/ since (every other commit must be on
+#                   main, as ever). [2] is skipped: the pinned image and seal
+#                   stay. [3] compiles neither runtime nor programs: it
+#                   takes the pinned host's and CLI's binaries (reuse_train,
+#                   desktopHost.binariesTrain), swaps the kernel, runs the
+#                   same tests, and refuses when the runtime would have
+#                   changed too (yurt-sandbox's scripts/
+#                   repack-desktop-host.sh). [4] and [5] as ever. A --resume
+#                   takes the mode from the state file
 #   --rebuild-native  build [1] the kernel wasm and [3] the host and CLI even
 #                   when the pins already hold them. Without it, a train
 #                   REUSES the previous train's releases (no dispatch, no
@@ -250,6 +263,8 @@ resume=0
 pins_only=0
 check=0
 browser_only=0
+kernel_only=0
+reuse_train=""
 local_snapshots=0
 rebuild_native=0
 allow_unverified_kernel=0
@@ -272,6 +287,7 @@ while [ $# -gt 0 ]; do
     --pins-only) pins_only=1; shift ;;
     --check) check=1; shift ;;
     --browser-only) browser_only=1; shift ;;
+    --kernel-only) kernel_only=1; shift ;;
     --local-snapshots) local_snapshots=1; shift ;;
     --rebuild-native) rebuild_native=1; shift ;;
     --allow-unverified-kernel) allow_unverified_kernel=1; shift ;;
@@ -320,6 +336,11 @@ refuse_desktop_inputs() {
       || die "--browser-only takes no ${given%%:*}: it builds no host or CLI, and carries the pinned ones through"
   done
 }
+if [ "$kernel_only" = 1 ] && [ "$resume" = 0 ]; then
+  [ "$browser_only$pins_only$rebuild_native" = 000 ] && [ -z "$image_release$seal_release$host_release$cli_release$ports_sha" ] \
+    || die "--kernel-only keeps the pinned image and repacks the pinned host and CLI: it goes with --kernel-sha, --sandbox-sha, --train and --validate only"
+  [ -n "$kernel_sha" ] || die "--kernel-only needs --kernel-sha: the commit with the kernel fixes"
+fi
 refuse_desktop_inputs
 # kernelWasm.rev is what the desktop host's kernelRev is checked against
 # (install-desktop-host.sh, --check): from releases named by hand, only the
@@ -585,6 +606,12 @@ if [ "$resume" = 1 ] && [ "$pins_only" = 0 ]; then
   elif [ "$browser_only" = 1 ]; then
     die "$train is not a browser-only train (its state file records a full one); resume it without --browser-only"
   fi
+  if [ "$(jq -r '.reuse_train // ""' "$state")" != "" ]; then
+    kernel_only=1
+    reuse_train=$(jq -r .reuse_train "$state")
+  elif [ "$kernel_only" = 1 ]; then
+    die "$train is not a kernel-only train; resume it without --kernel-only"
+  fi
   for var in kernel_sha ports_sha sandbox_sha; do
     recorded=$(jq -r ".$var" "$state")
     [ -z "${!var}" ] || [ "${!var}" = "$recorded" ] || die "--${var//_/-} ${!var} is not the train's ($recorded)"
@@ -631,6 +658,13 @@ if [ "$browser_only" = 1 ] && [ -z "$sandbox_sha" ]; then
     || die "artifacts/pins.json pins no desktopHost.rev (a full 40-hex yurt-sandbox SHA) for a browser-only train to carry through: '$sandbox_sha'"
 fi
 sandbox_sha=$(resolve_sha "$sandbox_dir" "$sandbox_sha" sandbox-sha)
+if [ "$kernel_only" = 1 ] && [ "$resume" = 0 ]; then
+  image_release=$(jq -r 'select(.image.release) | "\(.image.releaseRepo // "YurtOS/yurt-packages")@\(.image.release)"' "$root/artifacts/pins.json")
+  # The train that built the binaries: a repacked host's own train built none.
+  reuse_train=$(jq -r '.desktopHost.binariesTrain // .desktopHost.train // ""' "$root/artifacts/pins.json")
+  [ -n "$image_release" ] && [[ "$reuse_train" =~ ^playground-[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9a-f]{7}(\.[0-9]+)?$ ]] \
+    || die "artifacts/pins.json names no image, or no train whose host and CLI --kernel-only could repack ('$reuse_train')"
+fi
 if [ -n "$image_release" ] && [ -z "$ports_sha" ]; then
   # A hand-cut image: its ports rev is whatever pins.json already records,
   # unless --ports-sha says otherwise.
@@ -692,7 +726,7 @@ if [ "$pins_only" = 0 ]; then
     fi
   fi
 fi
-say "train   $train$( [ "$validate" = 1 ] && echo ' (validate: prereleases, deleted at the end)')$( [ "$browser_only" = 1 ] && echo ' (browser-only: no [3] host and CLI, no [5] installers)')"
+say "train   $train$( [ "$validate" = 1 ] && echo ' (validate: prereleases, deleted at the end)')$( [ "$browser_only" = 1 ] && echo ' (browser-only: no [3] host and CLI, no [5] installers)')$( [ "$kernel_only" = 1 ] && echo " (kernel-only: [3] repacks $reuse_train)")"
 # ---- reuse the previous train's native releases ---------------------------
 # [1] and [3] cost about an hour per label, and a label cut for the page (or
 # the image) alone rebuilt the same kernel wasm, host and CLI. When pins.json
@@ -841,6 +875,12 @@ on_main() {
   git -C "$1" fetch -q origin main 2>/dev/null || die "could not fetch origin main in $1"
   git -C "$1" merge-base --is-ancestor "$2" origin/main 2>/dev/null
 }
+# kernel_ok: the kernel commit is one a real train may take: on main, or for a
+# kernel-only train, kernel fixes on a released kernel.
+kernel_ok() {
+  on_main "$kernel_dir" "$kernel_sha" \
+    || { [ "$kernel_only" = 1 ] && kernel_fixes_only "$kernel_dir" "$kernel_sha"; }
+}
 decide_image_ref() {
   local off_main=""
   on_main "$ports_dir" "$ports_sha" || off_main="yurt-ports $ports_sha (checkout: $ports_dir)"
@@ -874,7 +914,7 @@ native_publish=true
 decide_native_ref() {
   local off_main=""
   on_main "$sandbox_dir" "$sandbox_sha" || off_main="yurt-sandbox $sandbox_sha (checkout: $sandbox_dir)"
-  on_main "$kernel_dir" "$kernel_sha" || off_main="${off_main:+$off_main, }yurtos-kernel $kernel_sha (checkout: $kernel_dir)"
+  kernel_ok || off_main="${off_main:+$off_main, }yurtos-kernel $kernel_sha (checkout: $kernel_dir)"
   native_ref=main
   native_publish=true
   [ -n "$off_main" ] || return 0
@@ -984,12 +1024,13 @@ else
     --arg reuse_host "$([ "$reuse_native" = 1 ] && echo "$host_repo@$host_release")" \
     --arg native_why "$reuse_native_why" \
     --arg packages_sha "$packages_sha" --arg jupyter "$jupyter_payload" --arg tested_image "$image_identity" \
-    --argjson unverified "$allow_unverified_kernel" \
+    --argjson unverified "$allow_unverified_kernel" --arg reuse_train "$reuse_train" \
     --arg reuse_cli "$([ "$reuse_native" = 1 ] && echo "$cli_repo@$cli_release")" \
     '{train:$train, kernel_sha:$kernel, ports_sha:$ports, sandbox_sha:$sandbox, image_release:$image, image_repo:$image_repo,
       seal_release:$seal, seal_repo:$seal_repo, build_image:($build_image == 1), validate:$validate,
       browser_only:($browser_only == 1),
       steps:(if $jupyter == "" then {} else {image: {jupyter_payload_release: $jupyter}} end)}
+      + (if $reuse_train == "" then {} else {reuse_train: $reuse_train} end)
       + (if $unverified == 1 then {allow_unverified_kernel: true} else {} end)
       + (if $packages_sha == "" then {} else {packages_sha: $packages_sha, tested_image: $tested_image} end)
       + (if $reuse_kernel == "" then {} else {reuse: ({kernel_wasm: $reuse_kernel}
@@ -1424,6 +1465,7 @@ if [ "$browser_only" = 0 ] && [ "$(step_get native conclusion)" != success ]; th
     -f "kernel_wasm_sha256=$native_kernel_wasm_sha256" \
     -f "image_release=$native_image_release" -f "image_repo=$native_image_repo" \
     -f "image_sha256=$native_image_sha256" -f "image_slim_sha256=$native_image_slim_sha256" \
+    ${reuse_train:+-f "reuse_train=$reuse_train"} \
     -f "train=$train" -f "publish=$native_publish"
 fi
 
@@ -1628,11 +1670,12 @@ else
       '. + {($t): {asset: $a, sha256: $s}}' <<< "$cli_json")
   done
   desktop_json=$(jq -nc --arg train "$host_train" --arg kernel_sha "$host_kernel_rev" --arg sandbox_sha "$sandbox_sha" \
-    --arg tested_image "${tested_image:-}" \
+    --arg tested_image "${tested_image:-}" --arg binaries_train "$reuse_train" \
     --arg host_release "$host_release" --arg host_repo "$host_repo" --arg cli_release "$cli_release" --arg cli_repo "$cli_repo" \
     --argjson host "$host_json" --argjson cli "$cli_json" '{
       desktopHost: ({repo: "YurtOS/yurt-sandbox", rev: $sandbox_sha, releaseRepo: $host_repo, release: $host_release,
         build: "scripts/build-desktop-host.sh", sha256: $host, kernelRev: $kernel_sha, train: $train}
+        + (if $binaries_train == "" then {} else {binariesTrain: $binaries_train} end)
         + (if $tested_image == "" then {} else {testedImage: $tested_image} end)),
       yurtCli: {repo: "YurtOS/yurt-sandbox", rev: $sandbox_sha, releaseRepo: $cli_repo, release: $cli_release,
         build: "scripts/build-yurt-cli.sh",
