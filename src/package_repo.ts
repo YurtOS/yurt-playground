@@ -20,8 +20,8 @@ import { siteUrl } from "./site_url.ts";
 export const DEFAULT_PACKAGE_REPO_URL =
   "https://raw.githubusercontent.com/YurtOS/yurt-packages/main/";
 
-/** A copy of that repository which the page asks first, with GitHub behind it
- * (src/package_fetch.ts): the bucket that YurtOS/yurt-packages' mirror.yml
+/** A copy of that repository which the page asks first for archives, and for
+ * the rest when GitHub fails (src/package_fetch.ts): the bucket that YurtOS/yurt-packages' mirror.yml
  * fills. An https directory ending in `/`; undefined: no mirror, and every
  * file comes from GitHub. Not the repository's address: the image's trust
  * entry is found by {@link DEFAULT_PACKAGE_REPO_URL}. Setting it: "The

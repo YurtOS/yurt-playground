@@ -1,21 +1,27 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { contentSecurityPolicy, cspSources } from "../src/csp.ts";
-import { type PackageMirror, packageMirror } from "../src/package_fetch.ts";
+import {
+  fetchPackageFile,
+  type PackageMirror,
+  packageMirror,
+} from "../src/package_fetch.ts";
 import {
   DEFAULT_PACKAGE_REPO_URL as GITHUB,
   PACKAGE_MIRROR_URL,
   packageSources,
 } from "../src/package_repo.ts";
-import {
-  fetchWithProgress,
-  loadCatalog,
-  PACKAGE_SOURCES,
-  sha256Hex,
-} from "../src/packages.ts";
+import { fetchWithProgress, PACKAGE_SOURCES } from "../src/packages.ts";
 import { type RelayFetch, relayReply } from "../src/pkg_relay.ts";
 
 const MIRROR = "https://mirror.test/";
 const ARCHIVE = "artifacts/x/1/x-1-yurt_0.yurtpkg";
+const BYTES = "abcdefgh";
+/** Everything but the archives. */
+const METADATA = {
+  "index.json": "the index",
+  "index.json.bundle": "its signature",
+  "packages/by-hash/x.json": "{}",
+};
 
 const mirrorAt = (more: Partial<PackageMirror> = {}): PackageMirror => ({
   ...packageMirror(MIRROR)!,
@@ -23,14 +29,6 @@ const mirrorAt = (more: Partial<PackageMirror> = {}): PackageMirror => ({
   stallMs: 50,
   ...more,
 });
-
-const index = (version: number, expiresInMs = 60_000) =>
-  JSON.stringify({
-    schema: 1,
-    index_version: version,
-    expires_at: new Date(Date.now() + expiresInMs).toISOString(),
-    packages: {},
-  });
 
 /** What one host answers for a path: a body, a status, a hang, or an
  * archive that sends some bytes and then breaks, ends or hangs. */
@@ -104,7 +102,7 @@ async function page(
     return new TextDecoder().decode(
       await fetchWithProgress(
         `${GITHUB}${path}`,
-        1000,
+        path === ARCHIVE ? BYTES.length : 1000,
         undefined,
         signal,
         [],
@@ -121,16 +119,10 @@ async function guest(
   net: ReturnType<typeof hosts>,
   path: string,
   mirror: PackageMirror | undefined,
-  { held, passed }: { held?: string; passed?: { index?: string } } = {},
 ): Promise<{ status: number; text: string }> {
-  const headers = new Map<string, string>();
-  if (held !== undefined) {
-    const sha256 = await sha256Hex(new TextEncoder().encode(held));
-    headers.set("if-none-match", `"sha256-${sha256}"`);
-  }
   const reply = await relayReply(
-    { method: "GET", target: `/${path}`, headers },
-    { tablet: false, fetch: net.fetch as RelayFetch, mirror, passed },
+    { method: "GET", target: `/${path}`, headers: new Map() },
+    { tablet: false, fetch: net.fetch as RelayFetch, mirror },
   );
   if ("body" in reply) {
     return {
@@ -161,9 +153,9 @@ Deno.test("no mirror is set: GitHub alone is asked, and the policy is as before"
     "https://raw.githubusercontent.com/YurtOS/yurt-packages/",
   ]);
   for (const [who, get] of both) {
-    const net = hosts({}, { "index.json": "not checked", [ARCHIVE]: "abc" });
-    assertEquals(await get(net, "index.json", undefined), "not checked", who);
-    assertEquals(await get(net, ARCHIVE, undefined), "abc", who);
+    const net = hosts({}, { ...METADATA, [ARCHIVE]: BYTES });
+    assertEquals(await get(net, "index.json", undefined), "the index", who);
+    assertEquals(await get(net, ARCHIVE, undefined), BYTES, who);
     assertEquals(net.asked, ["github index.json", `github ${ARCHIVE}`], who);
   }
 });
@@ -187,49 +179,105 @@ Deno.test("a set mirror is a source of the policy; another repository has none",
   assertEquals(sources.filter((s) => s === set).length, set ? 1 : 0);
 });
 
-Deno.test("the mirror answers: GitHub is not asked", async () => {
+Deno.test("an archive comes from the mirror: GitHub is not asked", async () => {
   for (const [who, get] of both) {
-    const files = { "index.json": index(5), "p.json": "{}", [ARCHIVE]: "abc" };
-    const net = hosts(files, undefined);
-    const mirror = mirrorAt();
-    for (const [path, body] of Object.entries(files)) {
-      assertEquals(await get(net, path, mirror), body, who);
-    }
-    assertEquals(net.asked.filter((a) => a.startsWith("github")), [], who);
+    const net = hosts({ [ARCHIVE]: BYTES }, { [ARCHIVE]: BYTES });
+    assertEquals(await get(net, ARCHIVE, mirrorAt()), BYTES, who);
+    assertEquals(net.asked, [`mirror ${ARCHIVE}`], who);
   }
 });
 
-Deno.test("the mirror is down, busy, slow or misses the file: GitHub's answer, for every kind of file", async () => {
-  const files = { "index.json": index(5), "p.json": "{}", [ARCHIVE]: "abc" };
-  const all = (answer: Answer) =>
-    Object.fromEntries(Object.keys(files).map((path) => [path, answer]));
+Deno.test("the mirror is down, busy, slow or misses an archive: GitHub's", async () => {
   const cases: [string, Record<string, Answer> | undefined, boolean][] = [
     ["down", undefined, true],
-    ["busy", all(503), true],
-    ["slow", all("HANG"), true],
-    ["404", all(404), false],
-    ["403", all(403), false],
+    ["busy", { [ARCHIVE]: 503 }, true],
+    ["slow", { [ARCHIVE]: "HANG" }, true],
+    // Not copied there yet, though GitHub's index lists it.
+    ["404", {}, false],
+    ["403", { [ARCHIVE]: 403 }, false],
   ];
   for (const [who, get] of both) {
     for (const [what, answers, rests] of cases) {
-      for (const [path, body] of Object.entries(files)) {
-        const net = hosts(answers, files);
-        const mirror = mirrorAt();
-        assertEquals(await get(net, path, mirror), body, `${who} ${what}`);
-        assertEquals(net.asked, [`mirror ${path}`, `github ${path}`]);
-        // One that failed is left alone for a while; one that only lacks
-        // a file is asked for the next.
-        await get(net, path, mirror);
-        assertEquals(net.asked.length, rests ? 3 : 4, `${who} ${what}`);
+      const net = hosts(answers, { [ARCHIVE]: BYTES });
+      const mirror = mirrorAt();
+      assertEquals(await get(net, ARCHIVE, mirror), BYTES, `${who} ${what}`);
+      assertEquals(net.asked, [`mirror ${ARCHIVE}`, `github ${ARCHIVE}`]);
+      // One that failed is left alone for a while; one that only lacks
+      // a file is asked for the next.
+      await get(net, ARCHIVE, mirror);
+      assertEquals(net.asked.length, rests ? 3 : 4, `${who} ${what}`);
+    }
+  }
+});
+
+Deno.test("the page takes no archive of another size than the index says from the mirror", async () => {
+  const net = hosts({ [ARCHIVE]: "<html>" }, { [ARCHIVE]: BYTES });
+  assertEquals(await page(net, ARCHIVE, mirrorAt()), BYTES);
+});
+
+Deno.test("the index, its signature and the metadata come from GitHub, whatever the mirror has", async () => {
+  const old = Object.fromEntries(
+    Object.keys(METADATA).map((path) => [path, "older"]),
+  );
+  for (const [who, get] of both) {
+    const net = hosts(old, METADATA);
+    for (const [path, body] of Object.entries(METADATA)) {
+      assertEquals(await get(net, path, mirrorAt()), body, who);
+    }
+    assertEquals(net.asked.filter((a) => a.startsWith("mirror")), [], who);
+  }
+});
+
+Deno.test("GitHub is down, busy, slow or refuses: the mirror's index, signature and metadata", async () => {
+  const all = (answer: Answer) =>
+    Object.fromEntries(Object.keys(METADATA).map((path) => [path, answer]));
+  const cases: [string, Record<string, Answer> | undefined][] = [
+    ["down", undefined],
+    ["busy", all(503)],
+    ["slow", all("HANG")],
+    ["rate limit", all(429)],
+  ];
+  for (const [who, get] of both) {
+    for (const [what, answers] of cases) {
+      for (const [path, body] of Object.entries(METADATA)) {
+        const net = hosts(METADATA, answers);
+        assertEquals(
+          await get(net, path, mirrorAt()),
+          body,
+          `${who} ${what}`,
+        );
+        assertEquals(net.asked, [`github ${path}`, `mirror ${path}`]);
       }
     }
   }
 });
 
+Deno.test("GitHub is slow and the mirror fails: GitHub again, without the mirror's time limit", async () => {
+  const net = hosts(undefined, METADATA);
+  let calls = 0;
+  const response = await fetchPackageFile(
+    `${GITHUB}index.json`,
+    async (url, signal) => {
+      if (url.startsWith(GITHUB)) {
+        calls++;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        signal?.throwIfAborted();
+      }
+      return await net.fetch(url, { signal });
+    },
+    { mirror: mirrorAt({ answerMs: 20 }) },
+  );
+  assertEquals([await response.text(), calls], ["the index", 2]);
+});
+
 Deno.test("neither host has it: GitHub's answer stands", async () => {
   const net = hosts({}, {});
-  await assertRejects(() => page(net, "p.json", mirrorAt()), Error, "HTTP 404");
-  assertEquals((await guest(net, "p.json", mirrorAt())).status, 404);
+  await assertRejects(
+    () => page(net, "index.json", mirrorAt()),
+    Error,
+    "HTTP 404",
+  );
+  assertEquals((await guest(net, "index.json", mirrorAt())).status, 404);
 });
 
 Deno.test("an archive the mirror breaks off is finished from GitHub, byte for byte", async () => {
@@ -237,12 +285,12 @@ Deno.test("an archive the mirror breaks off is finished from GitHub, byte for by
     for (const then of ["break", "end", "hang"] as const) {
       const net = hosts(
         { [ARCHIVE]: { sends: "abc", of: 8, then } },
-        { [ARCHIVE]: "abcdefgh" },
+        { [ARCHIVE]: BYTES },
       );
       const mirror = mirrorAt();
       assertEquals(
         await get(net, ARCHIVE, mirror),
-        "abcdefgh",
+        BYTES,
         `${who} ${then}`,
       );
       assertEquals(net.asked, [`mirror ${ARCHIVE}`, `github ${ARCHIVE}`]);
@@ -251,102 +299,48 @@ Deno.test("an archive the mirror breaks off is finished from GitHub, byte for by
   }
 });
 
-Deno.test("an expired index, or one that is none, is not the mirror's to give", async () => {
-  for (const [who, get] of both) {
-    for (const old of [index(4, -1000), "<html>", '{"index_version":9}']) {
-      const fresh = index(5);
-      const net = hosts({ "index.json": old }, { "index.json": fresh });
-      assertEquals(await get(net, "index.json", mirrorAt()), fresh, who);
-    }
-    // GitHub out of reach: pkg has its own grace for an expired index.
-    const old = index(4, -1000);
-    const net = hosts({ "index.json": old }, undefined);
-    assertEquals(await get(net, "index.json", mirrorAt()), old, who);
+Deno.test("an archive finished from GitHub does not hold the bytes it dropped", async () => {
+  const [size, piece] = [64_000, 1000];
+  const body = (pieces: number, breaks: boolean) => {
+    let sent = 0;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent++ < pieces) controller.enqueue(new Uint8Array(piece));
+          else if (breaks) controller.error(new Error("reset"));
+          else controller.close();
+        },
+      }),
+      { headers: { "Content-Length": String(size) } },
+    );
+  };
+  const response = await fetchPackageFile(
+    `${GITHUB}${ARCHIVE}`,
+    (url) =>
+      Promise.resolve(
+        url.startsWith(MIRROR) ? body(60, true) : body(64, false),
+      ),
+    { mirror: mirrorAt() },
+  );
+  let [given, held] = [0, 0];
+  for await (const chunk of response.body!) {
+    given += chunk.byteLength;
+    held += chunk.buffer.byteLength;
   }
+  assertEquals([given, held], [size, size]);
 });
 
-Deno.test("a mirror that lags never takes the page back to an older index", async () => {
-  for (const [who, get] of both) {
-    const [old, fresh] = [index(4), index(5)];
-    const mirror = mirrorAt({ restsUntil: Date.now() + 60_000 });
-    const net = hosts({ "index.json": old }, { "index.json": fresh });
-    assertEquals(await get(net, "index.json", mirror), fresh, who);
-    mirror.restsUntil = 0;
-    assertEquals(await get(net, "index.json", mirror), fresh, who);
-    assertEquals(net.asked.slice(1), [
-      "mirror index.json",
-      "github index.json",
-    ]);
+Deno.test("a caller that gives up is not sent to the other host", async () => {
+  for (const [path, first] of [[ARCHIVE, "mirror"], ["index.json", "github"]]) {
+    const net = hosts({ [path]: "HANG" }, { [path]: "HANG" });
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(new Error("stopped")), 5);
+    const mirror = mirrorAt({ answerMs: 5000 });
+    await assertRejects(
+      () => page(net, path, mirror, stop.signal),
+      Error,
+      "stopped",
+    );
+    assertEquals([net.asked, mirror.restsUntil], [[`${first} ${path}`], 0]);
   }
-});
-
-Deno.test("a guest that holds another index gets the newer of the two hosts'", async () => {
-  const [old, fresh] = [index(4), index(5)];
-  // A restored sandbox: this page has seen no index yet.
-  const lagging = hosts({ "index.json": old }, { "index.json": fresh });
-  assertEquals(
-    (await guest(lagging, "index.json", mirrorAt(), { held: fresh })).status,
-    304,
-  );
-  // GitHub's cache may be the one behind.
-  const ahead = hosts({ "index.json": fresh }, { "index.json": old });
-  assertEquals(
-    await guest(ahead, "index.json", mirrorAt(), { held: old }),
-    { status: 200, text: fresh },
-  );
-  const same = hosts({ "index.json": old }, undefined);
-  assertEquals(
-    (await guest(same, "index.json", mirrorAt(), { held: old })).status,
-    304,
-  );
-  assertEquals(same.asked, ["mirror index.json"]);
-});
-
-Deno.test("the guest gets the signature of the index it was given, whichever host has it", async () => {
-  const old = index(4);
-  const sha256 = await sha256Hex(new TextEncoder().encode(old));
-  // The mirror mid-upload: the new signature, still the old index.
-  const net = hosts(
-    { "index.json": old, "index.json.bundle": "new" },
-    { [`index-bundles/${sha256}.bundle`]: "old", "index.json.bundle": "new" },
-  );
-  const mirror = mirrorAt();
-  const passed = {};
-  assertEquals((await guest(net, "index.json", mirror, { passed })).text, old);
-  assertEquals(
-    (await guest(net, "index.json.bundle", mirror, { passed })).text,
-    "old",
-  );
-});
-
-Deno.test("an index from the mirror works with files only GitHub has", async () => {
-  const file = '{"name":"x","versions":[]}';
-  const listed = JSON.stringify({
-    ...JSON.parse(index(5)),
-    packages: { x: { url: "packages/by-hash/x.json", size: file.length } },
-  });
-  const net = hosts(
-    { "index.json": listed, "index.json.bundle": "{}" },
-    { "packages/by-hash/x.json": file },
-  );
-  const mirror = mirrorAt();
-  const catalog = await loadCatalog(async (url) =>
-    new TextEncoder().encode(
-      await page(net, url.slice(GITHUB.length), mirror),
-    ), GITHUB);
-  assertEquals([...catalog.metadata.keys()], ["x"]);
-  assert(net.asked.includes("github packages/by-hash/x.json"));
-});
-
-Deno.test("a caller that gives up is not sent to GitHub", async () => {
-  const net = hosts({ "p.json": "HANG" }, { "p.json": "{}" });
-  const stop = new AbortController();
-  setTimeout(() => stop.abort(new Error("stopped")), 5);
-  const mirror = mirrorAt({ answerMs: 5000 });
-  await assertRejects(
-    () => page(net, "p.json", mirror, stop.signal),
-    Error,
-    "stopped",
-  );
-  assertEquals([net.asked, mirror.restsUntil], [["mirror p.json"], 0]);
 });

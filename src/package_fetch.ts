@@ -1,19 +1,18 @@
 /**
- * How the page gets one file of the package repository: from the mirror
- * (src/package_repo.ts `PACKAGE_MIRROR_URL`) when there is one, else, or
- * when the mirror fails, from the repository itself. Both downloads use it:
- * the page's own (src/packages.ts `fetchWithProgress`) and the guest `pkg`'s
+ * How the page gets one file of the package repository when there is a
+ * mirror (src/package_repo.ts `PACKAGE_MIRROR_URL`); without one, from the
+ * repository itself, GitHub. Both downloads use it: the page's own
+ * (src/packages.ts `fetchWithProgress`) and the guest `pkg`'s
  * (src/pkg_relay.ts). No trust in either host: `pkg` verifies.
  *
- * The hosts can hold different states of the repository, because the mirror
- * is filled after each release. Every file but the index is named by its
- * release or its hash and never changes, and neither host deletes one, so
- * it is the same file wherever it comes from, and one the mirror does not
- * have yet comes from GitHub. The index is the exception: see
- * {@link newestIndex}.
+ * Archives, the big downloads, come from the mirror first. One never
+ * changes, so it is the same file on both hosts. The index, its signature
+ * and the packages' metadata, a few KiB, come from GitHub first: the mirror
+ * is filled after a release and may hold an older index. That one is used
+ * only when GitHub fails, and `pkg` refuses it, as a rollback, if it is
+ * older than the one the sandbox holds.
  */
 import { fetchRetryingBusy } from "./fetch_retry.ts";
-import { sha256Hex } from "./integrity.ts";
 import {
   DEFAULT_PACKAGE_REPO_URL,
   PACKAGE_MIRROR_URL,
@@ -24,9 +23,9 @@ import { PACKAGE_REPO_URL } from "./package_repo_url.ts";
  * a few KiB. */
 export const METADATA_MAX_BYTES = 4 * 1024 * 1024;
 
-/** How long the mirror may take to begin an archive, or to send a whole
- * metadata file. */
-const MIRROR_ANSWER_MS = 3000;
+/** How long the mirror may take to begin an archive, or either host to send
+ * a whole metadata file before the other is asked. */
+const ANSWER_MS = 3000;
 /** How long an archive from the mirror may go without a byte: well within
  * the relay's STALL_MS, which would end the download instead. */
 const MIRROR_STALL_MS = 10_000;
@@ -41,8 +40,6 @@ export type PackageMirror = {
   stallMs: number;
   /** Not asked before this time (`Date.now()`). */
   restsUntil: number;
-  /** The highest `index_version` either host has given. */
-  newest: number;
 };
 
 /** A mirror at `url`; none without one, or when the page's repository is
@@ -56,10 +53,9 @@ export function packageMirror(
   }
   return {
     url,
-    answerMs: MIRROR_ANSWER_MS,
+    answerMs: ANSWER_MS,
     stallMs: MIRROR_STALL_MS,
     restsUntil: 0,
-    newest: 0,
   };
 }
 
@@ -72,8 +68,9 @@ export type PackageFetchOptions = {
   /** {@link fetchRetryingBusy}'s, for GitHub; the mirror is asked once. */
   waitsMs?: readonly number[];
   mirror?: PackageMirror;
-  /** The sha256 of the index the guest's `pkg` holds, if it said. */
-  heldIndex?: string;
+  /** An archive's size, if the caller knows it: a mirror's of another size
+   * is not that archive. */
+  archiveSize?: number;
 };
 
 /** The response for `url`, a file under the page's repository. Without a
@@ -90,20 +87,21 @@ export async function fetchPackageFile(
     return await github();
   }
   const path = url.slice(DEFAULT_PACKAGE_REPO_URL.length);
+  if (!path.endsWith(".yurtpkg")) {
+    try {
+      const response = await withinLimit(
+        (limited) => send(url, limited),
+        mirror.answerMs,
+        signal,
+      );
+      if (response.ok || response.status === 404) return response;
+    } catch {
+      signal?.throwIfAborted();
+    }
+  }
   const mirrored = Date.now() < mirror.restsUntil
     ? undefined
-    : await fromMirror(mirror, path, send, github, signal);
-  if (path === "index.json") {
-    const githubOnce = () =>
-      withinLimit((limited) => send(url, limited), mirror.stallMs, signal);
-    return await newestIndex(
-      mirror,
-      mirrored,
-      github,
-      githubOnce,
-      options.heldIndex,
-    );
-  }
+    : await fromMirror(mirror, path, send, github, options);
   return mirrored ?? await github();
 }
 
@@ -113,7 +111,7 @@ async function fromMirror(
   path: string,
   send: Send,
   github: () => Promise<Response>,
-  signal?: AbortSignal,
+  { signal, archiveSize }: PackageFetchOptions,
 ): Promise<Response | undefined> {
   const failed = () => {
     signal?.throwIfAborted();
@@ -146,7 +144,10 @@ async function fromMirror(
   }
   const length = Number(response.headers.get("content-length"));
   // The relay needs an archive's length before its first byte.
-  if (!response.ok || !Number.isSafeInteger(length) || length <= 0) {
+  if (
+    !response.ok || !Number.isSafeInteger(length) || length <= 0 ||
+    (archiveSize !== undefined && length !== archiveSize)
+  ) {
     await response.body?.cancel().catch(() => {});
     return isMissing(response) ? undefined : failed();
   }
@@ -266,76 +267,14 @@ function continued(
       drop -= dropped;
       given += next.value.byteLength - dropped;
       // Empty while it catches up: the reader's own stall limit sees that
-      // the download is alive.
-      controller.enqueue(next.value.subarray(dropped));
+      // the download is alive. A new array, as a view would keep the dropped
+      // bytes in memory.
+      controller.enqueue(
+        dropped === next.value.byteLength
+          ? new Uint8Array()
+          : next.value.subarray(dropped),
+      );
     },
     cancel: (reason) => reader.cancel(reason),
   }, { highWaterMark: 0 });
-}
-
-type Index = {
-  bytes: Uint8Array<ArrayBuffer>;
-  sha256: string;
-  version: number;
-  expires: number;
-};
-
-/** What the choice below needs of an index; undefined when it is not one. */
-async function parseIndex(
-  bytes: Uint8Array<ArrayBuffer>,
-): Promise<Index | undefined> {
-  try {
-    const index = JSON.parse(new TextDecoder().decode(bytes));
-    const expires = Date.parse(index.expires_at);
-    return Number.isSafeInteger(index.index_version) && !Number.isNaN(expires)
-      ? {
-        bytes,
-        sha256: await sha256Hex(bytes),
-        version: index.index_version,
-        expires,
-      }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * The index: the mirror's, unless it may be behind. `pkg` refuses an index
- * older than the one it holds, as a rollback, so GitHub is asked too when
- * the mirror's has expired, is older than one this page has seen, or is not
- * the one the guest says it holds; the higher `index_version` is then
- * passed on. When GitHub cannot say, the mirror's is: `pkg` still accepts
- * an index some time after it expires, and still refuses a rollback.
- */
-async function newestIndex(
-  mirror: PackageMirror,
-  mirrored: Response | undefined,
-  github: () => Promise<Response>,
-  githubOnce: () => Promise<Response>,
-  heldIndex?: string,
-): Promise<Response> {
-  const pass = (index: Index) => {
-    mirror.newest = Math.max(mirror.newest, index.version);
-    return new Response(index.bytes);
-  };
-  const ours = mirrored && await parseIndex(await readMetadata(mirrored));
-  if (ours === undefined) {
-    const response = await github();
-    if (!response.ok) return response;
-    const bytes = await readMetadata(response);
-    const theirs = await parseIndex(bytes);
-    return theirs === undefined ? new Response(bytes) : pass(theirs);
-  }
-  if (
-    ours.expires > Date.now() && ours.version >= mirror.newest &&
-    (heldIndex === undefined || heldIndex === ours.sha256)
-  ) return pass(ours);
-  const response = await githubOnce().catch(() => undefined);
-  const theirs = response?.ok
-    ? await parseIndex(await readMetadata(response))
-    : undefined;
-  return pass(
-    theirs !== undefined && theirs.version >= ours.version ? theirs : ours,
-  );
 }

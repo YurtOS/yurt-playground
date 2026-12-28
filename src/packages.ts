@@ -838,9 +838,10 @@ export type Fetcher = (
  * (yurt-pkg `Freshness`). */
 const INDEX_GRACE_MS = 30 * 24 * 3600 * 1000;
 
-/** `fetch` (src/package_fetch.ts: the mirror first) with progress, failing unless the response is OK, and as soon as
- * the response passes `limit` bytes, so a response larger than the index
- * says is never held whole (the tablet limit counts on it). */
+/** `fetch` (through src/package_fetch.ts) with progress, failing unless the
+ * response is OK, and as soon as the response passes `limit` bytes (for an
+ * archive, its size), so a response larger than the index says is never held
+ * whole (the tablet limit counts on it). */
 export const fetchWithProgress = async (
   url: string,
   limit: number,
@@ -852,7 +853,7 @@ export const fetchWithProgress = async (
   const response = await fetchPackageFile(
     url,
     (from, signal) => fetch(from, { cache: "no-cache", signal }),
-    { signal, waitsMs, mirror },
+    { signal, waitsMs, mirror, archiveSize: limit },
   );
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   const chunks: Uint8Array[] = [];
