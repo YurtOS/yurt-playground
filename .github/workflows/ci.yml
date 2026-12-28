@@ -313,16 +313,18 @@ jobs:
     # the same reason; the webkit leg adds its image pull and retry at their
     # cap (5 + 5). The other legs install nothing: they use the runner's
     # Chrome. A cap costs nothing unless something hangs; the slowest scene
-    # took 10.0 min in all.
+    # took 10.0 min in all, and is two legs since.
     timeout-minutes: ${{ matrix.scene == 'webkit' && 25 || 18 }}
     strategy:
       fail-fast: false
       matrix:
+        # `<file>` or `<file>-<part>`: tests/<file>_e2e.ts, given the part.
         scene: [
           playground,
           jupyterlite,
           snapshot,
-          notebook_snapshot,
+          notebook_snapshot-start,
+          notebook_snapshot-cells,
           two_notebooks,
           notebook_simulation,
           agent,
@@ -405,7 +407,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$SCENE" != webkit ]; then
-            exec deno run --allow-all "tests/${SCENE}_e2e.ts"
+            IFS=- read -r file part <<< "$SCENE"
+            exec deno run --allow-all "tests/${file}_e2e.ts" ${part:+"$part"}
           fi
           # The same deno, workspace and deno cache, as this runner's user so
           # nothing in the workspace ends up owned by root. --init: deno is
