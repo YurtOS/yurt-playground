@@ -72,6 +72,7 @@ import {
   captureKindOf,
   goSetRequest,
   playwrightSetRequest,
+  rustSetRequest,
   type SnapshotKind,
   tabletPythonRequest,
 } from "./sandbox_snapshot.ts";
@@ -278,11 +279,16 @@ const TRY_PANDAS = "pip install pandas";
 /** pip finds a pandas wheel for this Python. */
 const PANDAS_PUBLISHED = true;
 
+/** Rust's snapshot, about, in MB. */
+const RUST_DOWNLOAD_MB = 120;
+
 /** The start screen's two lines, for a sandbox in this tab: what the
  * machine comes with, and what a first visit downloads. */
 function sayWhatStarts(): void {
   const [ready, size] = env === "go"
     ? ["Go and its standard library are ready to use.", 100]
+    : env === "rust"
+    ? ["Rust is ready to use: rustc main.rs && ./main", RUST_DOWNLOAD_MB]
     : env === "playwright"
     ? ["Playwright is ready to drive this browser.", 70]
     : platform === "desktop"
@@ -300,6 +306,8 @@ let playwrightPinned = false;
 /** Whether this page's sandbox is the Playwright snapshot's: no Python in
  * it, so no Python install and no Notebook. */
 const playwrightSandbox = () => env === "playwright" && playwrightPinned;
+/** Whether what this page's sandbox is set up for comes without Python. */
+const noPythonEnv = () => env === "go" || env === "rust" || playwrightSandbox();
 
 /**
  * window.yurt (src/agent_api.ts): a driver's view of the sandbox, present
@@ -352,8 +360,8 @@ const yurtState = (() => {
       byId("load-sandbox").hidden = sandboxFile === undefined;
       byId("save-machine").hidden = !keepsMachine();
       byId("packages-toggle").hidden = packageInstall === undefined;
-      // Go's machine has no Python, and an operator's own image may not.
-      byId("try").hidden = env === "go" ||
+      // Go's and Rust's machines have no Python, and an operator's own image may not.
+      byId("try").hidden = env === "go" || env === "rust" ||
         "ownImage" in document.documentElement.dataset;
       // Leaving would end this machine: the ways to another one open a tab.
       for (
@@ -574,6 +582,8 @@ function boot(
     ? captureKindOf(snapshotParam())!
     : platform === "desktop" && env === "go"
     ? "go"
+    : platform === "desktop" && env === "rust"
+    ? "rust"
     : platform === "desktop" && playwrightSandbox()
     ? "playwright"
     : platformSnapshotKind(platform);
@@ -900,7 +910,7 @@ function boot(
     const asked = new URL(location.href).searchParams.get("snapshot");
     if (asked !== null && asked !== "0" && snapshotMode() === undefined) {
       console.warn(
-        `[snapshot] ?snapshot=${asked} is not 0, 1, capture, capture-tablet, capture-go, capture-playwright or an uploaded snapshot's 40-digit commit sha; booting the image`,
+        `[snapshot] ?snapshot=${asked} is not 0, 1, capture, capture-tablet, capture-go, capture-playwright, capture-rust or an uploaded snapshot's 40-digit commit sha; booting the image`,
       );
     }
     // `?snapshot=0` boots the slim image over its chunks when the pins name
@@ -942,6 +952,8 @@ function boot(
           ? goSetRequest(pins)
           : kind === "playwright"
           ? playwrightSetRequest(pins)
+          : kind === "rust"
+          ? rustSetRequest(pins)
           : undefined
         : noPython || agentOnly
         ? undefined
@@ -958,12 +970,14 @@ function boot(
         ? goSetRequest(pins)
         : kind === "playwright"
         ? playwrightSetRequest(pins)
+        : kind === "rust"
+        ? rustSetRequest(pins)
         : undefined,
-      // Go's page installs go itself when Go's snapshot cannot be restored
+      // Go's page (and Rust's) installs it itself when its snapshot cannot be restored
       // (src/go_fallback.ts).
-      goFallback: kind === "go" && !capturing && desktop === undefined &&
-          pins !== undefined
-        ? goSetRequest(pins)
+      goFallback: (kind === "go" || kind === "rust") && !capturing &&
+          desktop === undefined && pins !== undefined
+        ? kind === "go" ? goSetRequest(pins) : rustSetRequest(pins)
         : undefined,
       snapshotKind: kind,
       tablet: smallDevice,
@@ -1028,8 +1042,8 @@ function wireMore(): void {
  * (src/snapshot_pin.ts SNAPSHOT_KINDS), booting the image when it
  * cannot; `?snapshot=0` boots the image. `?snapshot=<id>` restores an
  * uploaded one (src/snapshot_source.ts); `?snapshot=capture`,
- * `capture-tablet`, `capture-go` and `capture-playwright` make one of each
- * kind. */
+ * `capture-tablet`, `capture-go`, `capture-playwright` and `capture-rust`
+ * make one of each kind. */
 function snapshotMode(): "restore" | "capture" | undefined {
   const value = snapshotParam();
   if (value === null || value === "1" || isUploadedSnapshotId(value)) {
@@ -1670,6 +1684,8 @@ async function runPage(): Promise<void> {
     nativeApp: desktop !== undefined,
     goPinned: askedEnv?.toLowerCase() !== "go" ||
       (await fetchSitePins())?.goSnapshot !== undefined,
+    rustPinned: askedEnv?.toLowerCase() !== "rust" ||
+      (await fetchSitePins())?.rustSnapshot !== undefined,
     capturing: snapshotMode() === "capture",
     server: SERVER_PAGE,
   });
@@ -1776,7 +1792,7 @@ async function runPage(): Promise<void> {
       delete agent.dataset.hiddenForPlaywright;
     }
     if (!noPython) {
-      byId("notebook").hidden = env === "go" || playwrightSandbox();
+      byId("notebook").hidden = noPythonEnv();
     }
     for (const testid of ["choose-notebook", "choose-lab"]) {
       const link = document.querySelector<HTMLElement>(
@@ -1784,8 +1800,7 @@ async function runPage(): Promise<void> {
       );
       if (link === null) continue;
       // An example goes whole, not its link alone.
-      (link.closest<HTMLElement>("article") ?? link).hidden = env === "go" ||
-        playwrightSandbox();
+      (link.closest<HTMLElement>("article") ?? link).hidden = noPythonEnv();
     }
   };
   applyEnv();
@@ -1852,7 +1867,7 @@ async function runPage(): Promise<void> {
       interruptCell,
       desktop,
       stopWatchingForAnotherSandbox,
-      noPython || env === "go" || playwrightSandbox(),
+      noPython || noPythonEnv(),
       status,
       device !== "desktop",
       saved,
@@ -1882,11 +1897,12 @@ async function runPage(): Promise<void> {
       );
     }
   };
-  // What the examples offer here: Go once the site pins its snapshot, and
+  // What the examples offer here: Go and Rust once the site pins their
+  // snapshots, and
   // Playwright in a Chromium browser, which its extension needs.
   if (desktop === undefined) sayWhatStarts();
   if (desktop === undefined && platform === "desktop") {
-    for (const other of ["go", "playwright"] as const) {
+    for (const other of ["go", "rust", "playwright"] as const) {
       const link = document.querySelector<HTMLAnchorElement>(
         `[data-testid=env-${other}]`,
       );
@@ -1897,6 +1913,7 @@ async function runPage(): Promise<void> {
     if (playwright) playwright.hidden = !/Chrome\//.test(navigator.userAgent);
     void fetchSitePins().then((pins) => {
       byId("env-go").hidden = pins?.goSnapshot === undefined;
+      byId("env-rust").hidden = pins?.rustSnapshot === undefined;
     }).catch(() => {});
   }
   if (desktop === undefined) {

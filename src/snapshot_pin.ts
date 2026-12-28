@@ -30,11 +30,12 @@ export const SANDBOX_SNAPSHOT_PATH = `./${SANDBOX_SNAPSHOT_NAME}`;
  * a build cache that already holds the standard library it compiled, no
  * Python. Each has its own
  * pins.json entry, file, capture mode and release tag; the checks are the
- * same. A phone's or tablet's page asks the live index about python
+ * same. `?env=rust` restores the Rust one the same way: the rust package,
+ * the clang it links with, and ~/main.rs. A phone's or tablet's page asks the live index about python
  * alone (checkPythonSet); a Go page asks about the go package
  * (`builtFrom.pythonSet` then holds that package's layer key).
  */
-export type SnapshotKind = "desktop" | "tablet" | "go" | "playwright";
+export type SnapshotKind = "desktop" | "tablet" | "go" | "playwright" | "rust";
 
 export const SNAPSHOT_KINDS: Record<SnapshotKind, {
   /** Its artifacts/pins.json entry. */
@@ -42,7 +43,8 @@ export const SNAPSHOT_KINDS: Record<SnapshotKind, {
     | "snapshot"
     | "tabletSnapshot"
     | "goSnapshot"
-    | "playwrightSnapshot";
+    | "playwrightSnapshot"
+    | "rustSnapshot";
   /** Its file in the site, published in parts. */
   name: string;
   /** The release asset (the name's last part). */
@@ -52,7 +54,8 @@ export const SNAPSHOT_KINDS: Record<SnapshotKind, {
     | "capture"
     | "capture-tablet"
     | "capture-go"
-    | "capture-playwright";
+    | "capture-playwright"
+    | "capture-rust";
   /** Its release tag, before the train. */
   tagPrefix: string;
 }> = {
@@ -86,12 +89,19 @@ export const SNAPSHOT_KINDS: Record<SnapshotKind, {
     capture: "capture-playwright",
     tagPrefix: "snapshot-playwright-",
   },
+  rust: {
+    pinKey: "rustSnapshot",
+    name: "snapshot/rust.seal.zip",
+    asset: "rust.seal.zip",
+    capture: "capture-rust",
+    tagPrefix: "snapshot-rust-",
+  },
 };
 
 /** The page query that restores `kind` (the platform it is made for, and
- * Go's `env`): what a printed restore URL and a live check open. */
+ * Go's or Rust's `env`): what a printed restore URL and a live check open. */
 export function kindQuery(kind: SnapshotKind): string {
-  return kind === "go" || kind === "playwright"
+  return kind === "go" || kind === "playwright" || kind === "rust"
     ? `platform=desktop&env=${kind}`
     : `platform=${kind}`;
 }
@@ -172,6 +182,23 @@ export function playwrightSetRequest(
   return pins.browserImage === undefined ? undefined : {
     label: "node",
     set: [...PLAYWRIGHT_SET, ...TOOL_PACKAGES],
+    image: pins.browserImage.sha256,
+  };
+}
+
+/** The Rust snapshot's set: the rust package (rustc and cargo; pkg brings
+ * the clang it links with), installed on the slim image. Its capture then
+ * leaves ~/main.rs, once it has compiled and run
+ * (src/capture_outcome.ts rustWarmupScript), and its restore asks the live
+ * index about rust, keyed like a Python set (a layer key). */
+export const RUST_SET: readonly string[] = ["rust"];
+
+export function rustSetRequest(
+  pins: Pick<Pins, "browserImage">,
+): { label: string; set: string[]; image: string } | undefined {
+  return pins.browserImage === undefined ? undefined : {
+    label: "Rust",
+    set: [...RUST_SET, ...TOOL_PACKAGES],
     image: pins.browserImage.sha256,
   };
 }

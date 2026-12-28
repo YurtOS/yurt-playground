@@ -28,6 +28,7 @@ const DEVICE = {
   tablet:
     "home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone`",
   go: "desktop browser that chose Go: `?platform=desktop&env=go`",
+  rust: "desktop browser that chose Rust: `?platform=desktop&env=rust`",
   playwright:
     "desktop browser that chose Playwright: `?platform=desktop&env=playwright`",
 };

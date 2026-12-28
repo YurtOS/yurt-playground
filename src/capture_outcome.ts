@@ -8,6 +8,7 @@
 
 import type { Platform } from "./device.ts";
 import { shLine } from "./playwright_setup.ts";
+import type { SnapshotKind } from "./snapshot_pin.ts";
 
 /** Why a capture refuses to run on a page of `platform`, or undefined when it
  * may. Only a desktop page captures: a phone or tablet page is shell-only and
@@ -142,9 +143,10 @@ sys.exit(0 if all(compiled) else 1)
 /** Whether a capture precompiles before the seal: one that installed
  * Python (the desktop's set, the tablet's interpreter), whose modules ship
  * as source. Not Go's, which warms its build cache instead
- * ({@link captureWarmsGo}), nor Playwright's (node). */
+ * ({@link captureWarmsGo}), nor Playwright's (node) or
+ * Rust's (its libraries ship compiled). */
 export function capturePrecompiles(
-  kind: "desktop" | "tablet" | "go" | "playwright",
+  kind: SnapshotKind,
 ): boolean {
   return kind === "desktop" || kind === "tablet";
 }
@@ -154,8 +156,15 @@ export function capturePrecompiles(
  * downloaded, and the interpreter python-browser replaces, were a third of
  * the tablet's. MiB of zeros a capture writes over them and deletes; below
  * what that kind's install frees, as more would only grow the sandbox's
- * memory. Go's is not measured, so not cleared. */
-const ZERO_FREED_MIB = { desktop: 40, tablet: 48, playwright: 12, go: 0 };
+ * memory. Go's is not measured, so not cleared;
+ * nor is Rust's, whose package no capture has installed yet. */
+const ZERO_FREED_MIB = {
+  desktop: 40,
+  tablet: 48,
+  playwright: 12,
+  go: 0,
+  rust: 0,
+};
 
 /** The shell line that does it, as root (`undefined`: nothing to clear). */
 export function zeroFreedLine(
@@ -174,7 +183,7 @@ export function zeroFreedLine(
 /** Whether a capture builds Go's warm-up program before the seal: the Go
  * snapshot's (`?snapshot=capture-go`). */
 export function captureWarmsGo(
-  kind: "desktop" | "tablet" | "go" | "playwright",
+  kind: SnapshotKind,
 ): boolean {
   return kind === "go";
 }
@@ -183,7 +192,7 @@ export function captureWarmsGo(
  *  the example before the seal (src/playwright_setup.ts): the Playwright
  *  snapshot's (`?snapshot=capture-playwright`), whose set is node. */
 export function captureStagesPlaywright(
-  kind: "desktop" | "tablet" | "go" | "playwright",
+  kind: SnapshotKind,
 ): boolean {
   return kind === "playwright";
 }
@@ -259,6 +268,64 @@ export function goWarmupScript(cache = GO_BUILD_CACHE): string {
 /** The shell line that runs {@link goWarmupScript}. */
 export function goWarmupLine(cache = GO_BUILD_CACHE): string {
   return `exec /bin/sh -c '${goWarmupScript(cache).replace(/'/g, "'\\''")}'`;
+}
+
+/** Whether a capture compiles and leaves ~/main.rs before the seal: the
+ * Rust snapshot's (`?snapshot=capture-rust`). */
+export function captureStagesRust(kind: SnapshotKind): boolean {
+  return kind === "rust";
+}
+
+/** The program a Rust page starts with, `~/main.rs`: `rustc main.rs &&
+ * ./main`. No `$`, backtick or backslash in it: it rides in a shell
+ * heredoc. */
+export const RUST_MAIN_PROGRAM = [
+  "use std::collections::BTreeMap;",
+  "",
+  "fn main() {",
+  '    let text = "hello from rust in your browser";',
+  "    let mut letters = BTreeMap::new();",
+  "    for letter in text.chars().filter(|c| c.is_alphabetic()) {",
+  "        *letters.entry(letter).or_insert(0) += 1;",
+  "    }",
+  '    println!("{text}");',
+  "    for (letter, count) in &letters {",
+  '        println!("{letter} {}", "#".repeat(*count));',
+  "    }",
+  "}",
+  "",
+].join("\n");
+
+const singleQuoted = (script: string) =>
+  `exec /bin/sh -c '${script.replace(/'/g, "'\\''")}'`;
+
+const rustExampleScript = (home: string) =>
+  `[ -e ${home}/main.rs ] || cat > ${home}/main.rs <<EOF\n${RUST_MAIN_PROGRAM}EOF`;
+
+/** The shell line that writes ~/main.rs, as the login user, unless there is
+ * one. */
+export function rustExampleLine(home = "/home/user"): string {
+  return singleQuoted(rustExampleScript(home));
+}
+
+/** The shell script a Rust capture runs as the login user: write
+ * ~/main.rs, then compile and run it in a scratch directory it removes, so
+ * the snapshot is of a sandbox whose first build is behind it. A snapshot
+ * whose rustc, linker or program does not work is refused. */
+export function rustWarmupScript(home = "/home/user"): string {
+  return [
+    "set -e",
+    rustExampleScript(home),
+    "dir=$(mktemp -d /tmp/rust-warmup.XXXXXX)",
+    `TMPDIR="$dir" rustc -o "$dir/main" ${home}/main.rs`,
+    '"$dir/main" >/dev/null',
+    'rm -rf "$dir"',
+  ].join("\n");
+}
+
+/** The shell line that runs {@link rustWarmupScript}. */
+export function rustWarmupLine(home = "/home/user"): string {
+  return singleQuoted(rustWarmupScript(home));
 }
 
 /** The shell line that runs {@link PRECOMPILE_PROGRAM}. */

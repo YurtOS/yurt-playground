@@ -10,6 +10,8 @@
  *   go       the go package (GO_SET) and a warm build cache, no Python: a
  *            desktop page's with `?env=go`; a first build compiles no
  *            standard library package
+ *   rust     the rust package and the clang it links with, and
+ *            ~/main.rs, which compiles and runs; no Python (`?env=rust`)
  *
  * and they are ordered by what they hold: desktop > tablet, in download
  * size, kernel memory and the RAM a restore takes. A snapshot is
@@ -53,6 +55,7 @@ import {
   GO_SET,
   kindQuery,
   PLAYWRIGHT_SET,
+  RUST_SET,
   SNAPSHOT_KIND_NAMES,
   SNAPSHOT_KINDS,
   type SnapshotKind,
@@ -85,6 +88,8 @@ export const SNAPSHOT_EXPECTED: Record<SnapshotKind, {
    * importing GO_WARMUP_IMPORTS compiles no package of the standard
    * library (the build cache holds them). */
   go: boolean;
+  /** After a restore, rustc compiles ~/main.rs and the program runs. */
+  rust: boolean;
   /** node loads playwright-core and the yurt-chrome module after a
    * restore (src/playwright_setup.ts). */
   playwright: boolean;
@@ -95,10 +100,11 @@ export const SNAPSHOT_EXPECTED: Record<SnapshotKind, {
 }> = {
   desktop: {
     has: withoutBrowserPython(PYTHON_SET),
-    lacks: [...GO_SET, ...PLAYWRIGHT_SET],
+    lacks: [...GO_SET, ...PLAYWRIGHT_SET, ...RUST_SET],
     set: withoutBrowserPython(PYTHON_SET),
     python: true,
     go: false,
+    rust: false,
     playwright: false,
     imports: ["numpy", "zmq"],
     notebook: true,
@@ -109,31 +115,46 @@ export const SNAPSHOT_EXPECTED: Record<SnapshotKind, {
       ...PYTHON_SET.filter((name) => !TABLET_PYTHON_SET.includes(name)),
       ...GO_SET,
       ...PLAYWRIGHT_SET,
+      ...RUST_SET,
     ],
     set: withoutBrowserPython(TABLET_PYTHON_SET),
     python: true,
     go: false,
+    rust: false,
     playwright: false,
     imports: [],
     notebook: false,
   },
   go: {
     has: GO_SET,
-    lacks: [...PYTHON_SET, ...PLAYWRIGHT_SET],
+    lacks: [...PYTHON_SET, ...PLAYWRIGHT_SET, ...RUST_SET],
     set: GO_SET,
     python: false,
     go: true,
+    rust: false,
     playwright: false,
     imports: [],
     notebook: false,
   },
   playwright: {
     has: PLAYWRIGHT_SET,
-    lacks: [...PYTHON_SET, ...GO_SET],
+    lacks: [...PYTHON_SET, ...GO_SET, ...RUST_SET],
     set: PLAYWRIGHT_SET,
     python: false,
     go: false,
+    rust: false,
     playwright: true,
+    imports: [],
+    notebook: false,
+  },
+  rust: {
+    has: RUST_SET,
+    lacks: [...PYTHON_SET, ...GO_SET, ...PLAYWRIGHT_SET],
+    set: RUST_SET,
+    python: false,
+    go: false,
+    rust: true,
+    playwright: false,
     imports: [],
     notebook: false,
   },
@@ -149,8 +170,12 @@ export const SNAPSHOT_SIZE_ORDERS: readonly (readonly SnapshotKind[])[] = [
 /** Kinds a train may leave unpinned even when complete: Go's is an
  * opt-in a desktop page offers only once it is pinned (src/page.ts), and
  * Playwright's page installs live without one (src/playwright_demo.ts), so
- * a train without them is whole. Pinned, they are checked like the rest. */
-export const OPTIONAL_KINDS: readonly SnapshotKind[] = ["go", "playwright"];
+ * Rust's is like Go's; a train without them is whole. Pinned, they are checked like the rest. */
+export const OPTIONAL_KINDS: readonly SnapshotKind[] = [
+  "go",
+  "playwright",
+  "rust",
+];
 
 /** Every problem with `pins`' snapshot entries; none is a pass. With
  * `complete: false` a kind that is not pinned, or not measured yet (no
@@ -311,6 +336,10 @@ export type SnapshotProbe = {
   browserPythonUnused: boolean;
   /** go is on the PATH. */
   go: boolean;
+  /** rustc compiled ~/main.rs and the program ran. */
+  rust: boolean;
+  /** Why it did not, when rustc is on the PATH. */
+  rustError?: string;
   /** node loads playwright-core and yurt-chrome. */
   playwright: boolean;
   /** The standard library packages a first `go build` of the warm-up's
@@ -367,6 +396,15 @@ export function verifySnapshotProbe(
   if (probe.go !== expected.go) {
     problems.push(`${kind}: go is ${probe.go ? "" : "not "}on the PATH`);
   }
+  if (probe.rust !== expected.rust) {
+    problems.push(
+      `${kind}: rustc ${
+        probe.rust ? "compiles and runs" : "does not compile and run"
+      } ~/main.rs${
+        probe.rustError === undefined ? "" : `: ${probe.rustError}`
+      }`,
+    );
+  }
   if (probe.playwright !== expected.playwright) {
     problems.push(
       `${kind}: node ${
@@ -413,6 +451,7 @@ const DESCRIPTOR: Record<SnapshotKind, string | undefined> = {
   tablet: "iPad Pro 11",
   go: undefined,
   playwright: undefined,
+  rust: undefined,
 };
 
 /** A program unlike the warm-up's own (src/capture_outcome.ts
@@ -490,6 +529,19 @@ async function probeKind(
     const playwright = (await exec(
       `node -e 'require("yurt-chrome"); require("playwright-core")'`,
     )).code === 0;
+    let rust = false;
+    let rustError: string | undefined;
+    if ((await exec("command -v rustc")).code === 0) {
+      const built = await exec(
+        "cd /tmp && rustc -o rust-probe ~/main.rs 2>&1 && ./rust-probe; " +
+          "code=$?; rm -f rust-probe; exit $code",
+        10 * 60_000,
+      );
+      rust = built.code === 0;
+      if (!rust) {
+        rustError = `exited ${built.code}: ${built.stdout.slice(-300)}`;
+      }
+    }
     let goCompiled: string[] | null = null;
     let goBuildSeconds: number | null = null;
     let goRebuildSeconds: number | null = null;
@@ -566,6 +618,8 @@ async function probeKind(
       python,
       browserPythonUnused,
       go,
+      rust,
+      rustError,
       playwright,
       goCompiled,
       goBuildSeconds,

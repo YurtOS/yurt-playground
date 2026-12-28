@@ -20,7 +20,7 @@
  *   4. print `<site>/?snapshot=<commit sha>`.
  *
  * Usage: deno run -A scripts/snapshot-local.ts [--packages a,b]
- *          [--kind desktop|tablet|go|playwright]
+ *          [--kind desktop|tablet|go|playwright|rust]
  *          [--name NAME] [--file PATH] [--dry-run] [--site URL]
  *
  *   --packages  packages to install after the Python set, before the seal
@@ -31,8 +31,9 @@
  *               tablet's (`?snapshot=capture-tablet`: python alone, which a
  *               phone restores too), Go's (`?snapshot=capture-go`: the go
  *               package and its standard library compiled, no Python) or
- *               Playwright's (`?snapshot=capture-playwright`); the URL
- *               names its platform (and Go's `env=go`), and each restores
+ *               Playwright's (`?snapshot=capture-playwright`) or Rust's
+ *               (`?snapshot=capture-rust`); the URL
+ *               names its platform (and Go's `env=go`, Rust's `env=rust`), and each restores
  *               only on a page of its kind
  *   --name      the ref's name (default <train>-<UTC time>); an existing
  *               one is never replaced

@@ -13,6 +13,8 @@ import {
   NO_SNAPSHOT,
   postCaptured,
   precompileLine,
+  RUST_MAIN_PROGRAM,
+  rustWarmupLine,
   saveDownload,
   zeroFreedLine,
 } from "../src/capture_outcome.ts";
@@ -359,6 +361,42 @@ Deno.test("a capture writes zeros over what its install deleted, and leaves noth
     // A step that cannot write fails the capture.
     await Deno.mkdir(`${dir}/z`);
     assertEquals(await run() !== 0, true);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("Rust's capture writes main.rs, compiles and runs it, and leaves only it", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const home = `${dir}/home`;
+    await Deno.mkdir(home);
+    await Deno.mkdir(`${dir}/bin`);
+    // A rustc that writes a program recording that it ran.
+    await Deno.writeTextFile(
+      `${dir}/bin/rustc`,
+      `#!/bin/sh\nprintf '#!/bin/sh\\ntouch ${dir}/ran\\n' > "$2"; chmod +x "$2"; echo "$3" > ${dir}/source\n`,
+      { mode: 0o755 },
+    );
+    const run = (line: string) =>
+      new Deno.Command("/bin/sh", {
+        args: ["-c", line],
+        env: { PATH: `${dir}/bin:${Deno.env.get("PATH")}` },
+      }).output();
+    assertEquals((await run(rustWarmupLine(home))).code, 0);
+    assertEquals(
+      await Deno.readTextFile(`${home}/main.rs`),
+      RUST_MAIN_PROGRAM,
+    );
+    assertEquals(
+      (await Deno.readTextFile(`${dir}/source`)).trim(),
+      `${home}/main.rs`,
+    );
+    await Deno.stat(`${dir}/ran`);
+    assertEquals([...Deno.readDirSync(home)].map((e) => e.name), ["main.rs"]);
+    // A rustc that fails refuses the capture.
+    await Deno.writeTextFile(`${dir}/bin/rustc`, "#!/bin/sh\nexit 1\n");
+    assertEquals((await run(rustWarmupLine(home))).code, 1);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

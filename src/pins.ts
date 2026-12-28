@@ -53,6 +53,8 @@ export type Pins = {
    * script read it, through parseSnapshotPin, so an entry of another shape
    * never breaks a default boot or a deploy. */
   snapshot?: unknown;
+  /** The desktop's Rust snapshot (src/snapshot_pin.ts, kind `rust`). */
+  rustSnapshot?: unknown;
   /** The tablet's (a phone's too), and the desktop's Go and Playwright
    * snapshots (src/sandbox_snapshot.ts SNAPSHOT_KINDS), kept as written
    * like `snapshot`. */
@@ -282,6 +284,7 @@ export function parsePins(raw: unknown): Pins {
     tabletSnapshot?: unknown;
     goSnapshot?: unknown;
     playwrightSnapshot?: unknown;
+    rustSnapshot?: unknown;
     notebookSnapshot?: unknown;
     keptImageChunks?: unknown;
   };
@@ -339,6 +342,7 @@ export function parsePins(raw: unknown): Pins {
     pins.tabletSnapshot = value.tabletSnapshot;
   }
   if (value.goSnapshot !== undefined) pins.goSnapshot = value.goSnapshot;
+  if (value.rustSnapshot !== undefined) pins.rustSnapshot = value.rustSnapshot;
   if (value.playwrightSnapshot !== undefined) {
     pins.playwrightSnapshot = value.playwrightSnapshot;
   }

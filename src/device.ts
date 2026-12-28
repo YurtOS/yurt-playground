@@ -144,9 +144,9 @@ export function withPlatform(href: string, platform: Platform): string {
 /** What a desktop page's sandbox is set up for: the Python set and the
  * Notebook (the default), or Go -- the go package with its standard
  * library already compiled, and no Python (src/snapshot_pin.ts, kind
- * `go`). `?env=go` says it in the URL; the start screen's choice writes
+ * `go`) -- or Rust, likewise (kind `rust`). `?env=go` says it in the URL; the start screen's choice writes
  * it there. */
-export type Env = "python" | "go" | "playwright";
+export type Env = "python" | "go" | "playwright" | "rust";
 
 /** The env a page running as `platform` takes, given `?env=` (`asked`).
  * Go is a desktop browser's only: its snapshot needs more memory than a
@@ -156,15 +156,23 @@ export type Env = "python" | "go" | "playwright";
  * (`goPinned` false: a bookmark or a shared link from elsewhere), which
  * would otherwise boot an image with neither Go nor Python; and in a
  * capture (`capturing`), which makes its kind's snapshot whatever the
- * env (`?snapshot=capture-go` is Go's). */
+ * env (`?snapshot=capture-go` is Go's). `?env=rust` follows Go's rules
+ * (`rustPinned`). */
 export function chooseEnv(
   platform: Platform,
   asked: string | null,
-  { nativeApp = false, goPinned = true, capturing = false, server = false }: {
+  {
+    nativeApp = false,
+    goPinned = true,
+    rustPinned = true,
+    capturing = false,
+    server = false,
+  }: {
     nativeApp?: boolean;
     /** A self-hosted server's page, which offers no browser bridge. */
     server?: boolean;
     goPinned?: boolean;
+    rustPinned?: boolean;
     capturing?: boolean;
   } = {},
 ): { env: Env; note?: string } {
@@ -189,35 +197,37 @@ export function chooseEnv(
       }
       : { env: "playwright" };
   }
-  if (asked.toLowerCase() !== "go") {
+  const wanted = asked.toLowerCase();
+  if (wanted !== "go" && wanted !== "rust") {
     return {
       env: "python",
       note:
-        `?env=${asked} is not python, go or playwright: this page sets up Python`,
+        `?env=${asked} is not python, go, rust or playwright: this page sets up Python`,
     };
   }
+  const name = wanted === "go" ? "Go" : "Rust";
   if (nativeApp) {
     return {
       env: "python",
       note:
-        "The desktop app's machine installs Go itself (sudo pkg install go)",
+        `The desktop app's machine installs ${name} itself (sudo pkg install ${wanted})`,
     };
   }
   if (platform !== "desktop") {
     return {
       env: "python",
       note:
-        `Go is for desktop browsers only: a ${platform} tab has too little memory for it`,
+        `${name} is for desktop browsers only: a ${platform} tab has too little memory for it`,
     };
   }
-  if (!goPinned) {
+  if (!(wanted === "go" ? goPinned : rustPinned)) {
     return {
       env: "python",
-      note:
-        "This site has no Go machine yet, so it sets up Python; sudo pkg install go works in its terminal",
+      note: `This site has no ${name} machine yet, so it sets up Python` +
+        (wanted === "go" ? "; sudo pkg install go works in its terminal" : ""),
     };
   }
-  return { env: "go" };
+  return { env: wanted };
 }
 
 /** `href` with `?env=<env>` set (Python's is the default: no parameter),

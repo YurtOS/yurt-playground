@@ -17,6 +17,7 @@ const NAMED: [string, string][] = [
   ["jupyter-kernel", "Jupyter kernel"],
   ["go", "Go"],
   ["node", "Node"],
+  ["rust", "Rust"],
 ];
 
 /** E.g. "BusyBox shell, git 2.55.0, Python 3.14.7; also zsh, make; no

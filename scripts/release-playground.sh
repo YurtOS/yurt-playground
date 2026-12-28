@@ -1169,7 +1169,7 @@ rerun_blocker() {
     local prefix found=0
     # The tags release-snapshot.ts publishes: RELEASE_KINDS' tagPrefix, then
     # the train (tests/release_playground_test.ts keeps this list equal to it).
-    for prefix in snapshot- snapshot-tablet- snapshot-go- snapshot-playwright- snapshot-notebook-; do
+    for prefix in snapshot- snapshot-tablet- snapshot-go- snapshot-playwright- snapshot-rust- snapshot-notebook-; do
       grep -qxF "$prefix$train" <<<"$tags" && found=1
     done
     if [ "$found" = 1 ]; then
@@ -1739,7 +1739,7 @@ desktop_train=$(jq -r '.desktopHost.train // "an unlabelled train"' <<< "$deskto
 # live index offers); otherwise it is dropped (scripts/lib/snapshot-pin.sh).
 # Each device's and the ready notebook's (src/snapshot_pin.ts
 # RELEASE_KINDS), checked by kind.
-snapshots_json=$(jq -c '{snapshot, tabletSnapshot, goSnapshot, playwrightSnapshot, notebookSnapshot}
+snapshots_json=$(jq -c '{snapshot, tabletSnapshot, goSnapshot, playwrightSnapshot, rustSnapshot, notebookSnapshot}
   | with_entries(select(.value != null))' "$root/artifacts/pins.json")
 # Whether the pinned kernel's root is a YurtFS store (src/pins.ts
 # kernelWasm.rootStore), carried over: the snapshot tools read the rule
@@ -1773,7 +1773,7 @@ jq -n --arg train "$train" --arg kernel_sha "$kernel_sha" \
 # that pin is still absent: a resumed train rebuilds its pins from this
 # run's, which no longer have it, so nothing else would say so again.
 dropped_parts=() dropped_keys=" "
-for kind_entry in snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright notebookSnapshot:notebook; do
+for kind_entry in snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright rustSnapshot:rust notebookSnapshot:notebook; do
   snapshot_dropped=0 snapshot_kept=0 snapshot_why=
   keep_snapshot_pin "$root" "${kind_entry%%:*}" "${kind_entry#*:}" ||
     die "$snapshot_error; fix that and $(resume_command)"
@@ -1795,6 +1795,7 @@ if [ "$pins_only" = 0 ]; then
       tabletSnapshot:*) key=tabletSnapshot ;;
       goSnapshot:*) key=goSnapshot ;;
       playwrightSnapshot:*) key=playwrightSnapshot ;;
+      rustSnapshot:*) key=rustSnapshot ;;
       notebookSnapshot:*) key=notebookSnapshot ;;
       # The phone's own kind is gone (it restores the tablet's): a train
       # resumed across that change has nothing to recapture for it.
@@ -1841,6 +1842,8 @@ fi
 # commit is made in a worktree beside the checkout (the kernel sibling
 # ../yurtos-kernel resolves the same), so the caller's checkout and its
 # regenerated pins.json stay as they are.
+# Not Rust's: the live index has no rust package yet, so capturing it would
+# fail every train. Its pin is carried and checked above when present.
 snapshot_pin_keys="snapshot tabletSnapshot goSnapshot playwrightSnapshot notebookSnapshot"
 snapshot_pin_kinds="snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright notebookSnapshot:notebook"
 snapshot_wt="" snapshot_dl=""
