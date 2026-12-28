@@ -289,9 +289,10 @@ Deno.test("the page reports, asks on open, guesses per install, and renders new 
   assert(started >= 0 && awaited > started && guessed > awaited, install);
   // The rows, once built, show the current marks.
   assert(
-    /list\.append\(tr\);\s*\}\s*installedPanel\.render\(\);\s*$/.test(
-      body("for (const row of offered)", "\n  };\n"),
-    ),
+    /rows\.set\(name, \{ row, button, done \}\);\s*\}\s*installedPanel\.render\(\);\s*$/
+      .test(
+        body("for (const { name, version, size } of offered)", "\n  };\n"),
+      ),
   );
 });
 
@@ -340,7 +341,7 @@ Deno.test("the panel renders marks on its buttons and the note on its line", () 
   const start = page.indexOf("function wirePackages(");
   const wiring = page.slice(start, page.indexOf("\n}\n", start));
   assert(
-    /renderInstalled = \(known\) =>\s*markInstalled\(rows, known, inImage, busy \|\| stopped\);/
+    /renderInstalled = \(known\) => \{[^]*?const installed = new Set\(known\);[^]*?groupPackages\(names, installed, inImage, /
       .test(wiring),
   );
   assert(

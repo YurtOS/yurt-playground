@@ -973,7 +973,7 @@ async function packagesInstall(page: Page): Promise<void> {
   // can see, not the first row in the DOM.
   await (expectInstall
     ? install
-    : page.locator("[data-testid=packages-list] tr[data-package]:visible")
+    : page.locator("[data-testid=packages-list] li[data-package]:visible")
       .first())
     .waitFor({ timeout: 60_000 });
   // zsh, make, jq, sqlite, zstd and xz are packages of every snapshot
@@ -995,7 +995,7 @@ async function packagesInstall(page: Page): Promise<void> {
   }
   const seen = await page.evaluate(() => ({
     pythonSeal: document.querySelector<HTMLElement>(
-      `[data-testid=packages-list] tr[data-package="python-seal"]`,
+      `[data-testid=packages-list] li[data-package="python-seal"]`,
     )?.checkVisibility() ?? null,
     remark: document.querySelector("#linux-remark-text")?.textContent ?? "",
   }));
@@ -1015,6 +1015,19 @@ async function packagesInstall(page: Page): Promise<void> {
     console.log("playground e2e: Packages listed the snapshot's packages");
     return;
   }
+  const search = page.getByTestId("packages-search");
+  const visible = page.locator(
+    "[data-testid=packages-list] li[data-package]:visible",
+  );
+  await search.fill("no such package");
+  await page.getByText("No package matches.").waitFor();
+  await search.fill(name);
+  const found = await visible.count();
+  await search.fill("");
+  if (found === 0 || found >= await visible.count()) {
+    throw new Error(`packages: a search for ${name} listed ${found}`);
+  }
+  await search.fill(name);
   await install.click();
   await page.waitForFunction(
     () => {
@@ -1039,7 +1052,9 @@ async function packagesInstall(page: Page): Promise<void> {
   if (staging.stdout.trim() !== "") {
     throw new Error(`packages: staging left behind: ${staging.stdout}`);
   }
-  if (state !== "done" || status !== `installed ${name}` || !isListed) {
+  if (
+    state !== "done" || !status.startsWith(`Installed ${name}.`) || !isListed
+  ) {
     throw new Error(
       `packages: install ${name}: ${state} ${status} ${JSON.stringify(listed)}`,
     );

@@ -38,12 +38,16 @@ import {
   catalogRows,
   formatBytes,
   loadCatalog,
-  markInstalled,
-  type PackageRow,
   packagesInImage,
   plannedInstalls,
   TRUSTED_REPOS_PATH,
 } from "./packages.ts";
+import {
+  groupPackages,
+  installedMessage,
+  PACKAGE_INFO,
+  PANDAS,
+} from "./package_info.ts";
 import {
   type InstallReply,
   InstallsStopped,
@@ -261,8 +265,8 @@ let env: Env = "python";
 /** What the buttons under the terminal type into it. */
 const TRY_PYTHON = `python3 -c 'print("Hello from Linux in your browser")'`;
 const TRY_PANDAS = "pip install pandas";
-/** Off until pip finds a pandas wheel for this Python. */
-const PANDAS_PUBLISHED = false;
+/** pip finds a pandas wheel for this Python. */
+const PANDAS_PUBLISHED = true;
 
 /** The start screen's two lines, for a sandbox in this tab: what the
  * machine comes with, and what a first visit downloads. */
@@ -1326,51 +1330,120 @@ function wireUpload(status: StatusLine): void {
   });
 }
 
+/** Install pandas with pip, over the sandbox's own network. */
+async function pipInstallPandas(): Promise<void> {
+  const { yurt } = globalThis as unknown as { yurt: Yurt };
+  const result = await yurt.exec(TRY_PANDAS, { timeoutMs: 5 * 60_000 });
+  if ("code" in result && result.code === 0) return;
+  const cause = result.stderr.split("\n").find((line) => /^ERROR/.test(line));
+  throw new Error(
+    `${TRY_PANDAS} failed: ${cause ?? "it did not finish"}`,
+  );
+}
+
 /** The "Packages" control: the repository's packages, each with an
- * Install (src/packages.ts). One install at a time; progress and the
- * outcome land in the panel's own status line. */
+ * Install (src/packages.ts), and pandas from pip. One install at a time;
+ * progress and the outcome land in the panel's own status line. */
 function wirePackages(): void {
   const toggle = byId("packages-toggle") as HTMLButtonElement;
   const panel = byId("packages");
+  const search = byId("packages-search") as HTMLInputElement;
   const state = byId("packages-state");
-  const list = byId("packages-list");
+  const libraries = byId("packages-libraries") as HTMLDetailsElement;
+  const network = byId("network-toggle") as HTMLButtonElement;
   // Its own line: the terminal's status is rewritten by the boot (Jupyter
   // starts after the shell), which would bury an install's outcome.
   const status = byId("packages-status");
   // Its own line, so it never replaces an install's outcome; gone with the
   // next read that works.
   const installedError = byId("packages-installed-error");
-  // Truly empty (not the markup's whitespace), so it collapses (:empty).
-  installedError.textContent = "";
+  // Truly empty (not the markup's whitespace), so they collapse (:empty).
+  status.textContent = installedError.textContent = "";
   let catalog: Awaited<ReturnType<typeof loadCatalog>> | undefined;
   // What the image has outside pkg: not listed (the remark above the
   // terminal names the tools, src/linux_remark.ts).
   let inImage: ReadonlySet<string> = new Set();
-  const rows: PackageRow[] = [];
+  const rows = new Map<
+    string,
+    { row: HTMLElement; button: HTMLButtonElement; done: HTMLElement }
+  >();
   let busy = false;
+  // pip's, so not in pkg's list: looked for on every open.
+  let hasPandas = false;
   // The sandbox stopped answering (src/install_request.ts): the panel
   // keeps that failure, with its reload note, and installs nothing more.
   let stopped = false;
-  renderInstalled = (known) =>
-    markInstalled(rows, known, inImage, busy || stopped);
+  const networkOff = () => network.getAttribute("aria-pressed") !== "true";
+  const fill = (list: Element, names: string[]) => {
+    const want = names.map((name) => rows.get(name)!.row);
+    // Only on a change: a row put back loses the keyboard's focus.
+    if (
+      want.length !== list.children.length ||
+      want.some((row, at) => row !== list.children[at])
+    ) list.replaceChildren(...want);
+  };
+  renderInstalled = (known) => {
+    if (rows.size === 0) return;
+    const installed = new Set(known);
+    if (hasPandas) installed.add(PANDAS);
+    // pandas needs pip, and a page that has a network to turn on.
+    const names = [...rows.keys()].filter((name) =>
+      name !== PANDAS || hasPandas ||
+      (!network.hidden && (known.has("pip") || inImage.has("pip")))
+    );
+    const groups = groupPackages(names, installed, inImage, search.value);
+    fill(byId("packages-programs"), groups.programs);
+    fill(libraries.querySelector("ul")!, groups.libraries);
+    libraries.hidden = groups.libraries.length === 0;
+    fill(byId("packages-installed").querySelector("ul")!, groups.installed);
+    byId("packages-installed").hidden = groups.installed.length === 0;
+    state.textContent = Object.values(groups).flat().length === 0
+      ? "No package matches."
+      : "";
+    for (const [name, { button, done }] of rows) {
+      done.hidden = !(button.hidden = installed.has(name));
+      button.disabled = busy || stopped;
+      if (name === PANDAS) {
+        button.textContent = networkOff() ? "Turn on network" : "Install";
+        button.setAttribute("aria-label", `${button.textContent} for pandas`);
+      }
+    }
+    const note = rows.get(PANDAS)?.row.querySelector<HTMLElement>(".needs");
+    if (note) note.hidden = hasPandas || !networkOff();
+  };
   showInstalledNote = (note) => installedError.textContent = note;
+  search.addEventListener("input", () => {
+    libraries.open = search.value.trim() !== "";
+    installedPanel.render();
+  });
+  new MutationObserver(() => installedPanel.render()).observe(network, {
+    attributeFilter: ["aria-pressed", "hidden"],
+  });
   const install = async (name: string) => {
     if (packageInstall === undefined || busy || stopped) return;
+    if (name === PANDAS && networkOff()) return network.click();
     busy = true;
     panel.dataset.install = "running";
+    // The button goes once it is installed; the outcome is told here.
+    status.textContent = `Installing ${name}`;
+    status.focus({ preventScroll: true });
     installedPanel.render();
     const started = installedPanel.installStarted();
     try {
-      const output = await packageInstall(
-        name,
-        (message) => status.textContent = message,
-      );
-      status.textContent = /^nothing to install$/m.test(output)
-        ? `${name} is already installed`
-        : `installed ${name}`;
-      // Marked now; the coordinator's read of pkg's installed list, which
-      // follows, replaces the guess.
-      installedPanel.installed(started, plannedInstalls(output, name));
+      if (name === PANDAS) {
+        status.textContent = "Installing pandas. It takes about 20 seconds.";
+        await pipInstallPandas();
+        hasPandas = true;
+      } else {
+        const output = await packageInstall(
+          name,
+          (message) => status.textContent = message,
+        );
+        // Marked now; the coordinator's read of pkg's installed list, which
+        // follows, replaces the guess.
+        installedPanel.installed(started, plannedInstalls(output, name));
+      }
+      status.textContent = installedMessage(name);
       panel.dataset.install = "done";
     } catch (error) {
       status.textContent = error instanceof Error
@@ -1383,9 +1456,20 @@ function wirePackages(): void {
       installedPanel.render();
     }
   };
+  const lookForPandas = async () => {
+    const { yurt } = globalThis as unknown as { yurt: Yurt };
+    const found = await yurt.exec(
+      "ls -d /home/user/.local/lib/python3.*/site-packages/pandas",
+    );
+    hasPandas = "code" in found && found.code === 0;
+    installedPanel.render();
+  };
   let loading = false;
   const show = async () => {
     installedPanel.opened();
+    if (!busy) {
+      lookForPandas().catch((error) => console.warn(`Packages: ${error}`));
+    }
     if (catalog !== undefined || loading) return;
     loading = true;
     const yurt = (globalThis as unknown as { yurt: Yurt }).yurt;
@@ -1408,10 +1492,13 @@ function wirePackages(): void {
     } finally {
       loading = false;
     }
-    const offered = catalogRows(catalog);
+    const offered: { name: string; version: string; size: number }[] = [
+      ...catalogRows(catalog),
+      { name: PANDAS, version: "", size: 12_000_000 },
+    ];
     try {
       inImage = await packagesInImage(
-        offered.map((row) => row.name),
+        [...catalog.metadata.keys()],
         (cmd) => yurt.exec(cmd),
       );
     } catch (error) {
@@ -1419,28 +1506,39 @@ function wirePackages(): void {
       // why an install over the image's own files is refused.
       console.warn(`Packages: every package listed: ${error}`);
     }
-    state.hidden = true;
-    for (const row of offered) {
-      const tr = document.createElement("tr");
-      tr.dataset.package = row.name;
-      const name = document.createElement("td");
-      name.textContent = row.name;
-      const version = document.createElement("td");
-      version.textContent = row.version;
-      const size = document.createElement("td");
-      size.className = "size";
-      size.textContent = formatBytes(row.size);
-      const action = document.createElement("td");
+    for (const { name, version, size } of offered) {
+      const info = PACKAGE_INFO.get(name);
+      const row = document.createElement("li");
+      row.dataset.package = name;
+      const text = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = name;
+      text.append(title);
+      const say = (words: string) => {
+        const small = document.createElement("small");
+        small.textContent = words;
+        text.append(" ", small);
+        return small;
+      };
+      say(`${version} ${formatBytes(size)}`.trim());
+      if (info) text.append(document.createElement("br"), info.about);
+      if (info?.command) say(`(type ${info.command})`);
+      if (name === PANDAS) {
+        const needs = say("Network must be on.");
+        needs.className = "needs";
+        needs.prepend(document.createElement("br"));
+      }
       const button = document.createElement("button");
       button.type = "button";
       button.className = "bar-action";
       button.textContent = "Install";
-      button.dataset.package = row.name;
-      button.addEventListener("click", () => install(row.name));
-      action.append(button);
-      rows.push({ row: tr, button });
-      tr.append(name, version, size, action);
-      list.append(tr);
+      button.setAttribute("aria-label", `Install ${name}`);
+      button.dataset.package = name;
+      button.addEventListener("click", () => install(name));
+      const done = document.createElement("span");
+      done.textContent = "Installed";
+      row.append(text, button, done);
+      rows.set(name, { row, button, done });
     }
     installedPanel.render();
   };
