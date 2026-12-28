@@ -87,10 +87,11 @@ What you can use today.
   ([2026.10.20](https://yurtos.github.io/yurt-playground/#playground-2026.10.20-22366ef)).
 - **"Download home"** saves your home directory from the browser sandbox to your
   device.
-- **Save sandbox and Load sandbox.** _Save sandbox_ writes the sandbox's files
-  and installed packages to a file on your device; _Load sandbox_ brings them
-  back, in place of the running sandbox, in the browser and on the playground
-  release that saved the file
+- **Save, and continue next time.** _Save_ keeps the machine in the browser, and
+  the start screen offers _Continue_. Under _More_, _Save to a file_ writes the
+  sandbox's files and installed packages to a file on your device; _Open a saved
+  file_ brings them back, in place of the running sandbox, in the browser and on
+  the playground release that saved the file
   ([2026.11.24](https://yurtos.github.io/yurt-playground/#playground-2026.11.24-d1b6f29)).
 - **Kernel fixes in most trains**; the latest kernel (0.0.24,
   [2026.12.10](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a))
@@ -104,7 +105,7 @@ it says so.
 - **Files that survive a reload.** Durable storage for the browser sandbox, so a
   reload does not lose your work
   ([#81](https://github.com/YurtOS/yurt-playground/issues/81)). Until then,
-  _Save sandbox_ keeps the sandbox's files and installed packages in a file.
+  _Save_ keeps the machine for the next visit, on the same playground release.
 - **Network on the iPad's Notebook page.** With _Network_ on, the Notebook page
   crashes the tab on an iPad
   ([#392](https://github.com/YurtOS/yurt-playground/issues/392)).
@@ -190,9 +191,9 @@ Bigger directions. Each needs design work, and the order is not fixed.
 - **Gemini CLI is slow to start the first time in the browser**, after it is
   installed; it starts faster in the desktop app.
 - **The first visit downloads a lot**: a 70.3 MB snapshot with Python and
-  Jupyter on a desktop, and a 52.1 MB snapshot with Python on a tablet or phone,
-  each plus the kernel (13.4 MB as a file). A later visit takes them from the
-  browser's cache.
+  Jupyter on a desktop, and a 52.1 MB snapshot with Python on a tablet or
+  phone's home page, each plus the kernel (13.4 MB as a file). A later visit
+  takes them from the browser's cache.
 
 ## How it ships
 

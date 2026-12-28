@@ -15,7 +15,7 @@ own.
 
 ## Try it
 
-**<https://play.yurtos.com>**: press _Start the sandbox_.
+**<https://play.yurtos.com>**: press _Start_.
 
 - **Boot.** The page restores a ready-made snapshot of a booted sandbox: a shell
   prompt in about 2 s and Jupyter ready in about 4.5 s on a desktop (measured in
@@ -32,15 +32,18 @@ own.
   and JupyterLab run there too, each restoring the desktop's snapshot in a
   sandbox of its own. The kernel gets 1 GiB; `?memory=512m` gives a phone's home
   page a smaller one, which leaves room for more programs.
-- **Go, on a desktop.** Choose _Go_ on the start screen, or open `?env=go`: the
-  sandbox comes with `go` and its standard library already compiled, so the
-  first `go run` of a small program (one that imports `fmt`, `bufio`, `os`,
-  `strings`) takes about 4 s instead of about 10 minutes, and a repeated one
-  about 2 s (measured in headless Chromium). It holds no Python or Jupyter,
-  downloads a 105.1 MB snapshot once, and is never offered on a phone or tablet.
+- **Save and continue.** _Save_ keeps the machine's files and installed packages
+  in this browser, and the next visit offers _Continue_ beside _New machine_.
+  Only the release that saved a machine opens it.
+- **Go, on a desktop.** Under _More examples_, or open `?env=go`: the sandbox
+  comes with `go` and its standard library already compiled, so the first
+  `go run` of a small program (one that imports `fmt`, `bufio`, `os`, `strings`)
+  takes about 4 s instead of about 10 minutes, and a repeated one about 2 s
+  (measured in headless Chromium). It holds no Python or Jupyter, downloads a
+  102.3 MB snapshot once, and is never offered on a phone or tablet.
 
-The Notebook and JupyterLab links at the top of the page open the full Jupyter
-interfaces. What changed in each release is in
+_Open the full Notebook_, and JupyterLab under _More examples_, open the full
+Jupyter interfaces. What changed in each release is in
 [the release notes](https://yurtos.github.io/yurt-playground/); where it is
 going, in [the roadmap](docs/ROADMAP.md).
 
@@ -218,12 +221,12 @@ needs the **Yurt browser bridge** extension.
 
 1. Download
    [yurt-browser-bridge.zip](https://play.yurtos.com/yurt-browser-bridge.zip)
-   (also linked from the start screen) and unzip it. On macOS, unzip it
+   (also linked under _More examples_) and unzip it. On macOS, unzip it
    somewhere the folder picker shows, such as `~/Downloads` (the picker hides
    `/private/tmp`).
 2. Open `chrome://extensions` (any Chromium browser: Chrome, Edge, Brave), turn
    on **Developer mode**, click **Load unpacked** and pick the folder.
-3. Choose **Playwright** on the start screen (or open
+3. Choose **Playwright** under **More examples** (or open
    `?platform=desktop&env=playwright`) and **Start**. The extension opens its
    own window asking whether this page's sandbox may drive the browser: click
    **Allow** (its buttons wake after a second).

@@ -559,7 +559,7 @@ the Python set and Jupyter (`snapshot` in the pins), a tablet or phone the one
 with python alone (`tabletSnapshot`; a phone has had no snapshot of its own
 since 2026-11-17). The Notebook and JupyterLab pages restore the desktop's on a
 tablet and a phone too, with a 1 GiB kernel (`notebookStart` in
-`src/device.ts`). A desktop browser that chooses Go on the start screen
+`src/device.ts`). A desktop browser that chooses Go under More examples
 (`?env=go`) restores the Go one instead (`goSnapshot`): the slim image with the
 `go` package installed and its build cache already holding the standard library
 a small program imports (`GO_WARMUP_IMPORTS` in `src/capture_outcome.ts`), and
