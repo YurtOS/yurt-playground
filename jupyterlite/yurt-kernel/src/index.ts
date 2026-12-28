@@ -88,6 +88,7 @@ type SnapshotKernelBridge = PlaygroundKernelBridge & {
       executionCount: number;
       notebook?: string;
       cellId?: string;
+      ended?: true;
     }
     | undefined;
   /** Whether the notebook at `path` may take that cell. */
@@ -248,8 +249,11 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
       error = refused;
       statusLine.textContent = error;
     }
-    if (error === undefined) statusLine.textContent = "";
+    if (b.pendingCell === undefined || b.pendingCell.ended) note = "";
+    if (error === undefined) statusLine.textContent = note;
   };
+  /** What cells wait for, shown until that cell ends or is taken. */
+  let note = "";
   /** The last failure, shown until the reader acts again. */
   let error: string | undefined;
   const clearError = () => {
@@ -257,7 +261,8 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
     delete panel.dataset.error;
   };
   panelStatus = (text) => {
-    statusLine.textContent = text;
+    note = text;
+    render(b.snapshot);
   };
   render(b.snapshot);
   b.onSnapshot(render);
@@ -671,13 +676,23 @@ async function takePendingCell(
     if (
       panel !== undefined && pending.notebook !== undefined &&
       panel.context.path !== pending.notebook
-    ) return;
+    ) {
+      if (!pending.ended) {
+        panelStatus?.(
+          `a cell of ${pending.notebook} is still running; new cells wait ` +
+            "until it ends -- open that notebook to see it, or Interrupt " +
+            "the kernel to stop it",
+        );
+      }
+      return;
+    }
     const sameText = panel?.content.widgets.filter((cell) =>
       cell.model.type === "code" &&
       cell.model.sharedModel.getSource() === pending.code
     ) ?? [];
     if (panel !== undefined && sameText.length > 0) {
       if (!b.claimPendingCell(panel.context.path)) return;
+      panelStatus?.("");
       const cell = sameText.find((cell) => cell.model.id === pending.cellId) ??
         sameText[0];
       panel.content.activeCellIndex = panel.content.widgets.indexOf(cell);

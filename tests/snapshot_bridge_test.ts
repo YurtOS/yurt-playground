@@ -144,6 +144,20 @@ Deno.test("a renamed notebook keeps its running cell", () => {
   assertEquals(claims(request("loop()", "a.ipynb"), cell), false);
 });
 
+Deno.test("the page hears that a cell others wait for has ended", () =>
+  withBridge((bridge, worker) => {
+    worker.say({
+      type: "pending-cell",
+      code: "x",
+      executionCount: 1,
+      notebook: "b.ipynb",
+    });
+    let ended: true | undefined;
+    bridge.onSnapshot(() => ended = bridge.pendingCell?.ended);
+    worker.say({ type: "pending-cell-cleared", answerable: true });
+    assertEquals(ended, true);
+  }));
+
 Deno.test("a rename moves the cell to be taken, here and in the worker", () =>
   withBridge((bridge, worker) => {
     const cell = { code: "loop()", executionCount: 2, notebook: "a.ipynb" };

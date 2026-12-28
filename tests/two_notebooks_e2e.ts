@@ -121,8 +121,8 @@ if (import.meta.main) {
       }).waitFor({ timeout: 10_000 });
     };
     /** Close the page mid-cell and open it again, `other` first: it has time
-     * to take the cell, and must say nothing of it. Then `owner`, which must
-     * get it. */
+     * to take the cell, and must only say whose it is. Then `owner`, which
+     * must get it. */
     const reopen = async (other: string, owner: string, shown: string) => {
       await page.locator(".yurt-snapshot-suspend").click();
       await panelState(page, "suspended", 60_000);
@@ -135,10 +135,15 @@ if (import.meta.main) {
       if (wrong !== "") {
         fail(`${owner}'s running cell went on in ${other}:\n${wrong}`);
       }
-      const said = await page.locator(".yurt-snapshot-status").innerText();
-      if (said !== "") fail(`the panel says of ${other}: ${said}`);
+      const status = page.locator(".yurt-snapshot-status");
+      const said = await status.innerText();
+      if (!said.includes(`a cell of ${owner} is still running`)) {
+        fail(`the panel says of ${other}: ${said}`);
+      }
       await open(page, owner);
       await output(page, 0).getByText(shown).waitFor({ timeout: 30_000 });
+      const left = await status.innerText();
+      if (left.includes("a cell of")) fail(`the panel still says: ${left}`);
     };
     await reopen("two.ipynb", "one.ipynb", "tick 3");
     await rename("one.ipynb", "renamed.ipynb");

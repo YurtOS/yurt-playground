@@ -65,6 +65,8 @@ export type SnapshotKernelBridge = {
 };
 
 export type PendingCell = {
+  /** It finished: no cell waits for it any more. */
+  ended?: true;
   code: string;
   executionCount: number;
   /** The path of the notebook the cell is in, if known. */
@@ -145,6 +147,9 @@ export function startSnapshotKernel(
         // record (the cell finished during the reopen: its output shows
         // up, nothing executes twice); not when the guest died.
         if (!msg.answerable) pendingCell = undefined;
+        else if (pendingCell !== undefined) pendingCell.ended = true;
+        // The panel may have said that cells wait for it.
+        for (const listener of snapshotListeners) listener(snapshot);
         return;
       case "memory-refused":
         mountMemoryRefusedBanner(document);
