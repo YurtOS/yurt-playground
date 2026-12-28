@@ -573,10 +573,10 @@ device's own page, with a note, and the choice is shown only once the site pins
 a Go snapshot. Whenever its snapshot cannot be had or is refused, the home page
 boots the image as before, with a console note, and the Notebook and JupyterLab
 say that they cannot start; `?snapshot=0` always boots the image. Each snapshot
-records what is in that Linux, which the page shows above the terminal and the
-shell prints when it starts (it is also `/etc/motd`). A repeat visit takes the
-checked parts from the browser's cache (Cache API, keyed by each part's sha256)
-instead of downloading them again. See
+records what is in that Linux, which the page shows above the terminal (it is
+also `/etc/motd`). A repeat visit takes the checked parts from the browser's
+cache (Cache API, keyed by each part's sha256) instead of downloading them
+again. See
 [Downloads, memory and boot times](../README.md#downloads-memory-and-boot-times)
 for each one's size and the memory it needs.
 

@@ -1,5 +1,5 @@
 import { assertEquals } from "@std/assert";
-import { linuxRemark } from "../src/linux_remark.ts";
+import { linuxRemark, terminalGreeting } from "../src/linux_remark.ts";
 
 const release = (name: string, version: string) => ({
   name,
@@ -73,5 +73,22 @@ Deno.test("the remark names the tools the image has outside pkg, after the packa
   assertEquals(
     linuxRemark([...base, release("jq", "1.7")], ["zsh", "jq"]),
     "BusyBox shell, git 2.55.0, 2 more packages (pkg list); also zsh; no Python, no Jupyter",
+  );
+});
+
+Deno.test("the terminal's first line offers only what works in this sandbox", () => {
+  assertEquals(
+    terminalGreeting([release("python", "3.14.7")], true),
+    "Linux shell with Python. Try: ls, python3, sudo apt install git",
+  );
+  // No Python, git already there.
+  assertEquals(
+    terminalGreeting([release("git", "2.55.0")], true),
+    "Linux shell. Try: ls",
+  );
+  // No packages can be installed.
+  assertEquals(
+    terminalGreeting([release("python", "3.14.7")], false),
+    "Linux shell with Python. Try: ls, python3",
   );
 });
