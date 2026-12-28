@@ -10,7 +10,10 @@ import { SHORT_BUSY_WAITS_MS } from "./fetch_retry.ts";
 import {
   type Catalog,
   fetchWithProgress,
+  INSTALL_STALL_MS,
+  InstallStalled,
   loadCatalog,
+  type PackageHost,
   resolveSet,
   SetNotOffered,
 } from "./packages.ts";
@@ -18,9 +21,12 @@ import type { InstalledRelease } from "./installed_list.ts";
 import { parsePins, type Pins } from "./pins.ts";
 import { IndexUnreadable, keyReleases, layerKey } from "./python_layer.ts";
 import { siteUrl } from "./site_url.ts";
-import { TOOL_PACKAGES } from "./snapshot_pin.ts";
+import { BROWSER_PYTHON_PACKAGE, TOOL_PACKAGES } from "./snapshot_pin.ts";
 
 export { IndexUnreadable };
+
+/** Where the python-browser package has its interpreter. */
+export const BROWSER_PYTHON_PATH = "/usr/local/lib/yurt/python3-browser.wasm";
 
 /** The progress messages' label: "Python: downloading python 1.2 MiB of
  * 22.6 MiB". */
@@ -28,11 +34,68 @@ export const PYTHON_LABEL = "Python";
 
 /**
  * The Python set, in install order. numpy's and pyzmq's C extensions are
- * linked into python's interpreter, so the four are published together and
- * share one `yurt_N` build, the set's marker; the page installs the newest
- * build all four have, and never a set that is only partly published.
+ * linked into python's interpreter, and python-browser is that interpreter
+ * again, so the five are published together and share one `yurt_N` build,
+ * the set's marker; the page installs the newest build all five have, and
+ * never a set that is only partly published.
  */
-export const PYTHON_SET = ["python", "numpy", "pyzmq", "jupyter-kernel"];
+export const PYTHON_SET = [
+  "python",
+  "numpy",
+  "pyzmq",
+  "jupyter-kernel",
+  BROWSER_PYTHON_PACKAGE,
+];
+
+/** After an install of `set`: puts python-browser's interpreter in the place
+ * of python's, once `pkg` has verified and installed both: the same program,
+ * built for a browser's engine (yurt-ports ports/python-browser). Moved, not
+ * copied: the sandbox's files are the tab's memory. Answers whether python3 is
+ * now that build (or the set has none, as Go's): without it python3 is only
+ * slower, so a failure is no failed install, but not one to keep for later
+ * visits. Throws InstallStalled when the sandbox stops answering for
+ * `stallMs`, wherever in the run that is. */
+export async function useBrowserPython(
+  host: Pick<PackageHost, "stageAndRun">,
+  set: readonly string[],
+  stallMs = INSTALL_STALL_MS,
+): Promise<boolean> {
+  if (!set.includes(BROWSER_PYTHON_PACKAGE)) return true;
+  const giveUp = new AbortController();
+  let alive = () => {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Raced, not only signalled: the run reads the signal while its script
+  // runs, not while it starts or cleans up.
+  const stalled = new Promise<never>((_, reject) => {
+    alive = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        reject(new InstallStalled(PYTHON_LABEL, stallMs, true));
+        giveUp.abort();
+      }, stallMs);
+    };
+  });
+  alive();
+  try {
+    const { code, stderr } = await Promise.race([
+      host.stageAndRun(
+        [],
+        `[ ! -f ${BROWSER_PYTHON_PATH} ] || ` +
+          `sudo mv -f ${BROWSER_PYTHON_PATH} /usr/local/bin/python3`,
+        { alive, signal: giveUp.signal },
+      ),
+      stalled,
+    ]);
+    if (code !== 0) throw new Error(`mv exited with ${code}: ${stderr}`);
+    return true;
+  } catch (error) {
+    if (error instanceof InstallStalled) throw error;
+    console.warn("python3 stays the slower build:", error);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** The sealable CPython of the Suspend/Resume kernel, with all that kernel
  * needs of Python: the same `yurt_N` build as the set, never installed in a

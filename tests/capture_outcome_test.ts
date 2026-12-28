@@ -14,6 +14,7 @@ import {
   postCaptured,
   precompileLine,
   saveDownload,
+  zeroFreedLine,
 } from "../src/capture_outcome.ts";
 
 Deno.test("in a capture, any end of the boot but the captured file is a failed capture", () => {
@@ -322,5 +323,43 @@ Deno.test("a capture runs on the desktop page only; a phone or tablet page refus
   for (const platform of ["tablet", "phone"] as const) {
     const refusal = captureRefusal(platform);
     assertEquals(refusal?.includes(`as the ${platform}'s`), true, refusal);
+  }
+});
+
+Deno.test("a capture writes zeros over what its install deleted, and leaves nothing of them", async () => {
+  assertEquals(zeroFreedLine("go"), undefined);
+  // The line itself in a real shell, with sudo only running its command and
+  // rm keeping what it is given.
+  const dir = await Deno.makeTempDir();
+  try {
+    const line = zeroFreedLine("playwright")!
+      .replaceAll("/tmp/zero-freed", `${dir}/z`);
+    const run = async () =>
+      (await new Deno.Command("/bin/sh", {
+        args: ["-c", line],
+        env: { PATH: `${dir}/bin:${Deno.env.get("PATH")}` },
+      }).output()).code;
+    await Deno.mkdir(`${dir}/bin`);
+    await Deno.writeTextFile(`${dir}/bin/sudo`, '#!/bin/sh\nexec "$@"\n', {
+      mode: 0o755,
+    });
+    await Deno.writeTextFile(
+      `${dir}/bin/rm`,
+      `#!/bin/sh\nfor f in "$2"/*; do wc -c < "$f"; done > ${dir}/sizes\n` +
+        'exec /bin/rm "$@"\n',
+      { mode: 0o755 },
+    );
+    assertEquals(await run(), 0);
+    const sizes = (await Deno.readTextFile(`${dir}/sizes`)).trim().split(/\s+/);
+    assertEquals(sizes, Array(12).fill("1048576"));
+    assertEquals([...Deno.readDirSync(dir)].map((e) => e.name).sort(), [
+      "bin",
+      "sizes",
+    ]);
+    // A step that cannot write fails the capture.
+    await Deno.mkdir(`${dir}/z`);
+    assertEquals(await run() !== 0, true);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
   }
 });

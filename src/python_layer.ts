@@ -314,7 +314,7 @@ function releaseSpec(
 }
 
 /** The releases a layer key names; a version may hold a "+" of its own. */
-const keySpecs = (key: string) =>
+export const keySpecs = (key: string) =>
   key.slice(key.indexOf("/") + 1).split(/\+(?=[^@+]+@)/);
 
 /** The releases of `names` that layer key `key` names, as `catalog`'s

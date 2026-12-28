@@ -1585,12 +1585,12 @@ if grep -qx 'playground-slim.yurtimg' <<< "$image_assets"; then
     slim_json=$(jq --arg v "$slim_python_version" --arg b "$slim_python_build" '. + {python: {version: $v, build: $b}}' <<< "$slim_json")
     common=$(python_set_builds "$slim_python_version" "$slim_python_build") ||
       die "cannot read the Python set's packages from yurt-packages"
-    [ -n "$common" ] || die "yurt-packages has no complete Python set (python, numpy, pyzmq, jupyter-kernel, python-seal) at the slim image's python $slim_python_version-$slim_python_build, which pkg cannot replace: publish that build's set, or rebuild the image on the live one"
+    [ -n "$common" ] || die "yurt-packages has no complete Python set (python, numpy, pyzmq, jupyter-kernel, python-browser, python-seal) at the slim image's python $slim_python_version-$slim_python_build, which pkg cannot replace: publish that build's set, or rebuild the image on the live one"
     say "slim image: ships python $slim_python_version-$slim_python_build; the Python set complete with its seal at that build is live"
   else
     common=$(python_set_builds) ||
       die "yurt-packages has no Python set package: publish the Python set before pinning the slim image"
-    [ -n "$common" ] || die "yurt-packages has no complete Python set (python, numpy, pyzmq, jupyter-kernel, python-seal with one yurt_N build)"
+    [ -n "$common" ] || die "yurt-packages has no complete Python set (python, numpy, pyzmq, jupyter-kernel, python-browser, python-seal with one yurt_N build)"
     say "slim image: the newest Python set complete with its seal is $(tail -1 <<< "$common")"
   fi
 fi
@@ -1850,6 +1850,13 @@ capture_snapshots_in_ci() {
   rm -rf "$wt"
   git -C "$root" worktree prune
   git -C "$root" worktree add -q --detach "$wt" "$head" || die "cannot add a worktree for $branch"
+  # What [4] installed and the page's payload: the commit's hook boots and
+  # builds with them, and they are not in git.
+  local installed
+  for installed in artifacts/yurt_kernel.wasm artifacts/playground.yurtimg \
+    artifacts/playground-slim.yurtimg artifacts/image-chunks public/jupyter; do
+    [ ! -e "$root/$installed" ] || ln -s "$root/$installed" "$wt/$installed"
+  done
   # Fails closed: a merge that did not run (jq failed) must not leave the
   # pins as they were and look like "already on the branch".
   jq -s '.[0] + .[1]' "$wt/artifacts/pins.json" "$dl/snapshot-pins.json" > "$wt/artifacts/pins.json.new" \
