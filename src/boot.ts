@@ -832,7 +832,7 @@ async function restoreSealImage(
   const image = env.sealImage?.();
   if (image === undefined) return undefined;
   const { kernel } = await loaded;
-  env.show("restoring the sandbox");
+  env.show("restoring the machine");
   const started = performance.now();
   // The same host state as every other restore: the tab's platform and
   // memory plan, and the network's TCP backend (else a loaded sandbox

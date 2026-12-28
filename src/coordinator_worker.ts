@@ -672,7 +672,7 @@ async function captureSnapshot(
     packages: packagesHeld,
     remark: linuxRemark(packagesHeld, toolsHeld),
   };
-  post({ type: "status", text: "sealing the sandbox" });
+  post({ type: "status", text: "sealing the machine" });
   const started = performance.now();
   const image = await session.seal();
   const blob = await encodeSandboxSnapshot(
@@ -752,9 +752,9 @@ function sandboxFileDeps(): SandboxFileDeps {
       // turn's value, which must not be the (up to 2 GiB) seal.
       await installs(async () => {
         const seal = packageSession?.seal;
-        if (seal === undefined) throw new Error("no sandbox runs to save");
+        if (seal === undefined) throw new Error("no machine runs to save");
         sealing();
-        post({ type: "status", text: "saving the sandbox" });
+        post({ type: "status", text: "saving the machine" });
         image = await seal();
       });
       return image!;
@@ -947,7 +947,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
           type: "sandbox-done",
           action,
           outcome: "refused",
-          why: "the sandbox is still starting",
+          why: "the machine is still starting",
           ms: 0,
         }),
     );
@@ -1412,12 +1412,12 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       const why = sandboxStalled ? `${stalledWhy}; ` : "";
       bootError = undefined;
       env.term.write(
-        `\r\n[${why}starting a fresh sandbox ` +
+        `\r\n[${why}starting a fresh machine ` +
           "(this shell and its files go with the old one)]\r\n",
       );
-      post({ type: "status", text: "starting a fresh sandbox" });
+      post({ type: "status", text: "starting a fresh machine" });
       post({ type: "sandbox-fresh" });
-      dropSandbox("the sandbox was replaced by a fresh one");
+      dropSandbox("the machine was replaced by a fresh one");
       freshBoot = true;
       try {
         await lifecycle.start(begin);
@@ -1444,8 +1444,8 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
         // The old sandbox's shell is gone (sealed, or dropped now): its
         // screen stays, and the new shell starts below it. Not in an
         // install's turn: dropping it is what ends a hung pkg.
-        env.term.write("\r\n[restoring the sandbox]\r\n");
-        dropSandbox("the sandbox was replaced");
+        env.term.write("\r\n[restoring the machine]\r\n");
+        dropSandbox("the machine was replaced");
         sealBox = box;
         try {
           await lifecycle.start(begin);

@@ -7,13 +7,13 @@
     <!-- hosted -->
     <meta
       name="description"
-      content="A Linux sandbox that runs entirely in your browser tab: a shell, Python and Jupyter on Yurt, an original Linux-compatible kernel compiled to WebAssembly. No server runs your code. Also a native desktop app."
+      content="A Linux machine that runs entirely in your browser tab: a shell, Python and Jupyter on Yurt, an original Linux-compatible kernel compiled to WebAssembly. No server runs your code. Also a native desktop app."
     />
     <!-- /hosted -->
     <!-- server
     <meta
       name="description"
-      content="A Linux sandbox that runs entirely in your browser tab: a shell, Python and Jupyter on Yurt, an original Linux-compatible kernel compiled to WebAssembly. No server runs your code."
+      content="A Linux machine that runs entirely in your browser tab: a shell, Python and Jupyter on Yurt, an original Linux-compatible kernel compiled to WebAssembly. No server runs your code."
     />
     /server -->
     <!-- hosted -->
@@ -181,7 +181,7 @@
         display: none;
       }
       /* A phone or Go offers neither. */
-      .interfaces:not(:has(a:not([hidden]))) {
+      .interfaces:not(:has(:is(a, button):not([hidden]))) {
         display: none;
       }
       .content {
@@ -307,6 +307,7 @@
         padding: 8px 12px;
         border-bottom: 1px solid var(--rule);
       }
+      #save-sandbox[hidden] ~ #save-file-note,
       #more-tools[hidden],
       #try[hidden],
       #examples .check[hidden] {
@@ -575,7 +576,7 @@
         max-width: 70ch;
       }
 
-      /* Run it on your machine: one choice per platform down the left. */
+      /* Run it on your computer: one choice per platform down the left. */
       #install {
         position: relative;
         border: 1px solid var(--rule);
@@ -698,6 +699,25 @@
       }
       .strip[open] > summary h2::before {
         transform: rotate(90deg);
+      }
+      #save-file-note {
+        flex-basis: 100%;
+        margin: 0;
+        color: var(--muted);
+      }
+      /* A fold inside a section: the longer text, on demand. */
+      .more > summary {
+        cursor: pointer;
+        color: var(--sky);
+        margin: 0 0 10px;
+      }
+      .more:not([open]) > summary {
+        margin-bottom: 0;
+      }
+      .more > p,
+      .more > ul {
+        color: var(--muted);
+        max-width: 70ch;
       }
       .strip > summary .hint {
         color: var(--muted);
@@ -895,9 +915,9 @@
         </aside>
         <div class="content">
           <p id="another-tab-note" data-testid="another-tab-note" hidden>
-            Another tab of this site is already running a sandbox. Two share
-            this machine's CPU, so this boot will be much slower than the first;
-            use that tab, or close it first.
+            Another tab of this site is already running a machine. Two share
+            this computer's CPU, so this boot will be much slower than the
+            first; use that tab, or close it first.
           </p>
 
           <p
@@ -1010,7 +1030,7 @@
                   data-testid="upload-files"
                   class="bar-action"
                   hidden
-                  title="Copy files from this device into /home/user. A program built for the sandbox (a .wasm, a Go binary) or a #! script is made executable. You can also drop files on the terminal."
+                  title="Copy files from this device into /home/user. A program built for the machine (a .wasm, a Go binary) or a #! script is made executable. You can also drop files on the terminal."
                 >
                   Upload
                 </button>
@@ -1110,7 +1130,7 @@
                   id="net"
                   data-testid="net"
                   data-online="true"
-                  title="This tab's network state. The sandbox keeps working without it."
+                  title="This tab's network state. The machine keeps working without it."
                 >online</span>
               </div>
               <div id="more-tools" data-testid="more-tools" hidden>
@@ -1130,7 +1150,7 @@
                   data-testid="save-sandbox"
                   class="bar-action"
                   hidden
-                  title="Save this sandbox's files and installed packages as a .zip that this browser can load again later. The shell and Jupyter restart afterwards; running programs and Python variables are not kept. If the sandbox cannot be sealed (a process that will not stop), a fresh one replaces it: use Download home first for files you cannot lose."
+                  title="Save this machine's files and installed packages as a .zip that this browser can load again later. The shell and Jupyter restart afterwards; running programs and Python variables are not kept. If the machine cannot be sealed (a process that will not stop), a fresh one replaces it: use Download home first for files you cannot lose."
                 >
                   Save to a file
                 </button>
@@ -1140,10 +1160,14 @@
                   data-testid="load-sandbox"
                   class="bar-action"
                   hidden
-                  title="Replace this sandbox with one this browser saved with Save to a file. Only files saved in this browser load (clearing the site's data forgets them); any other file, a damaged one, or one from another Yurt version is refused, and nothing changes."
+                  title="Replace this machine with one this browser saved with Save to a file. Only files saved in this browser load (clearing the site's data forgets them); any other file, a damaged one, or one from another Yurt version is refused, and nothing changes."
                 >
                   Open a saved file
                 </button>
+                <p id="save-file-note" data-testid="save-file-note">
+                  A saved file opens only in this browser, and only until this
+                  site gets a new version of Yurt.
+                </p>
               </div>
               <div id="packages" data-testid="packages" hidden>
                 <p>
@@ -1224,15 +1248,15 @@
                   </p>
                 </div>
                 <div id="failed" data-testid="boot-failed" hidden>
-                  <h2 id="failed-title">The sandbox did not start</h2>
+                  <h2 id="failed-title">The machine did not start</h2>
                   <p data-why="tablet" hidden>
-                    This is a tablet, and the sandbox did not start here: tablet
+                    This is a tablet, and the machine did not start here: tablet
                     browsers give one tab little memory and few background
                     workers. Reload to try again, or open this page in a desktop
                     browser.
                   </p>
                   <p data-why="reloaded" hidden>
-                    The browser reloaded this tab while the sandbox was
+                    The browser reloaded this tab while the machine was
                     starting. That is what a browser does to a tab that outgrows
                     the memory it is allowed, and the boot needs a lot of it.
                     The last thing the page said before the reload:
@@ -1286,11 +1310,6 @@
               >
                 Install pandas
               </button>
-              <a
-                href="./jupyter/notebooks/index.html?path=suspend-resume.ipynb"
-                target="_blank"
-                data-testid="try-suspend"
-              >Close the tab and come back</a>
             </div>
             <nav
               class="interfaces"
@@ -1332,7 +1351,10 @@
                     <a href="./jupyter/lab/index.html" data-testid="choose-lab"
                     >JupyterLab</a>
                   </h3>
-                  <p>Several notebooks, files and a terminal side by side.</p>
+                  <p>
+                    Several notebooks and files side by side. It has no
+                    terminal.
+                  </p>
                 </article>
                 <article class="check">
                   <h3>
@@ -1387,7 +1409,7 @@
                   <h3>
                     <a href="#agent" data-testid="view-agent">AI agent</a>
                   </h3>
-                  <p>
+                  <p id="example-agent-text">
                     It works on a machine of its own, in place of the one here.
                   </p>
                 </article>
@@ -1411,11 +1433,11 @@
               aria-labelledby="install-title"
               data-view="install"
             >
-              <h2 id="install-title">Run it on your machine</h2>
+              <h2 id="install-title">Run it on your computer</h2>
               <p>
-                The same playground with the sandbox running natively: network
-                access, and a boot measured in seconds. Or the sandbox from a
-                shell, the way you would use <code>docker</code>.
+                The same machine, running natively and with network access. The
+                command line works like <code>docker</code>, and calls a machine
+                a sandbox.
               </p>
               <div id="install" data-testid="download-mac">
                 <!-- Each radio takes its accessible name from the visible group
@@ -1494,126 +1516,118 @@ yurt-playground</pre>
                 </div>
                 <div class="panel cli-mac">
                   <h3><code>yurt</code> on macOS</h3>
+                  <pre>brew install yurtos/tap/yurt</pre>
                   <p>
-                    <code>run</code>, <code>exec</code>, <code>ps</code>,
-                    <code>logs</code>, <code>cp</code>, <code>stop</code>,
-                    <code>kill</code>, <code>restart</code>, <code
-                    >commit</code>,
-                    <code>inspect</code>, <code>stats</code>, <code
-                    >images</code>,
-                    <code>pull</code>, <code>checkpoint</code>, <code
-                    >restore</code> — with ports, environment, a working
-                    directory and an interactive terminal; <code>commit</code>
-                    turns a sandbox you set up into an image to run again, and
-                    <code>restore</code> starts a copy of a running sandbox from
-                    its checkpoint, carrying on where it was. Install it with
-                    <a href="https://brew.sh/">Homebrew</a>, on Apple Silicon:
+                    With <a href="https://brew.sh/">Homebrew</a>, on Apple
+                    Silicon. Then:
                   </p>
-                  <pre>brew install yurtos/tap/yurt
-yurt pull playground                       # the image (about 56 MB), no account needed
+                  <pre>yurt pull playground                       # the image (about 56 MB), no account needed
 yurt run -it playground                    # a shell in the sandbox
-yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000
-yurt logs -f web                           # Ctrl-C leaves it running
+yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000</pre>
+                  <details class="more">
+                    <summary>More commands, and other ways to install</summary>
+                    <pre>yurt logs -f web                           # Ctrl-C leaves it running
 yurt stats --no-stream web                 # CPU % and memory, docker-stats style
 yurt cp ./notes.txt web:/home/user/        # curl http://127.0.0.1:8080/notes.txt
 yurt commit web my-image                   # yurt run my-image … starts from that disk
 yurt checkpoint web web.ckpt               # memory and processes; web keeps running
 yurt restore --name web2 -p 8081:8000 web.ckpt   # a copy that carries on from there
 yurt stop web web2</pre>
-                  <p>
-                    Everything the command needs is in the package; the daemon
-                    starts itself. <code>yurt --help</code> lists the verbs.
-                    Without Homebrew,
-                    <a
-                      href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-aarch64-apple-darwin.tar.gz"
-                    >download the archive</a>
-                    and run
-                    <code>tar -xf yurt-aarch64-apple-darwin.tar.gz &amp;&amp;
-                      sudo yurt/install.sh</code>.
-                    <a
-                      href="https://github.com/YurtOS/yurt-playground/blob/main/docs/BUILD_YOUR_OWN.md"
-                    >Build your own service</a>
-                    takes a Python, Go and Rust service through build, run,
-                    checkpoint and restore.
-                  </p>
+                    <p>
+                      <code>run</code>, <code>exec</code>, <code>ps</code>,
+                      <code>logs</code>, <code>cp</code>, <code>stop</code>,
+                      <code>kill</code>, <code>restart</code>, <code
+                      >commit</code>,
+                      <code>inspect</code>, <code>stats</code>, <code
+                      >images</code>,
+                      <code>pull</code>, <code>checkpoint</code>, <code
+                      >restore</code> — with ports, environment, a working
+                      directory and an interactive terminal; <code>commit</code>
+                      turns a sandbox you set up into an image to run again, and
+                      <code>restore</code> starts a copy of a running sandbox
+                      from its checkpoint, carrying on where it was.
+                    </p>
+                    <p>
+                      Everything the command needs is in the package; the daemon
+                      starts itself. <code>yurt --help</code> lists the verbs.
+                      Without Homebrew,
+                      <a
+                        href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-aarch64-apple-darwin.tar.gz"
+                      >download the archive</a>
+                      and run
+                      <code>tar -xf yurt-aarch64-apple-darwin.tar.gz &amp;&amp;
+                        sudo yurt/install.sh</code>.
+                      <a
+                        href="https://github.com/YurtOS/yurt-playground/blob/main/docs/BUILD_YOUR_OWN.md"
+                      >Build your own service</a>
+                      takes a Python, Go and Rust service through build, run,
+                      checkpoint and restore.
+                    </p>
+                  </details>
                 </div>
                 <div class="panel cli-linux">
                   <h3><code>yurt</code> on Linux</h3>
-                  <p>
-                    <code>run</code>, <code>exec</code>, <code>ps</code>,
-                    <code>logs</code>, <code>cp</code>, <code>stop</code>,
-                    <code>kill</code>, <code>restart</code>, <code
-                    >commit</code>,
-                    <code>inspect</code>, <code>stats</code>, <code
-                    >images</code>,
-                    <code>pull</code>, <code>checkpoint</code>, <code
-                    >restore</code> — with ports, environment, a working
-                    directory and an interactive terminal; <code>commit</code>
-                    turns a sandbox you set up into an image to run again, and
-                    <code>restore</code> starts a copy of a running sandbox from
-                    its checkpoint, carrying on where it was. Install it with
-                    apt, on Debian or Ubuntu with Linux 6.2 or newer, such as
-                    Ubuntu 24.04 (the lines up to <code>sudo tee</code> add the
-                    signing key and the package source, once):
-                  </p>
                   <pre>U=https://github.com/YurtOS/yurt-playground/releases/latest/download
 K=/usr/share/keyrings/yurt-archive-keyring.asc
 sudo curl -fsSLo $K $U/yurt-archive-keyring.asc
 echo "deb [signed-by=$K] $U/ ./" |
   sudo tee /etc/apt/sources.list.d/yurt.list
-sudo apt update &amp;&amp; sudo apt install yurt
-yurt pull playground                       # the image (about 56 MB), no account needed
+sudo apt update &amp;&amp; sudo apt install yurt</pre>
+                  <p>
+                    With apt, on Debian or Ubuntu with Linux 6.2 or newer, such
+                    as Ubuntu 24.04. The lines up to <code>sudo tee</code> add
+                    the signing key and the package source, once. Then:
+                  </p>
+                  <pre>yurt pull playground                       # the image (about 56 MB), no account needed
 yurt run -it playground                    # a shell in the sandbox
-yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000
-yurt logs -f web                           # Ctrl-C leaves it running
+yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000</pre>
+                  <details class="more">
+                    <summary>More commands, and other ways to install</summary>
+                    <pre>yurt logs -f web                           # Ctrl-C leaves it running
 yurt stats --no-stream web                 # CPU % and memory, docker-stats style
 yurt cp ./notes.txt web:/home/user/        # curl http://127.0.0.1:8080/notes.txt
 yurt commit web my-image                   # yurt run my-image … starts from that disk
 yurt checkpoint web web.ckpt               # memory and processes; web keeps running
 yurt restore --name web2 -p 8081:8000 web.ckpt   # a copy that carries on from there
 yurt stop web web2</pre>
-                  <p>
-                    Everything the command needs is in the package; the daemon
-                    starts itself. <code>yurt --help</code> lists the verbs.
-                    Without the package source, download the package for
-                    <a
-                      href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-x86_64-unknown-linux-gnu.deb"
-                    >x86_64</a>
-                    or
-                    <a
-                      href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-aarch64-unknown-linux-gnu.deb"
-                    >arm64</a>
-                    and run <code>sudo apt install ./yurt-*.deb</code>.
-                    <a
-                      href="https://github.com/YurtOS/yurt-playground/blob/main/docs/BUILD_YOUR_OWN.md"
-                    >Build your own service</a>
-                    takes a Python, Go and Rust service through build, run,
-                    checkpoint and restore.
-                  </p>
+                    <p>
+                      <code>run</code>, <code>exec</code>, <code>ps</code>,
+                      <code>logs</code>, <code>cp</code>, <code>stop</code>,
+                      <code>kill</code>, <code>restart</code>, <code
+                      >commit</code>,
+                      <code>inspect</code>, <code>stats</code>, <code
+                      >images</code>,
+                      <code>pull</code>, <code>checkpoint</code>, <code
+                      >restore</code> — with ports, environment, a working
+                      directory and an interactive terminal; <code>commit</code>
+                      turns a sandbox you set up into an image to run again, and
+                      <code>restore</code> starts a copy of a running sandbox
+                      from its checkpoint, carrying on where it was.
+                    </p>
+                    <p>
+                      Everything the command needs is in the package; the daemon
+                      starts itself. <code>yurt --help</code> lists the verbs.
+                      Without the package source, download the package for
+                      <a
+                        href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-x86_64-unknown-linux-gnu.deb"
+                      >x86_64</a>
+                      or
+                      <a
+                        href="https://github.com/YurtOS/yurt-playground/releases/latest/download/yurt-aarch64-unknown-linux-gnu.deb"
+                      >arm64</a>
+                      and run <code>sudo apt install ./yurt-*.deb</code>.
+                      <a
+                        href="https://github.com/YurtOS/yurt-playground/blob/main/docs/BUILD_YOUR_OWN.md"
+                      >Build your own service</a>
+                      takes a Python, Go and Rust service through build, run,
+                      checkpoint and restore.
+                    </p>
+                  </details>
                 </div>
               </div>
             </section>
             <!-- /hosted -->
 
-            <section
-              id="about"
-              class="strip"
-              data-view="about"
-              aria-labelledby="about-title"
-            >
-              <h2 id="about-title">About</h2>
-              <p class="lead" id="lead">
-                Yurt is an original Linux-compatible kernel compiled to
-                WebAssembly. This page runs a Linux sandbox on it inside this
-                browser tab: a shell, and on a desktop Python and Jupyter, with
-                no server running your code. It is meant for in-browser coding
-                environments, running AI-agent tools away from your machine,
-                offline notebooks, and sandboxes embedded in your own product.
-              </p>
-              <p id="linux-remark" data-testid="linux-remark" hidden>
-                This Linux: <span id="linux-remark-text"></span>
-              </p>
-            </section>
             <section
               class="strip"
               id="privacy"
@@ -1623,86 +1637,99 @@ yurt stop web web2</pre>
             >
               <h2 id="privacy-title">Privacy</h2>
               <!-- hosted -->
-              <p>
-                The sandbox runs in this tab, and what you do in it stays in
-                this browser unless you choose otherwise. What does leave it,
-                and where it goes:
+              <p id="privacy-short">
+                The machine runs in this browser tab, not on a server. What you
+                do in it stays in this browser, unless you turn on its network,
+                choose an OpenRouter model for the agent, or let a Playwright
+                program open sites. Cloudflare, which hosts this site, counts
+                page views without cookies, and packages you install come from
+                GitHub.
               </p>
-              <ul>
-                <li>
-                  <strong>Cloudflare</strong> hosts this site, and counts page
-                  views on it with Cloudflare Web Analytics, which sets no
-                  cookies. Previews and the desktop app count nothing. When you
-                  turn the sandbox's network on, Cloudflare Turnstile checks
-                  this browser before the relay lets it in.
-                </li>
-                <li>
-                  <strong>Yurt's relay</strong>, only when you turn the
-                  sandbox's network on: the sandbox's connections go out through
-                  it. It sees which names are looked up, which addresses are
-                  reached and how much data passes, not the contents (TLS is end
-                  to end).
-                </li>
-                <li>
-                  <strong>GitHub</strong> serves the package repository, from
-                  which the page reads the index and installs packages. A shared
-                  snapshot link also asks GitHub which snapshots this repository
-                  published, then downloads that snapshot from it.
-                </li>
-                <li>
-                  <strong>Hugging Face</strong> serves the in-tab model's
-                  weights, downloaded when you start the agent with that model.
-                  The model runs in this tab.
-                </li>
-                <li>
-                  <strong>OpenRouter</strong>, only when you choose an
-                  OpenRouter model for the agent: your task and what the agent
-                  sees in the sandbox (the output of its commands, the files it
-                  reads) go to OpenRouter under your account. Your OpenRouter
-                  key is kept in this browser and sent only to OpenRouter.
-                </li>
-                <li>
-                  <strong>The sites a Playwright program opens</strong>, only
-                  when you choose Playwright and allow it in the Yurt browser
-                  bridge extension's window: the program drives tabs in your
-                  browser, which load what it asks for, with your browser's
-                  sign-ins.
-                </li>
-              </ul>
-              <p>
-                Nothing else leaves the browser: the page's security policy lets
-                it connect only to this site and those sources. The sandbox's
-                files live in the tab's memory. What the page keeps between
-                visits stays in this browser's storage. It includes downloaded
-                packages, model weights and snapshot parts; the sealed sandboxes
-                of the agent (with its chat), the suspend/resume notebook and
-                the snapshot demo; the machine you save, its files included, and
-                the key that signs it; and your OpenRouter key. Clearing this
-                site's data in the browser removes all of it. The desktop app is
-                different: its sandbox runs natively on your machine and has the
-                network.
-              </p>
+              <details class="more" id="privacy-more">
+                <summary data-testid="privacy-toggle">
+                  What leaves this browser, and what it keeps
+                </summary>
+                <ul>
+                  <li>
+                    <strong>Cloudflare</strong> hosts this site, and counts page
+                    views on it with Cloudflare Web Analytics, which sets no
+                    cookies. Previews and the desktop app count nothing. When
+                    you turn the machine's network on, Cloudflare Turnstile
+                    checks this browser before the relay lets it in.
+                  </li>
+                  <li>
+                    <strong>Yurt's relay</strong>, only when you turn the
+                    machine's network on: the machine's connections go out
+                    through it. It sees which names are looked up, which
+                    addresses are reached and how much data passes, not the
+                    contents (TLS is end to end).
+                  </li>
+                  <li>
+                    <strong>GitHub</strong> serves the package repository, from
+                    which the page reads the index and installs packages. A
+                    shared snapshot link also asks GitHub which snapshots this
+                    repository published, then downloads that snapshot from it.
+                  </li>
+                  <li>
+                    <strong>Hugging Face</strong> serves the in-tab model's
+                    weights, downloaded when you start the agent with that
+                    model. The model runs in this tab.
+                  </li>
+                  <li>
+                    <strong>OpenRouter</strong>, only when you choose an
+                    OpenRouter model for the agent: your task and what the agent
+                    sees in the machine (the output of its commands, the files
+                    it reads) go to OpenRouter under your account. Your
+                    OpenRouter key is kept in this browser and sent only to
+                    OpenRouter.
+                  </li>
+                  <li>
+                    <strong>The sites a Playwright program opens</strong>, only
+                    when you choose Playwright and allow it in the Yurt browser
+                    bridge extension's window: the program drives tabs in your
+                    browser, which load what it asks for, with your browser's
+                    sign-ins.
+                  </li>
+                </ul>
+                <p>
+                  Nothing else leaves the browser: the page's security policy
+                  lets it connect only to this site and those sources. The
+                  machine's files live in the tab's memory. What the page keeps
+                  between visits stays in this browser's storage. It includes
+                  downloaded packages, model weights and snapshot parts; the
+                  sealed machines of the agent (with its chat), the
+                  suspend/resume notebook and the snapshot demo; the machine you
+                  save, its files included, and the key that signs it; and your
+                  OpenRouter key. Clearing this site's data in the browser
+                  removes all of it. The desktop app is different: its machine
+                  runs natively on your computer and has the network.
+                </p>
+              </details>
               <!-- /hosted -->
               <!-- server
-              <p>
-                The sandbox runs in this tab, and its files live in the tab's
-                memory. The page's security policy lets it connect only to the
-                server you opened it from, which is run by your organization or
-                whoever gave you its address, not by Yurt.
+              <p id="privacy-short">
+                The machine runs in this browser tab, and its files live in the
+                tab's memory. The page's security policy lets it connect only to
+                the server you opened it from, which is run by your organization
+                or whoever gave you its address, not by Yurt. That server can
+                see what the page asks it for and, when you turn the machine's
+                network on, which addresses it reaches.
               </p>
+              <details class="more" id="privacy-more">
+              <summary data-testid="privacy-toggle">What this server sees, and what this browser keeps</summary>
               <ul>
                 <li>
-                  <strong>This server</strong> sends the page, the sandbox and
+                  <strong>This server</strong> sends the page, the machine and
                   the packages you install, and can keep a record of those
                   requests.
                 </li>
                 <li>
-                  <strong>The sandbox's network</strong>, only when you turn it
+                  <strong>The machine's network</strong>, only when you turn it
                   on and only if this server offers it: connections go out
                   through this server. It sees which names are looked up, which
                   addresses are reached and how much data passes, and can read
                   whatever is not encrypted. A list of allowed names, if it has
-                  one, narrows what the sandbox can reach. It does not stop a
+                  one, narrows what the machine can reach. It does not stop a
                   program that is trying to send data out.
                 </li>
               </ul>
@@ -1710,13 +1737,37 @@ yurt stop web web2</pre>
                 What the page keeps between visits stays in this browser's
                 storage. It includes downloaded packages and snapshot parts;
                 notebooks and settings saved in Notebook and JupyterLab; the
-                sealed sandboxes of the suspend/resume notebook and the snapshot
+                sealed machines of the suspend/resume notebook and the snapshot
                 demo; the machine you save, its files included; and the key that signs
                 what you save. Clearing this site's data in the
                 browser removes all of it.
               </p>
+              </details>
               /server -->
             </section>
+            <details
+              class="strip"
+              id="about"
+              data-testid="about"
+              data-view="about"
+            >
+              <summary data-testid="about-toggle">
+                <h2 id="about-title">What Yurt is</h2>
+                <span class="hint"
+                >A Linux-compatible kernel in WebAssembly</span>
+              </summary>
+              <p class="lead" id="lead">
+                Yurt is an original Linux-compatible kernel compiled to
+                WebAssembly. This page runs a Linux machine on it inside this
+                browser tab: a shell, and on a desktop Python and Jupyter, with
+                no server running your code. It is meant for in-browser coding
+                environments, running AI-agent tools away from your computer,
+                offline notebooks, and machines embedded in your own product.
+              </p>
+              <p id="linux-remark" data-testid="linux-remark" hidden>
+                This Linux: <span id="linux-remark-text"></span>
+              </p>
+            </details>
             <details
               class="strip"
               id="proof"
@@ -1738,8 +1789,8 @@ yurt stop web web2</pre>
                 <article class="check">
                   <h3>Go offline, keep computing</h3>
                   <p>
-                    Start the sandbox and wait for the cell to say <code
-                    >ready</code>. After the sandbox is up, turn off Wi-Fi (or,
+                    Start the machine and wait for the cell to say <code
+                    >ready</code>. After the machine is up, turn off Wi-Fi (or,
                     in Chrome and Edge, pick
                     <kbd>Offline</kbd> in the developer tools' <kbd
                     >Network</kbd>
@@ -1758,7 +1809,7 @@ yurt stop web web2</pre>
                     Edge,
                     <kbd>Shift</kbd>+<kbd>Esc</kbd>; for Safari, macOS's
                     Activity Monitor, which lists each tab's web content
-                    process. Its memory climbs by hundreds of MB as the sandbox
+                    process. Its memory climbs by hundreds of MB as the machine
                     boots, and its CPU spikes when a cell runs.
                   </p>
                   <p>A thin client stays flat.</p>
@@ -1766,7 +1817,7 @@ yurt stop web web2</pre>
                 <article class="check">
                   <h3>See the workers</h3>
                   <p>
-                    While the sandbox runs, list the page's workers: in Chrome,
+                    While the machine runs, list the page's workers: in Chrome,
                     visit
                     <code>chrome://inspect/#workers</code> (in Edge,
                     <code>edge://inspect/#workers</code>); in Safari, the Web
@@ -1781,7 +1832,7 @@ yurt stop web web2</pre>
                     fetch only from this site and a few named sources: the
                     package repository on GitHub, Hugging Face for the agent's
                     in-tab model, OpenRouter when you run the agent there, and
-                    shared snapshots on GitHub. The sandbox itself has no
+                    shared snapshots on GitHub. The machine itself has no
                     network: when
                     <code>pkg</code> installs a package, this page fetches files
                     from the package repository for it, and only from there.
@@ -1789,10 +1840,10 @@ yurt stop web web2</pre>
                     <!-- server
                     A cell's code runs in this tab, not on the server. The
                     page's security policy lets it connect only to this server.
-                    With the sandbox's network off, the developer tools'
+                    With the machine's network off, the developer tools'
                     <kbd>Network</kbd> panel shows only files the page fetches
                     from it, such as packages and parts of the image. With it
-                    on, the sandbox's own connections go through there too.
+                    on, the machine's own connections go through there too.
                     /server -->
                   </p>
                 </article>
@@ -1837,7 +1888,7 @@ yurt stop web web2</pre>
                 >A notebook cell continues where it stopped</span>
               </summary>
               <p>
-                A sandbox can be sealed while it runs — the kernel's memory,
+                A machine can be sealed while it runs — the kernel's memory,
                 each program's memory and its unwound call stack — and brought
                 back later exactly where it was: no boot, no image to stage, no
                 program restarted. The
@@ -1858,10 +1909,10 @@ yurt stop web web2</pre>
                     >
                       suspend/resume notebook</a>. Its kernel is one CPython
                     3.14 process (the <em>Python 3 (Yurt, suspend/resume)</em>
-                    kernelspec), built so the sandbox can be sealed. Run the
+                    kernelspec), built so the machine can be sealed. Run the
                     cell that prints primes, press <kbd>Suspend</kbd> in the
                     panel at the bottom right: about 60 MB lands in IndexedDB in
-                    a quarter of a second and the sandbox is gone. Press <kbd
+                    a quarter of a second and the machine is gone. Press <kbd
                     >Resume</kbd>: the cell carries on at the next prime, in the
                     same output, with every variable intact. Interrupt works as
                     usual, and
@@ -1918,18 +1969,18 @@ yurt stop web web2</pre>
                   <h3>Building on it</h3>
                   <p>
                     In the browser, the kernel's JavaScript host seals and
-                    restores this page's sandboxes; that works today for
-                    programs built for it, one thread each, with no open
-                    sockets. That browser host is not public yet; if you want to
-                    build on it, see
+                    restores this page's machines; that works today for programs
+                    built for it, one thread each, with no open sockets. That
+                    browser host is not public yet; if you want to build on it,
+                    see
                     <a href="#partner">Help bring Yurt to customers</a> in
                     About.
                   </p>
                   <p>
-                    On your machine, the <code>yurt</code> command line does it
+                    On your computer, the <code>yurt</code> command line does it
                     now: <code>yurt checkpoint</code> and <code>yurt
                       restore</code> (see <em>Command line</em> under
-                    <a href="#install">Run it on your machine</a>).
+                    <a href="#install">Run it on your computer</a>).
                     <a
                       href="https://github.com/YurtOS/yurt-playground/blob/main/docs/BUILD_YOUR_OWN.md"
                     >Build your own service</a>
@@ -1937,7 +1988,7 @@ yurt stop web web2</pre>
                     it runs and starts copies from the checkpoint.
                   </p>
                   <p>
-                    To drive this page's sandbox from a program now, use
+                    To drive this page's machine from a program now, use
                     <code>window.yurt</code> (commands, files, status),
                     described in the
                     <a
@@ -1957,23 +2008,24 @@ yurt stop web web2</pre>
               data-view="about"
             >
               <summary data-testid="density-toggle">
-                <h2 id="density-title">Many sandboxes on one machine</h2>
+                <h2 id="density-title">Many machines on one server</h2>
                 <span class="hint"
                 >Development build, for the next <code>yurt</code>
                   release</span>
               </summary>
               <p>
-                On a server, <code>yurt</code> runs every sandbox as its own
-                process under one daemon. We measured how many idle sandboxes
-                fit on one machine and what happens when one of them misbehaves.
-                These numbers come from the development build (kernel and
-                sandbox at main, 22 November 2026), not from the current <code
-                >yurt</code> download; the changes behind them go into the next
+                On a server, <code>yurt</code> runs every machine (a sandbox, as
+                the command line calls it) as its own process under one daemon.
+                We measured how many idle sandboxes fit on one server and what
+                happens when one of them misbehaves. These numbers come from the
+                development build (kernel and sandbox at main, 22 November
+                2026), not from the current <code>yurt</code> download; the
+                changes behind them go into the next
                 <code>yurt</code> release. The shared image below is opt-in.
               </p>
               <div class="checks">
                 <article class="check">
-                  <h3>The machine</h3>
+                  <h3>The server</h3>
                   <p>
                     A Google Cloud t2a-standard-8 VM: 8 Arm (aarch64) cores and
                     32 GB of memory, Debian 13, with the sandboxes limited to 28
@@ -2031,13 +2083,15 @@ yurt stop web web2</pre>
             <!-- /hosted -->
 
             <!-- hosted -->
-            <section
+            <details
               class="strip"
               id="partner"
-              aria-labelledby="partner-title"
               data-view="about"
             >
-              <h2 id="partner-title">Help bring Yurt to customers</h2>
+              <summary>
+                <h2 id="partner-title">Help bring Yurt to customers</h2>
+                <span class="hint">We are looking for a business partner</span>
+              </summary>
               <p>
                 We're looking for a business partner to help identify customer
                 opportunities, build relationships, and bring Yurt to market.
@@ -2047,7 +2101,7 @@ yurt stop web web2</pre>
                 >ofersa@gmail.com</a>, or <a href="https://github.com/smarcd"
                 >Sunny</a> on GitHub.
               </p>
-            </section>
+            </details>
             <!-- /hosted -->
             <footer data-view="about">
               Yurt is an original Linux-compatible kernel compiled to

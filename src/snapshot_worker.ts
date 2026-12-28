@@ -170,7 +170,7 @@ async function restoreStored(
   stored: StoredSnapshot,
   size: { cols: number; rows: number },
 ): Promise<Live> {
-  post({ type: "status", text: "restoring the sandbox" });
+  post({ type: "status", text: "restoring the machine" });
   // The withheld syscall's 56-byte envelope starts with its number (i64).
   const envelope = stored.image.processes[0]?.continuation.checkpoint
     .envelope;

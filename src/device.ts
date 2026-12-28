@@ -200,7 +200,7 @@ export function chooseEnv(
     return {
       env: "python",
       note:
-        "The desktop app's sandbox installs Go itself (sudo pkg install go)",
+        "The desktop app's machine installs Go itself (sudo pkg install go)",
     };
   }
   if (platform !== "desktop") {
@@ -214,7 +214,7 @@ export function chooseEnv(
     return {
       env: "python",
       note:
-        "This site has no Go sandbox yet, so it sets up Python; sudo pkg install go works in its terminal",
+        "This site has no Go machine yet, so it sets up Python; sudo pkg install go works in its terminal",
     };
   }
   return { env: "go" };

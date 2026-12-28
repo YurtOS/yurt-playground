@@ -254,7 +254,7 @@ if (import.meta.main) {
     });
     const cellEnded = page.waitForFunction(
       () =>
-        /the sandbox was replaced/.test(
+        /the machine was replaced/.test(
           document.querySelector("[data-testid=notebook-output]")
             ?.textContent ?? "",
         ),
@@ -420,7 +420,7 @@ if (import.meta.main) {
     const fresh = await sandboxFile(page, () => chooseFile(page, broken));
     if (
       fresh.outcome !== "fresh" ||
-      !/the loaded sandbox did not start/.test(fresh.why ?? "")
+      !/the loaded machine did not start/.test(fresh.why ?? "")
     ) {
       throw new Error(
         `zeros.zip: not a fresh sandbox: ${JSON.stringify(fresh)}`,

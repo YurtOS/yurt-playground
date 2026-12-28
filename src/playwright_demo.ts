@@ -35,7 +35,7 @@ export const OPENED_NOTE =
 
 export const ASK_NOTE =
   "Playwright: the Yurt browser bridge opened a window asking whether this " +
-  "sandbox may drive this browser; answer it to go on";
+  "machine may drive this browser; answer it to go on";
 
 export const DENIED_NOTE =
   "Playwright: the bridge was not allowed to drive this browser; reload the " +
@@ -124,7 +124,7 @@ export async function setUpPlaywright(
     );
     if (!("code" in probe) || probe.code !== 0) {
       throw new Error(
-        "the sandbox's DevTools endpoint (127.0.0.1:9222) is not up",
+        "the machine's DevTools endpoint (127.0.0.1:9222) is not up",
       );
     }
     say(READY_NOTE);

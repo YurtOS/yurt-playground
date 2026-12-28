@@ -330,7 +330,7 @@ Deno.test("a loaded seal that does not start, or whose restore throws, gives way
     assertEquals(h.fresh.length, 1);
     const done = h.done();
     assertEquals(done.outcome, expect);
-    assert(/the loaded sandbox did not start/.test(done.why ?? ""), done.why);
+    assert(/the loaded machine did not start/.test(done.why ?? ""), done.why);
   }
 });
 
@@ -466,7 +466,7 @@ Deno.test("a file saved by an earlier playground (seal version 2) is refused by 
   for (const key of [TEST_KEY, null, OTHER_KEY]) {
     await refusedUntouched(
       await storedZip({ ...earlier, version: 2 }, memory, key),
-      /^This file was saved by an earlier version of the playground, whose saved sandboxes this one does not load \(holds a seal image of version 2; this page reads version 7 only\)$/,
+      /^This file was saved by an earlier version of the playground, whose saved machines this one does not load \(holds a seal image of version 2; this page reads version 7 only\)$/,
     );
   }
 });
@@ -482,7 +482,7 @@ Deno.test("a file of a later or unnamed seal version is refused as another versi
     await refusedUntouched(
       await storedZip(manifest, memory),
       new RegExp(
-        `^This file was saved by another version of the playground, whose saved sandboxes this one does not load \\(holds a seal image of version ${version}; this page reads version 7 only\\)$`,
+        `^This file was saved by another version of the playground, whose saved machines this one does not load \\(holds a seal image of version ${version}; this page reads version 7 only\\)$`,
       ),
     );
   }
@@ -494,7 +494,7 @@ Deno.test("a seal version whose text has a space or a `;` gets the plain refusal
     await refusedUntouched(
       await storedZip({ ...manifestFor(memory.byteLength), version }, memory),
       new RegExp(
-        `^not a sandbox snapshot this page loads: sandbox snapshot holds a seal image of version ${version}; this page reads version 7 only$`,
+        `^not a saved machine this page opens: sandbox snapshot holds a seal image of version ${version}; this page reads version 7 only$`,
       ),
     );
   }
@@ -709,7 +709,7 @@ Deno.test("a tab whose key is a session one says so when it cannot load a file",
   );
   assertEquals(h.done().outcome, "refused");
   assert(
-    /can't use this browser's saved-sandbox key/.test(h.done().why ?? ""),
+    /can't use this browser's saved-machine key/.test(h.done().why ?? ""),
     h.done().why,
   );
 });

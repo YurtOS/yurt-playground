@@ -85,7 +85,7 @@ function showOpenFromLauncher(): Promise<never> {
   document.body.replaceChildren(
     Object.assign(document.createElement("p"), {
       textContent:
-        "Open the playground from the Yurt Playground app (or run yurt-playground again): this tab has no access to the sandbox.",
+        "Open the playground from the Yurt Playground app (or run yurt-playground again): this tab has no access to the machine.",
     }),
   );
   return new Promise(() => {});
@@ -431,7 +431,7 @@ export async function bootNativePlayground(
    * typed at the prompt, as on a launcher older than the API. */
   api?: { token: string },
 ): Promise<PlaygroundSession> {
-  env.show("connecting to the sandbox");
+  env.show("connecting to the machine");
   const ws = await openSocket("/ws/tty", token);
   const encoder = new TextEncoder();
   const output = outputFanout(env.term);
@@ -463,7 +463,7 @@ export async function bootNativePlayground(
     controller.current.pty.close();
   };
   ws.onclose = () => {
-    if (!stopped) env.show("the sandbox went away");
+    if (!stopped) env.show("the machine went away");
     stop();
   };
   env.show("");

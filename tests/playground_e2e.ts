@@ -675,8 +675,8 @@ async function bootFailuresAreExplained(
     }
     expectPane(name, await readFailurePane(page), {
       status: "failed",
-      title: "The sandbox did not start",
-      notebook: "no sandbox",
+      title: "The machine did not start",
+      notebook: "no machine",
       start: true,
       why: ["error"],
       reason,
@@ -803,8 +803,8 @@ async function bootFailuresAreExplained(
     }
     expectPane(name, await readFailurePane(page), {
       status: "failed",
-      title: "The sandbox did not start",
-      notebook: "no sandbox",
+      title: "The machine did not start",
+      notebook: "no machine",
       start: true,
       why: [tablet ? "tablet" : "error"],
       reason,
@@ -862,8 +862,8 @@ async function bootFailuresAreExplained(
   await failed(page);
   expectPane("reloaded", await readFailurePane(page), {
     status: "failed",
-    title: "The sandbox did not start",
-    notebook: "no sandbox",
+    title: "The machine did not start",
+    notebook: "no machine",
     start: true,
     why: ["reloaded"],
     reason: "starting Jupyter",
