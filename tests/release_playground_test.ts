@@ -6041,6 +6041,7 @@ Deno.test("a refused pin on the branch after a recorded snapshot success keeps t
     assertEquals(f.code, 1, f.output);
     assertStringIncludes(f.output, "was refused by --check-pin");
     assertStringIncludes(f.output, "new --train");
+    assertStringIncludes(f.output, "takes all five from the capture");
     const steps = (await f.state()).steps;
     assertEquals(steps.snapshots.conclusion, "success");
     assertEquals(steps.snapshots.run_id, 77);
@@ -6055,6 +6056,16 @@ Deno.test("a refused pin on the branch after a recorded snapshot success keeps t
     // The reminder stays: nothing was captured into the pins.
     assertEquals(steps.snapshot.dropped, "old");
     assertEquals(await f.commits(), "1");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a refused pin on the branch with no capture recorded says that removing it captures all five", async () => {
+  const f = await snapshotStep(handReplaced, { checkExit: 3 });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "resume, which captures all five");
   } finally {
     await f.cleanup();
   }

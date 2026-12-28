@@ -588,8 +588,10 @@ merge prompt. When `--check-pin` keeps all five pins nothing is dispatched. To
 replace a snapshot by hand during a release, push its new pin to the pin PR's
 branch, with the README table that `deno run -A scripts/snapshot-table.ts`
 writes from it (the PR's checks compare the two), and `--resume`. `--check-pin`
-does not ask whether the pin's release exists: check that first with
-`deno run -A scripts/verify-snapshots.ts --live --kind K`. While the branch has
+does not ask whether the pin's release exists: check that first, in a checkout
+with the new pins, with
+`YURT_INSTALL_SNAPSHOT=1 scripts/install-pinned-artifacts.sh`, which downloads
+each snapshot and prints a `WARNING` for one it cannot get. While the branch has
 all five entries and `--check-pin` accepts each, the train keeps them, even when
 it recorded a capture. It stops when one is refused; when one is missing it uses
 the capture, which replaces all five. `--local-snapshots` keeps the manual flow

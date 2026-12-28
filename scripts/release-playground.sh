@@ -1885,7 +1885,7 @@ capture_snapshots_in_ci() {
       keep_snapshot_pin "$snapshot_wt" "${kind_of%%:*}" "${kind_of#*:}" \
         || die "$snapshot_error; fix that and $(resume_command)"
       [ "$snapshot_kept" = 1 ] \
-        || die "the ${kind_of%%:*} pin on $branch was refused by --check-pin (${snapshot_why:-no verdict}); the branch is unchanged. Put a pin it accepts on the branch and $(resume_command)$([ -n "$(step_get snapshots run_id)" ] || echo "; or, with no capture recorded for this train, remove that entry there and resume, which captures all five"), or start a new train with a new --train label"
+        || die "the ${kind_of%%:*} pin on $branch was refused by --check-pin (${snapshot_why:-no verdict}); the branch is unchanged. Put a pin it accepts on the branch and $(resume_command); or remove that entry there and resume, which $([ -n "$(step_get snapshots run_id)" ] && echo "takes all five from the capture this train recorded" || echo "captures all five"); or start a new train with a new --train label"
     done
     trap - EXIT
     snapshot_step_cleanup
