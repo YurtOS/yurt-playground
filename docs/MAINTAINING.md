@@ -586,15 +586,18 @@ publishes the `snapshot-<train>` prereleases), downloads the run's
 each with `--check-pin` and pushes the commit to the pin PR's branch, before the
 merge prompt. When `--check-pin` keeps all five pins nothing is dispatched. To
 replace a snapshot by hand during a release, push its new pin to the pin PR's
-branch and `--resume`: while the branch has all five entries and `--check-pin`
-accepts each, the train keeps them, even when it recorded a capture. It stops
-when one is refused; when one is missing it uses the capture, which replaces all
-five. `--local-snapshots` keeps the manual flow below (no dispatch; the train
-ends with the reminder to capture by hand). The workflow also runs on its own
-with `publish=false`: it uploads the zips and entries as workflow artifacts and
-`release-snapshot.ts --dry-run` only warns ("would refuse to publish") when the
-train's snapshot release already exists with another sha256; with `publish=true`
-that stays an error.
+branch, with the README table that `deno run -A scripts/snapshot-table.ts`
+writes from it (the PR's checks compare the two), and `--resume`. `--check-pin`
+does not ask whether the pin's release exists: check that first with
+`deno run -A scripts/verify-snapshots.ts --live --kind K`. While the branch has
+all five entries and `--check-pin` accepts each, the train keeps them, even when
+it recorded a capture. It stops when one is refused; when one is missing it uses
+the capture, which replaces all five. `--local-snapshots` keeps the manual flow
+below (no dispatch; the train ends with the reminder to capture by hand). The
+workflow also runs on its own with `publish=false`: it uploads the zips and
+entries as workflow artifacts and `release-snapshot.ts --dry-run` only warns
+("would refuse to publish") when the train's snapshot release already exists
+with another sha256; with `publish=true` that stays an error.
 
 Nobody has to run the snapshot checks for a release: `release-snapshot.ts`, in
 CI and by hand, restores its own capture in headless Chromium before it
