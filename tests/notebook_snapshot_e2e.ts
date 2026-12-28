@@ -11,6 +11,9 @@
  * scripts/install-pinned-artifacts.sh, and the site from jupyterlite/build.sh).
  * Skips without the CPython blob unless PLAYGROUND_REQUIRE_ARTIFACTS is set.
  *
+ * CI runs its two parts (PARTS) side by side, each named as the argument;
+ * without one, or with any other, everything runs.
+ *
  * On a site that pins a slim image the kernel runs the newest python-seal
  * instead, from the package repository (the live one, or
  * PLAYGROUND_SLIM_REPO=<dir> in the repository's layout). With
@@ -33,6 +36,11 @@ import { PACKAGE_REPO_URL } from "../src/packages.ts";
 import { Buffer } from "node:buffer";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** `start`: starts, restarts and the primes cell. `cells`: cells and output
+ * across a Suspend, and a newer release. Each opens the notebook itself.
+ * layout_test.ts checks that ci.yml runs every one. */
+const PARTS = ["start", "cells"];
 
 function fail(message: string): never {
   throw new Error(message);
@@ -62,6 +70,10 @@ async function waitForPanelState(
 }
 
 if (import.meta.main) {
+  const part = PARTS.find((name) => name === Deno.args[0]);
+  const runs = (name: string) => part === undefined || part === name;
+  console.log(`notebook snapshot e2e: part: ${part ?? "all"}`);
+  let scenesRun = 0;
   const pins = JSON.parse(
     await Deno.readTextFile(join(repoRoot, "artifacts/pins.json")),
   );
@@ -223,7 +235,7 @@ if (import.meta.main) {
   try {
     // A seal the guest's pkg does not verify is never run.
     const tampered = Deno.env.get("PLAYGROUND_SLIM_REPO_TAMPERED");
-    if (slim && tampered !== undefined) {
+    if (slim && runs("start") && tampered !== undefined) {
       const other = await browser.newContext();
       await other.route("https://raw.githubusercontent.com/**", async (r) => {
         const url = r.request().url();
@@ -269,7 +281,7 @@ if (import.meta.main) {
     // second visit, with nothing suspended, starts without pkg (#540). Nor is
     // the index it reads then: its number must not reach the stored image,
     // which every start under a real, lower one would refuse to touch.
-    if (slim) {
+    if (slim && runs("start")) {
       await context.addInitScript(() => {
         const said: string[] = [];
         Object.assign(globalThis, { yurtPanelSaid: said });
@@ -517,145 +529,10 @@ if (import.meta.main) {
       );
       await visit.close();
       console.log("notebook snapshot e2e: a failed start was tried again");
+      scenesRun++;
     }
 
     let page = await openNotebook();
-
-    // A shell command, suspended while it runs, finishes once resumed.
-    const second = () => page.locator(".jp-CodeCell").nth(1);
-    const secondCode = await second().locator(".cm-content").innerText();
-    await second().locator(".cm-content").fill(
-      "import subprocess; subprocess.run('for i in 1 2 3 4 5 6; do echo tick $i; sleep 1; done; uname', shell=True, capture_output=True, text=True).stdout",
-    );
-    await page.keyboard.press("Shift+Enter");
-    await page.waitForTimeout(2_000);
-    await page.locator(".yurt-snapshot-suspend").click();
-    await waitForPanelState(page, "suspended", 60_000);
-    await page.locator(".yurt-snapshot-resume").click();
-    await waitForPanelState(page, "running", 60_000);
-    await page.waitForFunction(
-      () =>
-        document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
-          ".jp-OutputArea",
-        )?.textContent?.includes(
-          "tick 1\\ntick 2\\ntick 3\\ntick 4\\ntick 5\\ntick 6\\nLinux",
-        ) === true,
-      undefined,
-      { timeout: 60_000 },
-    ).catch(async () =>
-      fail(
-        `the shell command did not finish after a resume: ${await second()
-          .innerText()} (panel: ${await page.locator(".yurt-snapshot-panel")
-          .innerText()})`,
-      )
-    );
-    await second().locator(".cm-content").fill(secondCode);
-    console.log(
-      "notebook snapshot e2e: a shell command finished after suspend and resume",
-    );
-
-    // Run the primes cell.
-    await page.locator(".jp-CodeCell").first().click();
-    await page.keyboard.press("Shift+Enter");
-    await primesAtLeast(page, 5, 120_000);
-
-    // The first periodic seal adds a line to the panel; Suspend must not move
-    // from under the pointer for it.
-    const suspendBox = () =>
-      page.locator(".yurt-snapshot-suspend").boundingBox();
-    const boxBefore = await suspendBox();
-
-    // Close the tab once a periodic seal has landed; reopen the notebook:
-    // the sandbox is restored from that seal, the plugin re-runs the cell
-    // the guest never stopped running, and it continues -- numbering
-    // unbroken, the primes printed before the seal shown again first.
-    // One sealed since: the shell cell's own seals do not hold this cell.
-    const running = Date.now();
-    await page.waitForFunction(
-      (since) =>
-        Number(
-          document.querySelector<HTMLElement>(".yurt-snapshot-panel")?.dataset
-            .sealedAt,
-        ) > since,
-      running,
-      { timeout: 60_000 },
-    );
-    const boxAfter = await suspendBox();
-    if (JSON.stringify(boxBefore) !== JSON.stringify(boxAfter)) {
-      fail(
-        `the Suspend button moved: ${JSON.stringify(boxBefore)} to ${
-          JSON.stringify(boxAfter)
-        }`,
-      );
-    }
-    const atClose = await primesPrinted(page);
-    await page.close();
-    console.log(
-      `notebook snapshot e2e: tab closed at prime #${atClose.at(-1)}`,
-    );
-    page = await openNotebook();
-    await page.waitForFunction(
-      () =>
-        document.querySelector(".yurt-snapshot-state")?.textContent?.includes(
-          "resumed from",
-        ) === true,
-      undefined,
-      { timeout: 60_000 },
-    );
-    await primesAtLeast(page, atClose.length + 3, 120_000);
-    const afterReopen = await primesPrinted(page);
-    if (afterReopen.join(",") !== afterReopen.map((_, i) => i + 1).join(",")) {
-      fail(`the primes are not consecutive after reopening: ${afterReopen}`);
-    }
-    console.log(
-      `notebook snapshot e2e: reopened and reached prime #${
-        afterReopen.at(-1)
-      } with no button pressed`,
-    );
-
-    // Suspend: sealed and torn down; the cell's output stops growing.
-    await page.locator(".yurt-snapshot-suspend").click();
-    await waitForPanelState(page, "suspended", 60_000);
-    const atSuspend = await primesPrinted(page);
-    await page.waitForTimeout(3_000);
-    const whileSuspended = await primesPrinted(page);
-    if (whileSuspended.length !== atSuspend.length) {
-      fail("the cell kept printing while the sandbox was suspended");
-    }
-    console.log(
-      `notebook snapshot e2e: suspended at prime #${atSuspend.at(-1)}`,
-    );
-
-    // Resume: the same cell continues, numbering unbroken.
-    await page.locator(".yurt-snapshot-resume").click();
-    await waitForPanelState(page, "running", 120_000);
-    await page.waitForFunction(
-      (before) =>
-        (document.querySelectorAll(".jp-CodeCell")[0]?.querySelector(
-          ".jp-OutputArea",
-        )?.textContent?.match(/prime #/g)?.length ?? 0) >= before + 3,
-      atSuspend.length,
-      { timeout: 120_000 },
-    );
-    const afterResume = await primesPrinted(page);
-    const expected = afterResume.map((_, i) => i + 1);
-    if (afterResume.join(",") !== expected.join(",")) {
-      fail(`the primes are not consecutive after resume: ${afterResume}`);
-    }
-    console.log(
-      `notebook snapshot e2e: resumed and reached prime #${afterResume.at(-1)}`,
-    );
-
-    // Interrupt ends the cell; the variables survived the round trip.
-    await page.locator('[data-jp-item-name="interrupt"] button').click();
-    await page.waitForFunction(
-      () =>
-        document.querySelectorAll(".jp-CodeCell")[0]?.querySelector(
-          ".jp-OutputArea",
-        )?.textContent?.includes("KeyboardInterrupt") === true,
-      undefined,
-      { timeout: 60_000 },
-    );
     /** A cell's error shows before the cell ends, and JupyterLite drops,
      * without a word, a cell already waiting when one ends in an error. */
     const cellEnds = (cell: number) =>
@@ -665,79 +542,222 @@ if (import.meta.main) {
             ?.querySelector(".jp-InputPrompt")?.textContent?.includes("*"),
         cell,
       );
-    await cellEnds(0);
-    const total = (await primesPrinted(page)).length;
-    await page.locator(".jp-CodeCell").nth(1).click();
-    await page.keyboard.press("Shift+Enter");
-    await page.waitForFunction(
-      (count) =>
-        document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
-          ".jp-OutputArea",
-        )?.textContent?.includes(`(${count}, [`) === true,
-      total,
-      { timeout: 60_000 },
-    );
-    console.log(
-      "notebook snapshot e2e: state survived suspend, resume and interrupt",
-    );
 
-    // Suspend pressed while a periodic seal waits on a cell that computes in
-    // silence. The seals come 10 s after the cell starts, so the cell sleeps
-    // up to that and then computes; its end asks for one more seal, and the
-    // Suspend must still land.
-    await page.locator(".jp-CodeCell").nth(1).locator(".cm-content").fill(
-      "import time; time.sleep(9.5); sum(i * i for i in range(40_000_000))",
-    );
-    await page.keyboard.press("Shift+Enter");
-    await page.waitForTimeout(10_500);
-    await page.locator(".yurt-snapshot-suspend").click();
-    await waitForPanelState(page, "suspended", 60_000).catch(async () =>
-      fail(
-        `a Suspend during a silent cell was dropped (panel: ${await page
-          .locator(".yurt-snapshot-panel").innerText()})`,
-      )
-    );
-    await page.locator(".yurt-snapshot-resume").click();
-    await waitForPanelState(page, "running", 60_000);
-    await page.waitForFunction(
-      () =>
-        document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
-          ".jp-OutputArea",
-        )?.textContent?.includes("21333332533333340000000") === true,
-      undefined,
-      { timeout: 120_000 },
-    );
-    console.log("notebook snapshot e2e: suspended during a silent cell");
+    if (runs("start")) {
+      // A shell command, suspended while it runs, finishes once resumed.
+      const second = () => page.locator(".jp-CodeCell").nth(1);
+      const secondCode = await second().locator(".cm-content").innerText();
+      await second().locator(".cm-content").fill(
+        "import subprocess; subprocess.run('for i in 1 2 3 4 5 6; do echo tick $i; sleep 1; done; uname', shell=True, capture_output=True, text=True).stdout",
+      );
+      await page.keyboard.press("Shift+Enter");
+      await page.waitForTimeout(2_000);
+      await page.locator(".yurt-snapshot-suspend").click();
+      await waitForPanelState(page, "suspended", 60_000);
+      await page.locator(".yurt-snapshot-resume").click();
+      await waitForPanelState(page, "running", 60_000);
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
+            ".jp-OutputArea",
+          )?.textContent?.includes(
+            "tick 1\\ntick 2\\ntick 3\\ntick 4\\ntick 5\\ntick 6\\nLinux",
+          ) === true,
+        undefined,
+        { timeout: 60_000 },
+      ).catch(async () =>
+        fail(
+          `the shell command did not finish after a resume: ${await second()
+            .innerText()} (panel: ${await page.locator(".yurt-snapshot-panel")
+            .innerText()})`,
+        )
+      );
+      await second().locator(".cm-content").fill(secondCode);
+      console.log(
+        "notebook snapshot e2e: a shell command finished after suspend and resume",
+      );
 
-    // Restart while a Suspend waits: the Suspend is dropped with the guest it
-    // was for, and the restarted kernel runs cells.
-    await second().locator(".cm-content").fill(
-      "sum(i * i for i in range(2_000_000_000))",
-    );
-    await page.keyboard.press("Shift+Enter");
-    await page.waitForTimeout(1_000);
-    await page.locator(".yurt-snapshot-suspend").click();
-    await page.waitForTimeout(500);
-    await page.locator('[data-jp-item-name="restart"] button').click();
-    await page.locator(".jp-Dialog .jp-mod-accept").click();
-    await waitForPanelState(page, "running", 60_000);
-    await second().locator(".cm-content").fill("print('restarted', 6 * 7)");
-    await page.keyboard.press("Shift+Enter");
-    await page.waitForFunction(
-      () =>
-        document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
-          ".jp-OutputArea",
-        )?.textContent?.includes("restarted 42") === true,
-      undefined,
-      { timeout: 40_000 },
-    ).catch(async () =>
-      fail(
-        `no cell runs after a restart during a Suspend (panel: ${await page
-          .locator(".yurt-snapshot-panel").innerText()})`,
-      )
-    );
-    await waitForPanelState(page, "running", 1_000);
-    console.log("notebook snapshot e2e: restarted while a Suspend waited");
+      // Run the primes cell.
+      await page.locator(".jp-CodeCell").first().click();
+      await page.keyboard.press("Shift+Enter");
+      await primesAtLeast(page, 5, 120_000);
+
+      // The first periodic seal adds a line to the panel; Suspend must not move
+      // from under the pointer for it.
+      const suspendBox = () =>
+        page.locator(".yurt-snapshot-suspend").boundingBox();
+      const boxBefore = await suspendBox();
+
+      // Close the tab once a periodic seal has landed; reopen the notebook:
+      // the sandbox is restored from that seal, the plugin re-runs the cell
+      // the guest never stopped running, and it continues -- numbering
+      // unbroken, the primes printed before the seal shown again first.
+      // One sealed since: the shell cell's own seals do not hold this cell.
+      const running = Date.now();
+      await page.waitForFunction(
+        (since) =>
+          Number(
+            document.querySelector<HTMLElement>(".yurt-snapshot-panel")?.dataset
+              .sealedAt,
+          ) > since,
+        running,
+        { timeout: 60_000 },
+      );
+      const boxAfter = await suspendBox();
+      if (JSON.stringify(boxBefore) !== JSON.stringify(boxAfter)) {
+        fail(
+          `the Suspend button moved: ${JSON.stringify(boxBefore)} to ${
+            JSON.stringify(boxAfter)
+          }`,
+        );
+      }
+      const atClose = await primesPrinted(page);
+      await page.close();
+      console.log(
+        `notebook snapshot e2e: tab closed at prime #${atClose.at(-1)}`,
+      );
+      page = await openNotebook();
+      await page.waitForFunction(
+        () =>
+          document.querySelector(".yurt-snapshot-state")?.textContent?.includes(
+            "resumed from",
+          ) === true,
+        undefined,
+        { timeout: 60_000 },
+      );
+      await primesAtLeast(page, atClose.length + 3, 120_000);
+      const afterReopen = await primesPrinted(page);
+      if (
+        afterReopen.join(",") !== afterReopen.map((_, i) => i + 1).join(",")
+      ) {
+        fail(`the primes are not consecutive after reopening: ${afterReopen}`);
+      }
+      console.log(
+        `notebook snapshot e2e: reopened and reached prime #${
+          afterReopen.at(-1)
+        } with no button pressed`,
+      );
+
+      // Suspend: sealed and torn down; the cell's output stops growing.
+      await page.locator(".yurt-snapshot-suspend").click();
+      await waitForPanelState(page, "suspended", 60_000);
+      const atSuspend = await primesPrinted(page);
+      await page.waitForTimeout(3_000);
+      const whileSuspended = await primesPrinted(page);
+      if (whileSuspended.length !== atSuspend.length) {
+        fail("the cell kept printing while the sandbox was suspended");
+      }
+      console.log(
+        `notebook snapshot e2e: suspended at prime #${atSuspend.at(-1)}`,
+      );
+
+      // Resume: the same cell continues, numbering unbroken.
+      await page.locator(".yurt-snapshot-resume").click();
+      await waitForPanelState(page, "running", 120_000);
+      await page.waitForFunction(
+        (before) =>
+          (document.querySelectorAll(".jp-CodeCell")[0]?.querySelector(
+            ".jp-OutputArea",
+          )?.textContent?.match(/prime #/g)?.length ?? 0) >= before + 3,
+        atSuspend.length,
+        { timeout: 120_000 },
+      );
+      const afterResume = await primesPrinted(page);
+      const expected = afterResume.map((_, i) => i + 1);
+      if (afterResume.join(",") !== expected.join(",")) {
+        fail(`the primes are not consecutive after resume: ${afterResume}`);
+      }
+      console.log(
+        `notebook snapshot e2e: resumed and reached prime #${
+          afterResume.at(-1)
+        }`,
+      );
+
+      // Interrupt ends the cell; the variables survived the round trip.
+      await page.locator('[data-jp-item-name="interrupt"] button').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(".jp-CodeCell")[0]?.querySelector(
+            ".jp-OutputArea",
+          )?.textContent?.includes("KeyboardInterrupt") === true,
+        undefined,
+        { timeout: 60_000 },
+      );
+      await cellEnds(0);
+      const total = (await primesPrinted(page)).length;
+      await page.locator(".jp-CodeCell").nth(1).click();
+      await page.keyboard.press("Shift+Enter");
+      await page.waitForFunction(
+        (count) =>
+          document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
+            ".jp-OutputArea",
+          )?.textContent?.includes(`(${count}, [`) === true,
+        total,
+        { timeout: 60_000 },
+      );
+      console.log(
+        "notebook snapshot e2e: state survived suspend, resume and interrupt",
+      );
+
+      // Suspend pressed while a periodic seal waits on a cell that computes in
+      // silence. The seals come 10 s after the cell starts, so the cell sleeps
+      // up to that and then computes; its end asks for one more seal, and the
+      // Suspend must still land.
+      await page.locator(".jp-CodeCell").nth(1).locator(".cm-content").fill(
+        "import time; time.sleep(9.5); sum(i * i for i in range(40_000_000))",
+      );
+      await page.keyboard.press("Shift+Enter");
+      await page.waitForTimeout(10_500);
+      await page.locator(".yurt-snapshot-suspend").click();
+      await waitForPanelState(page, "suspended", 60_000).catch(async () =>
+        fail(
+          `a Suspend during a silent cell was dropped (panel: ${await page
+            .locator(".yurt-snapshot-panel").innerText()})`,
+        )
+      );
+      await page.locator(".yurt-snapshot-resume").click();
+      await waitForPanelState(page, "running", 60_000);
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
+            ".jp-OutputArea",
+          )?.textContent?.includes("21333332533333340000000") === true,
+        undefined,
+        { timeout: 120_000 },
+      );
+      console.log("notebook snapshot e2e: suspended during a silent cell");
+
+      // Restart while a Suspend waits: the Suspend is dropped with the guest it
+      // was for, and the restarted kernel runs cells.
+      await second().locator(".cm-content").fill(
+        "sum(i * i for i in range(2_000_000_000))",
+      );
+      await page.keyboard.press("Shift+Enter");
+      await page.waitForTimeout(1_000);
+      await page.locator(".yurt-snapshot-suspend").click();
+      await page.waitForTimeout(500);
+      await page.locator('[data-jp-item-name="restart"] button').click();
+      await page.locator(".jp-Dialog .jp-mod-accept").click();
+      await waitForPanelState(page, "running", 60_000);
+      await second().locator(".cm-content").fill("print('restarted', 6 * 7)");
+      await page.keyboard.press("Shift+Enter");
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(".jp-CodeCell")[1]?.querySelector(
+            ".jp-OutputArea",
+          )?.textContent?.includes("restarted 42") === true,
+        undefined,
+        { timeout: 40_000 },
+      ).catch(async () =>
+        fail(
+          `no cell runs after a restart during a Suspend (panel: ${await page
+            .locator(".yurt-snapshot-panel").innerText()})`,
+        )
+      );
+      await waitForPanelState(page, "running", 1_000);
+      console.log("notebook snapshot e2e: restarted while a Suspend waited");
+      scenesRun++;
+    }
 
     // The panel while suspended, resumed and restarted (#541).
     const cellTwo = () => page.locator(".jp-CodeCell").nth(1);
@@ -1226,7 +1246,7 @@ print("cell " + "ended")`;
     };
 
     for (
-      const scene of [
+      const scene of !runs("cells") ? [] : [
         suspendedCell,
         interruptedCell,
         interruptedQueue,
@@ -1244,12 +1264,13 @@ print("cell " + "ended")`;
       ]
     ) {
       await scene();
+      scenesRun++;
     }
 
     // A newer release is published: a suspend made on the older one, whose
     // releases the repository still offers, resumes on the older one (#492).
     const next = Deno.env.get("PLAYGROUND_SLIM_REPO_NEXT");
-    if (slim && next !== undefined) {
+    if (slim && runs("cells") && next !== undefined) {
       await page.locator(".jp-CodeCell").first().click();
       await page.keyboard.press("Shift+Enter");
       await primesAtLeast(page, 3, 120_000);
@@ -1310,6 +1331,7 @@ print("cell " + "ended")`;
         "notebook snapshot e2e: a Restart after a failed one moved to the newer release",
       );
     }
+    if (scenesRun === 0) fail(`part ${part} ran no scene`);
   } finally {
     await browser.close();
     await server.shutdown();
