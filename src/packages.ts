@@ -1211,9 +1211,12 @@ export type InstallRequest =
 export class SetNotOffered extends Error {}
 
 /** The newest complete set: for each `yurt_N` build every package in
- * `names` has (unyanked, in a release the page can read), the highest N
- * wins, and each package's release with that build (the highest version,
- * should there be several). A set only partly published is never chosen.
+ * `names` has (unyanked, in a release the page can read), each package's
+ * release with that build (the highest version, should there be several).
+ * The highest N wins, whatever the versions: N is all that says packages were
+ * built together. A set only partly published is never chosen. One package on
+ * its own has no set to keep to: its newest version wins, then the highest N,
+ * because a new version's builds may count from yurt_0 again.
  *
  * Members already `installed` (pkg's installed list) pin it: pkg never
  * replaces an installed package, so the set is the one at their build,
@@ -1275,8 +1278,8 @@ export function resolveSet(
   }
   const newest = Math.max(...common);
   return names.map((name, i) => {
-    const tool = TOOL_PACKAGES.includes(name);
-    const candidates = tool
+    const alone = members.length === 1 || TOOL_PACKAGES.includes(name);
+    const candidates = alone
       ? byName[i]
       : byName[i].filter((v) => buildNumber(v.build) === newest);
     if (candidates.length === 0) {
