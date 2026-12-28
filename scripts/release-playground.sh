@@ -337,8 +337,8 @@ refuse_desktop_inputs() {
   done
 }
 if [ "$kernel_only" = 1 ] && [ "$resume" = 0 ]; then
-  [ "$browser_only$pins_only$rebuild_native" = 000 ] && [ -z "$image_release$seal_release$host_release$cli_release$ports_sha" ] \
-    || die "--kernel-only keeps the pinned image and repacks the pinned host and CLI: it goes with --kernel-sha, --sandbox-sha, --train and --validate only"
+  [ "$browser_only$pins_only$rebuild_native" = 000 ] && [ -z "$kernel_wasm_release$image_release$seal_release$host_release$cli_release$ports_sha" ] \
+    || die "--kernel-only keeps the pinned image and repacks the pinned host and CLI: it takes no --browser-only, --pins-only, --rebuild-native or --ports-sha, and no release"
   [ -n "$kernel_sha" ] || die "--kernel-only needs --kernel-sha: the commit with the kernel fixes"
 fi
 refuse_desktop_inputs
@@ -659,6 +659,11 @@ if [ "$browser_only" = 1 ] && [ -z "$sandbox_sha" ]; then
 fi
 sandbox_sha=$(resolve_sha "$sandbox_dir" "$sandbox_sha" sandbox-sha)
 if [ "$kernel_only" = 1 ] && [ "$resume" = 0 ]; then
+  # After a browser-only train the pinned host and CLI are of an older kernel
+  # and image: there is no package to repack for this image.
+  pinned_kernel=$(jq -r '.kernelWasm.rev // ""' "$root/artifacts/pins.json")
+  [ -n "$pinned_kernel" ] && [ "$(jq -r '.desktopHost.kernelRev // ""' "$root/artifacts/pins.json")" = "$pinned_kernel" ] \
+    || die "artifacts/pins.json pins a host and CLI of another kernel than its page's (${pinned_kernel:-none}), as after a browser-only train: cut a full train"
   image_release=$(jq -r 'select(.image.release) | "\(.image.releaseRepo // "YurtOS/yurt-packages")@\(.image.release)"' "$root/artifacts/pins.json")
   # The train that built the binaries: a repacked host's own train built none.
   reuse_train=$(jq -r '.desktopHost.binariesTrain // .desktopHost.train // ""' "$root/artifacts/pins.json")
@@ -673,7 +678,7 @@ else
   ports_sha=$(resolve_sha "$ports_dir" "$ports_sha" ports-sha)
 fi
 say "kernel  $kernel_sha"
-say "ports   $ports_sha$( [ -n "$image_release" ] && echo " (the image is $image_release, cut by hand)")"
+say "ports   $ports_sha$( [ -n "$image_release" ] && echo " (the image is $image_release, $( [ "$kernel_only" = 1 ] && echo "as pinned" || echo "cut by hand"))")"
 say "sandbox $sandbox_sha$( [ "$browser_only" = 1 ] && echo " (browser-only: the pinned desktop host and CLI, carried through)")"
 
 # ---- the train label -----------------------------------------------------
@@ -876,10 +881,11 @@ on_main() {
   git -C "$1" merge-base --is-ancestor "$2" origin/main 2>/dev/null
 }
 # kernel_ok: the kernel commit is one a real train may take: on main, or for a
-# kernel-only train, kernel fixes on a released kernel.
+# kernel-only train, fixes on the pinned kernel (a train that resumes has
+# compared it with the pins already).
 kernel_ok() {
-  on_main "$kernel_dir" "$kernel_sha" \
-    || { [ "$kernel_only" = 1 ] && kernel_fixes_only "$kernel_dir" "$kernel_sha"; }
+  if on_main "$kernel_dir" "$kernel_sha"; then [ "$kernel_only" = 0 ] && return 0; fi
+  [ "$kernel_only" = 1 ] && kernel_fixes_only "$kernel_dir" "$kernel_sha" "${pinned_kernel:-}"
 }
 decide_image_ref() {
   local off_main=""
@@ -918,7 +924,7 @@ decide_native_ref() {
   native_ref=main
   native_publish=true
   [ -n "$off_main" ] || return 0
-  [ "$validate" = 1 ] || die "not in main's history: $off_main. A train's host and CLI build only from both mains; rehearse it with --validate"
+  [ "$validate" = 1 ] || die "not in main's history$( [ "$kernel_only" = 1 ] && echo ", or not only kernel fixes on the pinned kernel"): $off_main. A train's host and CLI build only from both mains; rehearse it with --validate"
   native_ref=validate/$train
   native_publish=false
   say "native  built from yurt-sandbox $native_ref, not published ($off_main not on main)"
@@ -1098,7 +1104,7 @@ fi
 #     script before a --resume) or already in the state file's auto_reruns.
 # Also the steps that fetch a release by name (a missing release or asset is
 # the same on every attempt) and the kernel tier gate.
-deterministic_refusal_steps='sandbox_sha supports xz|Inputs are well-formed|Is this run trusted|requested commit|checkouts are the requested|Resolve the kernel-v|carry the precompiled set|Require the full CI tier|Download yurt_kernel.wasm|Fetch the kernel wasm and playground image|Fetch the playground image of this train|Fetch the pinned|Install the yurt CLI the image is smoked with|Read pins'
+deterministic_refusal_steps='sandbox_sha supports xz|Inputs are well-formed|Is this run trusted|The train to repack|Repack the host tarball|requested commit|checkouts are the requested|Resolve the kernel-v|carry the precompiled set|Require the full CI tier|Download yurt_kernel.wasm|Fetch the kernel wasm and playground image|Fetch the playground image of this train|Fetch the pinned|Install the yurt CLI the image is smoked with|Read pins'
 step_append_rerun() { # step json
   local tmp; tmp=$(mktemp)
   jq --arg s "$1" --argjson v "$2" '.steps[$s].auto_reruns = ((.steps[$s].auto_reruns // []) + [$v])' "$state" > "$tmp" && mv "$tmp" "$state"
@@ -1631,10 +1637,12 @@ else
   host_kernel_rev=$kernel_sha
   host_train=$(release_tag "$train")
   host_train=${host_train#yurt-cli-}
+  binaries_train=$reuse_train
   if [ "$pins_only" = 1 ] && [ "$(jq -r '.desktopHost.release // ""' "$root/artifacts/pins.json")" = "$host_release" ] \
     && [ "$(jq -r ".desktopHost.releaseRepo // \"$packages_repo\"" "$root/artifacts/pins.json")" = "$host_repo" ]; then
     host_kernel_rev=$(jq -r '.desktopHost.kernelRev // .kernelWasm.rev // ""' "$root/artifacts/pins.json")
     host_train=$(jq -r '.desktopHost.train // (if .desktopHost.kernelRev then null else .train end) // "" | sub("^.*@"; "") | sub("^yurt-cli-"; "")' "$root/artifacts/pins.json")
+    binaries_train=$(jq -r '.desktopHost.binariesTrain // ""' "$root/artifacts/pins.json")
     [ -n "$host_kernel_rev" ] || host_kernel_rev=$kernel_sha
     [ -n "$host_train" ] || { host_train=$(release_tag "$train"); host_train=${host_train#yurt-cli-}; }
   elif [ "${reuse_native:-0}" = 1 ]; then
@@ -1670,7 +1678,7 @@ else
       '. + {($t): {asset: $a, sha256: $s}}' <<< "$cli_json")
   done
   desktop_json=$(jq -nc --arg train "$host_train" --arg kernel_sha "$host_kernel_rev" --arg sandbox_sha "$sandbox_sha" \
-    --arg tested_image "${tested_image:-}" --arg binaries_train "$reuse_train" \
+    --arg tested_image "${tested_image:-}" --arg binaries_train "$binaries_train" \
     --arg host_release "$host_release" --arg host_repo "$host_repo" --arg cli_release "$cli_release" --arg cli_repo "$cli_repo" \
     --argjson host "$host_json" --argjson cli "$cli_json" '{
       desktopHost: ({repo: "YurtOS/yurt-sandbox", rev: $sandbox_sha, releaseRepo: $host_repo, release: $host_release,

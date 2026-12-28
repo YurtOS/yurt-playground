@@ -315,14 +315,18 @@ desktop's train meanwhile: it describes the host, not the page.
 nothing else that main has since the last one. Make a branch of yurtos-kernel at
 the pinned kernel (`kernelWasm.rev`, a released `kernel-v*`), put the reviewed
 fixes on it, push it, and dispatch the full CI tier on it
-(`scripts/verify-full-tier.sh SHA` prints the commands). Only `packages/kernel/`
-may change. The image and the seal stay, and the host and CLI of the pinned
-train are repacked with the new kernel, not compiled: yurt-sandbox's
+(`scripts/verify-full-tier.sh SHA` prints the commands). Only the kernel's
+system calls and network may change (`packages/kernel/src/dispatch` and `net`);
+fixes elsewhere, and any kernel-only train after a browser-only one, need a full
+train. The image and the seal stay, and the host and CLI of the pinned train are
+repacked with the new kernel, not compiled: yurt-sandbox's
 `scripts/repack-desktop-host.sh` refuses when the fixes also change what the
 runtime takes from the kernel crate, and yurt-sandbox's own sources must be as
 they were for that train. The packages, the snapshots and the installers are
 made and tested as for a full train, and the steps above are the same. The fixes
-must also reach yurtos-kernel main, or the next full train loses them.
+must also reach yurtos-kernel main, or the next full train loses them. When a
+newer guest SDK is out, pass `--accept-sdk-drift`: this train builds nothing
+with it.
 
 Before its first dispatch, a new train (a browser-only one included, not a
 `--resume` or `--pins-only`) checks the guest SDK its kernel rev pins

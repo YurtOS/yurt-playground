@@ -525,7 +525,7 @@ for (
     ],
     [
       "a kernel fix off main, in a train that is not kernel-only",
-      { offMain: true, changes: ["packages/kernel/a.rs"] },
+      { offMain: true, changes: ["packages/kernel/src/dispatch/a.rs"] },
       "is not in the history of origin/main",
       0,
     ],
@@ -534,9 +534,22 @@ for (
       {
         offMain: true,
         kernelOnly: true,
-        changes: ["packages/kernel/a.rs", "packages/runtime-wasmtime/b.rs"],
+        changes: [
+          "packages/kernel/src/dispatch/a.rs",
+          "packages/runtime-wasmtime/b.rs",
+        ],
       },
       "packages/runtime-wasmtime/b.rs",
+      0,
+    ],
+    [
+      "a kernel-only train's commit that changes what the runtime may take",
+      {
+        offMain: true,
+        kernelOnly: true,
+        changes: ["packages/kernel/src/net/a.rs", "packages/kernel/src/vfs.rs"],
+      },
+      "packages/kernel/src/vfs.rs",
       0,
     ],
     [
@@ -544,7 +557,7 @@ for (
       {
         offMain: true,
         kernelOnly: true,
-        changes: ["packages/kernel/a.rs"],
+        changes: ["packages/kernel/src/dispatch/a.rs"],
         baseRelease: "absent",
       },
       "which no kernel-v* release is of",
@@ -555,7 +568,7 @@ for (
       {
         offMain: true,
         kernelOnly: true,
-        changes: ["packages/kernel/a.rs"],
+        changes: ["packages/kernel/src/dispatch/a.rs"],
         baseRelease: "error",
       },
       "could not look up yurtos-kernel's release kernel-v0.0.5",
@@ -590,7 +603,7 @@ Deno.test("kernel release: a kernel-only train tags kernel fixes off main", asyn
   const f = await kernelReleaseFor({
     offMain: true,
     kernelOnly: true,
-    changes: ["packages/kernel/a.rs"],
+    changes: ["packages/kernel/src/dispatch/a.rs"],
   });
   assertEquals(f.tagCreates.length, 1, f.output);
   assertEquals(f.dispatches.length, 1, f.output);
@@ -1826,6 +1839,7 @@ const kernelOnlyPins = (desktopHost: Json = {}) =>
     releaseRepo: "YurtOS/yurt-ports",
     release: "playground-image-pinned",
   },
+  kernelWasm: { rev: shas.kernel.main },
   desktopHost: {
     rev: shas.sandbox.main,
     kernelRev: shas.kernel.main,
@@ -1906,12 +1920,45 @@ Deno.test("a kernel-only train stops on kernel fixes that no release is under", 
   }
 });
 
+Deno.test("a kernel-only train stops on a commit that is not fixes on the pinned kernel", async () => {
+  // main's own head has main's other changes, if any, and none of the fixes'
+  // branch: here the pinned kernel is the branch, which main is not on.
+  const f = await kernelOnlyTrain({
+    kernel: "main",
+    pins: (shas) => {
+      const pins = kernelOnlyPins({ kernelRev: shas.kernel.pr })(shas);
+      return { ...pins, kernelWasm: { rev: shas.kernel.pr } };
+    },
+  });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "is not only fixes on top of the pinned");
+    assertEquals(f.dispatches, []);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a kernel-only train stops when the pinned host is of another kernel than the page", async () => {
+  const f = await kernelOnlyTrain({
+    pins: kernelOnlyPins({ kernelRev: "d".repeat(40) }),
+  });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "cut a full train");
+    assertEquals(f.dispatches, []);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 Deno.test("--kernel-only refuses what it would not use", async () => {
   for (
     const extraArgs of [
       ["--browser-only"],
       ["--rebuild-native"],
       ["--image-release", "x"],
+      ["--kernel-wasm-release", "x"],
       ["--ports-sha", "a".repeat(40)],
     ]
   ) {
@@ -2870,7 +2917,12 @@ Deno.test("a full --pins-only run keeps the record of a host it pins again, and 
   const pins = {
     train: "playground-mid",
     kernelWasm: { rev: "k-mid" },
-    desktopHost: { ...oldDesktopHost, kernelRev: "k-old", train: "p-old" },
+    desktopHost: {
+      ...oldDesktopHost,
+      kernelRev: "k-old",
+      train: "p-old",
+      binariesTrain: "p-built",
+    },
     yurtCli: pinnedCli,
   };
   // The host a browser-only train carried, named again by hand: still of
@@ -2883,6 +2935,7 @@ Deno.test("a full --pins-only run keeps the record of a host it pins again, and 
   assertEquals(same.code, 0, same.output);
   assertEquals(same.desktop?.desktopHost.kernelRev, "k-old");
   assertEquals(same.desktop?.desktopHost.train, "p-old");
+  assertEquals(same.desktop?.desktopHost.binariesTrain, "p-built");
   // Another host: the one the run asserts for this kernel, under the
   // train's label, never the CLI release's.
   // The CLI release as a train's is named, owner/repo@tag, or bare.
@@ -2896,6 +2949,7 @@ Deno.test("a full --pins-only run keeps the record of a host it pins again, and 
     assertEquals(other.code, 0, other.output);
     assertEquals(other.desktop?.desktopHost.kernelRev, "k-new");
     assertEquals(other.desktop?.desktopHost.train, "playground-new");
+    assertEquals(other.desktop?.desktopHost.binariesTrain, undefined);
   }
   // Another train's host, by name: built at the kernel rev its label ends
   // with. Another rev than --kernel-sha is refused.
