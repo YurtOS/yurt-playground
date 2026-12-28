@@ -1291,6 +1291,8 @@ async function imageStepFixture(
     /** The kernel's main commit has no kernel-v* tag: the newest release
      * tag is kernel-v0.0.9 (elsewhere), so the train cuts kernel-v0.0.10. */
     kernelUntagged?: boolean;
+    /** What the pinned host's release notes say of its binaries. */
+    hostNotes?: string;
     /** Pass --kernel-only (and no --ports-sha). The kernel's pr commit is
      * then a release of its own, kernel-v0.0.10, unless kernelUntagged. */
     kernelOnly?: boolean;
@@ -1497,6 +1499,11 @@ ${
       (opts.releases ?? []).map((tag) => `  "release view ${tag} "*) exit 0;;`)
         .join("\n")
     }
+  "release view desktop-host-playground-2026.01.01-bbbbbbb --repo YurtOS/yurt-sandbox --json body --jq .body")
+    echo "yurt-desktop-host + yurt-runtime-wasmtime + yurt-aot-precompile ${
+      opts.hostNotes ??
+        "built from yurt-sandbox a at yurtos-kernel b, tested against k + playground-image-pinned, by run r."
+    }";;
   "release view"*) echo ${
       opts.cleanupLookup ?? "release not found"
     } >&2; exit 1;;
@@ -1946,6 +1953,48 @@ Deno.test("a kernel-only train stops when the pinned host is of another kernel t
   try {
     assertEquals(f.code, 1, f.output);
     assertStringIncludes(f.output, "cut a full train");
+    assertEquals(f.dispatches, []);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+for (
+  const [name, hostNotes] of [
+    [
+      "a train that only repacked",
+      "of desktop-host-playground-x, repacked for yurtos-kernel b (only the kernel changed), tested against k + playground-image-pinned, by run r.",
+    ],
+    [
+      "a CLI of another image than the page's",
+      "built from yurt-sandbox a at yurtos-kernel b, tested against k + playground-image-older, by run r.",
+    ],
+  ]
+) {
+  Deno.test(`a kernel-only train stops on ${name}`, async () => {
+    const f = await kernelOnlyTrain({ hostNotes });
+    try {
+      assertEquals(f.code, 1, f.output);
+      assertStringIncludes(f.output, "for the pinned image");
+      assertEquals(f.dispatches, []);
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
+
+Deno.test("a rehearsal of a kernel-only train takes no other commit either", async () => {
+  const f = await kernelOnlyTrain({
+    validate: 1,
+    kernel: "main",
+    pins: (shas) => ({
+      ...kernelOnlyPins({ kernelRev: shas.kernel.pr })(shas),
+      kernelWasm: { rev: shas.kernel.pr },
+    }),
+  });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "which is all that --kernel-only takes");
     assertEquals(f.dispatches, []);
   } finally {
     await f.cleanup();

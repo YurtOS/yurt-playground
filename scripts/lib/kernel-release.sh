@@ -137,7 +137,7 @@ ensure_kernel_tag() {
     git -C "$dir" fetch -q origin main \
       || die "could not fetch yurtos-kernel's main into $dir, so $tag was not created; $(resume_command)"
     git -C "$dir" merge-base --is-ancestor "$sha" origin/main \
-      || { [ "${kernel_only:-0}" = 1 ] && kernel_fixes_only "$dir" "$sha"; } \
+      || { [ "${kernel_only:-0}" = 1 ] && kernel_fixes_only "$dir" "$sha" "${pinned_kernel:-}"; } \
       || die "yurtos-kernel $sha is not in the history of origin/main (checkout: $dir), so $tag was not created; a kernel release is only of a commit on main, or in a kernel-only train of fixes on a released kernel"
     require_full_tier_for_tag "$tag" "$sha" || exit 1
     say "create yurtos-kernel's tag $tag at $sha"

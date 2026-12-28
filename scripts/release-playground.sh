@@ -81,9 +81,9 @@
 #   --kernel-only   a train that takes kernel fixes and nothing else: [1] and
 #                   the repacking half of [3]. Needs --kernel-sha, which may
 #                   be off yurtos-kernel main: a commit of a branch that left
-#                   main at a released kernel and changed only
-#                   packages/kernel/ since (every other commit must be on
-#                   main, as ever). [2] is skipped: the pinned image and seal
+#                   main at a released kernel, on top of the pinned
+#                   one, and changed only packages/kernel/src/dispatch and
+#                   net since (every other commit must be on main, as ever). [2] is skipped: the pinned image and seal
 #                   stay. [3] compiles neither runtime nor programs: it
 #                   takes the pinned host's and CLI's binaries (reuse_train,
 #                   desktopHost.binariesTrain), swaps the kernel, runs the
@@ -669,6 +669,13 @@ if [ "$kernel_only" = 1 ] && [ "$resume" = 0 ]; then
   reuse_train=$(jq -r '.desktopHost.binariesTrain // .desktopHost.train // ""' "$root/artifacts/pins.json")
   [ -n "$image_release" ] && [[ "$reuse_train" =~ ^playground-[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9a-f]{7}(\.[0-9]+)?$ ]] \
     || die "artifacts/pins.json names no image, or no train whose host and CLI --kernel-only could repack ('$reuse_train')"
+  # What [3] would refuse, before [1] cuts a permanent kernel release: a train
+  # that built nothing itself, or one whose CLI precompiled another image (a
+  # browser-only train may change the image alone). Its release's notes say.
+  notes=$(gh release view "desktop-host-$reuse_train" --repo "$(jq -r '.desktopHost.releaseRepo // "YurtOS/yurt-sandbox"' "$root/artifacts/pins.json")" --json body --jq .body) \
+    || die "could not read the notes of desktop-host-$reuse_train, whose binaries --kernel-only repacks"
+  [[ "$notes" == *" built from yurt-sandbox "*" + ${image_release##*@}, "* ]] \
+    || die "desktop-host-$reuse_train was not built, with its CLI, for the pinned image ${image_release##*@}: cut a full train"
 fi
 if [ -n "$image_release" ] && [ -z "$ports_sha" ]; then
   # A hand-cut image: its ports rev is whatever pins.json already records,
@@ -920,11 +927,15 @@ native_publish=true
 decide_native_ref() {
   local off_main=""
   on_main "$sandbox_dir" "$sandbox_sha" || off_main="yurt-sandbox $sandbox_sha (checkout: $sandbox_dir)"
-  kernel_ok || off_main="${off_main:+$off_main, }yurtos-kernel $kernel_sha (checkout: $kernel_dir)"
+  if ! kernel_ok; then
+    # Not rehearsed either: the kernel release it would cut is permanent.
+    [ "$kernel_only" = 0 ] || die "yurtos-kernel $kernel_sha (checkout: $kernel_dir) is not only kernel fixes on the pinned kernel, which is all that --kernel-only takes"
+    off_main="${off_main:+$off_main, }yurtos-kernel $kernel_sha (checkout: $kernel_dir)"
+  fi
   native_ref=main
   native_publish=true
   [ -n "$off_main" ] || return 0
-  [ "$validate" = 1 ] || die "not in main's history$( [ "$kernel_only" = 1 ] && echo ", or not only kernel fixes on the pinned kernel"): $off_main. A train's host and CLI build only from both mains; rehearse it with --validate"
+  [ "$validate" = 1 ] || die "not in main's history: $off_main. A train's host and CLI build only from both mains; rehearse it with --validate"
   native_ref=validate/$train
   native_publish=false
   say "native  built from yurt-sandbox $native_ref, not published ($off_main not on main)"
