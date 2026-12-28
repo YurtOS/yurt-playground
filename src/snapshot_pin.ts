@@ -364,7 +364,7 @@ export const NOTEBOOK_FORMAT = 101;
 /** Bump it when public/demo/cell_server.py or src/notebook_guest.ts changes, so
  * a page never starts an image that holds the older one
  * (tests/notebook_image_test.ts). */
-export const NOTEBOOK_SETUP = 2;
+export const NOTEBOOK_SETUP = 3;
 
 /** What a ready notebook image made under `pins` records. */
 export function notebookIdentity(

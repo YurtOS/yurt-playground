@@ -138,8 +138,8 @@ Deno.test("NOTEBOOK_SETUP is bumped with what the image holds", async () => {
   assertEquals(
     { setup: NOTEBOOK_SETUP, holds: now },
     {
-      setup: 2,
-      holds: "4026b5cc2332f36d033ba824952ee1f32e617672f9f12e9d3c1e8eafde1c368c",
+      setup: 3,
+      holds: "daf7767df24caca8997af36d841d2a32e95a65447eb49876e01caad139753b3c",
     },
     "bump NOTEBOOK_SETUP (src/snapshot_pin.ts) and write both here",
   );
