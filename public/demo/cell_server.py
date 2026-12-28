@@ -147,10 +147,21 @@ counts = os.open(COUNTS, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
 # does for a slow terminal: the output would pile up in memory, and an
 # interrupted cell ends only once the page has all of it.
 AHEAD = 1 << 20
+# Whether this is a child some cell forked. Every write asks, and os.getpid() is
+# a call into the sandbox's kernel: too slow for that.
+forked = False
+
+
+def in_child():
+    global forked
+    forked = True
+
+
+os.register_at_fork(after_in_child=in_child)
 
 
 def ahead():
-    if os.getpid() == PID:
+    if not forked:
         return sent - received
     # By name: a child may have closed every file it was given.
     try:
@@ -176,7 +187,7 @@ def send(thread, message, *args, really_send=IOPubThread._really_send, **kwargs)
     global sent
     really_send(thread, message, *args, **kwargs)
     sent += size(message)
-    if os.getpid() == PID:
+    if not forked:
         os.pwrite(counts, sent.to_bytes(8), 0)
 
 
@@ -304,7 +315,6 @@ os.dup2(null, 2)
 ipykernel.kernelbase.default_int_handler = on_interrupt
 signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGINT])
 IOPubThread._really_send = send
-PID = os.getpid()
 kernel = Kernel.instance(ip="127.0.0.1", connection_file=CONNECTION_FILE)
 kernel.initialize(["--HistoryManager.enabled=False"])
 kernel.shell.ask_exit = refuse_exit

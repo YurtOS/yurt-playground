@@ -675,8 +675,9 @@ _ = os.waitpid(child, 0)`;
       for (const suspend of [true, false]) {
         const cell = runCell(booted, flood);
         const start = booted.out.length;
+        // More than a child may be ahead: it must go on as the page reads.
         await waitFor(
-          () => booted!.out.length > start + 1e6,
+          () => booted!.out.length > start + 3e6,
           "output",
           30_000,
         );
