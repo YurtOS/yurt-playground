@@ -40,6 +40,7 @@ import {
   loadCatalog,
   packagesInImage,
   plannedInstalls,
+  sizeRefusal,
   TRUSTED_REPOS_PATH,
 } from "./packages.ts";
 import {
@@ -243,6 +244,9 @@ let packageInstall:
 let askInstalled = () => {};
 /** Show the Packages panel's marks, and its note; set once it is wired. */
 let renderInstalled: (known: ReadonlySet<string>) => void = () => {};
+/** Whether pandas is installed, told with every report of pkg's list;
+ * `gone` when the sandbox was replaced. */
+let lookForPandas: (gone: boolean) => void = () => {};
 let showInstalledNote: (note: string) => void = () => {};
 /** What pkg has installed in this sandbox, as the coordinator reports it
  * (`pkg-installed`), and the panel's own installs (src/installed_list.ts). */
@@ -743,6 +747,7 @@ function boot(
       installs?.answer(msg);
     }
     if (msg.type === "pkg-installed") {
+      lookForPandas("reset" in msg);
       installedPanel.report(msg);
     }
     // A capture ends in the sealed sandbox, with no Jupyter to wait for.
@@ -853,7 +858,12 @@ function boot(
       document.querySelector<HTMLElement>("#term textarea")?.focus();
     };
   }
-  byId("try-pandas").hidden = !PANDAS_PUBLISHED;
+  // pip needs the sandbox's own network, which not every page has, and
+  // NumPy, which a phone and a tablet lack (the Packages panel adds it).
+  void relayPromise.then((relay) =>
+    byId("try-pandas").hidden = !PANDAS_PUBLISHED || relay === undefined ||
+      smallDevice
+  );
   term.onResize((size) =>
     worker.postMessage({ type: "resize", rows: size.rows, cols: size.cols })
   );
@@ -1330,9 +1340,13 @@ function wireUpload(status: StatusLine): void {
   });
 }
 
-/** Install pandas with pip, over the sandbox's own network. */
-async function pipInstallPandas(): Promise<void> {
+/** Install pandas with pip, over the sandbox's own network. A phone's or a
+ * tablet's Python comes without NumPy, which pip would build from source:
+ * `addNumpy` installs ours first. */
+async function pipInstallPandas(addNumpy: () => Promise<unknown>) {
   const { yurt } = globalThis as unknown as { yurt: Yurt };
+  const numpy = await yurt.exec("python3 -c 'import numpy'");
+  if (!("code" in numpy) || numpy.code !== 0) await addNumpy();
   const result = await yurt.exec(TRY_PANDAS, { timeoutMs: 5 * 60_000 });
   if ("code" in result && result.code === 0) return;
   const cause = result.stderr.split("\n").find((line) => /^ERROR/.test(line));
@@ -1365,10 +1379,15 @@ function wirePackages(): void {
   let inImage: ReadonlySet<string> = new Set();
   const rows = new Map<
     string,
-    { row: HTMLElement; button: HTMLButtonElement; done: HTMLElement }
+    {
+      row: HTMLElement;
+      button: HTMLButtonElement;
+      done: HTMLElement;
+      tooBig: boolean;
+    }
   >();
   let busy = false;
-  // pip's, so not in pkg's list: looked for on every open.
+  // pip's, so not in pkg's list.
   let hasPandas = false;
   // The sandbox stopped answering (src/install_request.ts): the panel
   // keeps that failure, with its reload note, and installs nothing more.
@@ -1400,8 +1419,11 @@ function wirePackages(): void {
     state.textContent = Object.values(groups).flat().length === 0
       ? "No package matches."
       : "";
-    for (const [name, { button, done }] of rows) {
-      done.hidden = !(button.hidden = installed.has(name));
+    for (const [name, { button, done, tooBig }] of rows) {
+      done.hidden = !(button.hidden = installed.has(name) || tooBig);
+      done.textContent = installed.has(name)
+        ? "Installed"
+        : `Too big for a ${deviceClass()}`;
       button.disabled = busy || stopped;
       if (name === PANDAS) {
         button.textContent = networkOff() ? "Turn on network" : "Install";
@@ -1431,8 +1453,12 @@ function wirePackages(): void {
     const started = installedPanel.installStarted();
     try {
       if (name === PANDAS) {
-        status.textContent = "Installing pandas. It takes about 20 seconds.";
-        await pipInstallPandas();
+        const say = "Installing pandas. It can take a minute or two.";
+        status.textContent = say;
+        await pipInstallPandas(async () => {
+          await packageInstall!("numpy", (m) => status.textContent = m);
+          status.textContent = say;
+        });
         hasPandas = true;
       } else {
         const output = await packageInstall(
@@ -1456,20 +1482,20 @@ function wirePackages(): void {
       installedPanel.render();
     }
   };
-  const lookForPandas = async () => {
+  lookForPandas = (gone) => {
+    if (gone) hasPandas = false;
+    if (gone || busy || panel.hidden) return;
     const { yurt } = globalThis as unknown as { yurt: Yurt };
-    const found = await yurt.exec(
-      "ls -d /home/user/.local/lib/python3.*/site-packages/pandas",
-    );
-    hasPandas = "code" in found && found.code === 0;
-    installedPanel.render();
+    yurt.exec("ls -d /home/user/.local/lib/python3.*/site-packages/pandas")
+      .then((found) => {
+        hasPandas = "code" in found && found.code === 0;
+        installedPanel.render();
+      })
+      .catch((error) => console.warn(`Packages: ${error}`));
   };
   let loading = false;
   const show = async () => {
     installedPanel.opened();
-    if (!busy) {
-      lookForPandas().catch((error) => console.warn(`Packages: ${error}`));
-    }
     if (catalog !== undefined || loading) return;
     loading = true;
     const yurt = (globalThis as unknown as { yurt: Yurt }).yurt;
@@ -1536,9 +1562,10 @@ function wirePackages(): void {
       button.dataset.package = name;
       button.addEventListener("click", () => install(name));
       const done = document.createElement("span");
-      done.textContent = "Installed";
       row.append(text, button, done);
-      rows.set(name, { row, button, done });
+      const tooBig =
+        sizeRefusal(size, deviceClass() !== "desktop") !== undefined;
+      rows.set(name, { row, button, done, tooBig });
     }
     installedPanel.render();
   };

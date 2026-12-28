@@ -269,7 +269,7 @@ Deno.test("the page reports, asks on open, guesses per install, and renders new 
   };
   // Every report the coordinator posts reaches the marks.
   assert(
-    /^if \(msg\.type === "pkg-installed"\) \{\s*installedPanel\.report\(msg\);\s*$/
+    /^if \(msg\.type === "pkg-installed"\) \{\s*lookForPandas\("reset" in msg\);\s*installedPanel\.report\(msg\);\s*$/
       .test(body('if (msg.type === "pkg-installed")', "\n    }\n")),
   );
   // Every open of the panel asks for a read, before anything else.
@@ -289,7 +289,7 @@ Deno.test("the page reports, asks on open, guesses per install, and renders new 
   assert(started >= 0 && awaited > started && guessed > awaited, install);
   // The rows, once built, show the current marks.
   assert(
-    /rows\.set\(name, \{ row, button, done \}\);\s*\}\s*installedPanel\.render\(\);\s*$/
+    /rows\.set\(name, \{ row, button, done, tooBig \}\);\s*\}\s*installedPanel\.render\(\);\s*$/
       .test(
         body("for (const { name, version, size } of offered)", "\n  };\n"),
       ),
