@@ -344,3 +344,32 @@ Deno.test("a caller that gives up is not sent to the other host", async () => {
     assertEquals([net.asked, mirror.restsUntil], [[`${first} ${path}`], 0]);
   }
 });
+
+Deno.test("a download cancelled during the switch leaves GitHub's closed", async () => {
+  let githubAnswers: (response: Response) => void = () => {};
+  let githubClosed = false;
+  const net = hosts({
+    [ARCHIVE]: { sends: "abc", of: 8, then: "break" },
+  }, {});
+  const response = await fetchPackageFile(
+    `${GITHUB}${ARCHIVE}`,
+    (url, signal) =>
+      url.startsWith(MIRROR)
+        ? net.fetch(url, { signal })
+        : new Promise((resolve) => githubAnswers = resolve),
+    { mirror: mirrorAt() },
+  );
+  const reader = response.body!.getReader();
+  await reader.read();
+  const next = reader.read();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await reader.cancel();
+  githubAnswers(
+    new Response(
+      new ReadableStream({ cancel: () => void (githubClosed = true) }),
+    ),
+  );
+  await next;
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert(githubClosed);
+});

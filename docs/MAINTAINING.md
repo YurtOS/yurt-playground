@@ -534,11 +534,11 @@ needs the internet, so it is not a CI scene.
 
 The page can take package archives from a mirror first, with GitHub behind it.
 The index, its signature and the packages' metadata come from GitHub first, and
-from the mirror only when GitHub fails (`src/package_fetch.ts`).
-YurtOS/yurt-packages is still the repository: its address picks the image's
-trust entry, and `pkg` checks every signature. No mirror is set today. To set
-one, once the bucket is filled and answers `GET` and `HEAD` from any origin
-(CORS):
+from the mirror only when GitHub fails or takes over 3 seconds
+(`src/package_fetch.ts`). YurtOS/yurt-packages is still the repository: its
+address picks the image's trust entry, and `pkg` checks every signature. No
+mirror is set today. To set one, once the bucket is filled and answers `GET` and
+`HEAD` from any origin (CORS):
 
 1. Put its https address, ending in `/`, in `PACKAGE_MIRROR_URL`
    (`src/package_repo.ts`). The content security policy follows it.

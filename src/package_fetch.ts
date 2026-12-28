@@ -242,6 +242,7 @@ function continued(
   let mirrored = true;
   let given = 0;
   let drop = 0;
+  let cancelled = false;
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       let next: ReadableStreamReadResult<Uint8Array>;
@@ -257,6 +258,8 @@ function continued(
         limit.pause();
         reader.cancel().catch(() => {});
         reader = (await rest()).body!.getReader();
+        // Cancelled while GitHub was asked: nobody reads its answer.
+        if (cancelled) return void reader.cancel().catch(() => {});
         drop = given;
         next = await reader.read();
       } finally {
@@ -275,6 +278,10 @@ function continued(
           : next.value.subarray(dropped),
       );
     },
-    cancel: (reason) => reader.cancel(reason),
+    cancel: (reason) => {
+      cancelled = true;
+      // The mirror's broken stream refuses it; there is nothing to report.
+      return reader.cancel(reason).catch(() => {});
+    },
   }, { highWaterMark: 0 });
 }
