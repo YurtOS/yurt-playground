@@ -654,6 +654,62 @@ Deno.test({
 });
 
 Deno.test({
+  name: "a forked child's output waits for the page, as the cell's does",
+  sanitizeOps: false, // as above
+  sanitizeResources: false,
+  async fn() {
+    let booted = await bootCellServer();
+    if (booted === undefined) return;
+    try {
+      // The child notes how much it has printed so far.
+      const flood = `import os
+if (child := os.fork()) == 0:
+    try:
+        for n in range(1, 10**9):
+            print("y" * 500_000)
+            open("/tmp/said", "w").write(str(n * 500_000))
+    finally:
+        os._exit(0)
+_ = os.waitpid(child, 0)`;
+      // Twice: a suspend and a resume in between change nothing.
+      for (const suspend of [true, false]) {
+        const cell = runCell(booted, flood);
+        const start = booted.out.length;
+        // More than a child may be ahead: it must go on as the page reads.
+        await waitFor(
+          () => booted!.out.length > start + 3e6,
+          "output",
+          30_000,
+        );
+        // The page stops reading.
+        booted.stopPump();
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        interruptGroup(booted.host, booted.process.pid);
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const { host, pty } = booted;
+        const reading: CellServer = booted;
+        const before = booted.out.length;
+        booted.stopPump = pumpPtyMaster(host, pty, (bytes) => {
+          reading.out += new TextDecoder().decode(bytes);
+        });
+        await cell;
+        const said = Number(
+          streamed(await runCell(booted, `print(open("/tmp/said").read())`)),
+        );
+        const waiting = said - (before - start);
+        assert(waiting < 5e6, `${waiting} bytes were waiting for the page`);
+        if (suspend) {
+          booted = await restoreImage(booted, await takeImage(booted));
+        }
+      }
+      assertEquals(streamed(await runCell(booted, "print('next')")), "next\n");
+    } finally {
+      end(booted);
+    }
+  },
+});
+
+Deno.test({
   name: "two readers who start from one image are not the same one",
   sanitizeOps: false, // as above
   sanitizeResources: false,

@@ -139,16 +139,42 @@ def on_interrupt(signum, frame):
 # the IOPub thread and serve()'s, so neither needs a lock: an interrupt can leave
 # one held.
 sent = received = 0
+# The same two, 8 bytes each, for the children a cell forks: what they print goes
+# through this process, and their own copies of the counts stand still.
+COUNTS = "/tmp/yurt-cells.counts"
+counts = os.open(COUNTS, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
 # How far ahead of the page a cell may write. Past it the cell waits, as a program
 # does for a slow terminal: the output would pile up in memory, and an
 # interrupted cell ends only once the page has all of it.
 AHEAD = 1 << 20
+# Whether this is a child some cell forked. Every write asks, and os.getpid() is
+# a call into the sandbox's kernel: too slow for that.
+forked = False
+
+
+def in_child():
+    global forked
+    forked = True
+
+
+os.register_at_fork(after_in_child=in_child)
+
+
+def ahead():
+    if not forked:
+        return sent - received
+    # By name: a child may have closed every file it was given.
+    try:
+        with open(COUNTS, "rb") as file:
+            both = file.read()
+    except OSError:
+        return 0
+    return int.from_bytes(both[:8]) - int.from_bytes(both[8:])
 
 
 def keep_pace():
-    # A forked child's counts stand still, and the two threads must not wait for
-    # themselves.
-    while (sent - received > AHEAD and os.getpid() == PID
+    # The two threads must not wait for themselves.
+    while (ahead() > AHEAD
            and threading.current_thread() not in (server, kernel.iopub_thread.thread)):
         time.sleep(0.01)
 
@@ -161,6 +187,8 @@ def send(thread, message, *args, really_send=IOPubThread._really_send, **kwargs)
     global sent
     really_send(thread, message, *args, **kwargs)
     sent += size(message)
+    if not forked:
+        os.pwrite(counts, sent.to_bytes(8), 0)
 
 
 def send_multipart(thread, message, *args, send_multipart=IOPubThread.send_multipart, **kwargs):
@@ -190,6 +218,7 @@ class Output(ZMQSocketChannel):
         global received
         message = self.socket.recv_multipart(**kwargs)
         received += size(message)
+        os.pwrite(counts, received.to_bytes(8), 8)
         return self.session.deserialize(self.session.feed_identities(message)[1])
 
 
@@ -286,7 +315,6 @@ os.dup2(null, 2)
 ipykernel.kernelbase.default_int_handler = on_interrupt
 signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGINT])
 IOPubThread._really_send = send
-PID = os.getpid()
 kernel = Kernel.instance(ip="127.0.0.1", connection_file=CONNECTION_FILE)
 kernel.initialize(["--HistoryManager.enabled=False"])
 kernel.shell.ask_exit = refuse_exit
