@@ -16,7 +16,7 @@
  * Spec: docs/superpowers/specs/2026-10-31-terminal-pkg-in-the-browser-design.md
  */
 import { METHOD } from "@yurt/kernel-host-interface-js";
-import { fetchRetryingBusy } from "./fetch_retry.ts";
+import { fetchPackageFile, type PackageMirror } from "./package_fetch.ts";
 import {
   checkRelative,
   formatBytes,
@@ -59,6 +59,8 @@ export type RelayOptions = {
   onFetch?: (path: string, received: number, total?: number) => void;
   /** How long a fetch may go without a byte. */
   stallMs?: number;
+  /** The packages' mirror; the configured one when unset. */
+  mirror?: PackageMirror;
 };
 
 /** {@link relayReply}'s options: the relay's own, and its end. */
@@ -208,17 +210,18 @@ export async function relayReply(
   try {
     // None of the guest's headers: a CORS simple request (GitHub refuses
     // the preflight a header such as If-None-Match would need).
-    response = await fetchRetryingBusy(
-      () =>
-        (options.fetch ?? fetch)(url, {
+    response = await fetchPackageFile(
+      url,
+      (from, signal) =>
+        (options.fetch ?? fetch)(from, {
           method: "GET",
           cache: "no-cache",
           redirect: "error",
           // A server's page is behind a sign-in; another origin gets none.
           credentials: "same-origin",
-          signal: guard.signal,
+          signal,
         }),
-      guard.signal,
+      { signal: guard.signal, mirror: options.mirror },
     );
   } catch (error) {
     guard.done();

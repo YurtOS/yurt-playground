@@ -20,6 +20,14 @@ import { siteUrl } from "./site_url.ts";
 export const DEFAULT_PACKAGE_REPO_URL =
   "https://raw.githubusercontent.com/YurtOS/yurt-packages/main/";
 
+/** A copy of that repository which the page asks first for archives, and for
+ * the rest when GitHub fails (src/package_fetch.ts): the bucket that YurtOS/yurt-packages' mirror.yml
+ * fills. An https directory ending in `/`; undefined: no mirror, and every
+ * file comes from GitHub. Not the repository's address: the image's trust
+ * entry is found by {@link DEFAULT_PACKAGE_REPO_URL}. Setting it: "The
+ * package mirror" in docs/MAINTAINING.md. */
+export const PACKAGE_MIRROR_URL: string | undefined = undefined;
+
 /** The repository this build or server ships: the default unless
  * `PLAYGROUND_PACKAGE_REPO_URL` names another (empty: the default). Throws,
  * which stops the build, on one that is not an https URL (http only on
@@ -56,10 +64,16 @@ export function packageRepoUrl(
 
 /** What `connect-src` must allow for repository `url`: its files, not
  * every file its host serves. YurtOS/yurt-packages' every branch, as
- * before; another repository's directory. */
-export function packageSources(url: string): string[] {
+ * before, and its mirror; another repository's directory. */
+export function packageSources(
+  url: string,
+  mirror: string | undefined = PACKAGE_MIRROR_URL,
+): string[] {
   return url === DEFAULT_PACKAGE_REPO_URL
-    ? ["https://raw.githubusercontent.com/YurtOS/yurt-packages/"]
+    ? [
+      "https://raw.githubusercontent.com/YurtOS/yurt-packages/",
+      ...(mirror === undefined ? [] : [mirror]),
+    ]
     : [url];
 }
 
