@@ -26,6 +26,9 @@ it applies to and links its issue when one is public. What does work is in the
 - **Pillow reads and writes PNG, GIF, BMP and uncompressed TIFF, not JPEG, WebP
   or AVIF.** Saving a matplotlib figure as one of those is an error that names
   the format; PNG, SVG and PDF work.
+- **`ctypes` callbacks have two limits.** One can be called only on the thread
+  that made it: from another thread, Python crashes. And a process can make
+  about 1,000 of them in its life, even if it frees them.
 - **Installing packages needs root.** `sudo pkg install …`; `pkg list`, `search`
   and `info` work without it. The sandbox's default user has a passwordless
   `sudo`.
