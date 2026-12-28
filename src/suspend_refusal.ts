@@ -14,12 +14,20 @@ export function suspendRefusal(error: unknown, pythonPid: number): string {
     return "Python has exited. Restart the kernel to go on.";
   }
   if (/timed out/.test(detail)) {
-    return "the cell was busy the whole time. A cell can be suspended when " +
-      "it prints, sleeps or ends; try again then.";
+    return "Python was busy the whole time, in a cell or in a thread one " +
+      "started. It can be suspended when it prints, sleeps or ends; try " +
+      "again then.";
   }
   if (name === "QuotaExceededError" || /IndexedDB aborted/.test(detail)) {
     return "the browser has no room to store this notebook. Free some disk " +
       "space, or clear other sites' data, and press Suspend again.";
+  }
+  // Before the last answer: a restart opens the same storage, so it does not
+  // help, and it could lose the files too.
+  if (/indexed ?db|indexed database/i.test(detail)) {
+    return "the browser's own storage failed. Press Suspend again. If it " +
+      "keeps failing, copy what you need out of the notebook before you " +
+      "restart the browser.";
   }
   if (
     name === "SealNotReady" ||
@@ -33,8 +41,9 @@ export function suspendRefusal(error: unknown, pythonPid: number): string {
     /the sandbox (holds|is opening) a host|pending accept|socket readiness/
       .test(detail)
   ) {
-    return "a network connection is open, which cannot be stored. Close it, " +
-      "or restart the kernel, and press Suspend again.";
+    return "a network connection is open, which cannot be stored. Close it " +
+      "and press Suspend again. Restarting the kernel closes it too, but " +
+      "clears the variables.";
   }
   const pid = /\bpid (\d+)/.exec(detail)?.[1];
   if (pid !== undefined && Number(pid) !== pythonPid) {
@@ -46,9 +55,9 @@ export function suspendRefusal(error: unknown, pythonPid: number): string {
     // too, until the process is a new one.
     return "this Python has used a compiled module (a .so file, or ctypes), " +
       "and then it cannot be stored, even if the import failed. Restart the " +
-      "kernel, which clears its variables; Suspend works again until the " +
+      "kernel, which clears all variables; Suspend works again until the " +
       "next such import.";
   }
   return "something in this notebook cannot be stored. Press Suspend again; " +
-    "if that does not help, restart the kernel, which clears its variables.";
+    "if that does not help, restart the kernel, which clears all variables.";
 }

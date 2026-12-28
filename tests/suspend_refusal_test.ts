@@ -36,16 +36,16 @@ const cases: [string, unknown, string[]][] = [
   [
     "a cell that computes in silence",
     new Error(
-      "sandbox seal timed out after 15000 ms; still running: pid 2 tid 2",
+      "sandbox seal timed out after 5000 ms; still running: 33 (pid 33 tid 48)",
     ),
-    ["when it prints, sleeps or ends"],
+    ["a thread one started", "when it prints, sleeps or ends"],
   ],
   [
     "an open connection",
     new Error(
       "cannot seal: the sandbox holds a host established TCP connection (handle 3), which no image carries yet (#6286)",
     ),
-    ["network connection", "Close it"],
+    ["network connection", "Close it", "clears the variables"],
   ],
   [
     "a wait on a connection",
@@ -68,6 +68,22 @@ const cases: [string, unknown, string[]][] = [
     "no room to store it",
     named("QuotaExceededError", "The current transaction exceeded its quota"),
     ["no room", "Free some disk space"],
+  ],
+  [
+    "a browser whose storage fails",
+    named(
+      "UnknownError",
+      "Connection to Indexed Database server lost. Refresh the page to try again",
+    ),
+    ["browser's own storage failed", "copy what you need"],
+  ],
+  [
+    "a browser that cannot open its storage",
+    named(
+      "UnknownError",
+      "Internal error opening backing store for indexedDB.open.",
+    ),
+    ["browser's own storage failed"],
   ],
   [
     "Python gone",
