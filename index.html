@@ -131,6 +131,39 @@
       .summary {
         color: var(--text);
       }
+      summary {
+        position: relative;
+        padding-right: 24px;
+        list-style: none;
+        cursor: pointer;
+      }
+      summary::-webkit-details-marker {
+        display: none;
+      }
+      summary::after {
+        content: "+";
+        position: absolute;
+        top: 0;
+        right: 0;
+        color: var(--ochre);
+        font-size: 1.25rem;
+        line-height: 1.3;
+      }
+      details[open] > summary::after {
+        content: "\2212";
+      }
+      summary .date {
+        display: block;
+        margin-bottom: 0;
+        color: var(--muted);
+      }
+      details[open] > summary .date {
+        margin-bottom: 14px;
+      }
+      summary:focus-visible {
+        outline: 2px solid var(--ochre);
+        outline-offset: 2px;
+      }
     </style>
   </head>
   <body>
@@ -149,8 +182,11 @@
         </ul>
       </article>
       <article class="pane" id="packages">
+        <details>
+        <summary>
         <h1>Packages</h1>
-        <p class="date">Updated 2026-12-28 · released independently of trains</p>
+        <span class="date">Updated 2026-12-28 · released independently of trains</span>
+        </summary>
         <p>
           Packages come from the signed
           <a href="https://github.com/YurtOS/yurt-packages">YurtOS/yurt-packages</a>
@@ -222,10 +258,16 @@
           Install them together, at the same build. python-browser is the same
           Python for browsers; the playground page brings it by itself.
         </p>
+        </details>
       </article>
+      <!-- A new release goes here: copy the entry below, keep "open" on the new
+           one only, and remove it from the one before. -->
       <article class="pane" id="playground-2026.12.28-59b754b.2">
+        <details open>
+        <summary>
         <h1>playground-2026.12.28-59b754b.2</h1>
-        <p class="date">2026-12-28 · browser and desktop · kernel 0.0.39, build 59b754b</p>
+        <span class="date">2026-12-28 · browser and desktop · kernel 0.0.39, build 59b754b</span>
+        </summary>
         <p class="summary">Python runs faster in the browser, tablets and phones download less, and sandboxes that start side by side all get their network.</p>
         <h2>Highlights</h2>
         <ul>
@@ -255,10 +297,14 @@
           <li>In the browser, Ctrl-C does not stop a Python program that is busy computing; reload the page to get the terminal back.</li>
           <li>The images have no ready-made Python wheels; see playground-2026.12.27-0628091 below.</li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.12.27-0628091">
+        <details>
+        <summary>
         <h1>playground-2026.12.27-0628091</h1>
-        <p class="date">2026-12-27 · browser and desktop · kernel 0.0.38, build 0628091</p>
+        <span class="date">2026-12-27 · browser and desktop · kernel 0.0.38, build 0628091</span>
+        </summary>
         <p class="summary">The Suspend/Resume notebook has NumPy and starts from a ready image, Ctrl-C stops a busy Python program in the command line, and a sandbox reaches only what you name.</p>
         <h2>Highlights</h2>
         <ul>
@@ -295,10 +341,14 @@
           <li>A program that calls <code>fork()</code> inside a ctypes or libffi callback crashes with exit code 132 (measured in the command line on an Apple Silicon Mac). It worked in playground-2026.12.26-7f31fe0.</li>
           <li>In the browser, Ctrl-C does not stop a Python program that is busy computing; reload the page to get the terminal back.</li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.12.26-7f31fe0">
+        <details>
+        <summary>
         <h1>playground-2026.12.26-7f31fe0</h1>
-        <p class="date">2026-12-26 · browser and desktop · kernel 0.0.35, build 7f31fe0</p>
+        <span class="date">2026-12-26 · browser and desktop · kernel 0.0.35, build 7f31fe0</span>
+        </summary>
         <p class="summary">Commands start faster in the browser and Python runs faster. The <code>yurt</code> command line can build an ordinary Dockerfile, go back to an earlier copy of a sandbox, and show what left one.</p>
         <h2>Highlights</h2>
         <ul>
@@ -342,10 +392,14 @@
           <li><code>pip install sympy</code> crashes Python. The new <code>python3</code> handles less deeply nested code than the last one; a fix is made and comes with the next Python build.</li>
           <li>The known problems of playground-2026.12.22-d0a5a6b.2, listed below, still apply.</li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.12.23-05b5f56.2">
+        <details>
+        <summary>
         <h1>playground-2026.12.23-05b5f56.2</h1>
-        <p class="date">2026-12-23 · browser and desktop · kernel 0.0.32, build 05b5f56</p>
+        <span class="date">2026-12-23 · browser and desktop · kernel 0.0.32, build 05b5f56</span>
+        </summary>
         <p class="summary">Go is much faster in the browser. On Linux, <code>yurt</code> now confines every sandbox process, and for that it needs Linux 6.2 or newer: check that before you upgrade.</p>
         <h2>Highlights</h2>
         <ul>
@@ -380,10 +434,14 @@
           <li>Starting a process takes 15 to 19 ms in the browser, so scripts that start many small programs are slower there than on your machine.</li>
           <li>The known problems of playground-2026.12.22-d0a5a6b.2, listed below, still apply.</li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.12.22-d0a5a6b.2">
+        <details>
+        <summary>
         <h1>playground-2026.12.22-d0a5a6b.2</h1>
-        <p class="date">2026-12-23 · browser and desktop · kernel 0.0.31, build d0a5a6b</p>
+        <span class="date">2026-12-23 · browser and desktop · kernel 0.0.31, build d0a5a6b</span>
+        </summary>
         <p class="summary">Python wheels for popular packages with native code are in the image, x86-64 programs start by name, and <code>yurt</code> can share a host directory with a sandbox. Images, checkpoints and saved sandboxes from earlier releases do not work here: see below before you upgrade <code>yurt</code>.</p>
         <h2>Highlights</h2>
         <ul>
@@ -424,10 +482,14 @@
           <li>C++ code compiled inside the sandbox needs <code>-fwasm-exceptions</code> to catch exceptions; without it, the program aborts when it throws.</li>
           <li>In the browser, Ctrl-C does not stop a Python program that is busy computing; reload the page to get the terminal back.</li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.12.19-8fe11f7">
+        <details>
+        <summary>
         <h1>playground-2026.12.19-8fe11f7</h1>
-        <p class="date">2026-12-19 · browser and desktop · kernel 0.0.28, build 8fe11f7</p>
+        <span class="date">2026-12-19 · browser and desktop · kernel 0.0.28, build 8fe11f7</span>
+        </summary>
         <p class="summary">Fixes for the morning's release: clang, Node and flang run again, a C extension built in the browser imports without killing the sandbox, and <code>pkg</code> needs half the disk to install.</p>
         <h2>Highlights</h2>
         <ul>
@@ -451,10 +513,14 @@
         <ul>
           <li>The desktop app and <code>yurt</code> run kernel 0.0.28 and this release's image, with the package fixes above.</li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.12.19-0c0a5d5.2">
+        <details>
+        <summary>
         <h1>playground-2026.12.19-0c0a5d5.2</h1>
-        <p class="date">2026-12-19 · browser and desktop · kernel 0.0.27, build 0c0a5d5</p>
+        <span class="date">2026-12-19 · browser and desktop · kernel 0.0.27, build 0c0a5d5</span>
+        </summary>
         <p class="summary">Python that builds C extensions: <code>sudo pkg install python-dev</code> brings a C compiler, and the desktop image carries ready-made wheels for cffi, MarkupSafe and regex.</p>
         <h2>Highlights</h2>
         <ul>
@@ -481,10 +547,14 @@
         <ul>
           <li>The desktop app and <code>yurt</code> run kernel 0.0.27 and this release's image, with the Python changes above.</li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.12.17-937f82a">
+        <details>
+        <summary>
         <h1>playground-2026.12.17-937f82a</h1>
-        <p class="date">2026-12-17 · browser and desktop · kernel 0.0.26, build 937f82a</p>
+        <span class="date">2026-12-17 · browser and desktop · kernel 0.0.26, build 937f82a</span>
+        </summary>
         <p class="summary">A newer kernel in the browser, and a desktop <code>yurt</code> that fits more sandboxes on a machine and holds up better when memory runs out.</p>
         <h2>Highlights</h2>
         <ul>
@@ -508,10 +578,14 @@
           <li><strong>Out of memory.</strong> When a Linux machine runs out of memory, the system is now more likely to stop a single sandbox than the <code>yurt</code> daemon, which would take every sandbox with it.</li>
           <li><strong>Restored sandboxes keep their main command.</strong> <code>yurt logs</code>, <code>stop</code>, <code>wait</code>, <code>kill</code> and <code>restart</code> work on a restored sandbox as on the original. This needs a checkpoint taken with this release.</li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.12.14-959e35c">
+        <details>
+        <summary>
         <h1>playground-2026.12.14-959e35c</h1>
-        <p class="date">2026-12-14 · browser and desktop · kernel 0.0.25, build 959e35c</p>
+        <span class="date">2026-12-14 · browser and desktop · kernel 0.0.25, build 959e35c</span>
+        </summary>
         <p class="summary">Smaller shared checkpoints, many more sandboxes per machine by default, and a faster first run in Docker.</p>
         <h2>Highlights</h2>
         <ul>
@@ -535,10 +609,14 @@
           <li><code>yurt checkpoint</code> no longer prints the sandbox's output; read it with <code>yurt logs</code>.</li>
           <li><code>yurt rm -f</code> is accepted.</li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.12.10-e7aee5a">
+        <details>
+        <summary>
         <h1>playground-2026.12.10-e7aee5a</h1>
-        <p class="date">2026-12-10 · browser and desktop · kernel 0.0.24, build e7aee5a</p>
+        <span class="date">2026-12-10 · browser and desktop · kernel 0.0.24, build e7aee5a</span>
+        </summary>
         <p class="summary">Checkpoint and restore a running sandbox from the command line, Docker images, a new saved-sandbox format with correct clocks, and the shell's tools come as packages.</p>
         <h2>Highlights</h2>
         <ul>
@@ -573,10 +651,14 @@
           <li>A sandbox started with <code>--init</code> that prints a lot no longer stalls: its output goes to its log.</li>
           <li>The desktop release carries the <code>yurt</code> command line as a <code>.tar.xz</code> (smaller than the earlier <code>.tar.gz</code>).</li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.11.24-d1b6f29">
+        <details>
+        <summary>
         <h1>playground-2026.11.24-d1b6f29</h1>
-        <p class="date">2026-11-24 · browser and desktop · kernel 0.0.20, build d1b6f29</p>
+        <span class="date">2026-11-24 · browser and desktop · kernel 0.0.20, build d1b6f29</span>
+        </summary>
         <p class="summary">Save a running sandbox to a file and load it later, and Go builds in the browser again.</p>
         <h2>Highlights</h2>
         <ul>
@@ -602,10 +684,14 @@
             Python and the kernel ship precompiled, so the first <code>python3</code> no longer compiles CPython before it starts, and sandboxes share that code instead of each keeping a copy.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="page-2026.11.22">
+        <details>
+        <summary>
         <h1>Page update, 2026-11-22</h1>
-        <p class="date">2026-11-22 · the live page only, on the 2026.11.18 train's artifacts</p>
+        <span class="date">2026-11-22 · the live page only, on the 2026.11.18 train's artifacts</span>
+        </summary>
         <ul>
           <li>
             <strong>Density.</strong> A new section shows how many sandboxes
@@ -622,10 +708,14 @@
             The footer links to the third-party licenses and the source.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.11.18-ac8686f">
+        <details>
+        <summary>
         <h1>playground-2026.11.18-ac8686f</h1>
-        <p class="date">2026-11-18 · browser · kernel 0.0.19, build ac8686f</p>
+        <span class="date">2026-11-18 · browser · kernel 0.0.19, build ac8686f</span>
+        </summary>
         <p class="summary">iPhones and iPads give the sandbox 512 MiB instead of 1 GiB, so the tab is far less likely to be killed.</p>
         <h2>Highlights</h2>
         <ul>
@@ -670,10 +760,14 @@
             on no longer fails; the terminal bar wraps on a phone.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.11.17-cb7a4b7.4">
+        <details>
+        <summary>
         <h1>playground-2026.11.17-cb7a4b7.4</h1>
-        <p class="date">2026-11-17 · desktop app and yurt CLI · replaces playground-2026.11.17-cb7a4b7.3</p>
+        <span class="date">2026-11-17 · desktop app and yurt CLI · replaces playground-2026.11.17-cb7a4b7.3</span>
+        </summary>
         <p class="summary">The desktop app's first Jupyter start no longer stalls.</p>
         <h2>Highlights</h2>
         <ul>
@@ -684,10 +778,14 @@
             The kernel, the image and the snapshots are the same as playground-2026.11.17-cb7a4b7.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.11.17-cb7a4b7.3">
+        <details>
+        <summary>
         <h1>playground-2026.11.17-cb7a4b7.3</h1>
-        <p class="date">2026-11-17 · desktop app and yurt CLI · kernel 0.0.18, build cb7a4b7</p>
+        <span class="date">2026-11-17 · desktop app and yurt CLI · kernel 0.0.18, build cb7a4b7</span>
+        </summary>
         <p class="summary">The desktop app and the yurt CLI get the browser's fix for the slow first file creation after a restore.</p>
         <h2>Highlights</h2>
         <ul>
@@ -698,10 +796,14 @@
             The image is unchanged from playground-2026.11.16-44de663.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.11.17-cb7a4b7">
+        <details>
+        <summary>
         <h1>playground-2026.11.17-cb7a4b7</h1>
-        <p class="date">2026-11-17 · browser · kernel 0.0.18, build cb7a4b7</p>
+        <span class="date">2026-11-17 · browser · kernel 0.0.18, build cb7a4b7</span>
+        </summary>
         <p class="summary">No more 92-second stall on the desktop after a snapshot restore.</p>
         <h2>Highlights</h2>
         <ul>
@@ -715,10 +817,14 @@
             A Notebook page attaches to the kernel another page left running.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.11.16-44de663">
+        <details>
+        <summary>
         <h1>playground-2026.11.16-44de663</h1>
-        <p class="date">2026-11-16 · browser · kernel build 44de663</p>
+        <span class="date">2026-11-16 · browser · kernel build 44de663</span>
+        </summary>
         <p class="summary">A browser-only train with a new kernel; all snapshots captured again.</p>
         <h2>Highlights</h2>
         <ul>
@@ -732,10 +838,14 @@
             Closing a sandbox cancels its pending output and refuses new processes.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.11.12-846dddb">
+        <details>
+        <summary>
         <h1>playground-2026.11.12-846dddb</h1>
-        <p class="date">2026-11-12 · kernel build 846dddb · replaces playground-2026.11.11-1d31f65</p>
+        <span class="date">2026-11-12 · kernel build 846dddb · replaces playground-2026.11.11-1d31f65</span>
+        </summary>
         <p class="summary">A kernel update on the 11-11 train.</p>
         <h2>Highlights</h2>
         <ul>
@@ -746,10 +856,14 @@
             Staging files into the sandbox reads the kernel's current file-metadata records again.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.11.11-1d31f65">
+        <details>
+        <summary>
         <h1>playground-2026.11.11-1d31f65</h1>
-        <p class="date">2026-11-11 · kernel build 1d31f65</p>
+        <span class="date">2026-11-11 · kernel build 1d31f65</span>
+        </summary>
         <p class="summary">An agent that edits a PDF by chat, a Go snapshot on the desktop, and one-file snapshots.</p>
         <h2>Highlights</h2>
         <ul>
@@ -772,12 +886,16 @@
             The shell starts with <code>LANG=C.UTF-8</code>. The About section gives an email to reach us, and the page can load a cookieless analytics beacon.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.10.31-3d32068.2">
+        <details>
+        <summary>
         <h1>playground-2026.10.31-3d32068.2</h1>
-        <p class="date">
+        <span class="date">
           2026-10-31 · replaces playground-2026.10.31-3d32068
-        </p>
+        </span>
+        </summary>
         <p class="summary"><code>sudo pkg remove NAME</code> works: you can take a package out again and free its space.</p>
         <p>
           A new image only, with pkg 0.2.0. The kernel, the desktop host
@@ -849,12 +967,16 @@
           kernel fix that reports "No space left on device" instead is in
           review.
         </p>
+        </details>
       </article>
       <article class="pane" id="playground-2026.10.31-3d32068">
+        <details>
+        <summary>
         <h1>playground-2026.10.31-3d32068</h1>
-        <p class="date">
+        <span class="date">
           2026-10-31 · replaces playground-2026.10.29-3d32068
-        </p>
+        </span>
+        </summary>
         <p class="summary">zsh works in the browser again: it no longer dies with "Illegal instruction" on the first key you type.</p>
         <p>
           A new image only, with the zsh fix. The kernel, the desktop host
@@ -909,12 +1031,16 @@
             so zsh is fixed there too.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.10.29-3d32068">
+        <details>
+        <summary>
         <h1>playground-2026.10.29-3d32068</h1>
-        <p class="date">
+        <span class="date">
           2026-10-29 · replaces playground-2026.10.27-3d32068.2
-        </p>
+        </span>
+        </summary>
         <p class="summary">The page now restores a ready-made sandbox made for each device: a shell in about two seconds, and on a desktop Python and Jupyter in about five. <code>pkg</code> keeps a plain list of what is installed, and on iPhone and iPad a key bar under the terminal adds Paste, shell history and cursor keys.</p>
         <p>
           A new image only: <code>pkg</code> now keeps a plain list of what is
@@ -990,12 +1116,16 @@
             along the command line, to edit a recalled command.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.10.27-3d32068.2">
+        <details>
+        <summary>
         <h1>playground-2026.10.27-3d32068.2</h1>
-        <p class="date">
+        <span class="date">
           2026-10-28 · replaces playground-2026.10.27-3d32068
-        </p>
+        </span>
+        </summary>
         <p class="summary">
           A reload now has Python ready in about 11 seconds instead of about 85,
           an install that stalls says so and offers a fresh start, and the
@@ -1118,12 +1248,16 @@
             instead of waiting for good.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.10.27-3d32068">
+        <details>
+        <summary>
         <h1>playground-2026.10.27-3d32068</h1>
-        <p class="date">
+        <span class="date">
           2026-10-27 · replaces playground-2026.10.26-3d32068
-        </p>
+        </span>
+        </summary>
         <p class="summary">The browser tab now starts from an image about a sixth of the old size, and installs Python the first time a page needs it. Packages are released on their own schedule, and phones get the shell without Python.</p>
         <p>
           The browser now boots a slim image: 23.5 MB instead of 144 MB. Python
@@ -1268,12 +1402,16 @@
             <code>/favicon.ico</code>.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.10.26-3d32068">
+        <details>
+        <summary>
         <h1>playground-2026.10.26-3d32068</h1>
-        <p class="date">
+        <span class="date">
           2026-10-26 · replaces playground-2026.10.25-f884f16
-        </p>
+        </span>
+        </summary>
         <p class="summary">The image now includes everyday tools such as git, curl, jq and sqlite3, and <code>pkg install</code> works. Programs built for the previous train keep running without a rebuild.</p>
         <p>
           This train moves the Guest SDK from 0.0.29 to 0.0.31, and the image
@@ -1411,12 +1549,16 @@
             Install packages from YurtOS/yurt-packages in the browser tab.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.10.25-f884f16">
+        <details>
+        <summary>
         <h1>playground-2026.10.25-f884f16</h1>
-        <p class="date">
+        <span class="date">
           2026-10-25 · replaces playground-2026.10.20-22366ef
-        </p>
+        </span>
+        </summary>
         <p class="summary">
           A kernel train on the same Guest SDK (0.0.29), so programs built for
           the previous train keep running. It fixes epoll on standard input and
@@ -1590,12 +1732,16 @@
             already does.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.10.20-22366ef">
+        <details>
+        <summary>
         <h1>playground-2026.10.20-22366ef</h1>
-        <p class="date">
+        <span class="date">
           2026-10-21 · replaces playground-2026.10.15-230cfe2.2
-        </p>
+        </span>
+        </summary>
         <p class="summary">Notebook cells can be suspended and resumed where they stopped, Node.js gets many fixes, and installed programs in the desktop app and CLI no longer wait to compile on their first run. Old programs that start threads now get a clear error instead of corrupting memory.</p>
         <p>
           This train moves everything to Guest SDK 0.0.29, brings a new Node.js
@@ -2102,10 +2248,14 @@
             commands.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.10.15-230cfe2.2">
+        <details>
+        <summary>
         <h1>playground-2026.10.15-230cfe2.2</h1>
-        <p class="date">2026-10-15 · replaces playground-2026.10.13-68259fc</p>
+        <span class="date">2026-10-15 · replaces playground-2026.10.13-68259fc</span>
+        </summary>
         <p class="summary">
           This train brings Node.js and Gemini CLI 0.64.0 to the playground
           image, along with a set of kernel and CLI fixes.
@@ -2298,12 +2448,16 @@
             (JS host). Startup under the desktop host is quicker.
           </li>
         </ul>
+        </details>
       </article>
       <article class="pane" id="playground-2026.10.13-68259fc">
+        <details>
+        <summary>
         <h1>playground-2026.10.13-68259fc</h1>
-        <p class="date">
+        <span class="date">
           2026-10-13 · replaces playground-2026.10.12-5ddc591.2
-        </p>
+        </span>
+        </summary>
         <p class="summary">A process that exits while its threads are still running no longer kills the sandbox, sockets behave more like Linux, and a tablet now gets the Linux shell only.</p>
         <div class="scroll">
           <table>
@@ -2368,11 +2522,15 @@
             Guest Workers talk to the coordinator over a direct MessagePort
           </li>
         </ul>
+        </details>
       </article>
 
       <article class="pane" id="playground-2026.10.12-5ddc591.2">
+        <details>
+        <summary>
         <h1>playground-2026.10.12-5ddc591.2</h1>
-        <p class="date">2026-10-12 · replaces playground-2026.10.12-5ddc591</p>
+        <span class="date">2026-10-12 · replaces playground-2026.10.12-5ddc591</span>
+        </summary>
         <p class="summary">On a phone the page now says it does not run on phones instead of reporting a failure, and lets you try anyway. The kernel and image are the same as the previous release; the desktop host and CLI are rebuilt to match.</p>
         <div class="scroll">
           <table>
@@ -2415,11 +2573,15 @@
           </li>
           <li>The page lists the supported packages</li>
         </ul>
+        </details>
       </article>
 
       <article class="pane" id="playground-2026.10.12-5ddc591">
+        <details>
+        <summary>
         <h1>playground-2026.10.12-5ddc591</h1>
-        <p class="date">2026-10-12 · replaces playground-2026.09.27-a3198c7</p>
+        <span class="date">2026-10-12 · replaces playground-2026.09.27-a3198c7</span>
+        </summary>
         <p class="summary">New packages: git, Perl, Go, jq and gh; the image gains Datasette, and CPython moves to 3.14.7. File syncs now reach storage, and the page offers a reload when the browser runs out of memory.</p>
         <p>
           Two weeks of kernel work (filesystem sync, HostFS xattrs,
@@ -2689,11 +2851,15 @@
           </li>
           <li>Page text and small UI fixes</li>
         </ul>
+        </details>
       </article>
 
       <article class="pane" id="playground-2026.09.27-a3198c7">
+        <details>
+        <summary>
         <h1>playground-2026.09.27-a3198c7</h1>
-        <p class="date">2026-09-27 · replaces playground-2026.09.22-1617082</p>
+        <span class="date">2026-09-27 · replaces playground-2026.09.22-1617082</span>
+        </summary>
         <p class="summary">A local AI agent pane that runs on your GPU through WebGPU, a way to stop a running cell and watch its output as it runs, and curl in the image. Built with Guest SDK 0.0.25.</p>
         <div class="scroll">
           <table>
@@ -2812,11 +2978,15 @@
             A security policy for reporting boundary issues privately
           </li>
         </ul>
+        </details>
       </article>
 
       <article class="pane" id="playground-2026.09.22-1617082">
+        <details>
+        <summary>
         <h1>playground-2026.09.22-1617082</h1>
-        <p class="date">2026-09-22 · replaces playground-2026.09.21-7eb03a7</p>
+        <span class="date">2026-09-22 · replaces playground-2026.09.21-7eb03a7</span>
+        </summary>
         <p class="summary">Intel Macs are no longer supported. Kernel fixes for shared mappings, suspend and pipes, on Guest SDK 0.0.23.</p>
         <div class="scroll">
           <table>
@@ -2891,11 +3061,15 @@
             Intel macOS is dropped: no download, build target or release asset
           </li>
         </ul>
+        </details>
       </article>
 
       <article class="pane" id="playground-2026.09.21-7eb03a7">
+        <details>
+        <summary>
         <h1>playground-2026.09.21-7eb03a7</h1>
-        <p class="date">2026-09-21 · first train</p>
+        <span class="date">2026-09-21 · first train</span>
+        </summary>
         <p class="summary">
           The first release train: kernel, image, desktop host and yurt CLI
           built and released together from these revisions.
@@ -2920,6 +3094,7 @@
             </tr>
           </table>
         </div>
+        </details>
       </article>
       <section class="pane" id="partner">
         <h1>Help bring Yurt to customers</h1>
@@ -2933,5 +3108,23 @@
         </p>
       </section>
     </main>
+    <script>
+      // A link to #some-anchor opens the fold it names and every fold around it.
+      function openAnchor() {
+        const target = document.getElementById(
+          decodeURIComponent(location.hash.slice(1)),
+        );
+        if (!target) return;
+        const folds = [...target.querySelectorAll(":scope > details")];
+        for (let el = target; el; el = el.parentElement) {
+          if (el.localName === "details") folds.push(el);
+        }
+        const closed = folds.filter((fold) => !fold.open);
+        for (const fold of closed) fold.open = true;
+        if (closed.length) target.scrollIntoView();
+      }
+      addEventListener("hashchange", openAnchor);
+      openAnchor();
+    </script>
   </body>
 </html>
