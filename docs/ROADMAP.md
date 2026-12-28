@@ -32,6 +32,12 @@ What you can use today.
   see [Benchmarks](BENCHMARKS.md)), a tablet or phone the shell and Python. The
   first visit downloads the snapshot once; later visits take it from the
   browser's cache. `?snapshot=0` boots the slim image instead.
+- **Rust in a desktop browser.** `?env=rust` opens a sandbox with `rustc`, Cargo
+  and a small project already built; `rust` is a package too.
+- **pandas and matplotlib.** `pip install` gets wheels built for Yurt from
+  Yurt's own package site, in the browser with _Network_ on, on phones too. The
+  suspend/resume notebook has matplotlib ready.
+- **Firefox.** Version 150 and newer, on a computer and on Android.
 - **Phones and tablets boot.** Both get the tablet's snapshot, sized for their
   memory (the shell and Python), and a key bar under the terminal adds Esc, Tab,
   a sticky Ctrl, history and cursor keys and Paste, which the on-screen keyboard
@@ -125,8 +131,6 @@ it says so.
 
 Bigger directions. Each needs design work, and the order is not fixed.
 
-- **Python native extensions loaded from a `.so` at run time**, rather than
-  built into Python as NumPy is today.
 - **Notebook persistence.** Suspend/Resume already keeps a notebook's sandbox in
   the browser; the direction is notebooks and their files that you can close and
   come back to as a matter of course.

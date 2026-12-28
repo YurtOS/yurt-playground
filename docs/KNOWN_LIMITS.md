@@ -14,23 +14,21 @@ it applies to and links its issue when one is public. What does work is in the
   from source for Yurt, as BusyBox, CPython, git and the packages in
   [yurt-packages](https://github.com/YurtOS/yurt-packages) are. An x86-64 or
   arm64 Linux binary, or a Docker image, does not run as it is.
-- **Python native extensions need a wheel built for Yurt, or a build from
-  source.** A package's native `.so` loads at run time: in the desktop app and
-  `yurt`, from a `linux_wasm32` wheel (the image carries `cffi`, `cryptography`,
-  `jiter`, `markupsafe`, `msgpack`, `pydantic-core`, `regex`, `rpds-py` and
-  `watchfiles` in `/usr/local/share/yurt-wheels`) or after a build from source
-  with `clang` and `python-dev` installed (see the
-  [README](../README.md#installing-more)); in the browser tab, from such a wheel
-  uploaded with _Upload_ and installed with
-  `pip install --no-deps --no-index FILE`. A build from source in the tab is
-  untested. NumPy and pyzmq are built into the Python set itself.
+- **Python packages with native code need a wheel built for Yurt, or a build
+  from source.** `pip` finds the ready ones by itself: `ast-serialize`,
+  `bcrypt`, `cffi`, `cmake`, `contourpy`, `cryptography`, `httptools`, `jiter`,
+  `kiwisolver`, `librt`, `markupsafe`, `matplotlib`, `msgpack`, `ninja`,
+  `numpy`, `orjson`, `pandas`, `patchelf`, `pillow`, `pydantic-core`, `regex`,
+  `rpds-py`, `tiktoken` and `watchfiles`. For any other, install `clang` and
+  `python-dev` and let `pip` build it (see the
+  [README](../README.md#installing-more)). A build from source in the browser
+  tab is untested.
+- **Pillow reads and writes PNG, GIF, BMP and uncompressed TIFF, not JPEG, WebP
+  or AVIF.** Saving a matplotlib figure as one of those is an error that names
+  the format; PNG, SVG and PDF work.
 - **Installing packages needs root.** `sudo pkg install …`; `pkg list`, `search`
   and `info` work without it. The sandbox's default user has a passwordless
   `sudo`.
-- **Programs compiled inside the sandbox have two gaps.** One that starts a
-  thread with `pthread_create` hangs, and C++ code needs `-fwasm-exceptions` to
-  catch exceptions; without it the program aborts when it throws. Programs built
-  outside with the `yurtos/yurt-sdk` image have neither.
 
 ## In the browser
 
@@ -62,8 +60,9 @@ it applies to and links its issue when one is public. What does work is in the
   snapshot with Python and Jupyter, plus the kernel (3 MB compressed), and a
   tablet or phone a 52.1 MB snapshot on the home page, plus the kernel; their
   Notebook and JupyterLab pages restore the desktop snapshot instead. Go's
-  environment (`?env=go`) downloads a 102.3 MB snapshot. Later visits load these
-  from the browser's cache.
+  environment (`?env=go`) downloads a 102.3 MB snapshot, and Rust's
+  (`?env=rust`) one of its own; the start page shows the size. Later visits load
+  these from the browser's cache.
 - **Tablets and phones have little memory for one tab.**
   - A phone's Notebook and JupyterLab pages were tried on an iPhone with 6 GB or
     more, not yet on one with 4 GB or less. Where the browser closes the page
@@ -78,8 +77,8 @@ it applies to and links its issue when one is public. What does work is in the
     commands ([#200](https://github.com/YurtOS/yurt-playground/issues/200)).
   - On an iPad, the Notebook page crashes the tab when Network is on
     ([#392](https://github.com/YurtOS/yurt-playground/issues/392)).
-- **Go is desktop-only.** The Go environment is not offered on a phone or
-  tablet.
+- **Go and Rust are desktop-only.** Their environments are not offered on a
+  phone or tablet.
 - **The network is off until you turn it on, and narrow when it is on.**
   Programs in the sandbox have no network until you press Network above the
   terminal. Their connections then go out through Yurt's relay, only to ports
@@ -87,9 +86,9 @@ it applies to and links its issue when one is public. What does work is in the
   served by Cloudflare cannot be reached through the relay. The npm registry is
   one, so `npm install` does not work in the tab; it does in the desktop app and
   with `yurt`. `sudo pkg install` works either way, because the page fetches
-  signed packages for it. `pip install` does not: with Network off it finds
-  nothing (`No matching distribution found`), as the page has no wheel set of
-  its own ([#477](https://github.com/YurtOS/yurt-playground/issues/477)).
+  signed packages for it. `pip install` needs Network on: with it off, `pip`
+  finds nothing (`No matching distribution found`,
+  [#477](https://github.com/YurtOS/yurt-playground/issues/477)).
 - **Typing while the shell starts can arrive split**
   ([#298](https://github.com/YurtOS/yurt-playground/issues/298)).
 
