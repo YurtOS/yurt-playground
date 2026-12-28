@@ -183,19 +183,18 @@
   },
   "goSnapshot": {
     "releaseRepo": "YurtOS/yurt-playground",
-    "release": "snapshot-go-playground-2026.12.28-59b754b.2",
+    "release": "snapshot-go-playground-2026.12.28-59b754b.2-2",
     "format": 4,
-    "sha256": "b5b33e08865a78b877c71000aa313c2509597c64dfd8bb98f17c08bf76a062bc",
-    "size": 104936262,
+    "sha256": "b5ef3dae09ef0d15a1729786b0549e46159be5283b8a478a261f9aa1fc8fcd2b",
+    "size": 102287040,
     "parts": {
       "bytes": 20971520,
       "sha256": [
-        "2f70c4e7f496c00bb97f23e198318ccead34b007049cccc4660eac285c183d9c",
-        "ecf0f0d36b4c887812bc2863da5b005e8c07b748d77396cf97bacf787b9d5a46",
-        "c10341693d98f06a254f9caff2f6071f98dd3a2aa9c95b818d6c8d8b8bf133f3",
-        "4f980490124cc63bec992281022213aa53438fea5f2a9b59a327db031c04eda3",
-        "d37ef95d24765ef8ab5c7e97475e686b120d5e1d9d1193bf48bc6cba321bb123",
-        "2b50aa7c8d6899499e1f2947375dbe92b18b87f4d8c89e2df78b020076e53a6c"
+        "8437cff56803f51a244104c0bb4cfe80200d1405459cdeab4440601fb4632f7e",
+        "0039dddf1e0ad41d0f6be2cf0c4e36ce5c0458c3d06ec8b3a55110d202f4710d",
+        "8a281970bd8e4bad92aed24450a798a1c4ffc42902a5f76a5797ad64a8b11543",
+        "b0335633a601e858068f75647840abfc9cb4ce85863455c3a23953c5607ec5c9",
+        "170725e420a01b49224807fb4e4d644708590cab0d467f2650ad08af6960e264"
       ]
     },
     "builtFrom": {
@@ -205,9 +204,9 @@
       "bootSetup": 2,
       "imageSha256": "60ccf8e5f85efe4659d927e79d86701d7d0825f226d5e3569fb26ea1ab98980b",
       "pythonSealSha256": "51820a3ad6f9a02fa80e773d25ffbd051edde103ff0a8269eb79a52871c7c472",
-      "pythonSet": "60ccf8e5f85efe4659d927e79d86701d7d0825f226d5e3569fb26ea1ab98980b/go@1.28.0-devel-yurt_6:a75e5854f0c2b3ea+jq@1.8.2-yurt_3:69d24a67cbc1bf52+make@4.4.1-yurt_4:1169a9e2c6e876f0+sqlite@3.53.1-yurt_5:7c773139262a33c9+xz@5.8.1-yurt_4:5eadc47471332fb6+zsh@5.9.0-yurt_7:3d3c4777faa2e20d+zstd@1.5.7-yurt_4:b37d4e39d7c8ecfb"
+      "pythonSet": "60ccf8e5f85efe4659d927e79d86701d7d0825f226d5e3569fb26ea1ab98980b/go@1.28.0-rc1-yurt_1:7d55b46a593be6c4+jq@1.8.2-yurt_3:69d24a67cbc1bf52+make@4.4.1-yurt_4:1169a9e2c6e876f0+sqlite@3.53.1-yurt_5:7c773139262a33c9+xz@5.8.1-yurt_4:5eadc47471332fb6+zsh@5.9.0-yurt_7:3d3c4777faa2e20d+zstd@1.5.7-yurt_4:b37d4e39d7c8ecfb"
     },
-    "memoryBytes": 502792192,
+    "memoryBytes": 484179968,
     "contents": {
       "packages": [
         {
@@ -217,8 +216,8 @@
         },
         {
           "name": "go",
-          "version": "1.28.0-devel",
-          "build": "yurt_6"
+          "version": "1.28.0-rc1",
+          "build": "yurt_1"
         },
         {
           "name": "jq",
@@ -256,7 +255,7 @@
           "build": "yurt_4"
         }
       ],
-      "remark": "BusyBox shell, Go 1.28.0-devel, 8 more packages (pkg list); also curl; no Python, no Jupyter"
+      "remark": "BusyBox shell, Go 1.28.0-rc1, 8 more packages (pkg list); also curl; no Python, no Jupyter"
     }
   },
   "notebookSnapshot": {
