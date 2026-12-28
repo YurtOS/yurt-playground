@@ -77,6 +77,20 @@ async function save(page: Page): Promise<string> {
   return await page.locator("#status").textContent() ?? "";
 }
 
+/** Press Save where the page asks first, say no, and what it asked. The
+ * dialog can open before the click is over, which then waits for its answer:
+ * the answer must not wait for the click. */
+async function declineSave(page: Page): Promise<string> {
+  const [asked] = await Promise.all([
+    page.waitForEvent("dialog").then(async (dialog) => {
+      await dialog.dismiss();
+      return dialog.message();
+    }),
+    page.getByTestId("save-machine").click(),
+  ]);
+  return asked;
+}
+
 function expect(what: string, ok: boolean, got?: unknown): void {
   if (!ok) throw new Error(`${what}: ${JSON.stringify(got)}`);
   console.log(`saved machine e2e: ${what}`);
@@ -147,6 +161,15 @@ async function escapeClosesMore(page: Page): Promise<void> {
   await more.focus();
   await page.keyboard.press("Escape");
   expect("Escape on More closes it", await tools.isHidden());
+  // Safari leaves a clicked button without the focus.
+  await more.click();
+  await more.evaluate((el) => el.blur());
+  expect(
+    "nothing has the focus",
+    await page.evaluate(() => document.activeElement === document.body),
+  );
+  await page.keyboard.press("Escape");
+  expect("Escape with the focus on nothing closes it", await tools.isHidden());
 }
 
 /** The cell that ran is over. */
@@ -287,11 +310,7 @@ if (import.meta.main) {
       "New machine is a new one",
       await exec(third, "cat ~/mine.txt 2>/dev/null || echo none") === "none",
     );
-    const question = third.waitForEvent("dialog");
-    await third.getByTestId("save-machine").click();
-    const dialog = await question;
-    const text = dialog.message();
-    await dialog.dismiss();
+    const text = await declineSave(third);
     await third.locator("#save-machine:enabled").waitFor();
     expect("replacing another machine asks", /Replace/.test(text), text);
     // Damage the saved file, as a broken disk would.
@@ -327,12 +346,13 @@ if (import.meta.main) {
       screen,
     );
     // What runs is not the saved machine: replacing that one asks.
-    const again = fourth.waitForEvent("dialog");
     await jupyterReady(fourth);
-    await fourth.getByTestId("save-machine").click();
-    const kept = await again;
-    await kept.dismiss();
-    expect("the one that did not open is not replaced unasked", true);
+    const kept = await declineSave(fourth);
+    expect(
+      "the one that did not open is not replaced unasked",
+      /Replace/.test(kept),
+      kept,
+    );
     await fourth.close();
   } finally {
     await browser.close();

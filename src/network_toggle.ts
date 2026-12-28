@@ -54,24 +54,28 @@ type Turnstile = {
   remove(widget: string): void;
 };
 
+/** How long a load may take, the human check's script or the relay's
+ * `/token`: past it the token request fails. */
+export const LOAD_DEADLINE_MS = 20_000;
+
 let turnstileScript: Promise<Turnstile> | undefined;
 
 /** Turnstile's script, loaded once. `crossorigin`: the page is
  * cross-origin isolated, so the script comes by CORS. */
 function loadTurnstile(): Promise<Turnstile> {
-  turnstileScript ??= new Promise<Turnstile>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = `${TURNSTILE_ORIGIN}/turnstile/v0/api.js?render=explicit`;
-    script.crossOrigin = "anonymous";
+  if (turnstileScript !== undefined) return turnstileScript;
+  const script = document.createElement("script");
+  script.src = `${TURNSTILE_ORIGIN}/turnstile/v0/api.js?render=explicit`;
+  script.crossOrigin = "anonymous";
+  turnstileScript = settleWithin<Turnstile>((resolve, reject) => {
     script.onload = () =>
       resolve((globalThis as unknown as { turnstile: Turnstile }).turnstile);
-    script.onerror = () => {
-      // Gone with its failure: the next try adds one tag, not another.
-      script.remove();
-      reject(new Error("Turnstile did not load"));
-    };
+    script.onerror = () => reject(new Error("Turnstile did not load"));
     document.head.append(script);
-  }).catch((error) => {
+    return () => {};
+  }, LOAD_DEADLINE_MS).catch((error) => {
+    // Gone with its failure: the next try adds one tag, not another.
+    script.remove();
     turnstileScript = undefined;
     throw error;
   });
@@ -155,8 +159,22 @@ async function fetchRelayToken(
     );
     query = `?turnstile=${encodeURIComponent(answer)}`;
   }
+  return await settleWithin((resolve, reject) => {
+    const over = new AbortController();
+    askToken(network, query, over.signal).then(resolve, reject);
+    return () => over.abort();
+  }, LOAD_DEADLINE_MS);
+}
+
+/** The relay's answer to `/token`. */
+async function askToken(
+  network: Network,
+  query: string,
+  signal: AbortSignal,
+): Promise<{ token: string; ttl: number }> {
   const response = await fetch(`${network.relay}/token${query}`, {
     credentials: "same-origin",
+    signal,
   });
   if (!response.ok) {
     const why = `relay token: ${response.status}`;
@@ -224,6 +242,8 @@ function remember(storage: Storage | undefined, on: boolean): void {
 export type NetworkControls = {
   /** The coordinator's latest status. */
   show(status: NetworkStatus): void;
+  /** The coordinator asked the page for a token. */
+  asked(): void;
   /** How the page's last token request ended: `error` when it got none, so
    * nothing in the sandbox can connect. */
   answered(error?: unknown): void;
@@ -261,6 +281,9 @@ export function wireNetworkToggle(
   const { toggle, open, cut, note, failure, offer } = elements;
   let on = initiallyOn;
   let failed = false;
+  // Turned on, and nothing has said yet that the sandbox can connect.
+  let connecting = initiallyOn;
+  let asking = false;
   let count = 0;
   const render = () => {
     if (!on) failed = false;
@@ -270,6 +293,8 @@ export function wireNetworkToggle(
       ? "Network: off"
       : failed
       ? "Network: not connected"
+      : connecting
+      ? "Network: connecting"
       : `Network: on (via ${RELAY_NAME})`;
     // Its button goes with it: the focus stays in the bar.
     if (
@@ -285,6 +310,7 @@ export function wireNetworkToggle(
   };
   toggle.onclick = () => {
     on = !on;
+    connecting = on;
     remember(storage ?? undefined, on);
     send({ type: "network", on });
     count = 0;
@@ -309,10 +335,16 @@ export function wireNetworkToggle(
     show(status) {
       on = status.enabled;
       count = status.open;
+      // It asks for a token before it posts its status, or has one already.
+      connecting &&= asking;
       render();
       if (offer) offer.line.hidden = on || !status.missed;
     },
+    asked() {
+      asking = true;
+    },
     answered(error) {
+      asking = connecting = false;
       // One that fails after the network was turned off is no one's.
       failed = on && error !== undefined;
       if (failed) {

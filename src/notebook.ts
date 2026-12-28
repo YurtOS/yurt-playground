@@ -184,8 +184,9 @@ export function mountNotebook(
     if (event.key !== "Enter" || event.isComposing) return;
     if (!event.shiftKey && !event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
-    // Nothing while a cell runs: Run is disabled then.
-    button.click();
+    // Nothing while a cell runs: Run is disabled then. And once for a key held
+    // down, however fast the cell.
+    if (!event.repeat) button.click();
   });
   stop.onclick = () => {
     if (pending.size === 0) return;

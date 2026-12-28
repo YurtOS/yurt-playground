@@ -140,6 +140,7 @@ export function startPlaygroundKernel(
     } else if (msg.type === "network-status") {
       networkControls?.show(msg.status);
     } else if (msg.type === "network-token") {
+      networkControls?.asked();
       answerTokenRequest(
         worker,
         network,

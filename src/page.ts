@@ -811,6 +811,7 @@ function boot(
     }
     if (msg.type === "network-status") networkControls?.show(msg.status);
     if (msg.type === "network-token") {
+      networkControls?.asked();
       answerTokenRequest(
         worker,
         relayPromise,

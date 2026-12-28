@@ -301,6 +301,10 @@ Deno.test("Shift, Ctrl and Cmd+Enter run the cell; Enter and Tab stay the textar
   press({ key: "Enter", shiftKey: true });
   assertEquals(press({ key: "Enter", shiftKey: true }), true);
   assertEquals(ran.length, 4);
+  // A key held down runs the cell once, and still adds no line.
+  done();
+  assertEquals(press({ key: "Enter", shiftKey: true, repeat: true }), true);
+  assertEquals(ran.length, 4);
   // The pane is drawn a timer later.
   await new Promise((r) => setTimeout(r, 5));
 });

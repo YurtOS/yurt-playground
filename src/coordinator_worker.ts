@@ -281,9 +281,9 @@ const tokenRequests = new Map<
   }
 >();
 let nextTokenRequest = 1;
-/** Past the page's own Turnstile deadline: a page that never answers
- * leaves no request behind. */
-const PAGE_TOKEN_DEADLINE_MS = 90_000;
+/** Past the page's own deadlines together (src/network_toggle.ts): a page
+ * that never answers leaves no request behind. */
+const PAGE_TOKEN_DEADLINE_MS = 120_000;
 function pageToken(): Promise<{ token: string; ttl: number }> {
   return new Promise((resolve, reject) => {
     const req = nextTokenRequest++;

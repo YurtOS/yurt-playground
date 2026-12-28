@@ -29,6 +29,8 @@ import {
 import {
   answerTokenRequest,
   forgetRelayToken,
+  LOAD_DEADLINE_MS,
+  mountNotebookNetwork,
   networkWanted,
   pageSessionStorage,
   settleWithin,
@@ -1020,15 +1022,18 @@ Deno.test("dns: musl waits long enough for the first token", () => {
 
 Deno.test("network: turning it on starts the first token's check at once", async () => {
   let asked = 0;
+  const askedByStatus: number[] = [];
   const network = new TabNetwork(
     "https://relay.example",
     () => {
       asked++;
       return Promise.resolve({ token: "t", ttl: 600 });
     },
-    () => {},
+    () => askedByStatus.push(asked),
   );
   network.setEnabled(true);
+  // Before the status: the page then says "connecting", not "on".
+  assertEquals(askedByStatus, [1]);
   await new Promise((r) => setTimeout(r, 0));
   assertEquals(asked, 1);
   // A connect after it takes that token.
@@ -1194,6 +1199,176 @@ Deno.test("network: turned off, a failure goes, and a late one is not shown", ()
   ]);
 });
 
+Deno.test("network: the first check is connecting, not on", () => {
+  const { toggle, controls } = fakeNetworkControls();
+  const status = { enabled: true, open: 0, missed: false };
+  // The coordinator asks for the token, then posts its status.
+  toggle.onclick!();
+  assertEquals(toggle.textContent, "Network: connecting");
+  controls.asked();
+  controls.show(status);
+  assertEquals(toggle.textContent, "Network: connecting");
+  controls.answered();
+  assert(/^Network: on/.test(toggle.textContent), toggle.textContent);
+  // A later token, for a network that is on, changes nothing.
+  controls.asked();
+  controls.show({ ...status, open: 1 });
+  assert(/^Network: on/.test(toggle.textContent), toggle.textContent);
+  controls.answered();
+  // Off and on with a token in hand: the coordinator asks for none.
+  toggle.onclick!();
+  assertEquals(toggle.textContent, "Network: off");
+  toggle.onclick!();
+  controls.show(status);
+  assert(/^Network: on/.test(toggle.textContent), toggle.textContent);
+});
+
+/** `run` with every `LOAD_DEADLINE_MS` timer held; `expire` fires them. */
+async function withLoadDeadline(
+  run: (expire: () => Promise<void>) => Promise<void>,
+): Promise<void> {
+  const { setTimeout: set, clearTimeout: clear } = globalThis;
+  const held = new Map<number, () => void>();
+  let next = -1;
+  const tick = () => new Promise<void>((r) => set(r, 0));
+  Object.assign(globalThis, {
+    setTimeout: (fn: () => void, ms?: number) => {
+      if (ms !== LOAD_DEADLINE_MS) return set(fn, ms);
+      held.set(next, fn);
+      return next--;
+    },
+    clearTimeout: (id: number) => held.delete(id) || clear(id),
+  });
+  try {
+    await run(async () => {
+      await tick();
+      const due = [...held.values()];
+      held.clear();
+      assertEquals(due.length, 1, "one wait has the time limit");
+      due[0]();
+      await tick();
+    });
+    assertEquals(held.size, 0, "a wait that ended leaves no timer");
+  } finally {
+    Object.assign(globalThis, { setTimeout: set, clearTimeout: clear });
+  }
+}
+
+/** A page's token requests, their outcomes shown by fake controls. */
+function fakeTokenPage(siteKey?: string) {
+  const page = fakeNetworkControls();
+  const posted: { token?: string; error?: string }[] = [];
+  const ask = () => {
+    page.controls.asked();
+    return new Promise<void>((resolve) =>
+      answerTokenRequest(
+        { postMessage: (m) => posted.push(m as { error?: string }) },
+        Promise.resolve({
+          relay: "https://relay.example",
+          siteKey,
+          ports: [443],
+        }),
+        () => ({ append() {} }) as unknown as HTMLElement,
+        posted.length,
+        (error) => {
+          page.controls.answered(error);
+          resolve();
+        },
+      )
+    );
+  };
+  return { ...page, posted, ask };
+}
+
+Deno.test("page: a relay that never answers /token is one not answering, and Try again asks anew", async () => {
+  const { fetch } = globalThis;
+  const answers: ((r: Response) => void)[] = [];
+  const signals: (AbortSignal | undefined)[] = [];
+  globalThis.fetch = (_, init) => {
+    signals.push((init as { signal?: AbortSignal } | undefined)?.signal);
+    return new Promise((resolve) => answers.push(resolve));
+  };
+  forgetRelayToken();
+  try {
+    await withLoadDeadline(async (expire) => {
+      const { toggle, failure, posted, ask } = fakeTokenPage();
+      toggle.onclick!();
+      const first = ask();
+      await expire();
+      await first;
+      assert(/not answering/.test(failure.text.textContent));
+      assertEquals(toggle.textContent, "Network: not connected");
+      assertEquals(signals[0]?.aborted, true);
+      // The late answer changes nothing, here or in the sandbox.
+      answers[0](Response.json({ token: "late", ttl: 600 }));
+      await new Promise((r) => setTimeout(r, 0));
+      assertEquals(toggle.textContent, "Network: not connected");
+      assertEquals(posted.length, 1);
+      const second = ask();
+      await new Promise((r) => setTimeout(r, 0));
+      answers[1](Response.json({ token: "new", ttl: 600 }));
+      await second;
+      assertEquals(posted[1].token, "new");
+      assert(/^Network: on/.test(toggle.textContent), toggle.textContent);
+    });
+  } finally {
+    globalThis.fetch = fetch;
+    forgetRelayToken();
+  }
+});
+
+Deno.test("notebook pages: a failed connect shows its line, with Try again", () => {
+  type Fake = {
+    children: unknown[];
+    dataset: Record<string, string>;
+    hidden: boolean;
+    textContent: string;
+    onclick?: () => void;
+  };
+  const doc = { activeElement: null, createElement, body: createElement() };
+  function createElement() {
+    const children: unknown[] = [];
+    return {
+      children,
+      dataset: {} as Record<string, string>,
+      style: {},
+      hidden: false,
+      textContent: "",
+      setAttribute() {},
+      append: (...added: unknown[]) => void children.push(...added),
+      get ownerDocument() {
+        return doc;
+      },
+    };
+  }
+  const parts = mountNotebookNetwork(doc as unknown as Document);
+  const sent: unknown[] = [];
+  const controls = wireNetworkToggle(parts, false, (m) => sent.push(m), null);
+  const panel = doc.body.children[0] as Fake;
+  const line = (panel.children as Fake[]).find((child) =>
+    child.dataset.testid === "network-failure"
+  )!;
+  const [text, , retry] = line.children as [Fake, string, Fake];
+  assertEquals(line.hidden, true);
+  parts.toggle.click = () => (parts.toggle as unknown as Fake).onclick!();
+  parts.toggle.click();
+  controls.answered(new Error("relay token: 503"));
+  assertEquals([line.hidden, parts.toggle.textContent], [
+    false,
+    "Network: not connected",
+  ]);
+  assert(/^Could not connect/.test(text.textContent), text.textContent);
+  assertEquals([retry.dataset.testid, retry.textContent], [
+    "network-retry",
+    "Try again",
+  ]);
+  sent.length = 0;
+  retry.onclick!();
+  assertEquals(sent, [{ type: "network", on: true }]);
+  controls.answered();
+  assertEquals(line.hidden, true);
+});
+
 Deno.test("page: a human check that fails is told to the page as one", async () => {
   const saved = globalThis.document;
   // A page whose Turnstile script does not load.
@@ -1226,6 +1401,65 @@ Deno.test("page: a human check that fails is told to the page as one", async () 
     assert(/you are a person/.test(failure.text.textContent));
   } finally {
     (globalThis as { document?: unknown }).document = saved;
+    forgetRelayToken();
+  }
+});
+
+// After the one above: the script it loads stays loaded.
+Deno.test("page: a human check that never loads fails; a person's time does not count", async () => {
+  const saved = globalThis.document;
+  const { fetch } = globalThis;
+  type Script = { onload(): void; removed?: boolean; remove(): void };
+  const scripts: Script[] = [];
+  (globalThis as { document?: unknown }).document = {
+    createElement: () =>
+      ({
+        remove() {
+          this.removed = true;
+        },
+      }) as { removed?: boolean; remove(): void },
+    head: { append: (script: Script) => scripts.push(script) },
+  };
+  let tick: (answer: string) => void = () => {};
+  (globalThis as { turnstile?: unknown }).turnstile = {
+    render: (_: unknown, o: { callback: typeof tick }) => {
+      tick = o.callback;
+      return "w";
+    },
+    remove() {},
+  };
+  globalThis.fetch = () =>
+    Promise.resolve(Response.json({ token: "t", ttl: 600 }));
+  forgetRelayToken();
+  try {
+    await withLoadDeadline(async (expire) => {
+      const { toggle, failure, posted, ask } = fakeTokenPage("key");
+      toggle.onclick!();
+      const first = ask();
+      await expire();
+      await first;
+      assert(/you are a person/.test(failure.text.textContent));
+      assertEquals(scripts[0].removed, true);
+      scripts[0].onload();
+      await new Promise((r) => setTimeout(r, 0));
+      assertEquals(toggle.textContent, "Network: not connected");
+      const second = ask();
+      await new Promise((r) => setTimeout(r, 0));
+      assertEquals(scripts.length, 2, "Try again loads it again");
+      scripts[1].onload();
+      await new Promise((r) => setTimeout(r, 0));
+      // The person is asked now, and no load's time limit is running.
+      await assertRejects(expire, Error, "one wait has the time limit");
+      tick("yes");
+      await second;
+      assertEquals(posted[1].token, "t");
+      assertEquals(scripts[1].removed, undefined);
+      assert(/^Network: on/.test(toggle.textContent), toggle.textContent);
+    });
+  } finally {
+    globalThis.fetch = fetch;
+    (globalThis as { document?: unknown }).document = saved;
+    delete (globalThis as { turnstile?: unknown }).turnstile;
     forgetRelayToken();
   }
 });
