@@ -87,11 +87,48 @@ require_full_tier_for_tag() {
   rm -f "$verifier"
 }
 
+# kernel_fixes_only DIR SHA [PINNED]: SHA left origin/main (fetched by the
+# caller) at a released kernel and changed only the kernel's system calls and
+# network since. That is what yurt-sandbox's scripts/repack-desktop-host.sh
+# takes, and less than yurtos-kernel's require-kernel-release-dispatch.sh does
+# (packages/kernel/): asked here, before a permanent kernel release that [3]
+# would then refuse. With PINNED, SHA is also on top of that kernel, and has
+# nothing else of main. Says why not on stderr.
+kernel_fixes_only() {
+  local dir=$1 sha=$2 pinned=${3:-} base other tag released=""
+  base=$(git -C "$dir" merge-base "$sha" origin/main) \
+    || { echo "yurtos-kernel $sha is not in $dir, or shares no history with main" >&2; return 1; }
+  if [ -n "$pinned" ]; then
+    git -C "$dir" merge-base --is-ancestor "$pinned" "$sha" 2>/dev/null \
+      && [ "$(git -C "$dir" merge-base "$pinned" origin/main)" = "$base" ] \
+      || { echo "yurtos-kernel $sha is not only fixes on top of the pinned kernel $pinned" >&2; return 1; }
+  fi
+  git -C "$dir" fetch -q --force origin 'refs/tags/kernel-v*:refs/tags/kernel-v*' \
+    || { echo "could not fetch the kernel-v* tags into $dir" >&2; return 1; }
+  # A tag comes before its release, and stays when the release is refused.
+  for tag in $(git -C "$dir" tag --points-at "$base" 'kernel-v*'); do
+    if other=$(gh api "repos/YurtOS/yurtos-kernel/releases/tags/$tag" --jq .tag_name 2>&1); then
+      released=$tag
+    elif [[ "$other" != *'(HTTP 404)'* ]]; then
+      echo "could not look up yurtos-kernel's release $tag: $other" >&2
+      return 1
+    fi
+  done
+  [ -n "$released" ] \
+    || { echo "yurtos-kernel $sha left main at $base, which no kernel-v* release is of" >&2; return 1; }
+  other=$(git -C "$dir" diff --name-only --no-renames "$base" "$sha" -- . \
+    ':(exclude)packages/kernel/src/dispatch' ':(exclude)packages/kernel/src/dispatch.rs' \
+    ':(exclude)packages/kernel/src/net' ':(exclude)packages/kernel/src/net.rs') || return 1
+  [ -z "$other" ] || { printf 'yurtos-kernel %s changes more than packages/kernel/src/dispatch and net since %s, so it needs a full train:\n%s\n' "$sha" "$base" "$other" >&2; return 1; }
+}
+
 # yurtos-kernel's TAG at SHA: kept when it already names SHA, created
-# otherwise, and only for a commit in the history of DIR's origin/main: the
-# release run refuses any other, which would leave a tag without a release. A tag that names another commit stops the train. A failed create
-# is judged by what the tag names afterwards: it may exist by now (made
-# meanwhile, or by a request whose answer was lost).
+# otherwise, and only for a commit in the history of DIR's origin/main (or,
+# for a kernel-only train, kernel_fixes_only): the release run refuses any
+# other, which would leave a tag without a release. A tag that names another
+# commit stops the train. A failed create is judged by what the tag names
+# afterwards: it may exist by now (made meanwhile, or by a request whose
+# answer was lost).
 ensure_kernel_tag() {
   local dir=$1 tag=$2 sha=$3 tagged err
   tagged=$(remote_kernel_tag_commit "$tag") || exit 1
@@ -100,7 +137,8 @@ ensure_kernel_tag() {
     git -C "$dir" fetch -q origin main \
       || die "could not fetch yurtos-kernel's main into $dir, so $tag was not created; $(resume_command)"
     git -C "$dir" merge-base --is-ancestor "$sha" origin/main \
-      || die "yurtos-kernel $sha is not in the history of origin/main (checkout: $dir), so $tag was not created; a kernel release is only of a commit on main"
+      || { [ "${kernel_only:-0}" = 1 ] && kernel_fixes_only "$dir" "$sha" "${pinned_kernel:-}"; } \
+      || die "yurtos-kernel $sha is not in the history of origin/main (checkout: $dir), so $tag was not created; a kernel release is only of a commit on main, or in a kernel-only train of fixes on a released kernel"
     require_full_tier_for_tag "$tag" "$sha" || exit 1
     say "create yurtos-kernel's tag $tag at $sha"
     err=$(gh api -X POST repos/YurtOS/yurtos-kernel/git/refs \
