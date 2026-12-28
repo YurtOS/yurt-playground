@@ -37,7 +37,8 @@ function page() {
   /** The page is done, and past the rest that follows. */
   const drawn = async () => {
     done();
-    const rest = 50 + 4 * (performance.now() - from);
+    // At most what it rests, and a little.
+    const rest = Math.min(50 + 4 * (performance.now() - from), 3_100);
     await new Promise((resolve) => setTimeout(resolve, rest));
   };
   return { got, pace, drawn };
@@ -81,5 +82,20 @@ Deno.test("waiting text keeps its place among the other messages", async () => {
     "shell execute_reply",
     "stdout: d",
   ]);
+  await drawn();
+});
+
+Deno.test("a tab that slept while it drew does not hold text back for as long", async () => {
+  const { got, pace, drawn } = page();
+  const now = performance.now;
+  pace.add(stream("a"), "iopub");
+  pace.add(stream("b"), "iopub");
+  performance.now = () => now.call(performance) + 60 * 60_000;
+  try {
+    await drawn();
+    assertEquals(got, ["stdout: a", "stdout: b"]);
+  } finally {
+    performance.now = now;
+  }
   await drawn();
 });

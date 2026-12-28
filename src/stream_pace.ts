@@ -12,6 +12,8 @@ type Deliver = (message: JupyterMessage, channel: JupyterChannel) => void;
 
 /** The page's share of the time: for each ms of drawing, this many without. */
 const REST = 2;
+/** At most: a tab that slept while it drew was not busy all that time. */
+const MAX_REST_MS = 3_000;
 /** JupyterLite hands a message on after a few ms, from a timer. */
 const HANDED_ON_MS = 20;
 /** A hidden page draws no frames. */
@@ -56,14 +58,17 @@ export function paceStreams(
 
   const draw = async () => {
     busy = true;
-    while (waiting !== undefined) {
-      const from = performance.now();
-      flush();
-      await onScreen();
-      const took = performance.now() - from;
-      await new Promise((resolve) => setTimeout(resolve, REST * took));
+    try {
+      while (waiting !== undefined) {
+        const from = performance.now();
+        flush();
+        await onScreen();
+        const rest = Math.min(REST * (performance.now() - from), MAX_REST_MS);
+        await new Promise((resolve) => setTimeout(resolve, rest));
+      }
+    } finally {
+      busy = false;
     }
-    busy = false;
   };
 
   return {

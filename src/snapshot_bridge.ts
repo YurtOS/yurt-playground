@@ -90,6 +90,8 @@ export function startSnapshotKernel(
   let ready = arm();
   const askRestart = (): Promise<void> => {
     const next = arm();
+    // The page may stop listening for the cell once it restarts.
+    output.flush();
     worker.postMessage({ type: "jupyter-restart" });
     return next;
   };
