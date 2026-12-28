@@ -937,7 +937,7 @@ async function packagesInstall(page: Page): Promise<void> {
     // The coordinator Worker fetches the repository: a context route sees
     // a dedicated worker's requests, a page route does not.
     await page.context().route(
-      "https://raw.githubusercontent.com/**",
+      `${PACKAGE_REPO_URL}**`,
       async (route) => {
         const url = route.request().url();
         try {

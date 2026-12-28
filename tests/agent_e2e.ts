@@ -25,6 +25,7 @@ import { ensureBundle } from "../scripts/serve.ts";
 import { DEMO_TEXT_PATH } from "../src/agent.ts";
 import type { AgentModelsConfig } from "../src/agent_models_config.ts";
 import { AGENT_MODELS_ROUTE, withPrompts } from "./agent_models_fixture.ts";
+import { PACKAGE_REPO_URL } from "../src/packages.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
 import { ISOLATION_HEADERS } from "../src/site_files.ts";
 
@@ -720,7 +721,7 @@ if (import.meta.main) {
       // mkpdf is published, so its install is made to fail here: the scene
       // is a PDF that could not be made.
       await context.route(
-        "https://raw.githubusercontent.com/YurtOS/yurt-packages/**",
+        `${PACKAGE_REPO_URL}**`,
         (route) =>
           route.request().url().includes("mkpdf")
             ? route.abort()

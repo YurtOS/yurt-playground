@@ -1,5 +1,6 @@
 /**
- * Where the page fetches packages from: YurtOS/yurt-packages, unless the
+ * Where the page fetches packages from: YurtOS/yurt-packages (its copy on
+ * Cloudflare, {@link DEFAULT_PACKAGE_REPO_URL}), unless the
  * build or the local server is run with `PLAYGROUND_PACKAGE_REPO_URL`
  * (docs/SELF_HOSTED_PACKAGES.md). The URL only says where the bytes are. What the
  * sandbox trusts is the image's own: its `pkg` verifies every index and
@@ -15,18 +16,10 @@
 import { denoEnv } from "./network_config.ts";
 import { siteUrl } from "./site_url.ts";
 
-/** GitHub's raw file host, which answers with
+/** YurtOS/yurt-packages as published: the Cloudflare R2 bucket that its
+ * mirror.yml fills from its main branch, which answers with
  * `Access-Control-Allow-Origin: *`. */
-export const DEFAULT_PACKAGE_REPO_URL =
-  "https://raw.githubusercontent.com/YurtOS/yurt-packages/main/";
-
-/** A copy of that repository which the page asks first for archives, and for
- * the rest when GitHub fails (src/package_fetch.ts): the bucket that YurtOS/yurt-packages' mirror.yml
- * fills. An https directory ending in `/`; undefined: no mirror, and every
- * file comes from GitHub. Not the repository's address: the image's trust
- * entry is found by {@link DEFAULT_PACKAGE_REPO_URL}. Setting it: "The
- * package mirror" in docs/MAINTAINING.md. */
-export const PACKAGE_MIRROR_URL: string | undefined = undefined;
+export const DEFAULT_PACKAGE_REPO_URL = "https://packages.yurtos.com/";
 
 /** The repository this build or server ships: the default unless
  * `PLAYGROUND_PACKAGE_REPO_URL` names another (empty: the default). Throws,
@@ -63,18 +56,9 @@ export function packageRepoUrl(
 }
 
 /** What `connect-src` must allow for repository `url`: its files, not
- * every file its host serves. YurtOS/yurt-packages' every branch, as
- * before, and its mirror; another repository's directory. */
-export function packageSources(
-  url: string,
-  mirror: string | undefined = PACKAGE_MIRROR_URL,
-): string[] {
-  return url === DEFAULT_PACKAGE_REPO_URL
-    ? [
-      "https://raw.githubusercontent.com/YurtOS/yurt-packages/",
-      ...(mirror === undefined ? [] : [mirror]),
-    ]
-    : [url];
+ * every file its host serves. */
+export function packageSources(url: string): string[] {
+  return [url];
 }
 
 /** Where a server's page reads which trust entry its packages belong to. */

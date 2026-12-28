@@ -972,7 +972,7 @@ Deno.test("server: Yurt's packages, passed on", async () => {
     const [[url, init]] = asked.splice(0);
     assertEquals(
       url,
-      `https://raw.githubusercontent.com/YurtOS/yurt-packages/main/${archive}`,
+      `https://packages.yurtos.com/${archive}`,
     );
     assertEquals(init?.redirect, "error");
     assertEquals(new Headers(init?.headers).get("accept-encoding"), "identity");

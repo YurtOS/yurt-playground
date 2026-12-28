@@ -1680,8 +1680,7 @@ yurt stop web web2</pre>
                 do in it stays in this browser, unless you turn on its network,
                 choose an OpenRouter model for the agent, or let a Playwright
                 program open sites. Cloudflare, which hosts this site, counts
-                page views without cookies, and packages you install come from
-                GitHub.
+                page views without cookies, and serves the packages you install.
               </p>
               <details class="more" id="privacy-more">
                 <summary data-testid="privacy-toggle">
@@ -1693,7 +1692,8 @@ yurt stop web web2</pre>
                     views on it with Cloudflare Web Analytics, which sets no
                     cookies. Previews and the desktop app count nothing. When
                     you turn the machine's network on, Cloudflare Turnstile
-                    checks this browser before the relay lets it in.
+                    checks this browser before the relay lets it in. The
+                    packages you install come from Cloudflare too.
                   </li>
                   <li>
                     <strong>Yurt's relay</strong>, only when you turn the
@@ -1703,9 +1703,8 @@ yurt stop web web2</pre>
                     contents (TLS is end to end).
                   </li>
                   <li>
-                    <strong>GitHub</strong> serves the package repository, from
-                    which the page reads the index and installs packages. A
-                    shared snapshot link also asks GitHub which snapshots this
+                    <strong>GitHub</strong>, only when you open a shared
+                    snapshot link: the page asks it which snapshots this
                     repository published, then downloads that snapshot from it.
                   </li>
                   <li>

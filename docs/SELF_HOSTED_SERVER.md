@@ -174,9 +174,9 @@ or network until someone signs in again, in another tab.
 With neither `/data/packages` nor `YURT_PACKAGES=yurt`, a sandbox has what its
 image holds and installs nothing.
 
-**Passed on.** `YURT_PACKAGES=yurt` fetches each file from YurtOS/yurt-packages
-on GitHub when a sandbox asks for it. The browser still talks only to your
-server.
+**Passed on.** `YURT_PACKAGES=yurt` fetches each of Yurt's packages from
+`packages.yurtos.com` (Cloudflare) when a sandbox asks for it. The browser still
+talks only to your server.
 
 **Your own copy** needs no internet once it is made. All of Yurt's packages are
 about 2 GB. Leave out `YURT_PACKAGES=yurt`: with both, the server does not

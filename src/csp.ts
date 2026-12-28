@@ -7,8 +7,8 @@
  * output or a broken frontend cannot phone out. Two exceptions. Outside
  * JupyterLite only: the local agent's weights (#140) download from Hugging
  * Face ({@link MODEL_ORIGINS}); gigabytes do not fit the site's host. On
- * every page: the packages the sandbox installs come from the one
- * repository path YurtOS/yurt-packages ({@link PACKAGE_SOURCES},
+ * every page: the packages the sandbox installs come from the published copy
+ * of YurtOS/yurt-packages ({@link PACKAGE_SOURCES},
  * src/packages.ts) -- on the slim image the Notebook and Lab pages install
  * Python from there before their kernel starts, and the terminal's own
  * `pkg` fetches through the page's relay (src/pkg_relay.ts). Outside JupyterLite only:

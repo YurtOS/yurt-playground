@@ -39,7 +39,7 @@ Deno.test("the policy keeps every request on the origin but the models', the pac
   assertStringIncludes(policy, "default-src 'self'");
   assertStringIncludes(
     policy,
-    "connect-src 'self' https://huggingface.co https://*.hf.co https://openrouter.ai https://raw.githubusercontent.com/YurtOS/yurt-packages/ https://raw.githubusercontent.com/YurtOS/yurt-playground/ https://api.github.com/repos/YurtOS/yurt-playground/git/matching-refs/snapshots/;",
+    "connect-src 'self' https://huggingface.co https://*.hf.co https://openrouter.ai https://packages.yurtos.com/ https://raw.githubusercontent.com/YurtOS/yurt-playground/ https://api.github.com/repos/YurtOS/yurt-playground/git/matching-refs/snapshots/;",
   );
   assertStringIncludes(policy, "frame-src 'none'");
   assertStringIncludes(policy, "object-src 'none'");
@@ -52,12 +52,12 @@ Deno.test("the policy keeps every request on the origin but the models', the pac
   assertEquals(
     policy.split("; ").filter((d) => d.includes("http")),
     [
-      "connect-src 'self' https://huggingface.co https://*.hf.co https://openrouter.ai https://raw.githubusercontent.com/YurtOS/yurt-packages/ https://raw.githubusercontent.com/YurtOS/yurt-playground/ https://api.github.com/repos/YurtOS/yurt-playground/git/matching-refs/snapshots/",
+      "connect-src 'self' https://huggingface.co https://*.hf.co https://openrouter.ai https://packages.yurtos.com/ https://raw.githubusercontent.com/YurtOS/yurt-playground/ https://api.github.com/repos/YurtOS/yurt-playground/git/matching-refs/snapshots/",
     ],
   );
 });
 
-Deno.test("JupyterLite documents reach the origin, the packages path and the network relay only", () => {
+Deno.test("JupyterLite documents reach the origin, the packages and the network relay only", () => {
   for (
     const policy of [
       documentPolicy("/jupyter/notebooks/index.html", []),
@@ -69,7 +69,7 @@ Deno.test("JupyterLite documents reach the origin, the packages path and the net
     // relay with its Turnstile check for the sandbox's network (#384).
     assertEquals(cspSources(policy, "connect-src"), [
       "'self'",
-      "https://raw.githubusercontent.com/YurtOS/yurt-packages/",
+      "https://packages.yurtos.com/",
       "https://yurt-relay.ofersa.workers.dev",
       "wss://yurt-relay.ofersa.workers.dev",
       "https://challenges.cloudflare.com",
@@ -86,7 +86,7 @@ Deno.test("JupyterLite documents reach the origin, the packages path and the net
     contentSecurityPolicy({ sameOriginOnly: true, networkRelay: null })
       .split("; ").filter((d) => d.includes("http")),
     [
-      "connect-src 'self' https://raw.githubusercontent.com/YurtOS/yurt-packages/",
+      "connect-src 'self' https://packages.yurtos.com/",
     ],
   );
   assertStringIncludes(
@@ -129,7 +129,7 @@ Deno.test("_headers detaches the strict policy before the JupyterLite one", () =
     lines[5].match(/https:\/\/\S+/g),
     [
       "https://challenges.cloudflare.com",
-      "https://raw.githubusercontent.com/YurtOS/yurt-packages/",
+      "https://packages.yurtos.com/",
       "https://yurt-relay.ofersa.workers.dev",
       "https://challenges.cloudflare.com;",
       "https://challenges.cloudflare.com;",
@@ -164,6 +164,7 @@ Deno.test("the page's privacy note names whoever each connect-src source belongs
     [/^https:\/\/(huggingface\.co|\*\.hf\.co)$/, "Hugging Face"],
     [/^https:\/\/openrouter\.ai$/, "OpenRouter"],
     [/^https:\/\/(raw\.githubusercontent\.com|api\.github\.com)\//, "GitHub"],
+    [/^https:\/\/packages\.yurtos\.com\/$/, "Cloudflare"],
     [/^https:\/\/cloudflareinsights\.com$/, "Cloudflare"],
     [/^(https|wss):\/\/yurt-relay\.ofersa\.workers\.dev$/, "Yurt's relay"],
     [/^https:\/\/challenges\.cloudflare\.com$/, "Cloudflare"],

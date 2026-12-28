@@ -118,16 +118,16 @@ you choose otherwise. What does leave it, and where it goes:
   which sets no cookies (`src/web_analytics.ts`); previews, local serving and
   the desktop app do not. When you turn the sandbox's network on, Cloudflare
   Turnstile (`challenges.cloudflare.com`) checks the browser before the relay
-  gives it a token.
+  gives it a token. The packages you install come from Cloudflare too
+  (`packages.yurtos.com`), where
+  [YurtOS/yurt-packages](https://github.com/YurtOS/yurt-packages) is published.
 - **Yurt's relay** (`yurt-relay.ofersa.workers.dev`, `relay/`), only when you
   turn the sandbox's network on: the sandbox's TCP connections and name lookups
   go out through it. It sees which names are looked up, which addresses are
   reached and how much data passes, not the contents (TLS is end to end).
-- **GitHub** (`raw.githubusercontent.com`) serves the package repository,
-  [YurtOS/yurt-packages](https://github.com/YurtOS/yurt-packages), from which
-  the page reads the index and installs packages. A shared snapshot link
-  (`?snapshot=<id>`) also asks `api.github.com` which snapshots this repository
-  published, then downloads that snapshot from `raw.githubusercontent.com`.
+- **GitHub**, only when you open a shared snapshot link (`?snapshot=<id>`): the
+  page asks `api.github.com` which snapshots this repository published, then
+  downloads that snapshot from `raw.githubusercontent.com`.
 - **Hugging Face** serves the in-tab model's weights, downloaded when you start
   the agent with that model. The model runs in the tab.
 - **OpenRouter**, only when you choose an OpenRouter model for the agent: your

@@ -186,7 +186,7 @@ if (import.meta.main) {
       }
     });
     if (repo !== undefined) {
-      await context.route("https://raw.githubusercontent.com/**", async (r) => {
+      await context.route(`${PACKAGE_REPO_URL}**`, async (r) => {
         const url = r.request().url();
         try {
           if (!url.startsWith(PACKAGE_REPO_URL)) throw new Error(url);
