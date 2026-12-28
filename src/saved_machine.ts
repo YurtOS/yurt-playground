@@ -51,20 +51,32 @@ async function withDb<T>(
   }
 }
 
-/** Keep `machine` in place of the one before, which stays if this fails. */
-export async function keepMachine(
+/** Keep `machine` in place of the one before, which stays if this fails: also
+ * when storage does not answer in `ms`, and would only do it later. */
+export function keepMachine(
   machine: SavedMachine,
   factory: IDBFactory = indexedDB,
+  ms = 60_000,
+): Promise<void> {
+  const late = new AbortController();
+  return answered(store(machine, factory, late.signal), ms)
+    .finally(() => late.abort());
+}
+
+async function store(
+  machine: SavedMachine,
+  factory: IDBFactory,
+  late: AbortSignal,
 ): Promise<void> {
   try {
-    await put(machine, factory);
+    await put(machine, factory, late);
   } catch (error) {
     // Safari stores no Blob in a private window; it does store the bytes.
     if ((error as { name?: string })?.name === "QuotaExceededError") {
       throw error;
     }
     const file = await machine.file.arrayBuffer();
-    await put({ ...machine, file }, factory).catch(() => {
+    await put({ ...machine, file }, factory, late).catch(() => {
       throw error;
     });
   }
@@ -72,7 +84,7 @@ export async function keepMachine(
 
 /** `storing`, or a rejection after `ms`: storage that never answers must not
  * hold the page's Save for good. */
-export function answered<T>(storing: Promise<T>, ms = 60_000): Promise<T> {
+export function answered<T>(storing: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     storing,
@@ -85,9 +97,21 @@ export function answered<T>(storing: Promise<T>, ms = 60_000): Promise<T> {
   ]).finally(() => clearTimeout(timer));
 }
 
-function put(record: unknown, factory: IDBFactory): Promise<void> {
+function put(
+  record: unknown,
+  factory: IDBFactory,
+  late: AbortSignal,
+): Promise<void> {
   return withDb(factory, (db) => {
+    late.throwIfAborted();
     const tx = db.transaction(STORE, "readwrite");
+    late.addEventListener("abort", () => {
+      try {
+        tx.abort();
+      } catch {
+        // Already over.
+      }
+    });
     tx.objectStore(STORE).put(record, KEY);
     // The transaction, not the put: Chrome aborts it, with no event on the
     // request, for a record larger than it stores.

@@ -124,6 +124,15 @@ if (import.meta.main) {
     );
     const started = Date.now();
     await second.getByTestId("continue-saved").click();
+    const opened = await second.waitForFunction(() =>
+      !document.querySelector<HTMLButtonElement>("#save-machine")!.disabled &&
+      (document.documentElement.dataset.sandboxFileDone ?? "too early")
+    );
+    expect(
+      "Save waits until Continue is over",
+      /"action":"load"/.test(await opened.jsonValue() as string),
+      await opened.jsonValue(),
+    );
     await running(second);
     const back = Date.now() - started;
     expect(

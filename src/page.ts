@@ -92,6 +92,7 @@ import { snapshotIdentity } from "./snapshot_pin.ts";
 import {
   answered,
   keepMachine,
+  keptMachine,
   machineToOffer,
   sameBuild,
   type SavedMachine,
@@ -1067,7 +1068,10 @@ function wireSandboxFile(status: StatusLine): void {
   // Save needs a running sandbox; Load does not (after a failed one it is
   // the way back).
   const render = () => {
-    save.disabled = keep.disabled = inFlight || !yurtState.isRunning();
+    // Not before Continue is over, either: until then the page does not know
+    // whether the saved machine is the one that runs.
+    save.disabled = keep.disabled = inFlight || continuing !== undefined ||
+      !yurtState.isRunning();
     load.disabled = inFlight;
   };
   yurtState.onChange(render);
@@ -1080,14 +1084,19 @@ function wireSandboxFile(status: StatusLine): void {
     if (sandboxFile === undefined || keep.disabled) return;
     busy(true);
     // Another tab's, or one from before a New machine: not lost unasked.
-    const other = await machineToOffer();
-    if (
-      other !== undefined && other.savedAt !== ownMachine &&
-      !confirm(
-        `Replace the machine you saved on ${savedWhen(other.savedAt)}? ` +
-          "This browser keeps one.",
-      )
-    ) {
+    let question: string | undefined;
+    try {
+      const other = await answered(keptMachine(), 5_000);
+      if (other !== undefined && other.savedAt !== ownMachine) {
+        question =
+          `Replace the machine you saved on ${savedWhen(other.savedAt)}? ` +
+          "This browser keeps one.";
+      }
+    } catch {
+      question = "This page could not check whether this browser already " +
+        "keeps a machine. Save this one, in place of any other?";
+    }
+    if (question !== undefined && !confirm(question)) {
       busy(false);
       return;
     }
@@ -1101,9 +1110,7 @@ function wireSandboxFile(status: StatusLine): void {
       const pins = await fetchSitePins();
       if (pins === undefined) throw new Error("this page's build is unknown");
       const savedAt = Date.now();
-      await answered(
-        keepMachine({ file, savedAt, build: snapshotIdentity(pins) }),
-      );
+      await keepMachine({ file, savedAt, build: snapshotIdentity(pins) });
       ownMachine = savedAt;
       // Asks the browser not to clear it when space runs out.
       void navigator.storage?.persist?.().catch(() => {});
@@ -1142,7 +1149,7 @@ function wireSandboxFile(status: StatusLine): void {
       return;
     }
     if (message.type !== "sandbox-done") return;
-    if (keeping) {
+    if (keeping && message.action === "save") {
       keeping = false;
       const stored = kept;
       kept = undefined;

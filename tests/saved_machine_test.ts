@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from "@std/assert";
 import {
   answered,
+  keepMachine,
   machineToOffer,
   sameBuild,
   type SavedMachine,
@@ -44,4 +45,39 @@ Deno.test("storage that never answers does not hold Save for good", async () => 
     "answer",
   );
   assertEquals(await answered(Promise.resolve(1), 5), 1);
+});
+
+Deno.test("a store that comes too late does not replace the machine kept", async () => {
+  let open: (() => void) | undefined;
+  let stored = false;
+  // IndexedDB that opens only when told to.
+  const factory = {
+    open: () => {
+      const req = {
+        result: {
+          transaction: () => {
+            stored = true;
+            throw new Error("not reached");
+          },
+          close: () => {},
+        },
+        onsuccess: undefined as (() => void) | undefined,
+      };
+      open = () => req.onsuccess?.();
+      return req;
+    },
+  } as unknown as IDBFactory;
+  await assertRejects(
+    () =>
+      keepMachine(
+        { file: new Blob(["x"]), savedAt: 1, build: {} as never },
+        factory,
+        5,
+      ),
+    Error,
+    "did not answer",
+  );
+  open!();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assertEquals(stored, false);
 });

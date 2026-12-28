@@ -1482,6 +1482,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       }, saved)
     );
     if (refused === undefined) return;
+    post({ type: "sandbox-fresh" });
     term.write(`\r\n[your saved machine did not open: ${refused}]\r\n`);
     term.write("[it is still saved; this is a new one]\r\n");
   }
