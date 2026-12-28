@@ -41,6 +41,13 @@ own.
   takes about 4 s instead of about 10 minutes, and a repeated one about 2 s
   (measured in headless Chromium). It holds no Python or Jupyter, downloads a
   102.3 MB snapshot once, and is never offered on a phone or tablet.
+- **Rust, on a desktop, once its snapshot is published.** `?env=rust`: `rustc`,
+  `cargo` and the linker, with a `~/main.rs` to start from. In a local capture
+  (headless Chromium, medians of three) the first `rustc main.rs && ./main` took
+  12 s, a repeated one 5 s, and `cargo new` with its first build 8 s. The
+  download is about 178 MB, and the tab needs about 3 GB of memory while it
+  links, 3.6 GB in `cargo build`. No Python or Jupyter, and never on a phone or
+  tablet.
 
 _Open the full Notebook_, and JupyterLab under _More examples_, open the full
 Jupyter interfaces. What changed in each release is in

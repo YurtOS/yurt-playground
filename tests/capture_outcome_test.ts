@@ -330,6 +330,7 @@ Deno.test("a capture runs on the desktop page only; a phone or tablet page refus
 
 Deno.test("a capture writes zeros over what its install deleted, and leaves nothing of them", async () => {
   assertEquals(zeroFreedLine("go"), undefined);
+  assertEquals(zeroFreedLine("rust")?.includes("-lt 64 "), true);
   // The line itself in a real shell, with sudo only running its command and
   // rm keeping what it is given.
   const dir = await Deno.makeTempDir();

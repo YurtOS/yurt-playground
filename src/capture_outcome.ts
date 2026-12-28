@@ -156,14 +156,13 @@ export function capturePrecompiles(
  * downloaded, and the interpreter python-browser replaces, were a third of
  * the tablet's. MiB of zeros a capture writes over them and deletes; below
  * what that kind's install frees, as more would only grow the sandbox's
- * memory. Go's is not measured, so not cleared;
- * nor is Rust's, whose package no capture has installed yet. */
+ * memory. Go's is not measured, so not cleared. */
 const ZERO_FREED_MIB = {
   desktop: 40,
   tablet: 48,
   playwright: 12,
   go: 0,
-  rust: 0,
+  rust: 64,
 };
 
 /** The shell line that does it, as root (`undefined`: nothing to clear). */

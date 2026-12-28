@@ -280,7 +280,7 @@ const TRY_PANDAS = "pip install pandas";
 const PANDAS_PUBLISHED = true;
 
 /** Rust's snapshot, about, in MB. */
-const RUST_DOWNLOAD_MB = 120;
+const RUST_DOWNLOAD_MB = 178;
 
 /** The start screen's two lines, for a sandbox in this tab: what the
  * machine comes with, and what a first visit downloads. */

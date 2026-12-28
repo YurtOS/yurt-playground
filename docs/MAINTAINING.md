@@ -642,7 +642,17 @@ minutes of the job for setup, verification and publication. Run
 `scripts/measure-boot.ts` with `--query 'start&platform=desktop&env=go'` for its
 `restorePeakMiB`. The check of its restore makes a first build, which must
 compile nothing of the standard library, and the same build again, which has
-nothing to compile and must not be slow (`GO_REBUILD_LIMIT_SECONDS`).
+nothing to compile and must not be slow (`GO_REBUILD_LIMIT_SECONDS`). Rust's
+capture (`?env=rust`, `rustSnapshot`, `snapshot-rust-<train>`) installs `rust`
+with pkg, writes `~/main.rs` as the login user, compiles it and runs it, and
+writes zeros over what the install deleted. No train captures it until the live
+index has a `rust` package; then add it to the matrix of
+`.github/workflows/release-snapshots.yml` and to `snapshot_pin_keys` in
+`scripts/release-playground.sh`. A local capture with the compiler staged by
+hand (2026-12-28) made 177.8 MB, with 704 MiB of kernel memory. `rustc` itself
+takes about 1 s of a build; the rest is the link, where `clang-23` (107 MB) only
+starts `wasm-ld` and the post-link step. The first run of each program also
+costs its load: 1.3 s for `rustc`, 2.8 s for `clang-23`, 1.6 s for `wasm-ld`.
 Playwright's capture installs `node` with pkg, then stages playwright-core (the
 site's own `playwright-core.tgz`), the `yurt-chrome` module and the example in
 the login home with the same code the `?env=playwright` page runs
