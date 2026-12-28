@@ -1,9 +1,11 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
-import { suspendRefusal } from "../src/suspend_refusal.ts";
+import { NotStored, suspendRefusal } from "../src/suspend_refusal.ts";
 
 const PYTHON = 2;
 const named = (name: string, message: string) =>
   Object.assign(new Error(message), { name });
+const unstored = (name: string, message: string) =>
+  new NotStored("not stored", { cause: named(name, message) });
 
 /** The kernel host's own words (worker_seal.ts, worker_host.ts, mod.ts and
  * accept_import.ts at the pinned kernel), and what a visitor needs to hear. */
@@ -38,7 +40,7 @@ const cases: [string, unknown, string[]][] = [
     new Error(
       "sandbox seal timed out after 5000 ms; still running: 33 (pid 33 tid 48)",
     ),
-    ["a thread one started", "when it prints, sleeps or ends"],
+    ["a thread or program it started", "when that prints, sleeps or ends"],
   ],
   [
     "an open connection",
@@ -66,12 +68,15 @@ const cases: [string, unknown, string[]][] = [
   ],
   [
     "no room to store it",
-    named("QuotaExceededError", "The current transaction exceeded its quota"),
+    unstored(
+      "QuotaExceededError",
+      "The current transaction exceeded its quota",
+    ),
     ["no room", "Free some disk space"],
   ],
   [
     "a browser whose storage fails",
-    named(
+    unstored(
       "UnknownError",
       "Connection to Indexed Database server lost. Refresh the page to try again",
     ),
@@ -79,11 +84,16 @@ const cases: [string, unknown, string[]][] = [
   ],
   [
     "a browser that cannot open its storage",
-    named(
+    unstored(
       "UnknownError",
       "Internal error opening backing store for indexedDB.open.",
     ),
     ["browser's own storage failed"],
+  ],
+  [
+    "a browser whose storage fails in other words",
+    unstored("InvalidStateError", "The database connection is closing."),
+    ["browser's own storage failed", "copy what you need"],
   ],
   [
     "Python gone",

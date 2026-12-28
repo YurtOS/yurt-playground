@@ -1,3 +1,13 @@
+/** The sandbox was sealed, but the browser did not keep it: `cause` says why. */
+export class NotStored extends Error {
+  override name = "NotStored";
+}
+
+/** For a store's `catch`. */
+export function notStored(cause: unknown): never {
+  throw new NotStored("the browser did not store the sandbox", { cause });
+}
+
 /**
  * What the suspend/resume notebook says when the sandbox cannot be stored:
  * what happened and what the visitor can do. The kernel host names each
@@ -7,27 +17,29 @@
  * Read from the text, since most refusals are plain `Error`s. One this does
  * not know gets the last answer, which promises nothing.
  */
-export function suspendRefusal(error: unknown, pythonPid: number): string {
+export function suspendRefusal(refusal: unknown, pythonPid: number): string {
+  const storing = refusal instanceof NotStored;
+  const error = storing ? refusal.cause : refusal;
   const name = error instanceof Error ? error.name : "";
   const detail = error instanceof Error ? error.message : String(error);
+  if (storing) {
+    if (name === "QuotaExceededError" || /IndexedDB aborted/.test(detail)) {
+      return "the browser has no room to store this notebook. Free some disk " +
+        "space, or clear other sites' data, and press Suspend again.";
+    }
+    // No advice to restart the kernel: that opens the same storage, so it does
+    // not help, and it could lose the files too.
+    return "the browser's own storage failed. Press Suspend again. If it " +
+      "keeps failing, copy what you need out of the notebook before you " +
+      "restart the browser.";
+  }
   if (/^Python has exited/.test(detail)) {
     return "Python has exited. Restart the kernel to go on.";
   }
   if (/timed out/.test(detail)) {
-    return "Python was busy the whole time, in a cell or in a thread one " +
-      "started. It can be suspended when it prints, sleeps or ends; try " +
-      "again then.";
-  }
-  if (name === "QuotaExceededError" || /IndexedDB aborted/.test(detail)) {
-    return "the browser has no room to store this notebook. Free some disk " +
-      "space, or clear other sites' data, and press Suspend again.";
-  }
-  // Before the last answer: a restart opens the same storage, so it does not
-  // help, and it could lose the files too.
-  if (/indexed ?db|indexed database/i.test(detail)) {
-    return "the browser's own storage failed. Press Suspend again. If it " +
-      "keeps failing, copy what you need out of the notebook before you " +
-      "restart the browser.";
+    return "a cell, or a thread or program it started, was busy the whole " +
+      "time. The notebook can be suspended when that prints, sleeps or " +
+      "ends; try again then.";
   }
   if (
     name === "SealNotReady" ||

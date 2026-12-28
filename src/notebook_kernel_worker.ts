@@ -71,7 +71,7 @@ import {
   memoryRefusedMessage,
   watchGuestMemoryRefusals,
 } from "./memory_refused.ts";
-import { suspendRefusal } from "./suspend_refusal.ts";
+import { notStored, suspendRefusal } from "./suspend_refusal.ts";
 import { installCoordinatorWorkerProxy } from "./page_worker_bridge.ts";
 import { playgroundGuestPortIsDirect } from "./guest_port_policy.ts";
 import {
@@ -797,7 +797,7 @@ async function sealOnce(): Promise<void> {
       indexVersion: setIndexVersion,
       attachments: { cells: structuredClone(cells) },
     }, recordKey);
-    await storeInFlight;
+    await storeInFlight.catch(notStored);
     // A Suspend waiting for this seal, or a restart that took its guest, has
     // the panel say so.
     if (!suspending && live === current) {
@@ -1379,7 +1379,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
       indexVersion: setIndexVersion,
       attachments: { cells: structuredClone(cells) },
     }, recordKey);
-    await storeInFlight;
+    await storeInFlight.catch(notStored);
     if (live !== current) return;
     forgotten = false;
     live = undefined;
