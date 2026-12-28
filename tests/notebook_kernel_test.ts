@@ -30,6 +30,7 @@ import {
   stageNotebook,
 } from "../src/notebook_guest.ts";
 import { interruptGroup } from "../src/notebook_interrupt.ts";
+import { sendFrame } from "../src/notebook_send.ts";
 import { leaderOf } from "../src/snapshot_store.ts";
 import { posixTimeZone } from "../src/notebook_stage.ts";
 import { readYurtimgFile } from "../src/stage.ts";
@@ -750,6 +751,41 @@ Deno.test({
       }
     }
     assert(seen[0] !== seen[1], seen.join());
+  },
+});
+
+Deno.test({
+  name: "a cell larger than the terminal's buffer runs, and so does the next",
+  sanitizeOps: false, // as above
+  sanitizeResources: false,
+  async fn() {
+    const booted = await bootCellServer();
+    if (booted === undefined) return;
+    const { host: mk, pty, process } = booted;
+    const send = (code: string) =>
+      sendFrame(mk, pty, { t: "exec", code }, () => false);
+    try {
+      await send(`s = "${"a\u00e9".repeat(200_000)}"\nprint(len(s))`);
+      await waitFor(
+        () => booted.out.includes('{"t": "done", "count": 1}'),
+        "the large cell",
+        30_000,
+      );
+      await send("print('next')");
+      await waitFor(
+        () => booted.out.includes('{"t": "done", "count": 2}'),
+        "the cell after it",
+        30_000,
+      );
+      assertEquals(streamed(booted.out), "400000\nnext\n");
+      // A guest that is gone reads nothing; the write must not wait for it.
+      mk.killProcess(process.pid, 9);
+      await sendFrame(mk, pty, { code: "a".repeat(400_000) }, () => true);
+    } finally {
+      booted.stopPump();
+      mk.killProcess(process.pid, 9);
+      mk.dispose();
+    }
   },
 });
 

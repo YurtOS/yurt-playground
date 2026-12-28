@@ -102,6 +102,7 @@ import {
   renameIn,
 } from "./notebook_claim.ts";
 import { interruptGroup } from "./notebook_interrupt.ts";
+import { sendFrame } from "./notebook_send.ts";
 import {
   sealNotebook,
   spawnNotebook,
@@ -588,24 +589,46 @@ function runNextCell(): void {
       execution_count: cells.executionCount + 1,
     });
   }
-  const frame = JSON.stringify({ t: "exec", code: next.code }) + "\n";
-  try {
-    if (exited.has(live.process)) {
-      throw new Error("Python has exited; restart the kernel");
+  const guest = live;
+  const gone = () => live !== guest || exited.has(guest.process);
+  let done = false;
+  const write = async () => {
+    try {
+      if (gone()) throw new Error("Python has exited; restart the kernel");
+      await sendFrame(
+        guest.mk,
+        guest.pty,
+        { t: "exec", code: next.code },
+        gone,
+      );
+    } catch (error) {
+      if (cells.current !== next) return; // failed already, with its guest
+      finishCell({
+        t: "error",
+        ename: "KernelGone",
+        evalue: `the guest could not be reached: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        traceback: [],
+      });
+      finishCell({ t: "done", count: cells.executionCount + 1 });
+    } finally {
+      done = true;
     }
-    live.mk.ptyMasterWrite(live.pty, new TextEncoder().encode(frame));
-  } catch (error) {
-    finishCell({
-      t: "error",
-      ename: "KernelGone",
-      evalue: `the guest could not be reached: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-      traceback: [],
-    });
-    finishCell({ t: "done", count: cells.executionCount + 1 });
-  }
+  };
+  const written = write();
+  if (done) return;
+  longSends++;
+  sending = written.finally(() => {
+    if (sending === mine) sending = undefined;
+  });
+  const mine = sending;
 }
+
+/** A cell too large for one write, until Python has all of it. An image taken
+ *  before that has half a cell, and the rest is nowhere: seals wait for it. */
+let sending: Promise<void> | undefined;
+let longSends = 0;
 
 type GuestFrame =
   | { t: "ready" }
@@ -777,12 +800,18 @@ async function sealOnce(): Promise<void> {
   sealing = true;
   const generation = sealGeneration;
   try {
+    await sending;
+    const sends = longSends;
     const image = await sealNotebook(
       current.mk,
       current.process.pid,
       SEAL_DEADLINE_MS,
     );
     if (live !== current || forgotten || generation !== sealGeneration) {
+      return;
+    }
+    if (sends !== longSends) { // may have half a cell
+      sealRequested = true;
       return;
     }
     const sealedAt = Date.now();
@@ -1354,6 +1383,11 @@ async function suspend(): Promise<void> {
 
 async function sealAndTearDown(current: Live): Promise<void> {
   sealing = true;
+  await sending;
+  if (live !== current) {
+    sealing = false;
+    return;
+  }
   const startedAt = performance.now();
   // Nothing the guest writes from here reaches the page: what is unread
   // stays in the pty and goes into the image, and Resume delivers it. Read
