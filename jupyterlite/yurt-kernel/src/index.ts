@@ -114,6 +114,7 @@ function siteFile(name: string): string {
   return new URL(name, siteRoot).href;
 }
 
+const SNAPSHOT_KERNEL = "yurt-snapshot";
 const BRIDGE_FILE = "playground-bridge.js";
 const SNAPSHOT_BRIDGE_FILE = "snapshot-bridge.js";
 const MAX_TRACKED_REQUESTS = 4096;
@@ -121,6 +122,8 @@ const MAX_TRACKED_REQUESTS = 4096;
  * a cell runs, so a missing reply means a wedged kernel; do not hang the
  * frontend on it. */
 const INTERRUPT_REPLY_TIMEOUT_MS = 10_000;
+/** JupyterLite hands a message to the notebook a few ms late, from a timer. */
+const HANDED_ON_MS = 50;
 
 /** Live kernels by id, so the client's interrupt can reach the right one. */
 const kernels = new Map<string, YurtKernel>();
@@ -141,13 +144,15 @@ function bridge(): Promise<PlaygroundKernelBridge> {
 }
 
 /** The suspend/resume sandbox: its own worker, and the panel with it. */
-function snapshotBridge(): Promise<SnapshotKernelBridge> {
+function snapshotBridge(
+  tracker: INotebookTracker | null,
+): Promise<SnapshotKernelBridge> {
   if (snapshotBridgePromise === undefined) {
     snapshotBridgePromise = import(
       /* webpackIgnore: true */ siteFile(SNAPSHOT_BRIDGE_FILE)
     ).then((module: SnapshotBridgeModule) => {
       const b = module.startSnapshotKernel();
-      mountSnapshotPanel(b);
+      mountSnapshotPanel(b, tracker);
       return b;
     });
   }
@@ -179,7 +184,7 @@ function describeSnapshot(state: SnapshotState): string {
         ? undefined
         : `sealed ${resumed === undefined ? "" : "again "}at ${
           at(state.sealedAt)
-        } (every 10 s while a cell runs; save the notebook and the tab can be closed)`;
+        } (every 10 s while a cell runs; press Suspend, or save the notebook, before you close the tab)`;
       const parts = [resumed, sealed].filter((p) => p !== undefined);
       return parts.length === 0 ? "running" : `running — ${parts.join("; ")}`;
     }
@@ -198,13 +203,55 @@ function describeSnapshot(state: SnapshotState): string {
   }
 }
 
+/** What became of the notebooks a Suspend saves. */
+type SaveOutcome = { unsaved: string[] };
+
+/**
+ * Save the notebooks that run on this sandbox: its image holds Python, not
+ * the outputs on the page. Never throws. JupyterLab shows why a save failed.
+ */
+async function saveNotebooks(
+  tracker: INotebookTracker | null,
+  /** Not these: they were just refused, and JupyterLab said so. */
+  refused: string[] = [],
+): Promise<SaveOutcome> {
+  const unsaved = [...refused];
+  const saves: Promise<void>[] = [];
+  tracker?.forEach((panel) => {
+    if (panel.sessionContext.session?.kernel?.name !== SNAPSHOT_KERNEL) return;
+    const { context } = panel;
+    if (refused.includes(context.path)) return;
+    if (!context.canSave) {
+      // Read-only.
+      if (context.model.dirty) unsaved.push(context.path);
+      return;
+    }
+    saves.push(context.save().catch(() => {
+      unsaved.push(context.path);
+    }));
+  });
+  await Promise.all(saves);
+  return { unsaved };
+}
+
+function describeSave(saved: SaveOutcome | undefined): string {
+  if (saved === undefined) return "; saving the notebook…";
+  return saved.unsaved.length === 0
+    ? "; the notebook is saved too"
+    : `; ${saved.unsaved.join(", ")} was not saved: closing the tab loses ` +
+      "its new outputs and edits";
+}
+
 /**
  * A small fixed panel on the page: the sandbox's state, Suspend, Resume,
  * and a status line. Plain DOM rather than a JupyterLab toolbar item so it
  * is the same in the Notebook and Lab interfaces and needs no settings
  * schema.
  */
-function mountSnapshotPanel(b: SnapshotKernelBridge): void {
+function mountSnapshotPanel(
+  b: SnapshotKernelBridge,
+  tracker: INotebookTracker | null,
+): void {
   const panel = document.createElement("div");
   panel.className = "yurt-snapshot-panel";
   panel.innerHTML = `
@@ -223,8 +270,34 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
   const resume = panel.querySelector<HTMLButtonElement>(
     ".yurt-snapshot-resume",
   )!;
+  /** The saves of the last Suspend, one after the other: JupyterLab takes
+   *  two at once for a change by someone else, and asks about it. */
+  let saving: Promise<SaveOutcome> | undefined;
+  /** Their outcome, once the last one is over. */
+  let saved: SaveOutcome | undefined;
+  /** Again once suspended: a cell may have printed or ended since the click. */
+  const saveSuspended = async () => {
+    const mine = saving = (saving ?? saveNotebooks(tracker)).then(
+      async (first) => {
+        await new Promise((resolve) => setTimeout(resolve, HANDED_ON_MS));
+        return saveNotebooks(tracker, first.unsaved);
+      },
+    );
+    const outcome = await mine;
+    if (saving !== mine) return;
+    saved = outcome;
+    if (b.snapshot.state === "suspended") showState(b.snapshot);
+  };
+  const showState = (state: SnapshotState) => {
+    stateLine.textContent = describeSnapshot(state) +
+      (state.state === "suspended" ? describeSave(saved) : "");
+  };
   const render = (state: SnapshotState) => {
-    stateLine.textContent = describeSnapshot(state);
+    // A Resume that failed is the same Suspend.
+    if (state.state === "suspended" && shown?.state === "sealing") {
+      void saveSuspended();
+    }
+    showState(state);
     panel.dataset.state = state.state;
     // The last periodic seal, for whoever wants to know the tab is safe to
     // close (the acceptance test does).
@@ -285,6 +358,12 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
   suspend.addEventListener("click", () => {
     clearError();
     b.suspend();
+    // Now, for a tab closed while the Suspend waits for the cell.
+    saved = undefined;
+    const before = saving;
+    saving = before === undefined
+      ? saveNotebooks(tracker)
+      : before.then(() => saveNotebooks(tracker));
   });
   resume.addEventListener("click", () => {
     clearError();
@@ -644,6 +723,10 @@ function notebookPanel(
   );
 }
 
+/** The cell in progress a reopened notebook takes, if its text was changed
+ * since it started: the worker knows it by the text it runs. */
+let taken: { cellId: string; code: string } | undefined;
+
 /** `msg` with the path of the notebook that has the cell it runs. A console's
  * has no cell. */
 function addressed(
@@ -653,6 +736,10 @@ function addressed(
 ): KernelMessage.IMessage {
   const cellId = msg.metadata.cellId;
   if (typeof cellId !== "string") return msg;
+  if (msg.header.msg_type === "execute_request" && taken?.cellId === cellId) {
+    msg = { ...msg, content: { ...msg.content, code: taken.code } };
+    taken = undefined;
+  }
   const yurt_notebook = notebookPanel(tracker, kernelId, cellId)?.context.path;
   if (yurt_notebook === undefined) return msg;
   return { ...msg, metadata: { ...msg.metadata, yurt_notebook } };
@@ -660,12 +747,12 @@ function addressed(
 
 /**
  * A reopened notebook whose sandbox came back mid-cell (#109): find that
- * cell -- the one whose source the guest is still running, in the notebook it
- * was running in: others on the page may hold the same text -- and run it, so
- * its request becomes the parent of the continuation (the worker binds the
- * request rather than running the code again, and replays what the cell had
- * printed). The notebook attaches to its kernel a little after the kernel is
- * ready, so this looks for it for a while.
+ * cell -- the one with its id, or else with the source the guest is still
+ * running, in the notebook it was running in: others on the page may hold the
+ * same text -- and run it, so its request becomes the parent of the
+ * continuation (the worker binds the request rather than running the code
+ * again, and replays what the cell had printed). The notebook attaches to its
+ * kernel a little after the kernel is ready, so this looks for it for a while.
  */
 async function takePendingCell(
   b: SnapshotKernelBridge,
@@ -694,15 +781,22 @@ async function takePendingCell(
       }
       return;
     }
-    const sameText = panel?.content.widgets.filter((cell) =>
-      cell.model.type === "code" &&
-      cell.model.sharedModel.getSource() === pending.code
+    const code = panel?.content.widgets.filter((cell) =>
+      cell.model.type === "code"
     ) ?? [];
-    if (panel !== undefined && sameText.length > 0) {
+    // By its id if its text was changed since; JupyterLab runs no empty cell.
+    const cell = code.find((cell) =>
+      cell.model.id === pending.cellId &&
+      cell.model.sharedModel.getSource().trim() !== ""
+    ) ?? code.find((cell) =>
+      cell.model.sharedModel.getSource() === pending.code
+    );
+    if (panel !== undefined && cell !== undefined) {
       if (!b.claimPendingCell(panel.context.path)) return;
       panelStatus?.("");
-      const cell = sameText.find((cell) => cell.model.id === pending.cellId) ??
-        sameText[0];
+      taken = cell.model.sharedModel.getSource() === pending.code
+        ? undefined
+        : { cellId: cell.model.id, code: pending.code };
       panel.content.activeCellIndex = panel.content.widgets.indexOf(cell);
       await NotebookActions.run(panel.content, panel.sessionContext);
       return;
@@ -711,12 +805,12 @@ async function takePendingCell(
       setTimeout(resolve, 100)
     );
   }
-  // The saved notebook (JupyterLite autosaves every couple of minutes)
-  // has no cell with that source, so the continuation has no cell to land
-  // in; the guest keeps running it and the next cell queues behind it.
+  // The saved notebook has neither that cell nor one with its source, so the
+  // continuation has no cell to land in; the guest keeps running it and the
+  // next cell queues behind it.
   const line = "the restored sandbox is still running a cell this notebook " +
-    "does not contain (edited after the last save?); its output cannot be " +
-    "shown -- Interrupt the kernel to free it";
+    "does not contain; its output cannot be shown -- Interrupt the " +
+    "kernel to free it";
   console.warn(`yurt-snapshot: ${line}`);
   panelStatus?.(line);
 }
@@ -777,7 +871,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
     });
     kernelspecs.register({
       spec: {
-        name: "yurt-snapshot",
+        name: SNAPSHOT_KERNEL,
         display_name: "Python 3 (Yurt, suspend/resume)",
         language: "python",
         argv: [],
@@ -790,14 +884,14 @@ const plugin: JupyterFrontEndPlugin<void> = {
         const tracker = await app.resolveOptionalService(INotebookTracker);
         const kernel = new YurtKernel(
           options,
-          snapshotBridge,
+          () => snapshotBridge(tracker),
           (msg) => addressed(msg, tracker, options.id),
         );
         kernels.set(options.id, kernel);
         // A failed boot is reported through `ready` itself; nothing to add.
         kernel.ready.then(async () => {
           await takePendingCell(
-            await snapshotBridge(),
+            await snapshotBridge(tracker),
             tracker,
             options.id,
           );
