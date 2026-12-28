@@ -50,6 +50,9 @@ it applies to and links its issue when one is public. What does work is in the
 - **Saving is refused while a network connection is open.** While a program
   holds a connection through Yurt's relay, _Save_ and the notebook's Suspend are
   refused and say why.
+- **A compiled module ends Suspend until a restart.** Once Python in the Suspend
+  notebook has imported a `.so` file, or tried to, Suspend is refused and says
+  so. Restart the kernel to suspend again.
 - **A suspended notebook is found by its name.** Rename it and it starts afresh.
   Notebooks open in one JupyterLab page share one Python, and what is saved
   there is not resumed on the Notebook page, nor the other way round.
@@ -68,8 +71,6 @@ it applies to and links its issue when one is public. What does work is in the
 - **Rust needs a computer with memory to spare.** A tab that compiles with
   `rustc` takes about 3 GB while it links, and 3.6 GB in `cargo build`; it was
   not tried on a computer with 8 GB.
-- **Firefox is not supported.** Use Chrome or Edge on a desktop, or Safari on a
-  Mac, iPhone or iPad.
 - **Tablets and phones have little memory for one tab.**
   - A phone's Notebook and JupyterLab pages were tried on an iPhone with 6 GB or
     more, not yet on one with 4 GB or less. Where the browser closes the page

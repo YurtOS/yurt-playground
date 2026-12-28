@@ -56,21 +56,21 @@ going, in [the roadmap](docs/ROADMAP.md).
 
 ## What works today
 
-|                                 | Browser                                                              | Desktop app                                        |
-| ------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------- |
-| Shell (BusyBox `ash`), `curl`   | ✓                                                                    | ✓                                                  |
-| git                             | as a package                                                         | as a package: `sudo pkg install git`               |
-| Python 3.14                     | ✓                                                                    | ✓                                                  |
-| NumPy                           | ✓ desktop                                                            | ✓                                                  |
-| Jupyter Notebook and JupyterLab | ✓ desktop                                                            | ✓                                                  |
-| Node.js 22                      | as a package                                                         | ✓ in the image                                     |
-| Gemini CLI                      | as a package (it needs the desktop app's network for its API)        | as a package: `sudo pkg install gemini-cli`        |
-| Go, `gh`, clang (C and C++)     | as packages, desktop; `gh` on a tablet too (under the 16 MiB cap)    | as packages                                        |
-| Runs in                         | the tab (WebAssembly, no server)                                     | the native Yurt runtime on your machine            |
-| Boots                           | the slim image, or a snapshot of it with Python installed            | the full image                                     |
-| Network from inside the sandbox | off until _Network_ is on, then via the relay; `pkg` always works    | yes (Python verifies TLS; BusyBox `wget` does not) |
-| Works offline                   | yes, after the sandbox is up                                         | yes                                                |
-| Needs                           | Chrome or Edge (desktop), or Safari (Mac, iPhone, iPad); not Firefox | macOS (Apple Silicon) or Debian/Ubuntu             |
+|                                 | Browser                                                                        | Desktop app                                        |
+| ------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------- |
+| Shell (BusyBox `ash`), `curl`   | ✓                                                                              | ✓                                                  |
+| git                             | as a package                                                                   | as a package: `sudo pkg install git`               |
+| Python 3.14                     | ✓                                                                              | ✓                                                  |
+| NumPy                           | ✓ desktop                                                                      | ✓                                                  |
+| Jupyter Notebook and JupyterLab | ✓ desktop                                                                      | ✓                                                  |
+| Node.js 22                      | as a package                                                                   | ✓ in the image                                     |
+| Gemini CLI                      | as a package (it needs the desktop app's network for its API)                  | as a package: `sudo pkg install gemini-cli`        |
+| Go, `gh`, clang (C and C++)     | as packages, desktop; `gh` on a tablet too (under the 16 MiB cap)              | as packages                                        |
+| Runs in                         | the tab (WebAssembly, no server)                                               | the native Yurt runtime on your machine            |
+| Boots                           | the slim image, or a snapshot of it with Python installed                      | the full image                                     |
+| Network from inside the sandbox | off until _Network_ is on, then via the relay; `pkg` always works              | yes (Python verifies TLS; BusyBox `wget` does not) |
+| Works offline                   | yes, after the sandbox is up                                                   | yes                                                |
+| Needs                           | Chrome, Edge or Firefox 150+ (desktop, Android), or Safari (Mac, iPhone, iPad) | macOS (Apple Silicon) or Debian/Ubuntu             |
 
 In the browser, files live in the tab's memory: a reload starts a fresh sandbox
 (_Download home_ saves your home directory first). Planned, not done yet: files

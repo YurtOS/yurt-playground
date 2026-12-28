@@ -8,6 +8,7 @@ import {
   JUPYTER_LOG_FILE,
   JUPYTER_PID_FILE,
   startGuestKernel,
+  USER_PACKAGES_LINE,
 } from "../src/jupyter.ts";
 import {
   decodeJupyterMessage,
@@ -39,7 +40,7 @@ Deno.test("the kernel start line backgrounds the launch and records its pid", ()
   const line = buildKernelStartLine(KEY);
   assertEquals(
     line,
-    `rm -f ${JUPYTER_CONNECTION_FILE}; ${
+    `${USER_PACKAGES_LINE}; rm -f ${JUPYTER_CONNECTION_FILE}; ${
       buildKernelLaunchCommand(KEY)
     } >${JUPYTER_LOG_FILE} 2>&1 & echo $! > ${JUPYTER_PID_FILE}`,
   );
@@ -60,10 +61,27 @@ Deno.test("as its own process the kernel records its pid and execs in place", ()
   // stop command and becomes the kernel; no job table is involved.
   assertEquals(
     buildKernelOwnProcessLine(KEY),
-    `echo $$ > ${JUPYTER_PID_FILE}; rm -f ${JUPYTER_CONNECTION_FILE}; exec ${
+    `echo $$ > ${JUPYTER_PID_FILE}; ${USER_PACKAGES_LINE}; rm -f ${JUPYTER_CONNECTION_FILE}; exec ${
       buildKernelLaunchCommand(KEY)
     } >${JUPYTER_LOG_FILE} 2>&1`,
   );
+});
+
+Deno.test("the user's package directory is there before the kernel's Python starts", async () => {
+  const home = await Deno.makeTempDir();
+  try {
+    const lib = `${home}/lib`;
+    await Deno.mkdir(`${lib}/python3.14`, { recursive: true });
+    const run = await new Deno.Command("sh", {
+      args: ["-c", USER_PACKAGES_LINE.replace("/usr/local/lib", lib)],
+      env: { HOME: home },
+    }).output();
+    assertEquals(run.success, true);
+    const made = `${home}/.local/lib/python3.14/site-packages`;
+    assertEquals((await Deno.stat(made)).isDirectory, true);
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
 });
 
 Deno.test("generateJupyterKey is 32 random bytes of hex, never the old constant", () => {

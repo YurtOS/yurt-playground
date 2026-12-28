@@ -216,7 +216,8 @@ export async function mountAgentPane(
             "p",
             { className: "unsupported", testid: "agent-unsupported" },
             "This browser offers no WebGPU, which the model needs to run in " +
-              "this tab. A current Chrome, Edge or Safari on a desktop has it.",
+              "this tab. On most desktops a current Chrome, Edge or Safari, or " +
+              "Firefox 150 or newer, has it.",
           )
           : el(
             "p",
