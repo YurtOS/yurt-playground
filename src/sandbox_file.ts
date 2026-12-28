@@ -217,7 +217,7 @@ export async function decodeLoadedSnapshot(
     }
     if (error instanceof SnapshotMismatch && / was built from /.test(message)) {
       throw new LoadRefused(
-        "this snapshot was saved by another Yurt build " +
+        "this file was saved by another Yurt build " +
           `(${message.replace(/^.* was built from /, "")}); ` +
           "it loads only on the build that saved it",
       );

@@ -160,7 +160,9 @@ let startedAs: "agent" | "shell" | undefined;
 function switchSandboxes(desktop: DesktopInfo | undefined): void {
   if (!agentSeals(desktop)) {
     const card = document.getElementById("example-agent-text");
-    if (card) card.textContent = "It works on this machine, the terminal's.";
+    if (card) {
+      card.textContent = "It works in the terminal's machine, not a new one.";
+    }
     return;
   }
   document.querySelector("[data-testid=view-shell]")?.addEventListener(
@@ -1517,7 +1519,8 @@ async function runPage(): Promise<void> {
     byId("privacy-short").textContent =
       "The machine runs on this computer, in the Yurt app, not on a server. " +
       "It has the network, so a program in it can reach other sites " +
-      "directly. The app counts no page views.";
+      "directly. If you choose an OpenRouter model for the agent, your task " +
+      "and what the agent sees go to OpenRouter. The app counts no page views.";
     byId("start-ready").textContent = "Python and Jupyter are ready to use.";
     byId("first-visit-note").textContent =
       "It runs on this computer, in the Yurt app.";
