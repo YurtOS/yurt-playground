@@ -31,22 +31,17 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const env = (vars: Record<string, string>) => (name: string) => vars[name];
 const MINE = "https://pkgs.corp.example/yurt/";
 
-Deno.test("package repo: unset, the page uses YurtOS/yurt-packages as before", () => {
-  assertEquals(
-    DEFAULT_PACKAGE_REPO_URL,
-    "https://raw.githubusercontent.com/YurtOS/yurt-packages/main/",
-  );
+Deno.test("package repo: unset, the page uses YurtOS/yurt-packages from Cloudflare", () => {
+  assertEquals(DEFAULT_PACKAGE_REPO_URL, "https://packages.yurtos.com/");
   assertEquals(packageRepoUrl(env({})), DEFAULT_PACKAGE_REPO_URL);
   assertEquals(
     packageRepoUrl(env({ PLAYGROUND_PACKAGE_REPO_URL: "" })),
     DEFAULT_PACKAGE_REPO_URL,
   );
   // The tests run without the variable: the module's value is the default,
-  // and the CSP's source is the same repository path as before.
+  // and the CSP admits that host.
   assertEquals(PACKAGE_REPO_URL, DEFAULT_PACKAGE_REPO_URL);
-  assertEquals(PACKAGE_SOURCES, [
-    "https://raw.githubusercontent.com/YurtOS/yurt-packages/",
-  ]);
+  assertEquals(PACKAGE_SOURCES, ["https://packages.yurtos.com/"]);
   assertEquals(packageSources(DEFAULT_PACKAGE_REPO_URL), PACKAGE_SOURCES);
 });
 
@@ -242,6 +237,36 @@ Deno.test("package repo: the image's URL matches however it is spelled", () => {
     'url             = "https://PKGS.corp.example:443/yurt"',
   );
   assertEquals(browserTrustedRepos(spelled, "file:///x/", MINE).id, "corp");
+});
+
+Deno.test("package repo: an image or a saved sandbox that names GitHub still gets Yurt's packages", () => {
+  const github = "https://raw.githubusercontent.com/YurtOS/yurt-packages/main/";
+  const old = BOTH.replace(DEFAULT_PACKAGE_REPO_URL, github);
+  assertEquals(browserTrustedRepos(old, "file:///x/").id, "official");
+  assert(trustsRelay(relayTrustedRepos(old)!));
+  // Saved by a page that fetched from GitHub: its note says so.
+  const saved = relayTrustedRepos(old)!.replace(
+    `(${DEFAULT_PACKAGE_REPO_URL})`,
+    `(${github})`,
+  );
+  assert(saved.includes(`(${github})`));
+  assert(trustsRelay(saved));
+  assertEquals(browserTrustedRepos(saved, "file:///x/").id, "official");
+  assertEquals(relayTrustedRepos(saved), undefined);
+  // Another host's copy, saved at the relay, is not Yurt's.
+  const theirs = "https://git.corp.example/YurtOS/yurt-packages/";
+  const copy = relayTrustedRepos(
+    BOTH.replace("https://pkgs.corp.example/yurt", theirs),
+    theirs,
+  )!;
+  const [first, second] = copy.split("\n\n");
+  const swapped = `${second.trimEnd()}\n\n${first}\n`;
+  assert(!trustsRelay(swapped));
+  assertEquals(browserTrustedRepos(swapped, "file:///x/").id, "official");
+  // On another repository's page neither is taken for that one.
+  for (const toml of [old, saved]) {
+    assertEquals(browserTrustedRepos(toml, "file:///x/", MINE).id, "corp");
+  }
 });
 
 Deno.test("package repo: a relayed entry stands for the repository it was relayed for", () => {

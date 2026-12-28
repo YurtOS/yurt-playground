@@ -17,7 +17,7 @@
  * Installed files live in the tab's memory, like every other file in the
  * sandbox, and are gone after a reload (#81).
  */
-import { BUSY_WAITS_MS } from "./fetch_retry.ts";
+import { BUSY_WAITS_MS, fetchRetryingBusy } from "./fetch_retry.ts";
 import {
   INSTALLED_DB_PATH,
   INSTALLED_LIST_PATH,
@@ -25,11 +25,6 @@ import {
   parseInstalledList,
 } from "./installed_list.ts";
 import { COMMAND_DIRS } from "./image_tools.ts";
-import {
-  fetchPackageFile,
-  METADATA_MAX_BYTES,
-  type PackageMirror,
-} from "./package_fetch.ts";
 import { BROWSER_PYTHON_PACKAGE, TOOL_PACKAGES } from "./snapshot_pin.ts";
 import {
   DEFAULT_PACKAGE_REPO_URL,
@@ -39,11 +34,10 @@ import {
 import { PACKAGE_REPO_URL, SERVER_PAGE } from "./package_repo_url.ts";
 
 /** Where the page fetches the repository from: YurtOS/yurt-packages on
- * GitHub's raw file host, the build's `PLAYGROUND_PACKAGE_REPO_URL`, or
+ * the hosted site, the build's `PLAYGROUND_PACKAGE_REPO_URL`, or
  * `/packages/` on a server's own origin
  * (src/package_repo.ts). */
 export { PACKAGE_REPO_URL, SERVER_PAGE };
-export { METADATA_MAX_BYTES };
 
 let configuredRepoId: Promise<string | undefined> | undefined;
 
@@ -70,10 +64,13 @@ export const PACKAGE_SOURCES: string[] = packageSources(PACKAGE_REPO_URL);
 export const PKG_RELAY_PORT = 7417;
 export const PKG_RELAY_URL = `http://127.0.0.1:${PKG_RELAY_PORT}/`;
 
-/** The repository the image's trust configuration must name: the one entry
- * of `trusted-repos.toml` whose signing identity the browser copy reuses,
- * found by these two consecutive path segments of its URL. */
+/** YurtOS/yurt-packages in the trust configuration of images made before its
+ * packages moved to {@link DEFAULT_PACKAGE_REPO_URL}, and of sandboxes saved
+ * then: these two consecutive path segments of a GitHub URL. */
 const TRUSTED_REPO = ["YurtOS", "yurt-packages"];
+/** The address that pages before that move wrote into {@link RELAYED_FROM}. */
+const OLD_PACKAGE_REPO_URL =
+  "https://raw.githubusercontent.com/YurtOS/yurt-packages/main/";
 
 /** The image's `pkg` configuration (yurt-pkg docs/pkg.md, "Trust Inputs"). */
 export const TRUSTED_REPOS_PATH = "/etc/yurt-pkg/trusted-repos.toml";
@@ -366,16 +363,19 @@ function tableById(tables: TomlRepo[], id: string): TomlRepo | undefined {
 /** The table for the page's repository `repoUrl`. At the relay, where the
  * page's boot points it ({@link relayTrustedRepos}), the one it relays for
  * `repoUrl`: a sandbox restored on a page built for another repository
- * keeps that repository's entry there, which is not this one. Otherwise,
- * for YurtOS/yurt-packages by its URL's path segments; for another
- * repository by its URL, the same directory with or without the final
- * `/`. */
+ * keeps that repository's entry there, which is not this one. Otherwise by
+ * its URL, the same directory with or without the final `/`. For
+ * YurtOS/yurt-packages, its URL on GitHub counts too: the one older pages
+ * relayed, or an image's, by its path segments. */
 function isPackageRepo(table: TomlRepo, repoUrl: string): boolean {
   const url = table.values.url ?? "";
-  if (url === PKG_RELAY_URL) return table.relayedFrom === repoUrl;
-  if (repoUrl !== DEFAULT_PACKAGE_REPO_URL) {
-    return sameDirectory(url, repoUrl);
+  const yurts = repoUrl === DEFAULT_PACKAGE_REPO_URL;
+  if (url === PKG_RELAY_URL) {
+    return table.relayedFrom === repoUrl ||
+      (yurts && table.relayedFrom === OLD_PACKAGE_REPO_URL);
   }
+  if (sameDirectory(url, repoUrl)) return true;
+  if (!yurts) return false;
   const segments = url.split("/");
   return segments.some((segment, i) =>
     segment === TRUSTED_REPO[0] && segments[i + 1] === TRUSTED_REPO[1]
@@ -838,22 +838,24 @@ export type Fetcher = (
  * (yurt-pkg `Freshness`). */
 const INDEX_GRACE_MS = 30 * 24 * 3600 * 1000;
 
-/** `fetch` (through src/package_fetch.ts) with progress, failing unless the
- * response is OK, and as soon as the response passes `limit` bytes (for an
- * archive, its size), so a response larger than the index says is never held
- * whole (the tablet limit counts on it). */
+/** The most an index, a signature or a package's metadata may be: they are
+ * a few KiB. */
+export const METADATA_MAX_BYTES = 4 * 1024 * 1024;
+
+/** `fetch` with progress, failing unless the response is OK, and as soon as
+ * the response passes `limit` bytes, so a response larger than the index
+ * says is never held whole (the tablet limit counts on it). */
 export const fetchWithProgress = async (
   url: string,
   limit: number,
   onBytes?: (received: number) => void,
   signal?: AbortSignal,
   waitsMs = BUSY_WAITS_MS,
-  mirror?: PackageMirror,
 ): Promise<Uint8Array> => {
-  const response = await fetchPackageFile(
-    url,
-    (from, signal) => fetch(from, { cache: "no-cache", signal }),
-    { signal, waitsMs, mirror, archiveSize: limit },
+  const response = await fetchRetryingBusy(
+    () => fetch(url, { cache: "no-cache", signal }),
+    signal,
+    waitsMs,
   );
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   const chunks: Uint8Array[] = [];

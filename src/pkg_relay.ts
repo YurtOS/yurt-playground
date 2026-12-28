@@ -16,7 +16,7 @@
  * Spec: docs/superpowers/specs/2026-10-31-terminal-pkg-in-the-browser-design.md
  */
 import { METHOD } from "@yurt/kernel-host-interface-js";
-import { fetchPackageFile, type PackageMirror } from "./package_fetch.ts";
+import { fetchRetryingBusy } from "./fetch_retry.ts";
 import {
   checkRelative,
   formatBytes,
@@ -59,8 +59,6 @@ export type RelayOptions = {
   onFetch?: (path: string, received: number, total?: number) => void;
   /** How long a fetch may go without a byte. */
   stallMs?: number;
-  /** The packages' mirror; the configured one when unset. */
-  mirror?: PackageMirror;
 };
 
 /** {@link relayReply}'s options: the relay's own, and its end. */
@@ -101,7 +99,7 @@ const BACKOFF_MIN_MS = 1;
 const BACKOFF_MAX_MS = 50;
 
 /** The two files pkg asks for conditionally (yurt-pkg update.rs): they get
- * an ETag from the relay, which the browser cannot pass on from GitHub. */
+ * an ETag from the relay, which the browser cannot pass on from the repository. */
 const CONDITIONAL = new Set(["index.json", "index.json.bundle"]);
 
 /** The request head (`GET /path HTTP/1.1` and its header lines), or
@@ -208,20 +206,19 @@ export async function relayReply(
   const guard = stallGuard(options.stallMs ?? STALL_MS, options.stopped);
   let response: Response;
   try {
-    // None of the guest's headers: a CORS simple request (GitHub refuses
+    // None of the guest's headers: a CORS simple request (a host may refuse
     // the preflight a header such as If-None-Match would need).
-    response = await fetchPackageFile(
-      url,
-      (from, signal) =>
-        (options.fetch ?? fetch)(from, {
+    response = await fetchRetryingBusy(
+      () =>
+        (options.fetch ?? fetch)(url, {
           method: "GET",
           cache: "no-cache",
           redirect: "error",
           // A server's page is behind a sign-in; another origin gets none.
           credentials: "same-origin",
-          signal,
+          signal: guard.signal,
         }),
-      { signal: guard.signal, mirror: options.mirror },
+      guard.signal,
     );
   } catch (error) {
     guard.done();
@@ -241,11 +238,11 @@ export async function relayReply(
   }
   const reader = response.body!.getReader();
   const upstreamLength = Number(response.headers.get("content-length"));
-  // Archives stream; GitHub serves them as they are. Everything else it
+  // Archives stream; the repository serves them as they are. Everything else it
   // gzips, so the Content-Length the browser exposes is not the length of
   // the bytes fetch() hands over: those are read whole, and counted.
   if (path.endsWith(".yurtpkg")) {
-    // GitHub always says how long an archive is; one that does not is not
+    // The repository always says how long an archive is; one that does not is not
     // held whole in the page instead.
     if (!Number.isSafeInteger(upstreamLength) || upstreamLength <= 0) {
       guard.done();
@@ -303,7 +300,7 @@ export async function relayReply(
     return { status: 200, headers: [], body };
   }
   // pkg's rollback check refuses an index no newer than its cache, so a
-  // repeated `pkg update` must get the 304 GitHub would give it: the relay
+  // repeated `pkg update` must get the 304 the repository would give it: the relay
   // is the origin of this validator, the body's own hash.
   const etag = `"sha256-${await sha256Hex(body)}"`;
   if (request.headers.get("if-none-match") === etag) {

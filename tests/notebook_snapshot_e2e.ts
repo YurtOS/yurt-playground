@@ -91,7 +91,7 @@ if (import.meta.main) {
   // when one is given (switched to the next one below).
   let repo = Deno.env.get("PLAYGROUND_SLIM_REPO");
   if (slim && repo !== undefined) {
-    await context.route("https://raw.githubusercontent.com/**", async (r) => {
+    await context.route(`${PACKAGE_REPO_URL}**`, async (r) => {
       const url = r.request().url();
       try {
         if (!url.startsWith(PACKAGE_REPO_URL)) throw new Error(url);
@@ -225,7 +225,7 @@ if (import.meta.main) {
     const tampered = Deno.env.get("PLAYGROUND_SLIM_REPO_TAMPERED");
     if (slim && tampered !== undefined) {
       const other = await browser.newContext();
-      await other.route("https://raw.githubusercontent.com/**", async (r) => {
+      await other.route(`${PACKAGE_REPO_URL}**`, async (r) => {
         const url = r.request().url();
         try {
           if (!url.startsWith(PACKAGE_REPO_URL)) throw new Error(url);
@@ -320,7 +320,7 @@ if (import.meta.main) {
       // The package host is busy for longer than the page asks again (#556):
       // the panel says so, and a Restart starts the notebook, the suspended
       // one if there is one.
-      const busy = "https://raw.githubusercontent.com/**";
+      const busy = `${PACKAGE_REPO_URL}**`;
       const openWhileBusy = async () => {
         const answerBusy = (r: Route) => r.fulfill({ status: 503 });
         await context.route(busy, answerBusy);

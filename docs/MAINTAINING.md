@@ -164,13 +164,18 @@ a deploy, like any change to the page; merging it changes nothing live, and a
 rollback takes it back with the rest of the deployment.
 
 One input changes the live page with no deploy, and neither path above rolls it
-back: YurtOS/yurt-packages' main, which the page reads live for every install
+back: YurtOS/yurt-packages, whose published copy on Cloudflare
+(`https://packages.yurtos.com/`) the page reads live for every install
 (`PACKAGE_REPO_URL` in `src/packages.ts`): `pkg install`, and the Python the
 page asks the index about. That is on purpose: a published package is available
 at once. A pinned snapshot is refused once the index no longer offers the
-releases in it (see [Snapshots](#snapshots)). Undo it in yurt-packages. A
-rolled-back page reads the index as it is now, not as it was when the page was
-built, so try a `pkg install` on it after a rollback.
+releases in it (see [Snapshots](#snapshots)). Undo it in yurt-packages, and see
+that its `mirror.yml` ran after it: that workflow copies main to Cloudflare
+after each Release run and once a day, and can be dispatched. A rolled-back page
+reads the index as it is now, not as it was when the page was built, so try a
+`pkg install` on it after a rollback. A page from before the packages moved to
+Cloudflare (#591) installs nothing in a sandbox that a later page saved, until
+the page goes forward again.
 
 ## Releasing a train
 
@@ -532,26 +537,6 @@ runs the same relay; `deno run -A tests/network_e2e.ts` runs curl and pip
 through one in Chrome, with Cloudflare's always-pass Turnstile test keys. It
 needs the internet, so it is not a CI scene.
 
-## The package mirror
-
-The page can take package archives from a mirror first, with GitHub behind it.
-The index, its signature and the packages' metadata come from GitHub first, and
-from the mirror only when GitHub fails or takes over 3 seconds
-(`src/package_fetch.ts`). YurtOS/yurt-packages is still the repository: its
-address picks the image's trust entry, and `pkg` checks every signature. No
-mirror is set today. To set one, once the bucket is filled and answers `GET` and
-`HEAD` from any origin (CORS):
-
-1. Put its https address, ending in `/`, in `PACKAGE_MIRROR_URL`
-   (`src/package_repo.ts`). The content security policy follows it.
-2. Name who runs it in the page's privacy note, in README.md's Privacy section
-   and in `tests/csp_test.ts`, which fails until then.
-
-A mirror may be behind GitHub: an archive it lacks comes from GitHub. While
-GitHub is down, the mirror's index is used. If it is older than the one the
-sandbox holds, `pkg` refuses it with its rollback error until GitHub answers or
-the mirror catches up.
-
 ## The suspend/resume kernel
 
 The _Python 3 (Yurt, suspend/resume)_ kernelspec runs a CPython built so the
@@ -701,7 +686,7 @@ it. When the index cannot be read, the page restores the snapshot too. So:
   snapshot. Yanking earlier can leave no complete set to capture or install, and
   if the desktop's snapshot holds that release, the Notebook and JupyterLab do
   not start after the yank until the re-pin is deployed. A yank counts once
-  yurt-packages has published the new index.
+  yurt-packages has published the new index and its `mirror.yml` has copied it.
 
 | Where                                     | After its snapshot is refused                                                    |
 | ----------------------------------------- | -------------------------------------------------------------------------------- |

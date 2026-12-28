@@ -286,7 +286,7 @@ Deno.test("static build writes every file the pages need", async () => {
       "'self'",
       "https://huggingface.co",
       "https://*.hf.co",
-      "https://raw.githubusercontent.com/YurtOS/yurt-packages/",
+      "https://packages.yurtos.com/",
       "https://raw.githubusercontent.com/YurtOS/yurt-playground/",
       "https://api.github.com/repos/YurtOS/yurt-playground/git/matching-refs/snapshots/",
     ]

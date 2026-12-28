@@ -1,4 +1,4 @@
-/** How long to wait before each further try: 22 s in all. GitHub has been
+/** How long to wait before each further try: 22 s in all. A host has been
  * busy for longer than 4 (#556), and the package relay's STALL_MS ends a
  * longer wait. */
 export const BUSY_WAITS_MS: readonly number[] = [1000, 3000, 6000, 12_000];
@@ -17,7 +17,7 @@ const BUSY_ANSWER_MAX_MS = 5000;
 /**
  * `send`'s response, asked again after each wait while the host is busy: a
  * page reads the index and every package's metadata at once, and one such
- * answer from GitHub failed the whole install. The last answer is returned as
+ * answer failed the whole install. The last answer is returned as
  * it is; an aborted `signal` ends the wait with its reason.
  */
 export async function fetchRetryingBusy(

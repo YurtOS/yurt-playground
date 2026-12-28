@@ -106,8 +106,8 @@ and nothing else on its host, in the Content Security Policy. A URL that is not
 test with a repository served next to the page. Credentials, a query or a
 fragment in the URL stop it too.
 
-With `PLAYGROUND_PACKAGE_REPO_URL` unset the page uses YurtOS/yurt-packages, as
-before: the same configuration and the same Content Security Policy.
+With `PLAYGROUND_PACKAGE_REPO_URL` unset the page uses YurtOS/yurt-packages,
+from `https://packages.yurtos.com/`.
 
 ## What happens on an install
 

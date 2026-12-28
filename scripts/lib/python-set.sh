@@ -24,14 +24,14 @@ slim_image_python() {
 }
 
 # python_set_builds [VERSION BUILD]: the yurt_N builds at which every
-# package of PYTHON_SET_PACKAGES has an unyanked release in yurt-packages,
-# one per line, oldest first. With VERSION and BUILD (the image's python),
+# package of PYTHON_SET_PACKAGES has an unyanked release in yurt-packages
+# (its published copy, which the page installs from), one per line, oldest first. With VERSION and BUILD (the image's python),
 # only BUILD, and only when python VERSION-BUILD itself is there. Returns 1
 # when a package's metadata cannot be read.
 python_set_builds() {
   local version=${1:-} build=${2:-} name builds common=""
   for name in "${PYTHON_SET_PACKAGES[@]}"; do
-    builds=$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/YurtOS/yurt-packages/main/packages/$name.json" |
+    builds=$(curl -fsSL --retry 3 "https://packages.yurtos.com/packages/$name.json" |
       jq -r --arg name "$name" --arg version "$version" --arg build "$build" '.versions[]
         | select((.yanked | not) and (.build | test("^yurt_[0-9]+$")))
         | select($build == "" or .build == $build)
