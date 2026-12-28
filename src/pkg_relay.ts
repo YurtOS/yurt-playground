@@ -16,7 +16,11 @@
  * Spec: docs/superpowers/specs/2026-10-31-terminal-pkg-in-the-browser-design.md
  */
 import { METHOD } from "@yurt/kernel-host-interface-js";
-import { fetchRetryingBusy } from "./fetch_retry.ts";
+import {
+  CONFIGURED_MIRROR,
+  fetchPackageFile,
+  type PackageMirror,
+} from "./package_fetch.ts";
 import {
   checkRelative,
   formatBytes,
@@ -59,12 +63,17 @@ export type RelayOptions = {
   onFetch?: (path: string, received: number, total?: number) => void;
   /** How long a fetch may go without a byte. */
   stallMs?: number;
+  /** The packages' mirror; the configured one when unset. */
+  mirror?: PackageMirror;
 };
 
 /** {@link relayReply}'s options: the relay's own, and its end. */
 type ReplyOptions = RelayOptions & {
   /** Aborts every fetch at once: the relay has stopped. */
   stopped?: AbortSignal;
+  /** The sha256 of the index last passed to the guest, kept between its
+   * requests. */
+  passed?: { index?: string };
 };
 
 /** One request's head, as the relay reads it. */
@@ -203,23 +212,44 @@ export async function relayReply(
     ? `a tablet installs at most ${formatBytes(cap).replace(".0 ", " ")}`
     : `a browser tab installs at most ${formatBytes(cap).replace(".0 ", " ")}`;
   const advice = options.tablet ? " Use a desktop browser." : "";
+  const mirror = options.mirror ?? CONFIGURED_MIRROR;
   const guard = stallGuard(options.stallMs ?? STALL_MS, options.stopped);
   let response: Response;
   try {
     // None of the guest's headers: a CORS simple request (GitHub refuses
     // the preflight a header such as If-None-Match would need).
-    response = await fetchRetryingBusy(
-      () =>
-        (options.fetch ?? fetch)(url, {
-          method: "GET",
-          cache: "no-cache",
-          redirect: "error",
-          // A server's page is behind a sign-in; another origin gets none.
-          credentials: "same-origin",
+    const ask = (file: string) =>
+      fetchPackageFile(
+        file,
+        (from, signal) =>
+          (options.fetch ?? fetch)(from, {
+            method: "GET",
+            cache: "no-cache",
+            redirect: "error",
+            // A server's page is behind a sign-in; another origin gets none.
+            credentials: "same-origin",
+            signal,
+          }),
+        {
           signal: guard.signal,
-        }),
-      guard.signal,
-    );
+          mirror,
+          heldIndex: /^"sha256-([0-9a-f]{64})"$/
+            .exec(request.headers.get("if-none-match") ?? "")?.[1],
+        },
+      );
+    // With two hosts, the signature of the very index the guest was given:
+    // `index.json.bundle` may come from the other host, for another index.
+    const index = options.passed?.index;
+    const paired = mirror !== undefined && path === "index.json.bundle" &&
+        index !== undefined
+      ? await ask(`${PACKAGE_REPO_URL}index-bundles/${index}.bundle`)
+      : undefined;
+    if (paired?.ok) {
+      response = paired;
+    } else {
+      await paired?.body?.cancel();
+      response = await ask(url);
+    }
   } catch (error) {
     guard.done();
     return text(502, `fetch ${url} failed: ${message(error)}`);
@@ -302,7 +332,9 @@ export async function relayReply(
   // pkg's rollback check refuses an index no newer than its cache, so a
   // repeated `pkg update` must get the 304 GitHub would give it: the relay
   // is the origin of this validator, the body's own hash.
-  const etag = `"sha256-${await sha256Hex(body)}"`;
+  const sha256 = await sha256Hex(body);
+  if (path === "index.json" && options.passed) options.passed.index = sha256;
+  const etag = `"sha256-${sha256}"`;
   if (request.headers.get("if-none-match") === etag) {
     return { status: 304, headers: [["ETag", etag]], body: new Uint8Array() };
   }
@@ -587,6 +619,7 @@ export function startPkgRelay(
   /** Every fetch in flight ends with the relay. */
   const ended = new AbortController();
   const connections = new Set<number>();
+  const passed = {};
   const io = guestSocketIo(mk, () => !stopped);
   const readHead = async (fd: number) => (await io.readHead(fd))?.head;
   const send = io.send;
@@ -599,7 +632,11 @@ export function startPkgRelay(
       const request = parseRequestHead(head);
       reply = request === undefined
         ? text(400, "not an HTTP/1.1 request")
-        : await relayReply(request, { ...options, stopped: ended.signal });
+        : await relayReply(request, {
+          ...options,
+          stopped: ended.signal,
+          passed,
+        });
       await send(fd, replyHead(reply));
       if ("body" in reply) {
         await send(fd, reply.body);
