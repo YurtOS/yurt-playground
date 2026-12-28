@@ -164,7 +164,7 @@ function startWatch(): Watch {
 
 const NOTICES = {
   over: {
-    text: "You are signed out. A sandbox that runs in this tab goes on " +
+    text: "You are signed out. A machine that runs in this tab goes on " +
       "without packages or network.",
     link: "Sign in again in a new tab",
     href: "./signin",

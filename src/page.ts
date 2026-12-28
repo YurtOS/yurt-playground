@@ -163,7 +163,13 @@ function agentOnlySandbox(desktop: DesktopInfo | undefined): boolean {
 let startedAs: "agent" | "shell" | undefined;
 
 function switchSandboxes(desktop: DesktopInfo | undefined): void {
-  if (!agentSeals(desktop)) return;
+  if (!agentSeals(desktop)) {
+    const card = document.getElementById("example-agent-text");
+    if (card) {
+      card.textContent = "It works in the terminal's machine, not a new one.";
+    }
+    return;
+  }
   document.querySelector("[data-testid=view-shell]")?.addEventListener(
     "click",
     () => {
@@ -620,7 +626,7 @@ function boot(
     }
     status.failure("failed");
     showFailure(platform === "tablet" ? "tablet" : "error", message);
-    notebook.unavailable("no sandbox");
+    notebook.unavailable("no machine");
   };
   // window.yurt (src/agent_api.ts): a driver's view of the same sandbox.
   // Requests go to the worker with a number the reply echoes.
@@ -699,7 +705,7 @@ function boot(
       // the fresh one now, not for the one it was saving or restoring.
       if (
         !notebookReady && !noPython &&
-        msg.text.startsWith("starting a fresh sandbox")
+        msg.text.startsWith("starting a fresh machine")
       ) {
         notebook.installing(msg.text);
       }
@@ -769,8 +775,8 @@ function boot(
       if (!noPython) {
         notebook.installing(
           msg.action === "save"
-            ? "saving the sandbox"
-            : "restoring the sandbox",
+            ? "saving the machine"
+            : "restoring the machine",
         );
       }
       // A Load after one that left no sandbox: this tab runs one again.
@@ -787,9 +793,9 @@ function boot(
     // Neither the seal nor a fresh sandbox came up: the boot is over, and
     // failed.
     if (msg.type === "sandbox-done" && msg.outcome === "none") {
-      const why = msg.why ?? "no sandbox is running";
+      const why = msg.why ?? "no machine is running";
       endBoot(why);
-      notebook.unavailable("no sandbox");
+      notebook.unavailable("no machine");
       yurtState.failed(why);
       // Unlike a failed boot (sandboxGone): Load is still there and may
       // bring one back, so this tab still watches the others; it only
@@ -902,7 +908,7 @@ function boot(
         isChunkIndexPin(chunkIndex)
       ? serveImageChunks(chunkIndex, () =>
         status.notice(
-          "this site was updated since the page loaded: reload to keep reading the sandbox's files",
+          "this site was updated since the page loaded: reload to keep reading the machine's files",
           { error: true },
         ))
       : undefined;
@@ -1136,7 +1142,7 @@ function wireSandboxFile(status: StatusLine): void {
   save.addEventListener("click", () => {
     if (sandboxFile === undefined || save.disabled) return;
     busy(true);
-    status.notice("saving the sandbox");
+    status.notice("saving the machine");
     sandboxFile({ type: "sandbox-save" });
   });
   load.addEventListener("click", () => input.click());
@@ -1203,14 +1209,16 @@ function wireSandboxFile(status: StatusLine): void {
     );
     mark.sandboxFileDone = JSON.stringify(message);
     busy(false);
-    const what = message.action === "save" ? "save sandbox" : "load sandbox";
+    const what = message.action === "save"
+      ? "save to a file"
+      : "open a saved file";
     status.notice(
       ok
         ? message.action === "load"
-          ? "sandbox loaded"
+          ? "saved file opened"
           : message.keyScope === "session"
-          ? "sandbox saved; this browser keeps no data for this site, so the file loads only in this tab, until it is reloaded or closed"
-          : "sandbox saved; only this browser can load it"
+          ? "machine saved; this browser keeps no data for this site, so the file opens only in this tab, until it is reloaded or closed"
+          : "machine saved; the file opens only in this browser, until this site gets a new version of Yurt"
         : `${what}: ${message.why ?? "failed"}${
           message.outcome === "refused" ? " (nothing changed)" : ""
         }`,
@@ -1295,7 +1303,7 @@ function wireUpload(status: StatusLine): void {
     const yurt = (globalThis as { yurt?: Yurt }).yurt;
     if (yurt === undefined || files === null || files.length === 0) return;
     if (yurt.status !== "running") {
-      status.notice("upload: the sandbox is not running", { error: true });
+      status.notice("upload: the machine is not running", { error: true });
       return;
     }
     if (busy) {
@@ -1631,8 +1639,13 @@ async function runPage(): Promise<void> {
   // this machine and on the network, and the header should say which.
   if (desktop !== undefined) {
     byId("lead").textContent =
-      "A Linux sandbox running natively on this machine, shown in this tab, " +
+      "A Linux machine running natively on this computer, shown in this tab, " +
       "with network access.";
+    byId("privacy-short").textContent =
+      "The machine runs on this computer, in the Yurt app, not on a server. " +
+      "It has the network, so a program in it can reach other sites " +
+      "directly. If you choose an OpenRouter model for the agent, your task " +
+      "and what the agent sees go to OpenRouter. The app counts no page views.";
     byId("start-ready").textContent = "Python and Jupyter are ready to use.";
     byId("first-visit-note").textContent =
       "It runs on this computer, in the Yurt app.";
@@ -1738,7 +1751,7 @@ async function runPage(): Promise<void> {
     });
   }
   const applyEnv = () => {
-    // The agent is off in the Playwright sandbox (it would drive the
+    // The agent is off in the Playwright machine (it would drive the
     // browser): hidden too when the start screen switches to it. Only this
     // hide is undone on a switch back; the pane's own (no model on offer)
     // stays.
@@ -1780,7 +1793,7 @@ async function runPage(): Promise<void> {
       // The agent never drives a sandbox that can drive this browser.
       yurt: () => {
         if (env === "playwright") {
-          throw new Error("the agent is off in the Playwright sandbox");
+          throw new Error("the agent is off in the Playwright machine");
         }
         return (globalThis as unknown as { yurt: Yurt }).yurt;
       },
@@ -1788,14 +1801,14 @@ async function runPage(): Promise<void> {
       // Playwright's sandbox hides the pane (applyEnv) and its yurt() refuses;
       // no fixed note, so switching back to Python leaves a working pane.
       unavailable: refused || captureRefused !== undefined
-        ? "no sandbox"
+        ? "no machine"
         : undefined,
       // Only the in-tab sandbox seals; `?suspend=0` keeps it running.
       reload: reloadOnPurpose,
       resumeRun: () => ownReload,
       suspend: !agentSeals(desktop)
         ? undefined
-        : () => suspendSandbox?.() ?? Promise.resolve("no sandbox is running"),
+        : () => suspendSandbox?.() ?? Promise.resolve("no machine is running"),
       // A tablet or a phone: only models outside the tab (OpenRouter).
       remoteOnly: shellOnly || (desktop === undefined && phone),
       platform,
@@ -1879,7 +1892,7 @@ async function runPage(): Promise<void> {
     if (refused) {
       status.failure("failed");
       showFailure("reloaded", cutOff);
-      notebook.unavailable("no sandbox");
+      notebook.unavailable("no machine");
       yurtState.failed(`a previous boot was cut off at ${cutOff}`);
       return;
     }
@@ -1899,7 +1912,7 @@ async function runPage(): Promise<void> {
     markBootEnded(document.documentElement.dataset, true, captureRefused);
     status.failure("failed");
     showFailure("error", captureRefused);
-    notebook.unavailable("no sandbox");
+    notebook.unavailable("no machine");
     yurtState.failed(captureRefused);
     return;
   }

@@ -73,7 +73,7 @@ export const NOT_SAVED_HERE =
  * storage refused or not answering): files saved before, in this browser,
  * cannot be checked here. */
 export const NOT_SAVED_IN_TAB =
-  "This tab can't use this browser's saved-sandbox key (the site's storage is blocked or not answering), so it loads only files saved in this tab since it was last loaded";
+  "This tab can't use this browser's saved-machine key (the site's storage is blocked or not answering), so it loads only files saved in this tab since it was last loaded";
 
 /** What a saved file records it was built from: the page's build. Its
  * packages are its own, so it names no Python set, and a Load asks the
@@ -210,19 +210,19 @@ export async function decodeLoadedSnapshot(
       throw new LoadRefused(
         `This file was saved by ${
           earlier ? "an earlier" : "another"
-        } version of the playground, whose saved sandboxes this one does not load (${
+        } version of the playground, whose saved machines this one does not load (${
           message.replace(/^sandbox snapshot /, "")
         })`,
       );
     }
     if (error instanceof SnapshotMismatch && / was built from /.test(message)) {
       throw new LoadRefused(
-        "this snapshot was saved by another Yurt build " +
+        "this file was saved by another Yurt build " +
           `(${message.replace(/^.* was built from /, "")}); ` +
           "it loads only on the build that saved it",
       );
     }
-    throw new LoadRefused(`not a sandbox snapshot this page loads: ${message}`);
+    throw new LoadRefused(`not a saved machine this page opens: ${message}`);
   }
   // The memory is the signed one, byte for byte, before it is restored.
   if (memoryHash.digest("hex") !== signedMemory) {
@@ -342,7 +342,7 @@ async function reported(
     // is unknown, so the user is told to reload.
     result = {
       outcome: "none",
-      why: `${errorText(error)}; reload the page for a fresh sandbox`,
+      why: `${errorText(error)}; reload the page for a fresh machine`,
     };
   }
   deps.post({
@@ -409,7 +409,7 @@ export function saveSandbox(deps: SandboxFileDeps): Promise<void> {
   return reported(deps, "save", async () => {
     const seal = deps.seal;
     if (!deps.canReplace || seal === undefined) {
-      return { outcome: "refused", why: "this sandbox cannot be saved" };
+      return { outcome: "refused", why: "this machine cannot be saved" };
     }
     // The key first, while the sandbox still runs: a key store that fails
     // or hangs never leaves it sealed.
@@ -436,7 +436,7 @@ export function saveSandbox(deps: SandboxFileDeps): Promise<void> {
       }
       const why = `saving failed: ${
         errorText(error)
-      }; its shell had already stopped, so a fresh sandbox starts and this one's files are gone`;
+      }; its shell had already stopped, so a fresh machine starts and this one's files are gone`;
       return { outcome: await freshOrNone(deps, why), saved: false, why };
     }
     let saved = false;
@@ -460,7 +460,7 @@ export function saveSandbox(deps: SandboxFileDeps): Promise<void> {
       // Sealed, but no file: the session still comes back on the seal.
       failed = `saving failed: ${errorText(error)}`;
     }
-    const back = await replaceWith(deps, box, "the saved sandbox");
+    const back = await replaceWith(deps, box, "the saved machine");
     return { ...back, saved, keyScope, why: failed ?? back.why };
   });
 }
@@ -473,7 +473,7 @@ export function loadSandbox(deps: SandboxFileDeps, file: Blob): Promise<void> {
     if (!deps.canReplace) {
       return {
         outcome: "refused",
-        why: "this page cannot load a sandbox snapshot",
+        why: "this page cannot open a saved machine",
       };
     }
     const box: SealBox = {};
@@ -504,6 +504,6 @@ export function loadSandbox(deps: SandboxFileDeps, file: Blob): Promise<void> {
       };
     }
     deps.post({ type: "sandbox-replacing", action: "load" });
-    return await replaceWith(deps, box, "the loaded sandbox");
+    return await replaceWith(deps, box, "the loaded machine");
   });
 }

@@ -132,7 +132,7 @@ Deno.test("the worker posts its 'captured' status before the file, so a save fai
     7,
   );
   assertEquals(posted, [
-    "snapshot captured (5 bytes); the sealed sandbox runs no Jupyter",
+    "snapshot captured (5 bytes); the sealed machine runs no Jupyter",
     "snapshot-captured",
   ]);
 });

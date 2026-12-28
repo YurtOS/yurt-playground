@@ -28,7 +28,7 @@ export const GO_PROBE_LINE = "exec /bin/sh -c 'command -v go >/dev/null'";
 
 /** What the terminal says before the install. */
 export const GO_FALLBACK_NOTE =
-  "[Go's sandbox could not be restored, so this is a fresh one: installing go with pkg. " +
+  "[Go's machine could not be restored, so this is a fresh one: installing go with pkg. " +
   "Its first go build compiles the standard library, about 10 minutes in a tab; later builds take seconds.]";
 
 /** Install go unless the sandbox has it: "present" (Go's snapshot was

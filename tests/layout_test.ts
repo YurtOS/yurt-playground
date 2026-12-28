@@ -609,6 +609,9 @@ Deno.test("the start screen starts or continues, and the examples have the rest"
   ) {
     assertEquals(examples.includes(`data-testid="${id}"`), true, id);
   }
+  // Lab has no terminal, and the suspend notebook is not "this tab, later".
+  assertEquals(examples.includes("files and a terminal"), false);
+  assertEquals(html.includes("Close the tab and come back"), false);
   // Go shows once the pins name its snapshot, Playwright in Chromium.
   for (const id of ["env-go", "env-playwright"]) {
     assertEquals(
@@ -621,6 +624,41 @@ Deno.test("the start screen starts or continues, and the examples have the rest"
     new URL("../src/page.ts", import.meta.url),
   );
   assertEquals(page.includes("pins?.goSnapshot === undefined"), true);
+});
+
+Deno.test("About opens with privacy, and Install with the command", async () => {
+  const html = await Deno.readTextFile(
+    new URL("../public/index.html", import.meta.url),
+  );
+  const about = [...html.matchAll(/<(section|details)\b([^>]*)>/g)]
+    .filter((m) => m[2].includes('data-view="about"'))
+    .map((m) => [m[1], m[2].match(/\bid="([^"]+)"/)?.[1]]);
+  assertEquals(about, [
+    ["section", "privacy"],
+    ["details", "about"],
+    ["details", "proof"],
+    ["details", "snapshots"],
+    ["details", "density"],
+    ["details", "partner"],
+  ]);
+  for (
+    const [panel, install] of [
+      ["cli-mac", "brew install yurtos/tap/yurt"],
+      ["cli-linux", "sudo apt install yurt"],
+    ]
+  ) {
+    const text = html.slice(html.indexOf(`class="panel ${panel}"`));
+    const [first, examples] = [...text.matchAll(/<pre>([^]*?)<\/pre>/g)]
+      .map((m) => m[1]);
+    assertEquals(first.endsWith(install), true, first);
+    assertEquals(examples.split("\n").length, 3, examples);
+    assertEquals(
+      text.indexOf(examples) < text.indexOf('<details class="more">'),
+      true,
+      panel,
+    );
+  }
+  assertEquals(html.includes('data-testid="save-file-note"'), true);
 });
 
 Deno.test("every install choice has an accessible name of its own", async () => {
@@ -771,14 +809,15 @@ Deno.test("every disclosure on the home page is styled, not just the proof", asy
   assertEquals(disclosures.length >= 2, true);
   for (const [index, [, attributes]] of disclosures.entries()) {
     assertEquals(
-      /(?:^|\s)class="strip"(?:\s|$)/.test(attributes),
+      /(?:^|\s)class="(?:strip|more)"(?:\s|$)/.test(attributes),
       true,
-      `details ${index + 1} must opt into .strip styling`,
+      `details ${index + 1} must opt into .strip or .more styling`,
     );
   }
   for (
     const rule of [
       /\.strip\s*>\s*summary\s*\{[^}]*display:\s*flex/,
+      /\.more\s*>\s*summary\s*\{[^}]*color:\s*var\(--sky\)/,
       /\.strip\s*>\s*summary\s*\{[^}]*list-style:\s*none/,
       /\.strip\s*>\s*summary::-webkit-details-marker\s*\{[^}]*display:\s*none/,
       /\.strip\s*>\s*summary h2::before\s*\{[^}]*content:[^}]*border-left:\s*7px solid var\(--ochre\)/,
@@ -923,7 +962,7 @@ Deno.test("the partner section is in About and gives an email to write to", asyn
   );
   const start = html.indexOf('id="partner"');
   assertEquals(start > html.indexOf("</details>"), true, "below the strips");
-  const partner = html.slice(start, html.indexOf("</section>", start));
+  const partner = html.slice(start, html.indexOf("</details>", start));
   assertEquals(partner.includes("Help bring Yurt to customers"), true);
   // deno fmt wraps long anchors as `<a href="…"\n>text</a>`.
   const prose = partner.replace(/\s+/g, " ").replaceAll(" >", ">");
