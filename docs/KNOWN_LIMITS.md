@@ -26,9 +26,10 @@ it applies to and links its issue when one is public. What does work is in the
 - **Pillow reads and writes PNG, GIF, BMP and uncompressed TIFF, not JPEG, WebP
   or AVIF.** Saving a matplotlib figure as one of those is an error that names
   the format; PNG, SVG and PDF work.
-- **`ctypes` callbacks have two limits.** One can be called only on the thread
-  that made it: from another thread, Python crashes. And a process can make
-  about 1,000 of them in its life, even if it frees them.
+- **Some `ctypes` callbacks work only on the thread that made them.** Callbacks
+  with common signatures work from every thread, up to a number of live ones for
+  each signature. Making one past that, or with another signature, gives a
+  `RuntimeWarning`; if another thread calls it, Python crashes.
 - **Installing packages needs root.** `sudo pkg install …`; `pkg list`, `search`
   and `info` work without it. The sandbox's default user has a passwordless
   `sudo`.
@@ -48,6 +49,13 @@ it applies to and links its issue when one is public. What does work is in the
   `pkg install` works, but runs up to about twice as long.
 - **Ctrl-C does not stop a Python program that is busy computing.** The terminal
   stays with it until you reload.
+- **Python's process pools are unreliable.** `multiprocessing.Pool` and
+  `ProcessPoolExecutor` with two or more workers can hang or fail: processes in
+  the tab do not share memory live, so their locks do not hold. Use
+  `ThreadPoolExecutor` instead.
+- **Very deep recursion inside Python's own C code ends Python.** Printing a
+  list nested thousands deep, or a `__repr__` that calls itself, stops it where
+  Linux raises `RecursionError`. A plain recursive function raises the error.
 - **Saving is refused while a network connection is open.** While a program
   holds a connection through Yurt's relay, _Save_ and the notebook's Suspend are
   refused and say why.
