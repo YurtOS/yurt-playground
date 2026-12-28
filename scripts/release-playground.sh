@@ -1850,6 +1850,13 @@ capture_snapshots_in_ci() {
   rm -rf "$wt"
   git -C "$root" worktree prune
   git -C "$root" worktree add -q --detach "$wt" "$head" || die "cannot add a worktree for $branch"
+  # What [4] installed and the page's payload: the commit's hook boots and
+  # builds with them, and they are not in git.
+  local installed
+  for installed in artifacts/yurt_kernel.wasm artifacts/playground.yurtimg \
+    artifacts/playground-slim.yurtimg artifacts/image-chunks public/jupyter; do
+    [ ! -e "$root/$installed" ] || ln -s "$root/$installed" "$wt/$installed"
+  done
   # Fails closed: a merge that did not run (jq failed) must not leave the
   # pins as they were and look like "already on the branch".
   jq -s '.[0] + .[1]' "$wt/artifacts/pins.json" "$dl/snapshot-pins.json" > "$wt/artifacts/pins.json.new" \

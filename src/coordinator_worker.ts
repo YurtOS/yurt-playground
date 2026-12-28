@@ -81,6 +81,7 @@ import {
   goWarmupLine,
   postCaptured,
   precompileLine,
+  zeroFreedLine,
 } from "./capture_outcome.ts";
 import { playgroundGuestPortIsDirect } from "./guest_port_policy.ts";
 import { ensureGo, GO_PROBE_LINE, goFallbackRequest } from "./go_fallback.ts";
@@ -647,6 +648,16 @@ async function captureSnapshot(
         Promise.reject(new Error("the capture installed no node")),
       say: (text) => post({ type: "status", text }),
     });
+  }
+  const zeroFreed = zeroFreedLine(kind);
+  if (zeroFreed !== undefined) {
+    await captureStep(
+      session.process,
+      zeroFreed,
+      "clearing what the install deleted",
+      "clearing the freed memory",
+      "cleared the freed memory",
+    );
   }
   // What it holds, for its pin and for people: pkg's list as the seal
   // keeps it (src/linux_remark.ts).

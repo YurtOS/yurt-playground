@@ -7,6 +7,7 @@
  */
 
 import type { Platform } from "./device.ts";
+import { shLine } from "./playwright_setup.ts";
 
 /** Why a capture refuses to run on a page of `platform`, or undefined when it
  * may. Only a desktop page captures: a phone or tablet page is shell-only and
@@ -146,6 +147,28 @@ export function capturePrecompiles(
   kind: "desktop" | "tablet" | "go" | "playwright",
 ): boolean {
   return kind === "desktop" || kind === "tablet";
+}
+
+/** Deleted files stay in the kernel's memory until something is written over
+ * them, and a snapshot is that memory: the package files an install
+ * downloaded, and the interpreter python-browser replaces, were a third of
+ * the tablet's. MiB of zeros a capture writes over them and deletes; below
+ * what that kind's install frees, as more would only grow the sandbox's
+ * memory. Go's is not measured, so not cleared. */
+const ZERO_FREED_MIB = { desktop: 40, tablet: 48, playwright: 12, go: 0 };
+
+/** The shell line that does it, as root (`undefined`: nothing to clear). */
+export function zeroFreedLine(
+  kind: keyof typeof ZERO_FREED_MIB,
+): string | undefined {
+  const mib = ZERO_FREED_MIB[kind];
+  if (mib === 0) return undefined;
+  return shLine(
+    `sudo sh -c 'set -e; d=/tmp/zero-freed; mkdir $d; i=0; ` +
+      `while [ $i -lt ${mib} ]; do ` +
+      `dd if=/dev/zero of=$d/$i bs=65536 count=16; ` +
+      `i=$((i+1)); done; rm -r $d'`,
+  );
 }
 
 /** Whether a capture builds Go's warm-up program before the seal: the Go
