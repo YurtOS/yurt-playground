@@ -323,6 +323,7 @@ jobs:
           jupyterlite,
           snapshot,
           notebook_snapshot,
+          two_notebooks,
           notebook_simulation,
           agent,
           webkit,
