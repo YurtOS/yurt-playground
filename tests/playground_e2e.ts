@@ -515,11 +515,12 @@ export async function phoneAgentHasTheSandbox(
   await phone.close();
 }
 
-/** Firefox's UA, on a Chromium page: the page tells Firefox by its UA. */
+/** An old Firefox's UA, on a Chromium page: the page tells it by its UA. */
 const FIREFOX_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:140.0) Gecko/20100101 Firefox/140.0";
 
-/** Firefox cannot run the sandbox (its workers never signal ready), so the
+/** Firefox before 150 cannot run the sandbox (its workers never signal
+ * ready), so the
  * home page sends it to unsupported.html with that reason, not the
  * isolation one; any other browser that lands there sees the isolation
  * reason only. */
@@ -554,7 +555,9 @@ async function firefoxIsSentToItsReason(
   } finally {
     await other.close();
   }
-  console.log("playground e2e: Firefox is sent to unsupported.html#firefox");
+  console.log(
+    "playground e2e: an old Firefox is sent to unsupported.html#firefox",
+  );
 }
 
 /** iPadOS Safari asks for the desktop site: its UA is a Mac Safari's. */

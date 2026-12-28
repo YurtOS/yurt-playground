@@ -53,12 +53,14 @@ export function touchDevice(): boolean {
     (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
-/** Firefox, and the Gecko browsers built from it: their user agent carries
- * a `Firefox/` token. Firefox on iOS is WebKit and says `FxiOS/` instead.
- * The in-tab sandbox does not start there (the kernel's workers never
- * signal ready), so the page sends it to unsupported.html. */
-export function isFirefox(userAgent: string): boolean {
-  return /\bFirefox\//.test(userAgent);
+/** A Firefox older than 150, or a Gecko browser built from one: their user
+ * agent carries a `Firefox/` token. Firefox on iOS is WebKit and says
+ * `FxiOS/` instead. The in-tab sandbox does not start there (the kernel's
+ * workers never signal ready; tried on 141 and 146 to 149, while 150, 153
+ * and 162 start), so the page sends it to unsupported.html. */
+export function isOldFirefox(userAgent: string): boolean {
+  const version = /\bFirefox\/(\d+)/.exec(userAgent)?.[1];
+  return version !== undefined && Number(version) < 150;
 }
 
 /** Which kind of page this is: what it starts (the shell only on a phone

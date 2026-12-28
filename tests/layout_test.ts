@@ -556,19 +556,17 @@ Deno.test("the page's instructions hold outside Chrome and without a token", asy
   }
 });
 
-Deno.test("no page claims Firefox, and the home page sends it to its reason", async () => {
-  // The owner, 2026-11-18: Firefox is not supported (the sandbox's workers
-  // never signal ready there).
+Deno.test("the home page sends an old Firefox to its reason", async () => {
+  // The sandbox's workers never signal ready before Firefox 150.
   const read = (path: string) =>
     Deno.readTextFile(new URL(`../${path}`, import.meta.url));
-  assertEquals(/firefox/i.test(await read("public/index.html")), false);
   const unsupported = await read("public/unsupported.html");
   assertEquals(unsupported.includes('<p id="firefox"'), true);
-  assertEquals(unsupported.includes("Firefox is not supported"), true);
+  assertEquals(unsupported.includes("Update it to Firefox 150 or newer"), true);
   // It names the browsers to use instead.
   assertMatch(
     unsupported,
-    /Chrome or\s+Edge on a desktop, or in\s+Safari on a Mac, iPhone or iPad/,
+    /Chrome,\s+Edge or Firefox \(150 or newer\) on a desktop, or in Safari on a Mac,\s+iPhone or iPad/,
   );
   assertEquals(
     (await read("src/page.ts")).includes("./unsupported.html#firefox"),

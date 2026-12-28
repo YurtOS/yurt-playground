@@ -61,7 +61,7 @@ import {
   deviceClass,
   type Env,
   fullKernelMemory,
-  isFirefox,
+  isOldFirefox,
   memoryParam,
   type Platform,
   platformSnapshotKind,
@@ -1689,11 +1689,11 @@ async function runPage(): Promise<void> {
     notes.push(chosenEnv.note);
     showNotes();
   }
-  if (desktop === undefined && isFirefox(navigator.userAgent)) {
-    status.failure("Firefox is not supported");
-    yurtState.failed("Firefox is not supported");
+  if (desktop === undefined && isOldFirefox(navigator.userAgent)) {
+    status.failure("this Firefox is too old");
+    yurtState.failed("Firefox older than 150 is not supported");
     globalThis.location.replace("./unsupported.html#firefox");
-    throw new Error("Firefox is not supported");
+    throw new Error("Firefox older than 150 is not supported");
   }
   if (desktop === undefined && globalThis.crossOriginIsolated !== true) {
     status.failure("need COOP/COEP");

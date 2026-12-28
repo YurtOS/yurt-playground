@@ -3,7 +3,7 @@ import {
   chooseEnv,
   choosePlatform,
   fullKernelMemory,
-  isFirefox,
+  isOldFirefox,
   memoryParam,
   notebookStart,
   parsePlatform,
@@ -126,14 +126,19 @@ Deno.test("a phone restores the tablet's snapshot, with python, like a tablet", 
   assertEquals(TABLET_PYTHON_SET.includes("python"), true);
 });
 
-Deno.test("Firefox and its Gecko builds are told apart from every other browser", () => {
-  const firefox = [
+Deno.test("a Firefox older than 150 is told apart from every browser that runs the sandbox", () => {
+  const old = [
     // Desktop, Android, and a Gecko fork that keeps the token.
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:140.0) Gecko/20100101 Firefox/140.0",
     "Mozilla/5.0 (Android 14; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0",
     "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0 LibreWolf/128.0",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:149.0) Gecko/20100101 Firefox/149.0",
   ];
   const others = [
+    // Where the sandbox starts, and a number that does not sort as text.
+    "Mozilla/5.0 (X11; Linux x86_64; rv:150.0) Gecko/20100101 Firefox/150.0",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:1000.0) Gecko/20100101 Firefox/1000.0",
     // Chrome, Edge and Safari say "like Gecko", never "Firefox/".
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0",
@@ -141,8 +146,8 @@ Deno.test("Firefox and its Gecko builds are told apart from every other browser"
     // Firefox on iOS is WebKit, which runs the sandbox.
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/140.0 Mobile/15E148 Safari/605.1.15",
   ];
-  for (const ua of firefox) assertEquals(isFirefox(ua), true, ua);
-  for (const ua of others) assertEquals(isFirefox(ua), false, ua);
+  for (const ua of old) assertEquals(isOldFirefox(ua), true, ua);
+  for (const ua of others) assertEquals(isOldFirefox(ua), false, ua);
 });
 
 const DESKTOP_SNAPSHOT_START = {
