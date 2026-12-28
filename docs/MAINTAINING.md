@@ -359,6 +359,59 @@ must stay the one GitHub marks Latest: `yurt pull playground` finds the newest
 train from the `releases/latest` redirect, without the rate-limited API, and
 stops with an error naming any other Latest.
 
+### A train with a new guest SDK
+
+The kernel pins a guest SDK, and may refuse programs built with an old one. So a
+new SDK is more than a kernel lock bump: everything built with it follows, in
+this order. The 2026-12-27 train (SDK 0.0.65) is the example.
+
+Before the train:
+
+1. Publish the SDK: yurt-toolchain's
+   `docs/linux-host-floor-release-cookbook.md`, steps 0, g and f2 (4 h 37 min
+   for 0.0.65). Merge everything it should carry first: a fix that misses it
+   needs another one.
+2. Bump the kernel's `toolchain/sdk.lock` and `toolchain/yurt-rust.lock`, and
+   the SDK pins in yurt-ports.
+3. Publish the packages the image's smoke test installs from the live index and
+   that this train needs in a new version (`pkg`, `gemini-cli`). The image build
+   fails at its end without them.
+4. Run the ports' own guest tests, `libffi`'s above all, on the kernel the train
+   will pin. On 2026-12-27 they ran after the deploy, and found that `fork()`
+   inside a libffi or `ctypes` callback, which the train before could do, traps
+   (yurtos-kernel#3335).
+
+Then the train, as above. After its deploy:
+
+5. Release yurt-node, and merge yurtos-x86's pins. Pin both in yurt-ports, and
+   move its `.github/ci-pins.env` (kernel, CLI and image) to the train. Do that
+   before step 7: LAPACK is built inside that CLI and image, and yurt-packages
+   refuses its pin if those lines change afterwards.
+6. Rebuild the packages with the new SDK, and test each archive in a sandbox of
+   the train's CLI before it is published. Give a rebuild the next `yurt_N`;
+   `pkg` does not rank a bare number (`3`) above a `yurt_N`.
+7. Publish them with yurt-packages' `publish-package.yml`, one run at a time,
+   from a commit on yurt-ports main (`ports_sha`), with `allow_new_build=true`
+   for a rebuild of a published version. Most take 8 to 13 minutes, the Python
+   set 50, LAPACK an hour. The order matters for these: `binaryen`,
+   `yurt-wasm-postlink`, `clang`, `flang`, then `reference-lapack`; then pin
+   that LAPACK in yurt-packages (`pins/reference-lapack.json`), and publish the
+   Python packages together as `python-set`. yurt-packages' README has each
+   package's rules.
+8. Install what was published from the live index in a sandbox, and use it:
+   build a C++, a Fortran and a `pip install --no-binary` program. `pkg` has no
+   upgrade yet, so take a sandbox that does not hold the old build.
+9. Capture and pin the [snapshots](#snapshots) again, last: they hold the
+   published Python, Node and tools. Until then the page keeps restoring the
+   sealed old releases, so yank none of those.
+10. Move the other pins to the train: yurt-pypi, the kernel's
+    `test-fixtures/slim-image.lock` and `cpython-stage.lock`, and the Docker
+    images of steps 5 to 8 of [Releasing a train](#releasing-a-train).
+
+Packages published after the last source release need a new
+`gpl-sources-packages-<date>` release in yurt-packages, for the same reason as
+the train's.
+
 ### After a train: Homebrew and apt
 
 **Homebrew.** `brew install yurtos/tap/yurt` installs what
