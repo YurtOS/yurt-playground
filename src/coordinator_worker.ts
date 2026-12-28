@@ -130,6 +130,9 @@ type ToWorker =
   // `apiToken` opens the launcher's /api/* to the launch (yurt-playground#82).
   | {
     type: "start";
+    /** Start on this machine, kept by an earlier Save (src/saved_machine.ts),
+     * rather than on a new one. */
+    saved?: Blob;
     resumeSession?: boolean;
     snapshotRequired?: boolean;
     dropSession?: boolean;
@@ -377,6 +380,8 @@ type FromWorker =
   // What this Linux holds (src/linux_remark.ts), as the shell starts.
   | { type: "linux-remark"; remark: string }
   | { type: "suspended"; why?: string }
+  // A new sandbox takes the place of the one that ran.
+  | { type: "sandbox-fresh" }
   | SandboxFileMessage
   | {
     type: "pkg-reply";
@@ -1411,6 +1416,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
           "(this shell and its files go with the old one)]\r\n",
       );
       post({ type: "status", text: "starting a fresh sandbox" });
+      post({ type: "sandbox-fresh" });
       dropSandbox("the sandbox was replaced by a fresh one");
       freshBoot = true;
       try {
@@ -1453,6 +1459,31 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
         };
       };
     }
+  }
+  if (msg.saved !== undefined && replaceSandbox !== undefined) {
+    // Load, before any other sandbox boots. A file that is refused leaves none
+    // running, so a new one starts, and says why it is not the saved one.
+    const { saved } = msg;
+    let refused: string | undefined;
+    const deps = sandboxFileDeps();
+    await lifecycle.start(() =>
+      loadSandbox({
+        ...deps,
+        post: (message) => {
+          if (
+            message.type === "sandbox-done" && message.outcome === "refused"
+          ) {
+            // Said in the terminal, below: the start goes on.
+            refused = message.why ?? "it could not be opened";
+            return;
+          }
+          deps.post(message);
+        },
+      }, saved)
+    );
+    if (refused === undefined) return;
+    term.write(`\r\n[your saved machine did not open: ${refused}]\r\n`);
+    term.write("[it is still saved; this is a new one]\r\n");
   }
   await lifecycle.start(begin);
 });

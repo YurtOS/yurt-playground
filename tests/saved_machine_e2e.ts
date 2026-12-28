@@ -1,0 +1,202 @@
+/**
+ * Save and Continue on the home page (src/saved_machine.ts): a machine saved in
+ * the browser comes back on the next visit with its files, and without a new
+ * one booting first; a new machine is still one click away; replacing a machine
+ * saved elsewhere asks; and one the page cannot open says so, starts a new one
+ * and stays saved.
+ *
+ *   E2E_ENGINE=webkit deno run --allow-all tests/saved_machine_e2e.ts
+ */
+import { type Page, webkit } from "playwright";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { launchBrowser } from "../scripts/browser.ts";
+import { ensureBundle } from "../scripts/serve.ts";
+import { startPlaygroundServer } from "../src/serve.ts";
+import { SAVED_MACHINE_DB } from "../src/saved_machine.ts";
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+const BOOT_MS = 300_000;
+
+const running = (page: Page) =>
+  page.waitForFunction(
+    () =>
+      (globalThis as unknown as { yurt?: { status: string } }).yurt?.status ===
+        "running",
+    undefined,
+    { timeout: BOOT_MS },
+  );
+
+const exec = (page: Page, cmd: string) =>
+  page.evaluate(
+    (cmd) =>
+      (globalThis as unknown as {
+        yurt: { exec(cmd: string): Promise<{ stdout: string }> };
+      }).yurt.exec(cmd).then(({ stdout }) => stdout.trim()),
+    cmd,
+  );
+
+const jupyterReady = (page: Page) =>
+  page.waitForFunction(
+    () =>
+      document.querySelector("[data-testid=notebook-status]")?.textContent ===
+        "ready",
+    undefined,
+    { timeout: BOOT_MS },
+  );
+
+/** Press Save once Jupyter is up (before, it is refused: nothing changes), and
+ * what the page says of it. */
+async function save(page: Page): Promise<string> {
+  await jupyterReady(page);
+  await page.evaluate(() =>
+    delete document.documentElement.dataset.sandboxFileDone
+  );
+  await page.getByTestId("save-machine").click();
+  await page.waitForFunction(
+    () => document.documentElement.dataset.sandboxFileDone !== undefined,
+    undefined,
+    { timeout: BOOT_MS },
+  );
+  const done = JSON.parse(
+    await page.evaluate(() =>
+      document.documentElement.dataset.sandboxFileDone!
+    ),
+  );
+  if (done.kept !== true || done.outcome !== "restored") {
+    throw new Error(
+      `Save: ${JSON.stringify(done)}: ${await page.locator("#status")
+        .textContent()}`,
+    );
+  }
+  return await page.locator("#status").textContent() ?? "";
+}
+
+function expect(what: string, ok: boolean, got?: unknown): void {
+  if (!ok) throw new Error(`${what}: ${JSON.stringify(got)}`);
+  console.log(`saved machine e2e: ${what}`);
+}
+
+if (import.meta.main) {
+  await ensureBundle(
+    Deno.env.get("YURT_KERNEL_ROOT") ?? join(repoRoot, "../yurtos-kernel"),
+  );
+  const engine = Deno.env.get("E2E_ENGINE") ?? "chrome";
+  const server = startPlaygroundServer(0);
+  const browser = engine === "webkit"
+    ? await webkit.launch()
+    : await launchBrowser();
+  try {
+    const context = await browser.newContext();
+    const visit = async () => {
+      const page = await context.newPage();
+      page.on("pageerror", (error) => console.error("pageerror:", error));
+      await page.goto(`${server.url}/`, { waitUntil: "domcontentloaded" });
+      await page.locator("#start-sandbox:enabled").waitFor();
+      return page;
+    };
+
+    const first = await visit();
+    expect(
+      "a first visit has one way in",
+      await first.getByTestId("continue-saved").isHidden() &&
+        (await first.getByTestId("start-sandbox").textContent())?.trim() ===
+          "Start",
+    );
+    await first.getByTestId("start-sandbox").click();
+    await running(first);
+    await exec(first, "echo first > ~/mine.txt");
+    const said = await save(first);
+    expect("Save says it is kept", /saved in this browser/.test(said), said);
+    await running(first);
+    expect(
+      "the machine goes on after Save",
+      await exec(first, "cat ~/mine.txt") === "first",
+    );
+    await first.close();
+
+    const second = await visit();
+    expect(
+      "the next visit offers both",
+      await second.getByTestId("continue-saved").isVisible() &&
+        (await second.getByTestId("start-sandbox").textContent())?.trim() ===
+          "New machine",
+    );
+    const started = Date.now();
+    await second.getByTestId("continue-saved").click();
+    await running(second);
+    const back = Date.now() - started;
+    expect(
+      `Continue brings the files back, in ${back} ms`,
+      await exec(second, "cat ~/mine.txt") === "first",
+    );
+    // Its own machine: saved again without a question.
+    let asked = "";
+    second.on("dialog", (dialog) => {
+      asked = dialog.message();
+      void dialog.accept();
+    });
+    await exec(second, "echo second > ~/mine.txt");
+    await save(second);
+    expect("saving the same machine asks nothing", asked === "", asked);
+    await second.close();
+
+    const third = await visit();
+    await third.getByTestId("start-sandbox").click();
+    await running(third);
+    expect(
+      "New machine is a new one",
+      await exec(third, "cat ~/mine.txt 2>/dev/null || echo none") === "none",
+    );
+    const question = third.waitForEvent("dialog");
+    await third.getByTestId("save-machine").click();
+    const dialog = await question;
+    const text = dialog.message();
+    await dialog.dismiss();
+    await third.locator("#save-machine:enabled").waitFor();
+    expect("replacing another machine asks", /Replace/.test(text), text);
+    // Damage the saved file, as a broken disk would.
+    await third.evaluate(async (name) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const open = indexedDB.open(name);
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      const store = () =>
+        db.transaction("machine", "readwrite").objectStore("machine");
+      // deno-lint-ignore no-explicit-any
+      const saved = await new Promise<any>((resolve) => {
+        const get = store().get("saved");
+        get.onsuccess = () => resolve(get.result);
+      });
+      const file = saved.file.slice(0, 100_000);
+      await new Promise<void>((resolve) => {
+        store().put({ ...saved, file }, "saved").onsuccess = () => resolve();
+      });
+      db.close();
+    }, SAVED_MACHINE_DB);
+    await third.close();
+
+    const fourth = await visit();
+    await fourth.getByTestId("continue-saved").click();
+    await running(fourth);
+    const screen = await fourth.locator("#term .xterm-rows").innerText();
+    expect(
+      "a damaged one says so and a new machine starts",
+      /did not open/.test(screen) &&
+        await exec(fourth, "echo works") === "works",
+      screen,
+    );
+    // What runs is not the saved machine: replacing that one asks.
+    const again = fourth.waitForEvent("dialog");
+    await jupyterReady(fourth);
+    await fourth.getByTestId("save-machine").click();
+    const kept = await again;
+    await kept.dismiss();
+    expect("the one that did not open is not replaced unasked", true);
+    await fourth.close();
+  } finally {
+    await browser.close();
+    await server.shutdown();
+  }
+}

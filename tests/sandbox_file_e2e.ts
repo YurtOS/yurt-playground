@@ -16,6 +16,7 @@
  * the desktop snapshot in public/snapshot/ (YURT_INSTALL_SNAPSHOT=1
  * scripts/install-pinned-artifacts.sh), like playground_e2e.ts.
  */
+import { showAllSections } from "./show_all_sections.ts";
 import { type Page, webkit } from "playwright";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -185,8 +186,9 @@ if (import.meta.main) {
     : await launchBrowser();
   const dir = await Deno.makeTempDir({ prefix: "sandbox-file-e2e-" });
   try {
-    const page = await (await browser.newContext({ acceptDownloads: true }))
-      .newPage();
+    const page = await showAllSections(
+      await (await browser.newContext({ acceptDownloads: true })).newPage(),
+    );
     page.on("pageerror", (error) => console.error("pageerror:", error));
     page.on("console", (message) => {
       if (/^\[(sandbox|snapshot)\]/.test(message.text())) {
@@ -496,7 +498,7 @@ if (import.meta.main) {
     // Another browser profile has its own key: the same file is refused
     // there, and its sandbox is untouched.
     const otherContext = await browser.newContext();
-    const other = await otherContext.newPage();
+    const other = await showAllSections(await otherContext.newPage());
     await other.goto(`${server.url}/?start`, { waitUntil: "domcontentloaded" });
     await notebookReady(other, "another profile's boot");
     await shell(other, "Z=other-profile");
@@ -521,7 +523,7 @@ if (import.meta.main) {
     if (engine !== "webkit") {
       const blocked = await launchWithStorageBlocked();
       try {
-        const tab = await blocked.newPage();
+        const tab = await showAllSections(await blocked.newPage());
         await tab.goto(`${server.url}/?start`, {
           waitUntil: "domcontentloaded",
         });

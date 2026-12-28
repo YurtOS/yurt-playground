@@ -170,6 +170,8 @@ if (import.meta.main) {
       await toggle.textContent(),
     );
 
+    const offer = page.getByTestId("network-offer");
+    expect("a boot asks for no network", await offer.isHidden(), "offered");
     // Off: no name resolves, and no connect leaves.
     const offName = await exec(
       page,
@@ -196,7 +198,17 @@ if (import.meta.main) {
       [...relay.usage.tokens, ...relay.usage.clients],
     );
 
-    await toggle.click();
+    // The page offers it where it was missed, and says what it means first.
+    await offer.waitFor({ state: "visible", timeout: 10_000 });
+    await page.getByTestId("network-explain").click();
+    await page.getByTestId("network-note").waitFor({ state: "visible" });
+    expect(
+      "the offer leaves the network off",
+      await toggle.getAttribute("aria-pressed") === "false",
+      await toggle.textContent(),
+    );
+    await page.getByTestId("network-turn-on").click();
+    await offer.waitFor({ state: "hidden" });
     await page.getByTestId("network-note").waitFor({ state: "visible" });
     expect(
       "the toggle turns it on",

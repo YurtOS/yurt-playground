@@ -576,33 +576,51 @@ Deno.test("no page claims Firefox, and the home page sends it to its reason", as
   );
 });
 
-Deno.test("the start screen offers Python, Go or Playwright, hidden until the page shows it", async () => {
+Deno.test("the start screen starts or continues, and the examples have the rest", async () => {
   const html = await Deno.readTextFile(
     new URL("../public/index.html", import.meta.url),
   );
-  const start = html.match(/<div id="start">[\s\S]*?<\/fieldset>/)?.[0] ?? "";
-  const fieldset = start.match(/<fieldset\b[\s\S]*?>/)?.[0] ?? "";
-  assertEquals(fieldset.includes('id="env-choice"'), true, fieldset);
-  // Shown only by a desktop browser's page (src/page.ts), never on a phone
-  // or tablet; Go's choice once Go's snapshot is pinned.
-  assertEquals(/\bhidden\b/.test(fieldset), true, fieldset);
-  const radios = [...start.matchAll(/<input\b[\s\S]*?>/g)]
-    .map((m) => m[0])
-    .filter((tag) => tag.includes('type="radio"'));
-  assertEquals(radios.length, 3, `expected three choices: ${radios.length}`);
-  const value = (tag: string) => tag.match(/\bvalue="([^"]*)"/)?.[1];
-  assertEquals(radios.map(value), ["python", "go", "playwright"]);
-  // Python is the default.
-  assertEquals(/\bchecked\b/.test(radios[0]), true);
-  assertEquals(radios.slice(1).some((r) => /\bchecked\b/.test(r)), false);
+  const start = html.match(/<div id="start">[\s\S]*?<div id="failed"/)?.[0] ??
+    "";
+  assertEquals(
+    [...start.matchAll(/<button\b[^>]*?(hidden\s+)?id="([^"]+)"/g)]
+      .map((m) => m[2]),
+    ["continue-saved", "start-sandbox"],
+  );
+  // Continue shows only once this browser keeps a machine.
+  assertEquals(/hidden\s+id="continue-saved"/.test(start), true, start);
+  assertEquals(/<(input|a)\b/.test(start), false, start);
+  assertEquals(
+    [...html.matchAll(/data-view-button="([^"]+)"/g)].map((m) => m[1]),
+    ["shell", "install", "about"],
+  );
+  const examples = html.match(/id="examples"[\s\S]*?<\/section>/)?.[0] ?? "";
+  for (
+    const id of [
+      "choose-lab",
+      "notebook-snapshot-demo",
+      "notebook-simulation-demo",
+      "snapshot-demo",
+      "env-go",
+      "env-playwright",
+      "bridge-zip",
+      "view-agent",
+    ]
+  ) {
+    assertEquals(examples.includes(`data-testid="${id}"`), true, id);
+  }
+  // Go shows once the pins name its snapshot, Playwright in Chromium.
+  for (const id of ["env-go", "env-playwright"]) {
+    assertEquals(
+      new RegExp(`<article[^>]*id="${id}"[^>]*\\bhidden\\b`).test(examples),
+      true,
+      id,
+    );
+  }
   const page = await Deno.readTextFile(
     new URL("../src/page.ts", import.meta.url),
   );
-  assertEquals(page.includes('platform === "desktop"'), true);
-  // Go's choice starts hidden and shows once the pins name its snapshot.
-  assertEquals(page.includes("pins?.goSnapshot !== undefined"), true);
-  const go = start.match(/<label\b[^>]*>(?=<input[^>]*value="go")/)?.[0] ?? "";
-  assertEquals(/\bhidden\b/.test(go), true, go);
+  assertEquals(page.includes("pins?.goSnapshot === undefined"), true);
 });
 
 Deno.test("every install choice has an accessible name of its own", async () => {
@@ -777,12 +795,6 @@ Deno.test("every disclosure on the home page is styled, not just the proof", asy
   ];
   assertEquals(reducedMotion.length, 1, "expected one reduced-motion block");
   assertEquals(
-    /#start \.prompt::after\s*\{[^}]*animation:\s*none/.test(
-      reducedMotion[0]?.[1] ?? "",
-    ),
-    true,
-  );
-  assertEquals(
     /\.strip\s*>\s*summary h2::before\s*\{[^}]*transition:\s*none/.test(
       reducedMotion[0]?.[1] ?? "",
     ),
@@ -875,14 +887,13 @@ Deno.test("the GitHub Pages preview writes only from jobs that run none of the b
   }
 });
 
-Deno.test("the Density view names the machine and the build its numbers come from", async () => {
+Deno.test("the Density part of About names the machine and the build its numbers come from", async () => {
   const html = await Deno.readTextFile(
     new URL("../public/index.html", import.meta.url),
   );
-  assertEquals(html.includes('data-view-button="density"'), true);
   // deno fmt wraps long tags as `<code\n>yurt</code>`.
   const flat = html.replace(/\s+/g, " ").replaceAll("<code >", "<code>");
-  assertEquals(/id="density"[^>]*data-view="density"/.test(flat), true);
+  assertEquals(/id="density"[^>]*data-view="about"/.test(flat), true);
   const start = flat.indexOf('id="density"');
   const density = flat.slice(start, flat.indexOf("</details>", start));
   // A density claim without its machine and build would read as a promise.
@@ -970,7 +981,7 @@ Deno.test("the home page carries its link-preview tags and their image", async (
   assertEquals(build.includes('"og-image.jpg"'), true);
 });
 
-Deno.test("the start screen links the bridge extension's zip, to download", async () => {
+Deno.test("the Playwright example links the bridge extension's zip, to download", async () => {
   const html = await Deno.readTextFile(
     new URL("../public/index.html", import.meta.url),
   );
