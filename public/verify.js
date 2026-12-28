@@ -128,7 +128,7 @@ async function verify() {
     .catch(() => null);
   if (desktop?.native === true) {
     summary.textContent =
-      "This is the desktop app: the sandbox runs natively on this machine, " +
+      "This is the desktop app: the machine runs natively on this computer, " +
       "not in the tab, so there are no in-tab bytes to check.";
     button.disabled = false;
     return;

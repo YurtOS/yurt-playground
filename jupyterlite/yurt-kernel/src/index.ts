@@ -82,7 +82,18 @@ type SnapshotKernelBridge = PlaygroundKernelBridge & {
   forget(): void;
   onSnapshot(listener: (state: SnapshotState) => void): () => void;
   readonly snapshot: SnapshotState;
-  readonly pendingCell: { code: string; executionCount: number } | undefined;
+  readonly pendingCell:
+    | {
+      code: string;
+      executionCount: number;
+      notebook?: string;
+      cellId?: string;
+      ended?: true;
+    }
+    | undefined;
+  /** Whether the notebook at `path` may take that cell. */
+  claimPendingCell(path: string): boolean;
+  renameNotebook(from: string, to: string): void;
 };
 
 type BridgeModule = {
@@ -238,7 +249,21 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
       error = refused;
       statusLine.textContent = error;
     }
-    if (error === undefined) statusLine.textContent = "";
+    if (b.pendingCell === undefined || b.pendingCell.ended) setNote("");
+    // The same state again says only that a cell ended: a message that came
+    // with it, such as why Python exited, stays.
+    if (error === undefined && state !== shown) statusLine.textContent = note;
+    shown = state;
+  };
+  let shown: SnapshotState | undefined;
+  /** What cells wait for, shown until that cell ends or is taken. */
+  let note = "";
+  /** Changes the note alone: another message on the line stays. */
+  const setNote = (text: string) => {
+    const other = statusLine.textContent!.replace(note, "").trim();
+    note = text;
+    if (error !== undefined) return;
+    statusLine.textContent = [other, note].filter(Boolean).join(" ");
   };
   /** The last failure, shown until the reader acts again. */
   let error: string | undefined;
@@ -246,9 +271,7 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
     error = undefined;
     delete panel.dataset.error;
   };
-  panelStatus = (text) => {
-    statusLine.textContent = text;
-  };
+  panelStatus = setNote;
   render(b.snapshot);
   b.onSnapshot(render);
   b.onStatus((text) => {
@@ -274,6 +297,10 @@ class YurtKernel implements IKernel {
   constructor(
     options: IKernel.IOptions,
     start: () => Promise<PlaygroundKernelBridge | SnapshotKernelBridge>,
+    /** Adds to a request which notebook it is from. */
+    private _address: (
+      msg: KernelMessage.IMessage,
+    ) => KernelMessage.IMessage = (msg) => msg,
   ) {
     this._id = options.id;
     this._name = options.name;
@@ -415,6 +442,7 @@ class YurtKernel implements IKernel {
     const b = this._bridge!;
     const generation = this._generation;
     await b.ready;
+    msg = this._address(msg);
     if (this._isDisposed) return;
     if (generation !== this._generation) {
       if (!this._internal.has(msg.header.msg_id)) {
@@ -602,9 +630,38 @@ class YurtKernel implements IKernel {
   private _disposed = new Signal<this, void>(this);
 }
 
+/** The open notebook whose session owns this kernel: with `cellId`, the one
+ * with that cell, as two notebooks can be on one kernel. */
+function notebookPanel(
+  tracker: INotebookTracker | null,
+  kernelId: string,
+  cellId?: string,
+) {
+  return tracker?.find((widget) =>
+    widget.sessionContext.session?.kernel?.id === kernelId &&
+    (cellId === undefined ||
+      widget.content.widgets.some((cell) => cell.model.id === cellId))
+  );
+}
+
+/** `msg` with the path of the notebook that has the cell it runs. A console's
+ * has no cell. */
+function addressed(
+  msg: KernelMessage.IMessage,
+  tracker: INotebookTracker | null,
+  kernelId: string,
+): KernelMessage.IMessage {
+  const cellId = msg.metadata.cellId;
+  if (typeof cellId !== "string") return msg;
+  const yurt_notebook = notebookPanel(tracker, kernelId, cellId)?.context.path;
+  if (yurt_notebook === undefined) return msg;
+  return { ...msg, metadata: { ...msg.metadata, yurt_notebook } };
+}
+
 /**
  * A reopened notebook whose sandbox came back mid-cell (#109): find that
- * cell -- the one whose source the guest is still running -- and run it, so
+ * cell -- the one whose source the guest is still running, in the notebook it
+ * was running in: others on the page may hold the same text -- and run it, so
  * its request becomes the parent of the continuation (the worker binds the
  * request rather than running the code again, and replays what the cell had
  * printed). The notebook attaches to its kernel a little after the kernel is
@@ -615,22 +672,38 @@ async function takePendingCell(
   tracker: INotebookTracker | null,
   kernelId: string,
 ): Promise<void> {
-  const pending = b.pendingCell;
-  if (pending === undefined || tracker === null) return;
+  if (tracker === null) return;
   for (let attempt = 0; attempt < 100; attempt++) {
-    if (b.pendingCell === undefined) return;
+    const pending = b.pendingCell;
+    if (pending === undefined) return;
     // Only the notebook whose session owns this kernel: a fallback to the
     // current notebook would run the cell in the wrong one, or run it
     // against no kernel (a silent no-op) and end the wait for good.
-    const panel = tracker.find((widget) =>
-      widget.sessionContext.session?.kernel?.id === kernelId
-    );
-    const index = panel?.content.widgets.findIndex((cell) =>
+    const panel = notebookPanel(tracker, kernelId);
+    // Another notebook's cell waits for that one to be opened.
+    if (
+      panel !== undefined && pending.notebook !== undefined &&
+      panel.context.path !== pending.notebook
+    ) {
+      if (!pending.ended) {
+        panelStatus?.(
+          `A cell of ${pending.notebook} is still running; new cells wait ` +
+            "until it ends -- open that notebook to see it, or Interrupt " +
+            "the kernel to stop it.",
+        );
+      }
+      return;
+    }
+    const sameText = panel?.content.widgets.filter((cell) =>
       cell.model.type === "code" &&
       cell.model.sharedModel.getSource() === pending.code
-    ) ?? -1;
-    if (panel !== undefined && index >= 0) {
-      panel.content.activeCellIndex = index;
+    ) ?? [];
+    if (panel !== undefined && sameText.length > 0) {
+      if (!b.claimPendingCell(panel.context.path)) return;
+      panelStatus?.("");
+      const cell = sameText.find((cell) => cell.model.id === pending.cellId) ??
+        sameText[0];
+      panel.content.activeCellIndex = panel.content.widgets.indexOf(cell);
       await NotebookActions.run(panel.content, panel.sessionContext);
       return;
     }
@@ -670,6 +743,12 @@ const plugin: JupyterFrontEndPlugin<void> = {
       "../",
       new URL(app.serviceManager.serverSettings.baseUrl, location.href),
     );
+    app.serviceManager.contents.fileChanged.connect((_, change) => {
+      const from = change.oldValue?.path;
+      const to = change.newValue?.path;
+      if (change.type !== "rename" || !from || !to) return;
+      snapshotBridgePromise?.then((b) => b.renameNotebook(from, to), () => {});
+    });
     // JupyterLite's kernel client implements interrupt by cancelling the
     // cells it has queued; the kernel itself is never told. The frontend's
     // KernelConnection calls this method, so wrap it: the guest kernel
@@ -708,12 +787,20 @@ const plugin: JupyterFrontEndPlugin<void> = {
         },
       },
       create: async (options: IKernel.IOptions): Promise<IKernel> => {
-        const kernel = new YurtKernel(options, snapshotBridge);
+        const tracker = await app.resolveOptionalService(INotebookTracker);
+        const kernel = new YurtKernel(
+          options,
+          snapshotBridge,
+          (msg) => addressed(msg, tracker, options.id),
+        );
         kernels.set(options.id, kernel);
         // A failed boot is reported through `ready` itself; nothing to add.
         kernel.ready.then(async () => {
-          const tracker = await app.resolveOptionalService(INotebookTracker);
-          await takePendingCell(await snapshotBridge(), tracker, options.id);
+          await takePendingCell(
+            await snapshotBridge(),
+            tracker,
+            options.id,
+          );
         }).catch(() => {});
         return kernel;
       },

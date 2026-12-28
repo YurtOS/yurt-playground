@@ -17,7 +17,7 @@
  * Installed files live in the tab's memory, like every other file in the
  * sandbox, and are gone after a reload (#81).
  */
-import { BUSY_WAITS_MS, fetchRetryingBusy } from "./fetch_retry.ts";
+import { BUSY_WAITS_MS } from "./fetch_retry.ts";
 import {
   INSTALLED_DB_PATH,
   INSTALLED_LIST_PATH,
@@ -25,6 +25,11 @@ import {
   parseInstalledList,
 } from "./installed_list.ts";
 import { COMMAND_DIRS } from "./image_tools.ts";
+import {
+  fetchPackageFile,
+  METADATA_MAX_BYTES,
+  type PackageMirror,
+} from "./package_fetch.ts";
 import { BROWSER_PYTHON_PACKAGE, TOOL_PACKAGES } from "./snapshot_pin.ts";
 import {
   DEFAULT_PACKAGE_REPO_URL,
@@ -38,6 +43,7 @@ import { PACKAGE_REPO_URL, SERVER_PAGE } from "./package_repo_url.ts";
  * `/packages/` on a server's own origin
  * (src/package_repo.ts). */
 export { PACKAGE_REPO_URL, SERVER_PAGE };
+export { METADATA_MAX_BYTES };
 
 let configuredRepoId: Promise<string | undefined> | undefined;
 
@@ -832,24 +838,22 @@ export type Fetcher = (
  * (yurt-pkg `Freshness`). */
 const INDEX_GRACE_MS = 30 * 24 * 3600 * 1000;
 
-/** The most an index, a signature or a package's metadata may be: they are
- * a few KiB. */
-export const METADATA_MAX_BYTES = 4 * 1024 * 1024;
-
-/** `fetch` with progress, failing unless the response is OK, and as soon as
- * the response passes `limit` bytes, so a response larger than the index
- * says is never held whole (the tablet limit counts on it). */
+/** `fetch` (through src/package_fetch.ts) with progress, failing unless the
+ * response is OK, and as soon as the response passes `limit` bytes (for an
+ * archive, its size), so a response larger than the index says is never held
+ * whole (the tablet limit counts on it). */
 export const fetchWithProgress = async (
   url: string,
   limit: number,
   onBytes?: (received: number) => void,
   signal?: AbortSignal,
   waitsMs = BUSY_WAITS_MS,
+  mirror?: PackageMirror,
 ): Promise<Uint8Array> => {
-  const response = await fetchRetryingBusy(
-    () => fetch(url, { cache: "no-cache", signal }),
-    signal,
-    waitsMs,
+  const response = await fetchPackageFile(
+    url,
+    (from, signal) => fetch(from, { cache: "no-cache", signal }),
+    { signal, waitsMs, mirror, archiveSize: limit },
   );
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   const chunks: Uint8Array[] = [];

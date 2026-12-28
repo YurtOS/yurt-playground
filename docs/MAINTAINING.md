@@ -532,6 +532,26 @@ runs the same relay; `deno run -A tests/network_e2e.ts` runs curl and pip
 through one in Chrome, with Cloudflare's always-pass Turnstile test keys. It
 needs the internet, so it is not a CI scene.
 
+## The package mirror
+
+The page can take package archives from a mirror first, with GitHub behind it.
+The index, its signature and the packages' metadata come from GitHub first, and
+from the mirror only when GitHub fails or takes over 3 seconds
+(`src/package_fetch.ts`). YurtOS/yurt-packages is still the repository: its
+address picks the image's trust entry, and `pkg` checks every signature. No
+mirror is set today. To set one, once the bucket is filled and answers `GET` and
+`HEAD` from any origin (CORS):
+
+1. Put its https address, ending in `/`, in `PACKAGE_MIRROR_URL`
+   (`src/package_repo.ts`). The content security policy follows it.
+2. Name who runs it in the page's privacy note, in README.md's Privacy section
+   and in `tests/csp_test.ts`, which fails until then.
+
+A mirror may be behind GitHub: an archive it lacks comes from GitHub. While
+GitHub is down, the mirror's index is used. If it is older than the one the
+sandbox holds, `pkg` refuses it with its rollback error until GitHub answers or
+the mirror catches up.
+
 ## The suspend/resume kernel
 
 The _Python 3 (Yurt, suspend/resume)_ kernelspec runs a CPython built so the

@@ -1,7 +1,7 @@
 import type { JupyterReply, JupyterStream } from "./jupyter.ts";
 
 /** What the cell says on an image without python3 (the slim base image). */
-export const PYTHON_MISSING_TEXT = "Python isn't installed in this sandbox yet";
+export const PYTHON_MISSING_TEXT = "Python isn't installed in this machine yet";
 
 /**
  * The Install button's state when nothing says otherwise: disabled, with
@@ -18,7 +18,7 @@ export const PYTHON_INSTALL: { available: boolean; reason: string } = {
 export type NotebookView = {
   ready(): void;
   /** No sandbox is coming (a phone, a boot that died): say so instead of
-   * "waiting for the sandbox", and keep the cell disabled. */
+   * "waiting for the machine", and keep the cell disabled. */
   unavailable(state: string): void;
   /** The image has no python3: the cell says so and offers Install
    * (enabled only once `install.available`; {@link PYTHON_INSTALL}), with
@@ -68,7 +68,7 @@ export function mountNotebook(
   const status = document.createElement("span");
   status.id = "notebook-status";
   status.dataset.testid = "notebook-status";
-  status.textContent = "waiting for the sandbox";
+  status.textContent = "waiting for the machine";
   bar.append(name, status);
   const editor = document.createElement("textarea");
   editor.id = "notebook-input";

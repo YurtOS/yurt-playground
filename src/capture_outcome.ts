@@ -112,7 +112,7 @@ export function postCaptured(
   post({
     type: "status",
     text: `snapshot captured (${blob.size} bytes); ` +
-      "the sealed sandbox runs no Jupyter",
+      "the sealed machine runs no Jupyter",
   });
   post({ type: "snapshot-captured", blob, ms });
 }

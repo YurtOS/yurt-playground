@@ -166,7 +166,7 @@ export function startPlaygroundKernel(
     if (desktop === undefined) {
       if (await anotherSandboxRunning()) {
         status(
-          "another tab already runs a sandbox; this boot shares the CPU with it",
+          "another tab already runs a machine; this boot shares the CPU with it",
         );
       }
       announceSandbox();

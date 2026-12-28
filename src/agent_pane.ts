@@ -178,8 +178,7 @@ export async function mountAgentPane(
         el(
           "p",
           { className: "unsupported", testid: "agent-unavailable" },
-          "The agent works in this page's sandbox, and the sandbox does not " +
-            "start here.",
+          "The agent needs a Linux machine, and none can start here.",
         ),
       ),
     );
@@ -286,6 +285,11 @@ export async function mountAgentPane(
     hidden: true,
   });
   const cost = el("p", { className: "cost", testid: "agent-cost" });
+  // Where nothing seals (the desktop app, `?suspend=0`), the agent shares the
+  // terminal's machine; else a page started at #agent has one of its own.
+  const where = sandbox.suspend === undefined
+    ? "It works on the same machine as the terminal, through "
+    : "It works on a machine of its own, not the terminal's, through ";
   // What it is, what it may do, and what it costs, before anything loads.
   const intro = el(
     "div",
@@ -295,17 +299,17 @@ export async function mountAgentPane(
       {},
       models.length === 0
         ? "A language model on OpenRouter, with your own account: your " +
-          "task and the sandbox's output go to OpenRouter and the model's " +
-          "provider. It works in this page's sandbox through "
+          "task and the machine's output go to OpenRouter and the model's " +
+          "provider. " + where
         : orModels.length === 0
         ? "A language model that runs in this tab, on your GPU. Its weights " +
           "download once from Hugging Face; after that nothing you type is " +
-          "sent anywhere. It works in this page's sandbox through "
+          "sent anywhere. " + where
         : "A language model: in this tab on your GPU (its weights download " +
           "once from Hugging Face, and then nothing you type is sent " +
           "anywhere), or on OpenRouter with your own account (your task and " +
-          "the sandbox's output go to OpenRouter and the model's provider). " +
-          "It works in this page's sandbox through ",
+          "the machine's output go to OpenRouter and the model's provider). " +
+          where,
       el("code", { textContent: "window.yurt" }),
       " and can run any command there, change or delete files and stop " +
         "processes, the same as typing in its terminal. Every step is " +
@@ -332,7 +336,7 @@ export async function mountAgentPane(
       keyInput.hidden = signedIn;
       signOut.hidden = !signedIn;
       cost.textContent = "Runs on OpenRouter with your account: your task " +
-        "and the sandbox's output go to OpenRouter and the model's " +
+        "and the machine's output go to OpenRouter and the model's " +
         "provider. Your key stays in this browser.";
       return;
     }
@@ -459,7 +463,7 @@ export async function mountAgentPane(
         if (pasted === "" && unsealed) {
           // Nothing seals this sandbox: leaving for sign-in would lose it.
           cost.textContent = "Signing in leaves this page, and its running " +
-            "sandbox with it. Paste an OpenRouter key to keep it.";
+            "machine with it. Paste an OpenRouter key to keep it.";
           return;
         }
         if (pasted === "") {
@@ -624,7 +628,7 @@ export async function mountAgentPane(
         el("li", {
           className: "stopped",
           textContent:
-            `Could not save this session (${why}). The next message starts a new sandbox.`,
+            `Could not save this session (${why}). The next message starts a new machine.`,
         }),
       );
       saveChat();
@@ -671,7 +675,7 @@ export async function mountAgentPane(
     if (yurt.status !== "running") {
       const waiting = el("li", {
         className: "note",
-        textContent: "starting the sandbox first",
+        textContent: "starting the machine first",
       });
       transcript.append(waiting);
       try {
@@ -684,7 +688,7 @@ export async function mountAgentPane(
           return;
         }
         waiting.className = "stopped";
-        waiting.textContent = `the sandbox did not start: ${error}`;
+        waiting.textContent = `the machine did not start: ${error}`;
         finish();
         return;
       }

@@ -98,7 +98,7 @@ Deno.test("?env=go on a site without a Go snapshot sets up Python, and says so",
   // nor Python.
   const chosen = chooseEnv("desktop", "go", { goPinned: false });
   assertEquals(chosen.env, "python");
-  assertStringIncludes(chosen.note!, "no Go sandbox yet");
+  assertStringIncludes(chosen.note!, "no Go machine yet");
 });
 
 Deno.test("a capture ignores ?env=: ?snapshot=capture-go makes Go's itself", () => {

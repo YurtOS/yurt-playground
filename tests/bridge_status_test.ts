@@ -106,7 +106,8 @@ Deno.test("the suspend/resume panel keeps a failure instead of clearing it at th
     new URL("../jupyterlite/yurt-kernel/src/index.ts", import.meta.url),
   );
   assert(
-    /if \(error === undefined\) statusLine\.textContent = "";/.test(plugin),
+    /if \(error === undefined && state !== shown\) statusLine\.textContent = note;/
+      .test(plugin),
     "render() clears the line only when no failure is shown",
   );
   assert(/b\.onError\?\.\(\(text\) => \{\s*error = text;/.test(plugin));

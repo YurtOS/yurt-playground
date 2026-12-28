@@ -10,6 +10,7 @@ import { guardPhoneBoot } from "./bridge_status.ts";
 import { deviceClass, notebookPlanPlatform } from "./device.ts";
 import { mountMemoryRefusedBanner } from "./memory_refused.ts";
 import { attachGuestWorkerFactory } from "./page_worker_bridge.ts";
+import { maybeFrom, renameIn } from "./notebook_claim.ts";
 import type { JupyterMessage } from "./jupyter_protocol.ts";
 import type {
   JupyterChannel,
@@ -55,11 +56,24 @@ export type SnapshotKernelBridge = {
   readonly snapshot: SnapshotState;
   /** After a restore on a fresh page, the cell the guest is still running:
    * re-running it in the notebook takes its continuation (#109). Cleared
-   * once any cell is sent. */
+   * once its notebook sends any cell. */
   readonly pendingCell: PendingCell | undefined;
+  /** Whether the notebook at `path`, which has a cell with that text, may take
+   * it. A cell that names no notebook goes to the first one to ask. */
+  claimPendingCell(path: string): boolean;
+  /** The page renamed a notebook: its running cell stays its own. */
+  renameNotebook(from: string, to: string): void;
 };
 
-export type PendingCell = { code: string; executionCount: number };
+export type PendingCell = {
+  /** It finished: no cell waits for it any more. */
+  ended?: true;
+  code: string;
+  executionCount: number;
+  /** The path of the notebook the cell is in, if known. */
+  notebook?: string;
+  cellId?: string;
+};
 
 let bridge: SnapshotKernelBridge | undefined;
 
@@ -113,6 +127,8 @@ export function startSnapshotKernel(
         return;
       case "notebook-ready":
       case "jupyter-restarted":
+        // A cell died with its guest; taken now, it would run again.
+        if (msg.type === "jupyter-restarted") pendingCell = undefined;
         bootOver();
         resolveReady();
         return;
@@ -124,13 +140,21 @@ export function startSnapshotKernel(
         for (const listener of snapshotListeners) listener(msg.snapshot);
         return;
       case "pending-cell":
-        pendingCell = { code: msg.code, executionCount: msg.executionCount };
+        pendingCell = {
+          code: msg.code,
+          executionCount: msg.executionCount,
+          notebook: msg.notebook,
+          cellId: msg.cellId,
+        };
         return;
       case "pending-cell-cleared":
         // Still worth re-running when the worker can answer from its
         // record (the cell finished during the reopen: its output shows
         // up, nothing executes twice); not when the guest died.
         if (!msg.answerable) pendingCell = undefined;
+        else if (pendingCell !== undefined) pendingCell.ended = true;
+        // The panel may have said that cells wait for it.
+        for (const listener of snapshotListeners) listener(snapshot);
         return;
       case "memory-refused":
         mountMemoryRefusedBanner(document);
@@ -169,7 +193,10 @@ export function startSnapshotKernel(
       return ready;
     },
     send(message, channel) {
-      if (message.header.msg_type === "execute_request") {
+      if (
+        message.header.msg_type === "execute_request" &&
+        maybeFrom(message, pendingCell?.notebook)
+      ) {
         pendingCell = undefined;
       }
       worker.postMessage({ type: "jupyter-send", message, channel });
@@ -201,6 +228,15 @@ export function startSnapshotKernel(
     },
     get pendingCell() {
       return pendingCell;
+    },
+    claimPendingCell(path) {
+      if (pendingCell === undefined) return false;
+      pendingCell.notebook ??= path;
+      return pendingCell.notebook === path;
+    },
+    renameNotebook(from, to) {
+      renameIn(pendingCell, from, to);
+      worker.postMessage({ type: "notebook-renamed", from, to });
     },
   };
   return bridge;
