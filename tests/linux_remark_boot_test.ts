@@ -1,8 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { bootAshSession, typeCommand } from "./ash_harness.ts";
 
-// A boot says what is in this Linux: to the page, above the shell's first
-// prompt, and in /etc/motd; and says it again once pkg lists more.
+// A boot says what is in this Linux: to the page and in /etc/motd; and says it again once pkg lists more.
 Deno.test({
   name: "a boot says what is in this Linux, and says it again after an install",
   // A spawned process leaves its exec sweep's timer (src/boot.ts), as in
@@ -23,10 +22,11 @@ Deno.test({
     // the other command line tools are packages (yurt-ports#369).
     assertStringIncludes(first, "; also curl");
     await typeCommand(term, "true");
+    const greeting = "Linux shell";
     assert(
-      term.output().indexOf(first) >= 0 &&
-        term.output().indexOf(first) < term.output().indexOf("$"),
-      `printed above the first prompt: ${
+      term.output().indexOf(greeting) >= 0 &&
+        term.output().indexOf(greeting) < term.output().indexOf("$"),
+      `the greeting is printed above the first prompt: ${
         JSON.stringify(term.output().slice(0, 300))
       }`,
     );

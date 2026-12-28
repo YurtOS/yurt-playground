@@ -27,8 +27,9 @@ import { buildExportLine, EXPORT_MAX_BYTES } from "../src/agent_api.ts";
 import { probePython } from "../src/coordinator_start.ts";
 
 Deno.test("the terminal's PATH ends with the user's ~/.local/bin, as /etc/profile has it", () => {
-  // `pip install --user` puts its scripts there; the page runs /bin/sh,
-  // which reads no profile (yurt-ports#319).
+  // `pip install --user` puts its scripts there; only an
+  // interactive shell reads the profile, through ENV (yurt-ports#319).
+  assertEquals(DEFAULT_ENV.ENV, "/etc/profile");
   assertEquals(
     DEFAULT_ENV.PATH.split(":"),
     ["/bin", "/usr/bin", "/usr/local/bin", "/home/user/.local/bin"],

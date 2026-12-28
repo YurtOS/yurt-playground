@@ -13,7 +13,7 @@ import {
   parseInstalledList,
   type SandboxFiles,
 } from "./installed_list.ts";
-import { linuxRemark } from "./linux_remark.ts";
+import { linuxRemark, terminalGreeting } from "./linux_remark.ts";
 import type { Platform } from "./device.ts";
 import { baseToolsHeld } from "./image_tools.ts";
 import {
@@ -289,8 +289,8 @@ const MIB = 1024 * 1024;
 export const DEFAULT_ENV: Record<string, string> = {
   HOME: LOGIN_HOME,
   // The user's own programs last (`pip install --user` puts its scripts
-  // in ~/.local/bin), as the image's /etc/profile has it; the page runs
-  // /bin/sh directly, which reads no profile.
+  // in ~/.local/bin), as the image's /etc/profile has it, which only
+  // interactive shells read (ENV below).
   PATH: `/bin:/usr/bin:/usr/local/bin:${LOGIN_HOME}/.local/bin`,
   PYTHONHOME: "/usr/local",
   PWD: LOGIN_HOME,
@@ -301,6 +301,9 @@ export const DEFAULT_ENV: Record<string, string> = {
   // image does (the page runs /bin/sh directly, not as a login shell), and
   // terminal programs check for one: btop refuses to start without it.
   LANG: "C.UTF-8",
+  // Read by interactive shells only: the image's profile says which package
+  // has a command that is not there (yurt-ports#550).
+  ENV: "/etc/profile",
 };
 
 let pinsPromise: Promise<Pins> | undefined;
@@ -781,20 +784,27 @@ function isFile(mk: KernelHostInterface, path: string): boolean {
   }
 }
 
-/** This Linux's remark (src/linux_remark.ts) from pkg's installed list
- * in the sandbox and the tools its image has outside pkg
- * (src/image_tools.ts); a list that cannot be read counts as none
- * installed. */
-function remarkOf(mk: KernelHostInterface): string {
-  let releases: ReturnType<typeof parseInstalledList> = [];
+/** pkg's installed list in the sandbox; a list that cannot be read counts
+ * as none installed. */
+function releasesIn(
+  mk: KernelHostInterface,
+): ReturnType<typeof parseInstalledList> {
   try {
-    releases = parseInstalledList(
+    return parseInstalledList(
       readGuestFile(mk, KERNEL_PID, INSTALLED_LIST_PATH, 1024 * 1024),
     );
   } catch {
-    // No list, or a broken one: the remark names the shell alone.
+    return [];
   }
-  return linuxRemark(releases, baseToolsHeld((path) => isFile(mk, path)));
+}
+
+/** This Linux's remark (src/linux_remark.ts) from pkg's installed list
+ * and the tools its image has outside pkg (src/image_tools.ts). */
+function remarkOf(mk: KernelHostInterface): string {
+  return linuxRemark(
+    releasesIn(mk),
+    baseToolsHeld((path) => isFile(mk, path)),
+  );
 }
 
 /**
@@ -1450,9 +1460,8 @@ async function startShell(
     process: Awaited<ReturnType<typeof spawnShell>>,
   ): Promise<WaitStatus | number> =>
     process.runStartAsync().then((rc) => process.waitStatus() ?? rc);
-  // What this Linux holds, from pkg's own list: said to the page, kept in
-  // /etc/motd, and printed above the shell's first prompt; said and kept
-  // again after each install (refreshRemark).
+  // What this Linux holds, from pkg's own list: said to the page and kept in
+  // /etc/motd, again after each install (refreshRemark).
   let lastRemark: string | undefined;
   const sayRemark = () => {
     const remark = remarkOf(mk);
@@ -1462,7 +1471,8 @@ async function startShell(
     env.linuxRemark?.(remark);
     return remark;
   };
-  env.term.write(`\x1b[2m${sayRemark()}\x1b[0m\r\n`);
+  sayRemark();
+  env.term.write(`\x1b[2m${terminalGreeting(releasesIn(mk))}\x1b[0m\r\n`);
   env.show("starting ash");
   // Not a group leader: attaching the terminal makes the login shell a
   // session leader, which the kernel refuses a group leader (EPERM).

@@ -1,8 +1,8 @@
 /**
  * One line that tells a person what is in this Linux, made from pkg's
  * installed list and the tools the image has outside pkg
- * (src/image_tools.ts): the page shows it above the terminal, the shell prints
- * it when it starts, and /etc/motd holds it. A snapshot records it too
+ * (src/image_tools.ts): the page shows it above the terminal, and /etc/motd
+ * holds it. The terminal itself starts with {@link terminalGreeting}. A snapshot records it too
  * (src/sandbox_snapshot.ts `contents`).
  */
 import type { InstalledRelease } from "./installed_list.ts";
@@ -53,4 +53,21 @@ export function linuxRemark(
     ? "no Jupyter"
     : undefined;
   return missing === undefined ? held : `${held}; ${missing}`;
+}
+
+/** The terminal's first line: what this is, and what to type first. The
+ * package it offers is one the sandbox does not have yet. */
+export function terminalGreeting(
+  releases: readonly InstalledRelease[],
+): string {
+  const has = (name: string) => releases.some((r) => r.name === name);
+  const offer = ["git", "btop"].find((name) => !has(name));
+  const tries = [
+    "ls",
+    ...(has("python") ? ["python3"] : []),
+    ...(offer === undefined ? [] : [`sudo apt install ${offer}`]),
+  ];
+  return `Linux shell${has("python") ? " with Python" : ""}. Try: ${
+    tries.join(", ")
+  }`;
 }
