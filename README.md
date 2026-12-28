@@ -45,8 +45,8 @@ own.
   `cargo` and the linker, with a `~/main.rs` to start from. In a local capture
   (headless Chromium, medians of three) the first `rustc main.rs && ./main` took
   12 s, a repeated one 5 s, and `cargo new` with its first build 8 s. The
-  download is about 178 MB, and the tab needs about 3 GB of memory while it
-  links, 3.6 GB in `cargo build`. No Python or Jupyter, and never on a phone or
+  download is about 178 MB, and the tab needs about 3.2 GB of memory while it
+  links, 3.8 GB in `cargo build`. No Python or Jupyter, and never on a phone or
   tablet.
 
 _Open the full Notebook_, and JupyterLab under _More examples_, open the full
@@ -438,7 +438,7 @@ The desktop's holds the Python set and starts the Notebook, the tablet's, which 
 | tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.28-59b754b.2` | 52.1 MB in 3 parts | 248.3 MiB | ? | BusyBox shell, Python 3.14.7, 10 more packages (pkg list); also curl; no Jupyter |
 | go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.28-59b754b.2-2` | 102.3 MB in 5 parts | 461.8 MiB | ? | BusyBox shell, Go 1.28.0-rc1, 8 more packages (pkg list); also curl; no Python, no Jupyter |
 | playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.28-59b754b.2` | 46.0 MB in 3 parts | 194.3 MiB | ? | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
-| rust | desktop browser that chose Rust: `?platform=desktop&env=rust` | not pinned: boots the image | | | | |
+| rust | desktop browser that chose Rust: `?platform=desktop&env=rust` | not pinned: sets up Python, with a note | | | | |
 
 <!-- deno-fmt-ignore-end -->
 <!-- snapshot-table:end -->
@@ -446,10 +446,10 @@ The desktop's holds the Python set and starts the Notebook, the tablet's, which 
 The page picks its platform from the device; `?platform=phone`, `tablet` or
 `desktop` overrides it as far as the device can run it, `?memory=512m` gives a
 phone's home page a smaller kernel than the usual 1 GiB, which leaves room for
-more programs, `?env=go` restores Go's snapshot on a desktop browser (and is
-ignored, with a note, anywhere else), and `?snapshot=0` boots the slim image
-instead of restoring a snapshot. Each download comes with the kernel (13.4 MB as
-a file).
+more programs, `?env=go` restores Go's snapshot on a desktop browser, and
+`?env=rust` Rust's once it is published (each is ignored, with a note, anywhere
+else), and `?snapshot=0` boots the slim image instead of restoring a snapshot.
+Each download comes with the kernel (13.4 MB as a file).
 
 The RAM figures above are the higher of two peak renderer RSS measurements
 during a cold and a warm restore, including the page and its workers. Sampling

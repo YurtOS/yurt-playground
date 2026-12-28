@@ -51,6 +51,9 @@ export function snapshotTable(pins: Record<string, unknown>): string {
       // installs node and playwright-core live (src/playwright_demo.ts).
       const without = kind === "playwright"
         ? "not pinned: the desktop's, with a live install"
+        : kind === "go" || kind === "rust"
+        // src/device.ts chooseEnv: the page runs as Python's.
+        ? "not pinned: sets up Python, with a note"
         : "not pinned: boots the image";
       return `| ${kind} | ${DEVICE[kind]} | ${without} | | | | |`;
     }

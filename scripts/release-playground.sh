@@ -1843,7 +1843,8 @@ fi
 # ../yurtos-kernel resolves the same), so the caller's checkout and its
 # regenerated pins.json stay as they are.
 # Not Rust's: the live index has no rust package yet, so capturing it would
-# fail every train. Its pin is carried and checked above when present.
+# fail every train. Its pin is carried and checked above when present; a
+# dropped one keeps its reminder (keep_uncaptured_reminder).
 snapshot_pin_keys="snapshot tabletSnapshot goSnapshot playwrightSnapshot notebookSnapshot"
 snapshot_pin_kinds="snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright notebookSnapshot:notebook"
 snapshot_wt="" snapshot_dl=""
@@ -1873,6 +1874,14 @@ add_snapshot_worktree() {
     [ ! -e "$root/$installed" ] || ln -s "$root/$installed" "$wt/$installed"
   done
 }
+# keep_uncaptured_reminder PINS: the five are on the branch, so the reminder
+# to capture by hand is left only for a dropped kind this step does not capture
+# and the branch's pins (PINS, their JSON) still lack.
+keep_uncaptured_reminder() {
+  local left
+  left=$(still_dropped "$(step_get snapshot dropped)" "$snapshot_pin_keys" "$1")
+  step_set snapshot dropped "$(jq -n --arg why "$left" 'if $why == "" then null else $why end')"
+}
 capture_snapshots_in_ci() {
   local branch=$1 head pins key missing="" run_id dl wt kind_of
   git -C "$root" fetch -q origin "$branch" || die "cannot fetch $branch from origin"
@@ -1893,8 +1902,7 @@ capture_snapshots_in_ci() {
     trap - EXIT
     snapshot_step_cleanup
     say "the pins on $branch keep all five snapshots: no snapshot capture dispatched"
-    # The reminder to capture by hand no longer applies.
-    step_set snapshot dropped null
+    keep_uncaptured_reminder "$pins"
     return 0
   fi
   say "the pins on $branch lack$missing: capture the snapshots in CI"
@@ -1966,8 +1974,7 @@ README.md's snapshot table regenerated from them."
   fi
   trap - EXIT
   snapshot_step_cleanup
-  # The reminder to capture by hand no longer applies.
-  step_set snapshot dropped null
+  keep_uncaptured_reminder "$pins"
 }
 
 # [4] the pin PR, merged on a yes -- on a checkout with nothing else in it.

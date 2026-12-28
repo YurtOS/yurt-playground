@@ -94,7 +94,7 @@ import {
 } from "./agent_api.ts";
 import type { ExecOptions } from "./executions.ts";
 import { type SandboxFileMessage, sandboxFileOk } from "./sandbox_file.ts";
-import { snapshotIdentity } from "./snapshot_pin.ts";
+import { downloadMB, snapshotIdentity } from "./snapshot_pin.ts";
 import {
   answered,
   keepMachine,
@@ -279,8 +279,8 @@ const TRY_PANDAS = "pip install pandas";
 /** pip finds a pandas wheel for this Python. */
 const PANDAS_PUBLISHED = true;
 
-/** Rust's snapshot, about, in MB. */
-const RUST_DOWNLOAD_MB = 178;
+/** Rust's snapshot in MB: a local capture's, until the pin says. */
+let rustDownloadMB = 178;
 
 /** The start screen's two lines, for a sandbox in this tab: what the
  * machine comes with, and what a first visit downloads. */
@@ -288,7 +288,7 @@ function sayWhatStarts(): void {
   const [ready, size] = env === "go"
     ? ["Go and its standard library are ready to use.", 100]
     : env === "rust"
-    ? ["Rust is ready to use: rustc main.rs && ./main", RUST_DOWNLOAD_MB]
+    ? ["Rust is ready to use: rustc main.rs && ./main", rustDownloadMB]
     : env === "playwright"
     ? ["Playwright is ready to drive this browser.", 70]
     : platform === "desktop"
@@ -1701,6 +1701,12 @@ async function runPage(): Promise<void> {
     server: SERVER_PAGE,
   });
   env = chosenEnv.env;
+  if (env === "rust") {
+    rustDownloadMB = downloadMB(
+      (await fetchSitePins())?.rustSnapshot,
+      rustDownloadMB,
+    );
+  }
   // Whether the site pins Playwright's snapshot: asked now without waiting,
   // and waited for at the start, so choosing Playwright on the start screen
   // (after this load) restores it too.

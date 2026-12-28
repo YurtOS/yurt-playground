@@ -69,7 +69,7 @@ it applies to and links its issue when one is public. What does work is in the
   (`?env=rust`, not published yet) about 178 MB. Later visits load these from
   the browser's cache.
 - **Rust needs a computer with memory to spare.** A tab that compiles with
-  `rustc` takes about 3 GB while it links, and 3.6 GB in `cargo build`; it was
+  `rustc` takes about 3.2 GB while it links, and 3.8 GB in `cargo build`; it was
   not tried on a computer with 8 GB.
 - **Tablets and phones have little memory for one tab.**
   - A phone's Notebook and JupyterLab pages were tried on an iPhone with 6 GB or

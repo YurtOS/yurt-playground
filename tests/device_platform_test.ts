@@ -214,3 +214,12 @@ Deno.test("?env=rust is a desktop browser's only, once the site pins its snapsho
     assertEquals(chosen.note?.includes("Rust"), true);
   }
 });
+
+Deno.test("the desktop app is not told to install rust, which the index does not have", () => {
+  const { note } = chooseEnv("desktop", "rust", { nativeApp: true });
+  assertEquals(note?.includes("pkg install"), false, note);
+  assertStringIncludes(
+    chooseEnv("desktop", "go", { nativeApp: true }).note!,
+    "sudo pkg install go",
+  );
+});

@@ -624,7 +624,7 @@ on the finished pins, still exits 1 while one is missing.
 By hand, a snapshot is the kernel's memory after an install in the browser, so
 it is captured locally:
 `deno run -A
-scripts/release-snapshot.ts --kind desktop|tablet|go|playwright|notebook`,
+scripts/release-snapshot.ts --kind desktop|tablet|go|playwright|rust|notebook`,
 from a clean checkout at its pushed head whose `artifacts/pins.json` names the
 train (with the pinned blobs installed, the sibling kernel checkout clean at the
 pinned rev, and Playwright's Chromium). It serves the page, runs
@@ -632,35 +632,39 @@ pinned rev, and Playwright's Chromium). It serves the page, runs
 and was built from the pinned kernel and image and the Python the live index
 offers, restores it and checks it as above, publishes it as the prerelease
 `snapshot-<train>` (`snapshot-tablet-<train>`, `snapshot-go-<train>`,
-`snapshot-playwright-<train>`, `snapshot-notebook-<train>`) and writes its pin,
-with its kernel memory and what it holds. Go's capture installs `go` with pkg
-and then builds a warm-up program as the login user, so `~/.cache/go-build`
-holds the compiled standard library when it is sealed: a user's first `go run`
-then compiles only their own package. On December 14 the warm-up took 47 minutes
-of a 49-minute hosted capture. Go gets 75 minutes for capture, leaving 15
-minutes of the job for setup, verification and publication. Run
-`scripts/measure-boot.ts` with `--query 'start&platform=desktop&env=go'` for its
-`restorePeakMiB`. The check of its restore makes a first build, which must
-compile nothing of the standard library, and the same build again, which has
-nothing to compile and must not be slow (`GO_REBUILD_LIMIT_SECONDS`). Rust's
-capture (`?env=rust`, `rustSnapshot`, `snapshot-rust-<train>`) installs `rust`
-with pkg, writes `~/main.rs` as the login user, compiles it and runs it, and
-writes zeros over what the install deleted. No train captures it until the live
-index has a `rust` package; then add it to the matrix of
-`.github/workflows/release-snapshots.yml` and to `snapshot_pin_keys` in
-`scripts/release-playground.sh`. A local capture with the compiler staged by
-hand (2026-12-28) made 177.8 MB, with 704 MiB of kernel memory. `rustc` itself
-takes about 1 s of a build; the rest is the link, where `clang-23` (107 MB) only
-starts `wasm-ld` and the post-link step. The first run of each program also
-costs its load: 1.3 s for `rustc`, 2.8 s for `clang-23`, 1.6 s for `wasm-ld`.
-Playwright's capture installs `node` with pkg, then stages playwright-core (the
-site's own `playwright-core.tgz`), the `yurt-chrome` module and the example in
-the login home with the same code the `?env=playwright` page runs
-(`src/playwright_setup.ts`), so a restored page only checks them; the check of
-its restore is that node loads both. Like Go's, it is optional: a train without
-it is whole, and the page then installs live. `--dry-run` stops before the
-release and the pin; `--tag` names a second snapshot of one train (a published
-one is never replaced). A train keeps the pin only while
+`snapshot-playwright-<train>`, `snapshot-rust-<train>`,
+`snapshot-notebook-<train>`) and writes its pin, with its kernel memory and what
+it holds. Go's capture installs `go` with pkg and then builds a warm-up program
+as the login user, so `~/.cache/go-build` holds the compiled standard library
+when it is sealed: a user's first `go run` then compiles only their own package.
+On December 14 the warm-up took 47 minutes of a 49-minute hosted capture. Go
+gets 75 minutes for capture, leaving 15 minutes of the job for setup,
+verification and publication. Run `scripts/measure-boot.ts` with
+`--query 'start&platform=desktop&env=go'` for its `restorePeakMiB`. The check of
+its restore makes a first build, which must compile nothing of the standard
+library, and the same build again, which has nothing to compile and must not be
+slow (`GO_REBUILD_LIMIT_SECONDS`). Rust's capture (`?env=rust`, `rustSnapshot`,
+`snapshot-rust-<train>`) installs `rust` with pkg, writes `~/main.rs` as the
+login user, compiles it and runs it, makes, builds and runs a Cargo project
+offline, removes both builds, and writes zeros over what the install deleted.
+The check of its restore repeats both builds. They make no first build faster
+(the standard library ships compiled); what they add to the size is not
+measured. No train captures it, so one that drops its pin ends with the reminder
+to capture it by hand, until the live index has a `rust` package; then add it to
+the matrix of `.github/workflows/release-snapshots.yml` and to
+`snapshot_pin_keys` in `scripts/release-playground.sh`. A local capture with the
+compiler staged by hand (2026-12-28) made 177.8 MB, with 704 MiB of kernel
+memory. `rustc` itself takes about 1 s of a build; the rest is the link, where
+`clang-23` (107 MB) only starts `wasm-ld` and the post-link step. The first run
+of each program also costs its load: 1.3 s for `rustc`, 2.8 s for `clang-23`,
+1.6 s for `wasm-ld`. Playwright's capture installs `node` with pkg, then stages
+playwright-core (the site's own `playwright-core.tgz`), the `yurt-chrome` module
+and the example in the login home with the same code the `?env=playwright` page
+runs (`src/playwright_setup.ts`), so a restored page only checks them; the check
+of its restore is that node loads both. Like Go's, it is optional: a train
+without it is whole, and the page then installs live. `--dry-run` stops before
+the release and the pin; `--tag` names a second snapshot of one train (a
+published one is never replaced). A train keeps the pin only while
 `release-snapshot.ts --check-pin` accepts it, and otherwise drops it and says to
 run the script again; so does a change to the page's boot setup (`BOOT_SETUP` in
 `src/snapshot_pin.ts`). The deploy fetches every snapshot
@@ -690,17 +694,18 @@ it. When the index cannot be read, the page restores the snapshot too. So:
   For the desktop's, python, numpy, pyzmq, jupyter-kernel and python-browser
   must all be published at the same new `yurt_N`; until then a capture seals the
   old ones again, without a warning. The tablet's python goes with
-  python-browser; Go's go, Playwright's node and each tool package count alone.
-  Then yank the old release: the Python install a desktop browser keeps after
-  booting the image (`src/python_layer.ts`) goes with a yank, not with a new
-  snapshot. Yanking earlier can leave no complete set to capture or install, and
-  if the desktop's snapshot holds that release, the Notebook and JupyterLab do
-  not start after the yank until the re-pin is deployed. A yank counts once
-  yurt-packages has published the new index and its `mirror.yml` has copied it.
+  python-browser; Go's go, Playwright's node, Rust's rust and each tool package
+  count alone. Then yank the old release: the Python install a desktop browser
+  keeps after booting the image (`src/python_layer.ts`) goes with a yank, not
+  with a new snapshot. Yanking earlier can leave no complete set to capture or
+  install, and if the desktop's snapshot holds that release, the Notebook and
+  JupyterLab do not start after the yank until the re-pin is deployed. A yank
+  counts once yurt-packages has published the new index and its `mirror.yml` has
+  copied it.
 
 | Where                                     | After its snapshot is refused                                                    |
 | ----------------------------------------- | -------------------------------------------------------------------------------- |
-| Home page, desktop: Python or Go          | boots the image and installs the packages                                        |
+| Home page, desktop: Python, Go or Rust    | boots the image and installs the packages                                        |
 | Home page, desktop: Playwright            | boots the image; installs only node, once the user allows the browser bridge     |
 | Home page, tablet or phone; the Agent tab | a shell without Python                                                           |
 | Notebook, JupyterLab                      | do not start                                                                     |
@@ -709,8 +714,8 @@ it. When the index cannot be read, the page restores the snapshot too. So:
 
 To re-pin, capture each refused kind again with a new `--tag`
 (`snapshot-<train>-2`, `snapshot-tablet-<train>-2`, `snapshot-go-<train>-2`,
-`snapshot-playwright-<train>-2`, `snapshot-notebook-<train>-2`; `-3` when `-2`
-is taken), pin them, and deploy.
+`snapshot-playwright-<train>-2`, `snapshot-rust-<train>-2`,
+`snapshot-notebook-<train>-2`; `-3` when `-2` is taken), pin them, and deploy.
 
 `release-snapshot.ts --check-pin --kind K` asks a different question, the
 train's: whether the pin is built from the current pins and holds the newest set
@@ -724,8 +729,8 @@ first that the install printed no `WARNING`: a snapshot that is not there is
 reported the same way.
 
 Never add `&platform` to a capture URL. The capture kind alone (`capture`,
-`capture-tablet`, `capture-go`, `capture-playwright`) picks what is captured,
-and every kind is captured on a desktop page, at desktop size, as
+`capture-tablet`, `capture-go`, `capture-playwright`, `capture-rust`) picks what
+is captured, and every kind is captured on a desktop page, at desktop size, as
 `release-snapshot.ts` runs it (`?start&snapshot=capture-tablet`). A phone or
 tablet page (`&platform=phone|tablet`, or a real phone or tablet) is shell-only
 (`noPython` in `src/page.ts`), so the capture's Python install never starts: the
@@ -744,11 +749,11 @@ deno run -A scripts/snapshot-local.ts [--packages pandas,scipy] [--name NAME]
 
 It captures the way `release-snapshot.ts` does (same prerequisites, same checks;
 the page checkout need not be a pushed head, which it only notes), and
-`--packages` installs those packages after the Python set (or Go's go), before
-the seal. It then pushes the parts and a `manifest.json` (the pin's fields) as
-one parentless commit to `refs/snapshots/<name>` in YurtOS/yurt-playground (not
-a branch, so a clone does not fetch it), reads the manifest back from
-raw.githubusercontent.com and prints
+`--packages` installs those packages after the Python set (or the kind's own),
+before the seal. It then pushes the parts and a `manifest.json` (the pin's
+fields) as one parentless commit to `refs/snapshots/<name>` in
+YurtOS/yurt-playground (not a branch, so a clone does not fetch it), reads the
+manifest back from raw.githubusercontent.com and prints
 `https://play.yurtos.com/?snapshot=<commit sha>`. It first checks that the live
 site runs this checkout's build (its `/pins.json`), since the site restores only
 its own. The page takes only a 40-digit commit sha, and restores it only when a
@@ -759,13 +764,13 @@ an hour per address; without an answer it boots the image). The manifest takes
 every check the pin does, each part is checked against it, and anything else
 boots the image as without the flag. `--file PATH` uploads an existing capture,
 `--dry-run` stops before the push. `--kind` picks the snapshot as above
-(`?snapshot=capture`, `capture-tablet`, `capture-go`, `capture-playwright`);
-each restores only on a page of its kind, since a page refuses a snapshot whose
-Python is not the one it asks the live index about (python alone on a tablet or
-phone, the go package for Go), and the printed URL names its platform (and Go's
-`env=go`). `--before-deploy` turns the site check into a note, for a snapshot of
-pins that a pending deploy brings. List the uploads with
-`git ls-remote origin 'refs/snapshots/*'`; delete one with
+(`?snapshot=capture`, `capture-tablet`, `capture-go`, `capture-playwright`,
+`capture-rust`); each restores only on a page of its kind, since a page refuses
+a snapshot whose Python is not the one it asks the live index about (python
+alone on a tablet or phone, the go package for Go), and the printed URL names
+its platform (and Go's `env=go` or Rust's `env=rust`). `--before-deploy` turns
+the site check into a note, for a snapshot of pins that a pending deploy brings.
+List the uploads with `git ls-remote origin 'refs/snapshots/*'`; delete one with
 `git push origin :refs/snapshots/<name>`, after which the page refuses its URL.
 Two things the script does not check. First, a capture from page code that
 changed `SEAL_VERSION`, `BOOT_SETUP` or the header format against the deployed

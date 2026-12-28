@@ -156,7 +156,9 @@ export function capturePrecompiles(
  * downloaded, and the interpreter python-browser replaces, were a third of
  * the tablet's. MiB of zeros a capture writes over them and deletes; below
  * what that kind's install frees, as more would only grow the sandbox's
- * memory. Go's is not measured, so not cleared. */
+ * memory. Go's is not measured, so not cleared. Rust's was tried on a compiler
+ * staged by hand, not on the package's install: to be checked on the first
+ * capture that installs it. */
 const ZERO_FREED_MIB = {
   desktop: 40,
   tablet: 48,
@@ -307,10 +309,32 @@ export function rustExampleLine(home = "/home/user"): string {
   return singleQuoted(rustExampleScript(home));
 }
 
+/** What a visitor types for a first Cargo project, with no network: a new
+ * project, built and run. Fails when any of it does. */
+const CARGO_CHECK = [
+  "cargo new hello",
+  "cd hello",
+  "cargo run --offline",
+];
+
+/** The restore check's: {@link CARGO_CHECK} in a scratch directory it
+ * removes, with the login user's own Cargo settings. */
+export function cargoCheckLine(): string {
+  return singleQuoted([
+    "dir=$(mktemp -d /tmp/cargo-check.XXXXXX) || exit",
+    `(set -e; cd "$dir"; ${CARGO_CHECK.join("; ")}) 2>&1`,
+    "code=$?",
+    'rm -rf "$dir"',
+    "exit $code",
+  ].join("\n"));
+}
+
 /** The shell script a Rust capture runs as the login user: write
- * ~/main.rs, then compile and run it in a scratch directory it removes, so
- * the snapshot is of a sandbox whose first build is behind it. A snapshot
- * whose rustc, linker or program does not work is refused. */
+ * ~/main.rs, compile and run it, then make, build and run a Cargo project,
+ * all in a scratch directory it removes. A snapshot whose rustc, cargo,
+ * linker or program does not work is refused. It is a check, not a cache:
+ * the standard library ships compiled, so a build leaves nothing that would
+ * make a visitor's first one faster. */
 export function rustWarmupScript(home = "/home/user"): string {
   return [
     "set -e",
@@ -318,6 +342,10 @@ export function rustWarmupScript(home = "/home/user"): string {
     "dir=$(mktemp -d /tmp/rust-warmup.XXXXXX)",
     `TMPDIR="$dir" rustc -o "$dir/main" ${home}/main.rs`,
     '"$dir/main" >/dev/null',
+    'cd "$dir"',
+    'export TMPDIR="$dir" CARGO_HOME="$dir/cargo-home"',
+    ...CARGO_CHECK,
+    "cd /",
     'rm -rf "$dir"',
   ].join("\n");
 }

@@ -11,7 +11,8 @@
  *            desktop page's with `?env=go`; a first build compiles no
  *            standard library package
  *   rust     the rust package and the clang it links with, and
- *            ~/main.rs, which compiles and runs; no Python (`?env=rust`)
+ *            ~/main.rs, which compiles and runs, as does a new cargo
+ *            project; no Python (`?env=rust`)
  *
  * and they are ordered by what they hold: desktop > tablet, in download
  * size, kernel memory and the RAM a restore takes. A snapshot is
@@ -64,6 +65,7 @@ import {
   TOOL_PACKAGES,
 } from "../src/snapshot_pin.ts";
 import { BROWSER_PYTHON_PATH, PYTHON_SET } from "../src/python_install.ts";
+import { cargoCheckLine } from "../src/capture_outcome.ts";
 import { keySpecs } from "../src/python_layer.ts";
 
 /** A Python set, less python-browser: a snapshot made before that package
@@ -88,7 +90,8 @@ export const SNAPSHOT_EXPECTED: Record<SnapshotKind, {
    * importing GO_WARMUP_IMPORTS compiles no package of the standard
    * library (the build cache holds them). */
   go: boolean;
-  /** After a restore, rustc compiles ~/main.rs and the program runs. */
+  /** After a restore, rustc compiles ~/main.rs and the program runs, and
+   * cargo builds and runs a new project offline. */
   rust: boolean;
   /** node loads playwright-core and the yurt-chrome module after a
    * restore (src/playwright_setup.ts). */
@@ -169,8 +172,9 @@ export const SNAPSHOT_SIZE_ORDERS: readonly (readonly SnapshotKind[])[] = [
 
 /** Kinds a train may leave unpinned even when complete: Go's is an
  * opt-in a desktop page offers only once it is pinned (src/page.ts), and
- * Playwright's page installs live without one (src/playwright_demo.ts), so
- * Rust's is like Go's; a train without them is whole. Pinned, they are checked like the rest. */
+ * Playwright's page installs live without one (src/playwright_demo.ts).
+ * Rust's is like Go's. A train without them is whole. Pinned, they are
+ * checked like the rest. */
 export const OPTIONAL_KINDS: readonly SnapshotKind[] = [
   "go",
   "playwright",
@@ -340,6 +344,10 @@ export type SnapshotProbe = {
   rust: boolean;
   /** Why it did not, when rustc is on the PATH. */
   rustError?: string;
+  /** cargo made a new project, built it offline and ran it. */
+  cargo: boolean;
+  /** Why it did not. */
+  cargoError?: string;
   /** node loads playwright-core and yurt-chrome. */
   playwright: boolean;
   /** The standard library packages a first `go build` of the warm-up's
@@ -402,6 +410,15 @@ export function verifySnapshotProbe(
         probe.rust ? "compiles and runs" : "does not compile and run"
       } ~/main.rs${
         probe.rustError === undefined ? "" : `: ${probe.rustError}`
+      }`,
+    );
+  }
+  if (probe.cargo !== expected.rust) {
+    problems.push(
+      `${kind}: cargo ${
+        probe.cargo ? "builds and runs" : "does not build and run"
+      } a new project offline${
+        probe.cargoError === undefined ? "" : `: ${probe.cargoError}`
       }`,
     );
   }
@@ -542,6 +559,17 @@ async function probeKind(
         rustError = `exited ${built.code}: ${built.stdout.slice(-300)}`;
       }
     }
+    let cargo = false;
+    let cargoError: string | undefined;
+    if ((await exec("command -v cargo")).code === 0) {
+      const built = await exec(cargoCheckLine(), 10 * 60_000);
+      cargo = built.code === 0;
+      if (!cargo) {
+        cargoError = `exited ${built.code}: ${built.stdout.slice(-300)}`;
+      }
+    } else if (kind === "rust") {
+      cargoError = "cargo is not on the PATH";
+    }
     let goCompiled: string[] | null = null;
     let goBuildSeconds: number | null = null;
     let goRebuildSeconds: number | null = null;
@@ -620,6 +648,8 @@ async function probeKind(
       go,
       rust,
       rustError,
+      cargo,
+      cargoError,
       playwright,
       goCompiled,
       goBuildSeconds,

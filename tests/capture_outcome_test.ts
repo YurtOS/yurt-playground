@@ -1,10 +1,11 @@
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertRejects } from "@std/assert";
 import {
   type CaptureMark,
   capturePrecompiles,
   captureRefusal,
   captureStagesPlaywright,
   captureWarmsGo,
+  cargoCheckLine,
   DOWNLOAD_URL_KEEP_MS,
   finishCapture,
   GO_WARMUP_IMPORTS,
@@ -379,10 +380,20 @@ Deno.test("Rust's capture writes main.rs, compiles and runs it, and leaves only 
       `#!/bin/sh\nprintf '#!/bin/sh\\ntouch ${dir}/ran\\n' > "$2"; chmod +x "$2"; echo "$3" > ${dir}/source\n`,
       { mode: 0o755 },
     );
+    // A cargo that notes each call, where it ran and where it keeps its files.
+    const cargo = (exit: number) =>
+      Deno.writeTextFile(
+        `${dir}/bin/cargo`,
+        `#!/bin/sh\necho "$* in \${PWD##*/}" >> ${dir}/cargo\n` +
+          `echo "$CARGO_HOME" >> ${dir}/cargo-home\n` +
+          `[ "$1" = new ] && mkdir "$2"\n[ "$1" = new ] || exit ${exit}\n`,
+        { mode: 0o755 },
+      );
+    await cargo(0);
     const run = (line: string) =>
       new Deno.Command("/bin/sh", {
         args: ["-c", line],
-        env: { PATH: `${dir}/bin:${Deno.env.get("PATH")}` },
+        env: { PATH: `${dir}/bin:${Deno.env.get("PATH")}`, HOME: home },
       }).output();
     assertEquals((await run(rustWarmupLine(home))).code, 0);
     assertEquals(
@@ -394,7 +405,27 @@ Deno.test("Rust's capture writes main.rs, compiles and runs it, and leaves only 
       `${home}/main.rs`,
     );
     await Deno.stat(`${dir}/ran`);
+    // Then a new cargo project, built and run with no network, in the
+    // scratch directory that goes: its CARGO_HOME too.
+    const calls = (await Deno.readTextFile(`${dir}/cargo`)).trim().split("\n");
+    assertEquals(calls.length, 2, calls.join());
+    assertEquals(calls[0].startsWith("new hello in rust-warmup."), true);
+    assertEquals(calls[1], "run --offline in hello");
+    for (
+      const at of (await Deno.readTextFile(`${dir}/cargo-home`)).trim()
+        .split("\n")
+    ) {
+      assertEquals(at.startsWith("/tmp/rust-warmup."), true, at);
+      await assertRejects(() => Deno.stat(at), Deno.errors.NotFound);
+    }
     assertEquals([...Deno.readDirSync(home)].map((e) => e.name), ["main.rs"]);
+    // The restore check's own cargo run says why it failed.
+    assertEquals((await run(cargoCheckLine())).code, 0);
+    // A cargo that cannot build refuses the capture, and the check.
+    await cargo(101);
+    assertEquals((await run(rustWarmupLine(home))).code, 101);
+    assertEquals((await run(cargoCheckLine())).code, 101);
+    await cargo(0);
     // A rustc that fails refuses the capture.
     await Deno.writeTextFile(`${dir}/bin/rustc`, "#!/bin/sh\nexit 1\n");
     assertEquals((await run(rustWarmupLine(home))).code, 1);

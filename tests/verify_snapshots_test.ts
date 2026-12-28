@@ -9,6 +9,7 @@ import {
   verifySnapshotPins,
   verifySnapshotProbe,
 } from "../scripts/verify-snapshots.ts";
+import { downloadMB } from "../src/snapshot_pin.ts";
 import { parseSnapshotPin } from "../src/pins.ts";
 
 type Pinned = {
@@ -298,6 +299,7 @@ Deno.test("the Playwright snapshot is optional, holds node and loads playwright-
     browserPythonUnused: false,
     go: false,
     rust: false,
+    cargo: false,
     playwright: false,
     goCompiled: null,
     goBuildSeconds: null,
@@ -333,6 +335,7 @@ Deno.test("a live probe is held to its kind", () => {
     browserPythonUnused: false,
     go: false,
     rust: false,
+    cargo: false,
     playwright: false,
     goCompiled: null,
     goBuildSeconds: null,
@@ -374,6 +377,7 @@ Deno.test("a live probe of Go's snapshot needs go and a warm build cache", () =>
     browserPythonUnused: false,
     go: true,
     rust: false,
+    cargo: false,
     playwright: false,
     goCompiled: [],
     goBuildSeconds: 20,
@@ -415,6 +419,7 @@ Deno.test("a live probe of Go's snapshot refuses a slow up-to-date build", () =>
     browserPythonUnused: false,
     go: true,
     rust: false,
+    cargo: false,
     playwright: false,
     goCompiled: [],
     goBuildSeconds: 20,
@@ -474,6 +479,7 @@ const GO_PROBE: SnapshotProbe = {
   browserPythonUnused: false,
   go: true,
   rust: false,
+  cargo: false,
   playwright: false,
   goCompiled: [],
   goBuildSeconds: 3,
@@ -559,4 +565,44 @@ Deno.test("release-snapshot.ts checks the capture before it publishes or pins it
       "Deno.writeTextFile(pinsPath,",
     ]
   ) assertEquals(Math.max(check, notebook) < at(later), true, later);
+});
+
+Deno.test("the start screen's download size is the pin's, or the estimate", () => {
+  const goSnapshot = fixture().goSnapshot as { size: number };
+  assertEquals(
+    downloadMB(goSnapshot, 178),
+    Math.round(goSnapshot.size / 1e6),
+  );
+  assertEquals(downloadMB(undefined, 178), 178);
+});
+
+Deno.test("a live probe of Rust's snapshot needs a rustc and a cargo that build", () => {
+  const good: SnapshotProbe = {
+    ...GO_PROBE,
+    kind: "rust",
+    go: false,
+    goCompiled: null,
+    goBuildSeconds: null,
+    goRebuildSeconds: null,
+    rust: true,
+    cargo: true,
+  };
+  assertEquals(verifySnapshotProbe(good), []);
+  assertEquals(
+    verifySnapshotProbe({ ...good, rust: false, rustError: "exited 1: ld" }),
+    ["rust: rustc does not compile and run ~/main.rs: exited 1: ld"],
+  );
+  assertEquals(
+    verifySnapshotProbe({
+      ...good,
+      cargo: false,
+      cargoError: "cargo is not on the PATH",
+    }),
+    [
+      "rust: cargo does not build and run a new project offline: cargo is not on the PATH",
+    ],
+  );
+  assertEquals(verifySnapshotProbe({ ...GO_PROBE, cargo: true }), [
+    "go: cargo builds and runs a new project offline",
+  ]);
 });

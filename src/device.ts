@@ -211,8 +211,10 @@ export function chooseEnv(
   if (nativeApp) {
     return {
       env: "python",
-      note:
-        `The desktop app's machine installs ${name} itself (sudo pkg install ${wanted})`,
+      note: wanted === "go"
+        ? "The desktop app's machine installs Go itself (sudo pkg install go)"
+        // The live index has no rust package to name a command for.
+        : "Rust is for desktop browsers only: this app's machine has Python",
     };
   }
   if (platform !== "desktop") {

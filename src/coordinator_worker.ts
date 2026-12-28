@@ -614,14 +614,15 @@ async function captureSnapshot(
       "warmed Go's build cache",
     );
   }
-  // Rust's: ~/main.rs, once this rustc has compiled and run it.
+  // Rust's: ~/main.rs, once this rustc has compiled and run it, and cargo a
+  // new project.
   if (captureStagesRust(kind)) {
     await captureStep(
       session.process,
       rustWarmupLine(),
-      "compiling and running main.rs",
-      "compiling and running main.rs",
-      "compiled and ran main.rs",
+      "compiling and running main.rs and a cargo project",
+      "compiling and running main.rs and a cargo project",
+      "compiled and ran main.rs and a cargo project",
     );
   }
   // Playwright's: what the demo's setup does on a page, done once here

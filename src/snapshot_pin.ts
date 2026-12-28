@@ -444,3 +444,13 @@ export function pinnedPartDigests(pins: Pins): string[] {
     }
   });
 }
+
+/** A pinned snapshot's download in whole MB, or `about` when `entry` (its
+ * pins.json entry) is missing or does not parse. */
+export function downloadMB(entry: unknown, about: number): number {
+  try {
+    return Math.round(parseSnapshotPin(entry).size / 1e6);
+  } catch {
+    return about;
+  }
+}

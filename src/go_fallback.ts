@@ -11,6 +11,7 @@
 
 import type { InstalledRelease } from "./installed_list.ts";
 import { rustExampleLine } from "./capture_outcome.ts";
+import { RUST_TRY } from "./linux_remark.ts";
 
 /** The fallback's install request: `goSet` (src/snapshot_pin.ts
  * goSetRequest) with what pkg already has in the sandbox, which pins the
@@ -34,12 +35,14 @@ export const GO_FALLBACK_NOTE =
   "Its first go build compiles the standard library, about 10 minutes in a tab; later builds take seconds.]";
 
 /** What {@link ensureGo} installs: the package, how to tell that it is
- * there, what the terminal says first, and a line to run after it. */
+ * there, what the terminal says first, a line to run after it, and what to
+ * type then. */
 export type FallbackTool = {
   name: string;
   probeLine: string;
   note: string;
   after?: string;
+  tryLine?: string;
 };
 export const GO_TOOL: FallbackTool = {
   name: "go",
@@ -52,6 +55,7 @@ export const RUST_TOOL: FallbackTool = {
   note:
     "[Rust's machine could not be restored, so this is a fresh one: installing rust with pkg.]",
   after: rustExampleLine(),
+  tryLine: RUST_TRY,
 };
 
 /** Install go (or `tool`) unless the sandbox has it: "present" (Go's snapshot was
@@ -75,6 +79,10 @@ export async function ensureGo(deps: {
     );
     return "failed";
   }
-  deps.say(`[${tool.name} is installed]`);
+  deps.say(
+    `[${tool.name} is installed${
+      tool.tryLine === undefined ? "" : `; try ${tool.tryLine}`
+    }]`,
+  );
   return "installed";
 }

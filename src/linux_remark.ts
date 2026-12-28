@@ -56,19 +56,28 @@ export function linuxRemark(
   return missing === undefined ? held : `${held}; ${missing}`;
 }
 
+/** What builds and runs the program Rust's page starts with. */
+export const RUST_TRY = "rustc main.rs && ./main";
+
 /** The terminal's first line: what this is, and what to type first. It
- * offers git where the sandbox does not have it and can install packages. */
+ * offers git where the sandbox does not have it and can install packages.
+ * `mainRs`: ~/main.rs is there, as in Rust's snapshot. */
 export function terminalGreeting(
   releases: readonly InstalledRelease[],
   installs: boolean,
+  { mainRs = false }: { mainRs?: boolean } = {},
 ): string {
   const has = (name: string) => releases.some((r) => r.name === name);
   const tries = [
+    ...(has("rust") ? [mainRs ? RUST_TRY : "cargo new hello"] : []),
     "ls",
     ...(has("python") ? ["python3"] : []),
     ...(has("git") || !installs ? [] : ["sudo apt install git"]),
   ];
-  return `Linux shell${has("python") ? " with Python" : ""}. Try: ${
-    tries.join(", ")
-  }`;
+  const languages = [
+    ...(has("python") ? ["Python"] : []),
+    ...(has("rust") ? ["Rust"] : []),
+  ];
+  const held = languages.length === 0 ? "" : ` with ${languages.join(" and ")}`;
+  return `Linux shell${held}. Try: ${tries.join(", ")}`;
 }
