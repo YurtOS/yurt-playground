@@ -1,5 +1,9 @@
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
-import type { Catalog } from "../src/packages.ts";
+import {
+  type Catalog,
+  InstallStalled,
+  type RunWatch,
+} from "../src/packages.ts";
 import { parsePins } from "../src/pins.ts";
 import {
   IndexUnreadable,
@@ -13,6 +17,7 @@ import {
   pythonInstallState,
   recordedSeal,
   sealId,
+  useBrowserPython,
 } from "../src/python_install.ts";
 
 const artifact = {
@@ -47,6 +52,7 @@ Deno.test("a slim image installs the Python set, Python first, from the live ind
       "numpy",
       "pyzmq",
       "jupyter-kernel",
+      "python-browser",
       "zsh",
       "make",
       "jq",
@@ -59,6 +65,118 @@ Deno.test("a slim image installs the Python set, Python first, from the live ind
   });
   assertEquals(PYTHON_SET[0], "python");
   assertEquals(pythonInstallState(pins), { available: true, reason: "" });
+});
+
+Deno.test("the browser's interpreter takes python3's place; without it python3 stays", async () => {
+  // The script itself, in a scratch root and without sudo.
+  const root = await Deno.makeTempDir();
+  const run = async (_files: unknown[], script: string) => {
+    const { code, stdout, stderr } = await new Deno.Command("sh", {
+      args: [
+        "-c",
+        script.replaceAll("/usr/local", root).replace("sudo ", ""),
+      ],
+    }).output();
+    const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+    return { code, stdout: text(stdout), stderr: text(stderr) };
+  };
+  const browser = `${root}/lib/yurt/python3-browser.wasm`;
+  const python3 = `${root}/bin/python3`;
+  const warned: unknown[][] = [];
+  const warn = console.warn;
+  console.warn = (...args) => warned.push(args);
+  try {
+    await Deno.mkdir(`${root}/bin`);
+    await Deno.mkdir(`${root}/lib/yurt`, { recursive: true });
+    await Deno.writeTextFile(python3, "ordinary");
+    // A second run: nothing to move.
+    assertEquals(
+      await useBrowserPython({ stageAndRun: run }, PYTHON_SET),
+      true,
+    );
+    assertEquals(await Deno.readTextFile(python3), "ordinary");
+    await Deno.writeTextFile(browser, "browser", { mode: 0o755 });
+    assertEquals(
+      await useBrowserPython({ stageAndRun: run }, PYTHON_SET),
+      true,
+    );
+    assertEquals(await Deno.readTextFile(python3), "browser");
+    assertEquals((await Deno.stat(python3)).mode! & 0o777, 0o755);
+    // Moved: one interpreter in the tab's memory, not two.
+    await assertRejects(() => Deno.stat(browser), Deno.errors.NotFound);
+    assertEquals(warned, []);
+    // A failure is said, and fails no install.
+    assertEquals(
+      await useBrowserPython({
+        stageAndRun: () =>
+          Promise.resolve({ code: 1, stdout: "", stderr: "no root" }),
+      }, PYTHON_SET),
+      false,
+    );
+    assertEquals(
+      await useBrowserPython({
+        stageAndRun: () => Promise.reject(new Error("no spawn")),
+      }, PYTHON_SET),
+      false,
+    );
+    assertEquals(warned.length, 2);
+  } finally {
+    console.warn = warn;
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("a sandbox that stops answering during the move is a stalled install", async () => {
+  // As runStaged (src/session_packages.ts): a run given up on rejects.
+  const hung = (beats: number) => ({
+    stageAndRun: (_files: unknown[], _script: string, watch?: RunWatch) =>
+      new Promise<never>((_, reject) => {
+        let left = beats;
+        const beat = setInterval(() => {
+          if (left-- > 0) watch!.alive();
+        }, 20);
+        watch!.signal.addEventListener("abort", () => {
+          clearInterval(beat);
+          reject(new Error("the install stopped watching this run"));
+        });
+      }),
+  });
+  await assertRejects(
+    () => useBrowserPython(hung(0), PYTHON_SET, 50),
+    InstallStalled,
+  );
+  // While it beats, it is not stalled.
+  const start = performance.now();
+  await assertRejects(
+    () => useBrowserPython(hung(10), PYTHON_SET, 100),
+    InstallStalled,
+  );
+  assertEquals(performance.now() - start >= 250, true);
+  // A run reads the signal only while its script runs: one that never starts,
+  // or whose clean-up never ends, is given up on as well.
+  const deaf = { stageAndRun: () => new Promise<never>(() => {}) };
+  await assertRejects(
+    () => useBrowserPython(deaf, PYTHON_SET, 50),
+    InstallStalled,
+  );
+});
+
+Deno.test("a set without the browser's interpreter runs nothing after its install", async () => {
+  const stageAndRun = () => Promise.reject(new Error("a run"));
+  assertEquals(await useBrowserPython({ stageAndRun }, ["go"]), true);
+});
+
+Deno.test("only an install with the browser's interpreter is kept for later visits", async () => {
+  // A scoped source check (the worker is not loadable in a test).
+  const source = await Deno.readTextFile(
+    new URL("../src/coordinator_worker.ts", import.meta.url),
+  );
+  assertEquals(
+    /if \(\s*await useBrowserPython\(workerPackageHost\(session\), python\.set\)\s*\) \{\s*between\.after\(\);\s*\}/
+      .test(source),
+    true,
+  );
+  assertEquals(source.split("between.after").length, 2);
 });
 
 Deno.test("a slim image pin is an artifact pin like the others", () => {
@@ -235,7 +353,7 @@ Deno.test("each boot makes its own live answers (coordinator_worker's begin)", a
     true,
   );
   assertEquals(
-    /install: async \(between\) => \{[^]*?resolved: \(releases\) => \{\s*if \(python\.image === undefined\) return;\s*key = layerKey\(python\.image, \[\.\.\.releases\]\);[^]*?installing: between\.before,[^]*?between\.after\(\);\s*return key;/
+    /install: async \(between\) => \{[^]*?resolved: \(releases\) => \{\s*if \(python\.image === undefined\) return;\s*key = layerKey\(python\.image, \[\.\.\.releases\]\);[^]*?installing: between\.before,[^]*?between\.after\(\);\s*\}\s*return key;/
       .test(worker),
     true,
   );
@@ -268,6 +386,7 @@ function setCatalog(builds: number[]): Catalog {
     numpy: "2.5.0",
     pyzmq: "26.4.0",
     "jupyter-kernel": "0.0.1",
+    "python-browser": "3.14.7",
     // The command line tools: one release each, at their own build.
     zsh: "5.9.0",
     make: "4.4.1",

@@ -121,11 +121,18 @@ export const TOOL_PACKAGES: readonly string[] = [
   "xz",
 ];
 
+/** python's interpreter built for a browser's engine, which the page puts in
+ * the place of python's own (src/python_install.ts `useBrowserPython`). */
+export const BROWSER_PYTHON_PACKAGE = "python-browser";
+
 /** The tablet snapshot's Python: the interpreter alone, installed with
  * pkg on the slim image (no numpy, pyzmq or Jupyter kernel: a tablet runs
  * no Jupyter). Its capture installs it, and its restore asks the live
  * index about it, keyed like the full set (a layer key). */
-export const TABLET_PYTHON_SET: readonly string[] = ["python"];
+export const TABLET_PYTHON_SET: readonly string[] = [
+  "python",
+  BROWSER_PYTHON_PACKAGE,
+];
 
 export function tabletPythonRequest(
   pins: Pick<Pins, "browserImage">,

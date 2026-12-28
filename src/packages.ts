@@ -25,7 +25,7 @@ import {
   parseInstalledList,
 } from "./installed_list.ts";
 import { COMMAND_DIRS } from "./image_tools.ts";
-import { TOOL_PACKAGES } from "./snapshot_pin.ts";
+import { BROWSER_PYTHON_PACKAGE, TOOL_PACKAGES } from "./snapshot_pin.ts";
 import {
   DEFAULT_PACKAGE_REPO_URL,
   loadPackageRepoId,
@@ -988,6 +988,11 @@ export const NOT_LISTED: ReadonlyMap<string, string> = new Map([
     // (src/python_install.ts, src/notebook_kernel_worker.ts).
     "the Suspend/Resume kernel's sealable interpreter, which that kernel fetches itself",
   ],
+  [
+    BROWSER_PYTHON_PACKAGE,
+    // src/python_install.ts useBrowserPython.
+    "python's interpreter for browsers, which the page installs with python",
+  ],
 ]);
 
 /** One package's row in the panel, and its Install button. */
@@ -1206,9 +1211,12 @@ export type InstallRequest =
 export class SetNotOffered extends Error {}
 
 /** The newest complete set: for each `yurt_N` build every package in
- * `names` has (unyanked, in a release the page can read), the highest N
- * wins, and each package's release with that build (the highest version,
- * should there be several). A set only partly published is never chosen.
+ * `names` has (unyanked, in a release the page can read), each package's
+ * release with that build (the highest version, should there be several).
+ * The highest N wins, whatever the versions: N is all that says packages were
+ * built together. A set only partly published is never chosen. One package on
+ * its own has no set to keep to: its newest version wins, then the highest N,
+ * because a new version's builds may count from yurt_0 again.
  *
  * Members already `installed` (pkg's installed list) pin it: pkg never
  * replaces an installed package, so the set is the one at their build,
@@ -1270,8 +1278,8 @@ export function resolveSet(
   }
   const newest = Math.max(...common);
   return names.map((name, i) => {
-    const tool = TOOL_PACKAGES.includes(name);
-    const candidates = tool
+    const alone = members.length === 1 || TOOL_PACKAGES.includes(name);
+    const candidates = alone
       ? byName[i]
       : byName[i].filter((v) => buildNumber(v.build) === newest);
     if (candidates.length === 0) {

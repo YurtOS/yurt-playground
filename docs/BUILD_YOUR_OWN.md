@@ -251,7 +251,7 @@ yurt rm go-build
 ```text
 go-build
 updated official
-install go 1.28.0-devel-yurt_6
+install go 1.28.0-rc1-yurt_1
 go-build
 ```
 

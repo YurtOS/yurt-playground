@@ -128,8 +128,11 @@ repository's files, or to Yurt's repository.
 ## Limits today
 
 - **The notebooks need Python from your repository.** The Python notebook
-  installs the Python set, and the Suspend/Resume notebook's kernel installs
-  `python-seal`, from the configured repository. Publish them (from
+  installs the Python set (`python`, `numpy`, `pyzmq`, `jupyter-kernel` and
+  `python-browser`, all of one `yurt_N` build), and the Suspend/Resume
+  notebook's kernel installs `python-seal`, from the configured repository. The
+  Python notebook installs `zsh`, `make`, `jq`, `sqlite`, `zstd` and `xz` with
+  the set. Publish all of these and the packages they depend on (from
   YurtOS/yurt-packages, re-signed by you) or those notebooks do not start. An
   older `python-seal`, without Python's standard library in it, is not enough.
 - **Snapshots still come from Yurt.** The prebuilt snapshots the page offers are

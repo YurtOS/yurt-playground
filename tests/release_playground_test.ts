@@ -4499,6 +4499,7 @@ const SET_AT = (builds: number[], python = "3.14.7") => ({
   numpy: builds.map((n) => `2.5.0@yurt_${n}`),
   pyzmq: builds.map((n) => `26.4.0@yurt_${n}`),
   "jupyter-kernel": builds.map((n) => `0.0.1@yurt_${n}`),
+  "python-browser": builds.map((n) => `3.14.7@yurt_${n}`),
   "python-seal": builds.map((n) => `3.14.7@yurt_${n}`),
 });
 
@@ -5472,6 +5473,17 @@ async function snapshotStep(
   await Deno.writeTextFile(readme, "# project\n");
   await git(root, "add", "artifacts/pins.json", readme);
   await git(root, ...author, "commit", "-qm", "pins");
+  // The real commit hook boots the pinned blobs: not in git, so the step has
+  // to put them in the worktree it commits in.
+  await Deno.writeTextFile(join(root, "artifacts/playground.yurtimg"), "img");
+  await Deno.mkdir(join(root, "artifacts/image-chunks"));
+  const preCommit = join(root, ".git/hooks/pre-commit");
+  await Deno.mkdir(join(root, ".git/hooks"), { recursive: true });
+  await Deno.writeTextFile(
+    preCommit,
+    "#!/bin/sh\ntest -s artifacts/playground.yurtimg && test -d artifacts/image-chunks\n",
+  );
+  await Deno.chmod(preCommit, 0o755);
   await git(root, "remote", "add", "origin", origin);
   await git(root, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
   const head = await git(root, "rev-parse", "HEAD");

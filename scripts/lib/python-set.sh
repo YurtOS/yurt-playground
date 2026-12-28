@@ -9,7 +9,7 @@
 
 # The members of the set, and python-seal: the set's Suspend/Resume
 # interpreter, published with it.
-PYTHON_SET_PACKAGES=(python numpy pyzmq jupyter-kernel python-seal)
+PYTHON_SET_PACKAGES=(python numpy pyzmq jupyter-kernel python-browser python-seal)
 
 # slim_image_python IMAGE: "VERSION BUILD" of the python package in the
 # image's pkg installed list (/var/lib/yurt-pkg/installed.list), or nothing

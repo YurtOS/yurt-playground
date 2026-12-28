@@ -1320,6 +1320,22 @@ Deno.test("the newest complete set wins; a partly published newer one is ignored
   ]);
 });
 
+Deno.test("a package on its own: a newer version beats an older one's higher build", () => {
+  // go 1.28.0-rc1's builds start again at yurt_1, and 1.28.0-devel had six.
+  const go = catalogOf({ go: ["1.28.0-devel@yurt_6", "1.28.0-rc1@yurt_1"] });
+  assertEquals(resolveSet(go, ["go"]).map(pkgSpec), ["go@1.28.0-rc1-yurt_1"]);
+  // Packages of one set keep to their common build: numpy's yurt_1 was built
+  // for an older Python than 3.15.0.
+  const python = catalogOf({
+    python: ["3.14.7@yurt_1", "3.14.7@yurt_11", "3.15.0@yurt_1"],
+    numpy: ["2.5.0@yurt_1", "2.5.0@yurt_11"],
+  });
+  assertEquals(
+    resolveSet(python, ["python", "numpy"]).map(pkgSpec),
+    ["python@3.14.7-yurt_11", "numpy@2.5.0-yurt_11"],
+  );
+});
+
 Deno.test("the command line tools resolve on their own, whatever their build is called", () => {
   const catalog = catalogOf({
     python: ["3.14.7@yurt_0", "3.14.7@yurt_1"],
@@ -1680,7 +1696,7 @@ Deno.test("markInstalled leaves out what the image has outside pkg, and python-s
     ["rtk", "Installed", false],
   ]);
   // Each package left out by name says why.
-  assertEquals([...NOT_LISTED.keys()], ["python-seal"]);
+  assertEquals([...NOT_LISTED.keys()], ["python-seal", "python-browser"]);
   for (const why of NOT_LISTED.values()) assert(why.length > 0);
 });
 

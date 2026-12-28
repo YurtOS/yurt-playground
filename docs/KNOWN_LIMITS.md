@@ -40,6 +40,9 @@ it applies to and links its issue when one is public. What does work is in the
   The exception is the Python set, which comes back with the snapshot. Use
   _Download home_ first to keep your home directory, or _Save sandbox_ to keep
   the sandbox's files and installed packages in a file.
+- **Python you install yourself is slower.** The page installs a build of Python
+  made for browsers with the Python set. A `python` from the Packages panel or
+  `pkg install` works, but runs up to about twice as long.
 - **Ctrl-C does not stop a Python program that is busy computing.** The terminal
   stays with it until you reload.
 - **Save sandbox is refused while a network connection is open.** While a
