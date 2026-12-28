@@ -54,24 +54,28 @@ type Turnstile = {
   remove(widget: string): void;
 };
 
+/** How long a load may take, the human check's script or the relay's
+ * `/token`: past it the token request fails. */
+export const LOAD_DEADLINE_MS = 20_000;
+
 let turnstileScript: Promise<Turnstile> | undefined;
 
 /** Turnstile's script, loaded once. `crossorigin`: the page is
  * cross-origin isolated, so the script comes by CORS. */
 function loadTurnstile(): Promise<Turnstile> {
-  turnstileScript ??= new Promise<Turnstile>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = `${TURNSTILE_ORIGIN}/turnstile/v0/api.js?render=explicit`;
-    script.crossOrigin = "anonymous";
+  if (turnstileScript !== undefined) return turnstileScript;
+  const script = document.createElement("script");
+  script.src = `${TURNSTILE_ORIGIN}/turnstile/v0/api.js?render=explicit`;
+  script.crossOrigin = "anonymous";
+  turnstileScript = settleWithin<Turnstile>((resolve, reject) => {
     script.onload = () =>
       resolve((globalThis as unknown as { turnstile: Turnstile }).turnstile);
-    script.onerror = () => {
-      // Gone with its failure: the next try adds one tag, not another.
-      script.remove();
-      reject(new Error("Turnstile did not load"));
-    };
+    script.onerror = () => reject(new Error("Turnstile did not load"));
     document.head.append(script);
-  }).catch((error) => {
+    return () => {};
+  }, LOAD_DEADLINE_MS).catch((error) => {
+    // Gone with its failure: the next try adds one tag, not another.
+    script.remove();
     turnstileScript = undefined;
     throw error;
   });
@@ -111,6 +115,10 @@ export function shareInFlight<T>(fn: () => Promise<T>): () => Promise<T> {
     });
 }
 
+/** No token because the human check gave no answer, or not one the relay
+ * takes; any other failure is the relay's. */
+class HumanCheckError extends Error {}
+
 /** One Turnstile answer for `siteKey`, from a widget in `container` that
  * shows itself only if the visitor has to act. */
 async function humanAnswer(
@@ -142,15 +150,38 @@ async function fetchRelayToken(
   network: Network,
   container: HTMLElement,
 ): Promise<{ token: string; ttl: number }> {
-  const query = network.siteKey === undefined
-    ? ""
-    : `?turnstile=${
-      encodeURIComponent(await humanAnswer(network.siteKey, container))
-    }`;
+  let query = "";
+  if (network.siteKey !== undefined) {
+    const answer = await humanAnswer(network.siteKey, container).catch(
+      (error) => {
+        throw new HumanCheckError(error.message);
+      },
+    );
+    query = `?turnstile=${encodeURIComponent(answer)}`;
+  }
+  return await settleWithin((resolve, reject) => {
+    const over = new AbortController();
+    askToken(network, query, over.signal).then(resolve, reject);
+    return () => over.abort();
+  }, LOAD_DEADLINE_MS);
+}
+
+/** The relay's answer to `/token`. */
+async function askToken(
+  network: Network,
+  query: string,
+  signal: AbortSignal,
+): Promise<{ token: string; ttl: number }> {
   const response = await fetch(`${network.relay}/token${query}`, {
     credentials: "same-origin",
+    signal,
   });
-  if (!response.ok) throw new Error(`relay token: ${response.status}`);
+  if (!response.ok) {
+    const why = `relay token: ${response.status}`;
+    throw network.siteKey !== undefined && response.status === 403
+      ? new HumanCheckError(why)
+      : new Error(why);
+  }
   const { token, ttl } = await response.json();
   return { token, ttl };
 }
@@ -211,6 +242,11 @@ function remember(storage: Storage | undefined, on: boolean): void {
 export type NetworkControls = {
   /** The coordinator's latest status. */
   show(status: NetworkStatus): void;
+  /** The coordinator asked the page for a token. */
+  asked(): void;
+  /** How the page's last token request ended: `error` when it got none, so
+   * nothing in the sandbox can connect. */
+  answered(error?: unknown): void;
 };
 
 /** Wire the bar's toggle, its count of open connections and its Cut
@@ -221,6 +257,12 @@ export function wireNetworkToggle(
     open: HTMLElement;
     cut: HTMLButtonElement;
     note: HTMLElement;
+    /** Shown while the network is on but could not connect. */
+    failure: {
+      line: HTMLElement;
+      text: HTMLElement;
+      retry: HTMLButtonElement;
+    };
     /** The home page's: shown when a program needed the network while it was
      * off, with a button that turns it on and one that says what that means. */
     offer?: {
@@ -236,14 +278,31 @@ export function wireNetworkToggle(
   /** Where the choice is kept for the page's own reload; null: nowhere. */
   storage: Storage | null = pageSessionStorage(),
 ): NetworkControls {
-  const { toggle, open, cut, note, offer } = elements;
+  const { toggle, open, cut, note, failure, offer } = elements;
   let on = initiallyOn;
-  const render = (count: number) => {
+  let failed = false;
+  // Turned on, and nothing has said yet that the sandbox can connect.
+  let connecting = initiallyOn;
+  let asking = false;
+  let count = 0;
+  const render = () => {
+    if (!on) failed = false;
     toggle.hidden = false;
     toggle.setAttribute("aria-pressed", String(on));
-    toggle.textContent = on
-      ? `Network: on (via ${RELAY_NAME})`
-      : "Network: off";
+    toggle.textContent = !on
+      ? "Network: off"
+      : failed
+      ? "Network: not connected"
+      : connecting
+      ? "Network: connecting"
+      : `Network: on (via ${RELAY_NAME})`;
+    // Its button goes with it: the focus stays in the bar.
+    if (
+      !failed && failure.retry.ownerDocument.activeElement === failure.retry
+    ) {
+      toggle.focus();
+    }
+    failure.line.hidden = !failed;
     note.hidden = !on;
     open.hidden = !on;
     open.textContent = `${count} open`;
@@ -251,9 +310,11 @@ export function wireNetworkToggle(
   };
   toggle.onclick = () => {
     on = !on;
+    connecting = on;
     remember(storage ?? undefined, on);
     send({ type: "network", on });
-    render(0);
+    count = 0;
+    render();
     if (offer) offer.line.hidden = true;
   };
   if (offer) {
@@ -262,31 +323,58 @@ export function wireNetworkToggle(
     };
     offer.explain.onclick = () => note.hidden = false;
   }
+  // On again asks for a new token and cuts nothing (src/network.ts
+  // setEnabled); the line stays until that is answered.
+  failure.retry.onclick = () => {
+    failure.text.textContent = "Trying to connect again.";
+    send({ type: "network", on: true });
+  };
   cut.onclick = () => send({ type: "network-cut" });
-  render(0);
+  render();
   return {
     show(status) {
       on = status.enabled;
-      render(status.open);
+      count = status.open;
+      // It asks for a token before it posts its status, or has one already.
+      connecting &&= asking;
+      render();
       if (offer) offer.line.hidden = on || !status.missed;
+    },
+    asked() {
+      asking = true;
+    },
+    answered(error) {
+      asking = connecting = false;
+      // One that fails after the network was turned off is no one's.
+      failed = on && error !== undefined;
+      if (failed) {
+        failure.text.textContent = error instanceof HumanCheckError
+          ? "Could not connect: the check that you are a person failed."
+          : `Could not connect: ${RELAY_NAME} is busy or not answering.`;
+      }
+      render();
     },
   };
 }
 
 /** Answer the coordinator's `network-token` request `req` on `worker`: a
- * Turnstile check in `container`, then `/token`; or why there is none. */
+ * Turnstile check in `container`, then `/token`; or why there is none.
+ * `answered` hears how it ended, for {@link NetworkControls}. */
 export function answerTokenRequest(
   worker: { postMessage(message: unknown): void },
   network: Promise<Network | undefined>,
   container: () => HTMLElement,
   req: number,
+  answered: (error?: unknown) => void = () => {},
 ): void {
   void network.then(async (configured) => {
     if (configured === undefined) throw new Error("no relay");
     return await relayToken(configured, container());
   }).then(
-    ({ token, ttl }) =>
-      worker.postMessage({ type: "network-token-reply", req, token, ttl }),
+    ({ token, ttl }) => {
+      worker.postMessage({ type: "network-token-reply", req, token, ttl });
+      answered();
+    },
     (error) => {
       console.warn(`[network] no token: ${error}`);
       worker.postMessage({
@@ -294,6 +382,7 @@ export function answerTokenRequest(
         req,
         error: String(error),
       });
+      answered(error);
     },
   );
 }
@@ -306,6 +395,7 @@ export function mountNotebookNetwork(doc: Document): {
   open: HTMLElement;
   cut: HTMLButtonElement;
   note: HTMLElement;
+  failure: { line: HTMLElement; text: HTMLElement; retry: HTMLButtonElement };
   human: HTMLElement;
 } {
   const panel = doc.createElement("div");
@@ -366,9 +456,21 @@ export function mountNotebookNetwork(doc: Document): {
       "destination names and how much data you send, not its contents (TLS " +
       "is end to end). Only ports 80, 443 and 9418, to public addresses; " +
       "never your local network.";
+  const line = doc.createElement("p");
+  line.dataset.testid = "network-failure";
+  line.setAttribute("role", "status");
+  line.hidden = true;
+  line.style.cssText = "margin: 0; flex-basis: 100%";
+  const text = doc.createElement("span");
+  const retry = button(
+    "network-retry",
+    "Try again",
+    "Try to connect to the network again.",
+  );
+  line.append(text, " ", retry);
   const human = doc.createElement("div");
   human.dataset.testid = "network-human";
-  panel.append(toggle, open, cut, note, human);
+  panel.append(toggle, open, cut, line, note, human);
   doc.body.append(panel);
-  return { toggle, open, cut, note, human };
+  return { toggle, open, cut, note, failure: { line, text, retry }, human };
 }

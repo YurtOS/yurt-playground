@@ -140,7 +140,14 @@ export function startPlaygroundKernel(
     } else if (msg.type === "network-status") {
       networkControls?.show(msg.status);
     } else if (msg.type === "network-token") {
-      answerTokenRequest(worker, network, () => human!, msg.req);
+      networkControls?.asked();
+      answerTokenRequest(
+        worker,
+        network,
+        () => human!,
+        msg.req,
+        (error) => networkControls?.answered(error),
+      );
     } else if (msg.type === MEMORY_REFUSED_MESSAGE_TYPE) {
       // The coordinator posts it from `bootPlayground` (src/boot.ts).
       mountMemoryRefusedBanner(document);

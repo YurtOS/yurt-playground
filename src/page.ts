@@ -826,11 +826,13 @@ function boot(
     }
     if (msg.type === "network-status") networkControls?.show(msg.status);
     if (msg.type === "network-token") {
+      networkControls?.asked();
       answerTokenRequest(
         worker,
         relayPromise,
         () => byId("network-human"),
         msg.req,
+        (error) => networkControls?.answered(error),
       );
     }
     if (msg.type === "cell-stream") notebook.stream(msg.id, msg.chunk);
@@ -983,6 +985,11 @@ function boot(
           open: byId("network-open"),
           cut: byId("network-cut") as HTMLButtonElement,
           note: byId("network-note"),
+          failure: {
+            line: byId("network-failure"),
+            text: byId("network-failure-text"),
+            retry: byId("network-retry") as HTMLButtonElement,
+          },
           offer: {
             line: byId("network-offer"),
             turnOn: byId("network-turn-on") as HTMLButtonElement,
@@ -1005,8 +1012,13 @@ function wireMore(): void {
     toggle.setAttribute("aria-expanded", String(open));
   };
   toggle.addEventListener("click", () => show(tools.hidden));
-  tools.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+  // On the document: opening leaves the focus on More, or on nothing in
+  // Safari, which does not focus a clicked button. Escape anywhere else, the
+  // terminal's above all, is not More's.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || tools.hidden) return;
+    const at = event.target as Node;
+    if (at !== document.body && at !== toggle && !tools.contains(at)) return;
     show(false);
     toggle.focus();
   });

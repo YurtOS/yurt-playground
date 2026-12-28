@@ -26,6 +26,8 @@ type FakeElement = {
   append(...children: FakeElement[]): void;
   replaceChildren(...children: FakeElement[]): void;
   setAttribute(name: string, value: string): void;
+  addEventListener(type: string, listener: (event: unknown) => void): void;
+  listeners: Record<string, (event: unknown) => void>;
 };
 
 function fakeElement(tag: string): FakeElement {
@@ -52,6 +54,10 @@ function fakeElement(tag: string): FakeElement {
       element.children = children;
     },
     setAttribute() {},
+    listeners: {},
+    addEventListener(type, listener) {
+      element.listeners[type] = listener;
+    },
   };
   return element;
 }
@@ -66,7 +72,7 @@ function byTestId(root: FakeElement, testid: string): FakeElement {
   return found;
 }
 
-function mount() {
+function mount(execute: (id: string, code: string) => void = () => {}) {
   const saved = globalThis.document;
   (globalThis as { document?: unknown }).document = {
     createElement: fakeElement,
@@ -75,7 +81,7 @@ function mount() {
     const root = fakeElement("section");
     const view = mountNotebook(
       root as unknown as HTMLElement,
-      () => {},
+      execute,
       () => {},
     );
     return { root, view };
@@ -239,4 +245,84 @@ Deno.test("the home page's copy does not promise Python 3.14 and NumPy", () => {
   // The start pane: the slim image is ~14 MB, the full one ~90.
   assertEquals(/Loads about 90 MB/.test(html), false);
   assertEquals(/Python 3\.14, NumPy/.test(pageSource()), false);
+});
+
+Deno.test("Shift, Ctrl and Cmd+Enter run the cell; Enter and Tab stay the textarea's", async () => {
+  const ran: string[] = [];
+  const { root, view } = mount((id, code) => {
+    ran.push(code);
+    ids.push(id);
+  });
+  const ids: string[] = [];
+  const input = byTestId(root, "notebook-input");
+  const run = byTestId(root, "notebook-execute");
+  // A disabled button's click does nothing, as in a browser.
+  (run as unknown as { click(): void }).click = () => {
+    if (!run.disabled) run.onclick?.();
+  };
+  /** Whether the page took the key from the textarea. */
+  const press = (event: Record<string, unknown>) => {
+    let taken = false;
+    input.listeners.keydown?.({
+      isComposing: false,
+      preventDefault: () => taken = true,
+      ...event,
+    });
+    return taken;
+  };
+  const done = () =>
+    view.result(
+      ids.at(-1)!,
+      {
+        status: "ok",
+        stdout: "",
+        stderr: "",
+        display: "",
+        traceback: [],
+      } as unknown as Parameters<typeof view.result>[1],
+    );
+  view.ready();
+  input.value = "6*7";
+  for (const modifier of ["shiftKey", "ctrlKey", "metaKey"]) {
+    assertEquals(press({ key: "Enter", [modifier]: true }), true, modifier);
+    done();
+  }
+  assertEquals(ran, ["6*7", "6*7", "6*7"]);
+  assertEquals(press({ key: "Enter" }), false, "a new line");
+  assertEquals(press({ key: "Tab" }), false, "Tab moves on");
+  assertEquals(press({ key: "Tab", shiftKey: true }), false, "and back");
+  assertEquals(
+    press({ key: "Enter", shiftKey: true, isComposing: true }),
+    false,
+    "an input method's Enter",
+  );
+  assertEquals(ran.length, 3);
+  // While a cell runs, the keys start no second one and add no line.
+  press({ key: "Enter", shiftKey: true });
+  assertEquals(press({ key: "Enter", shiftKey: true }), true);
+  assertEquals(ran.length, 4);
+  // A key held down runs the cell once, and still adds no line.
+  done();
+  assertEquals(press({ key: "Enter", shiftKey: true, repeat: true }), true);
+  assertEquals(ran.length, 4);
+  // The pane is drawn a timer later.
+  await new Promise((r) => setTimeout(r, 5));
+});
+
+Deno.test("the hint beside Run names the key", () => {
+  const { root, view } = mount();
+  const hints = () => {
+    const all: string[] = [];
+    const walk = (node: FakeElement) => {
+      all.push(node.textContent);
+      node.children.forEach(walk);
+    };
+    walk(root);
+    return all.filter((text) => text === "Shift+Enter to run").length;
+  };
+  assertEquals(hints(), 1);
+  view.installing("installing Python");
+  assertEquals(hints(), 0);
+  view.ready();
+  assertEquals(hints(), 1);
 });

@@ -318,10 +318,12 @@
       .views:has(> #agent[hidden]) #example-agent {
         display: none;
       }
-      #network-offer[hidden] {
+      #network-offer[hidden],
+      #network-failure[hidden] {
         display: none;
       }
-      #network-offer {
+      #network-offer,
+      #network-failure {
         margin: 0;
         padding: 8px 12px;
         border-bottom: 1px solid var(--rule);
@@ -1033,6 +1035,22 @@
                   aria-controls="network-note"
                 >
                   What the relay sees
+                </button>
+              </p>
+              <p
+                id="network-failure"
+                data-testid="network-failure"
+                role="status"
+                hidden
+              >
+                <span id="network-failure-text"></span>
+                <button
+                  type="button"
+                  id="network-retry"
+                  data-testid="network-retry"
+                  class="bar-action"
+                >
+                  Try again
                 </button>
               </p>
               <p id="network-note" data-testid="network-note" hidden>

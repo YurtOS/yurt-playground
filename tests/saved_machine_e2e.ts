@@ -3,7 +3,7 @@
  * the browser comes back on the next visit with its files, and without a new
  * one booting first; a new machine is still one click away; replacing a machine
  * saved elsewhere asks; and one the page cannot open says so, starts a new one
- * and stays saved.
+ * and stays saved. On the way, the page's keys and its failed network.
  *
  *   E2E_ENGINE=webkit deno run --allow-all tests/saved_machine_e2e.ts
  */
@@ -14,6 +14,11 @@ import { launchBrowser } from "../scripts/browser.ts";
 import { ensureBundle } from "../scripts/serve.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
 import { SAVED_MACHINE_DB } from "../src/saved_machine.ts";
+import { withRelay } from "../src/csp.ts";
+import {
+  NETWORK_CONFIG_PATH,
+  TURNSTILE_ORIGIN,
+} from "../src/network_config.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BOOT_MS = 300_000;
@@ -72,9 +77,152 @@ async function save(page: Page): Promise<string> {
   return await page.locator("#status").textContent() ?? "";
 }
 
+/** Press Save where the page asks first, say no, and what it asked. The
+ * dialog can open before the click is over, which then waits for its answer:
+ * the answer must not wait for the click. */
+async function declineSave(page: Page): Promise<string> {
+  const [asked] = await Promise.all([
+    page.waitForEvent("dialog").then(async (dialog) => {
+      await dialog.dismiss();
+      return dialog.message();
+    }),
+    page.getByTestId("save-machine").click(),
+  ]);
+  return asked;
+}
+
 function expect(what: string, ok: boolean, got?: unknown): void {
   if (!ok) throw new Error(`${what}: ${JSON.stringify(got)}`);
   console.log(`saved machine e2e: ${what}`);
+}
+
+const RELAY = "https://relay.example";
+
+/** Give `page` a relay that only this scene answers for: no request leaves. */
+async function withFakeRelay(page: Page, url: string): Promise<void> {
+  await page.route(`${url}/`, async (route) => {
+    const response = await route.fetch();
+    const headers = response.headers();
+    const policy = headers["content-security-policy"];
+    if (policy !== undefined) {
+      headers["content-security-policy"] = withRelay(policy, RELAY);
+    }
+    await route.fulfill({ response, headers });
+  });
+  await page.route(
+    `${url}/${NETWORK_CONFIG_PATH}`,
+    (route) => route.fulfill({ json: { relay: RELAY, turnstileSiteKey: "k" } }),
+  );
+}
+
+/** The keyboard runs the Python cell, and is not trapped in it. */
+async function cellKeys(page: Page): Promise<void> {
+  await jupyterReady(page);
+  await page.getByTestId("tab-python").click();
+  const input = page.getByTestId("notebook-input");
+  const output = page.getByTestId("notebook-output");
+  for (const [n, key] of ["Shift", "Control", "Meta"].entries()) {
+    await input.fill(`print(${n} + 40)`);
+    await input.press(`${key}+Enter`);
+    await output.filter({ hasText: String(n + 40) }).waitFor({
+      timeout: 60_000,
+    });
+    await jupyterDone(page);
+    expect(
+      `${key}+Enter runs the cell and adds no line`,
+      await input.inputValue() === `print(${n} + 40)`,
+      await input.inputValue(),
+    );
+  }
+  await input.fill("a");
+  await input.press("Enter");
+  expect(
+    "Enter makes a new line",
+    await input.inputValue() === "a\n",
+    await input.inputValue(),
+  );
+  await input.press("Tab");
+  expect(
+    "Tab leaves the cell",
+    await input.evaluate((el) => document.activeElement !== el),
+  );
+}
+
+/** Escape closes More from its button, and stays the terminal's there. */
+async function escapeClosesMore(page: Page): Promise<void> {
+  await page.getByTestId("tab-terminal").click();
+  const more = page.getByTestId("more-toggle");
+  const tools = page.getByTestId("more-tools");
+  await more.click();
+  await tools.waitFor({ state: "visible" });
+  await page.locator("#term textarea").focus();
+  await page.keyboard.press("Escape");
+  expect("Escape in the terminal is the shell's", await tools.isVisible());
+  await more.focus();
+  await page.keyboard.press("Escape");
+  expect("Escape on More closes it", await tools.isHidden());
+  // Safari leaves a clicked button without the focus.
+  await more.click();
+  await more.evaluate((el) => el.blur());
+  expect(
+    "nothing has the focus",
+    await page.evaluate(() => document.activeElement === document.body),
+  );
+  await page.keyboard.press("Escape");
+  expect("Escape with the focus on nothing closes it", await tools.isHidden());
+}
+
+/** The cell that ran is over. */
+const jupyterDone = (page: Page) =>
+  page.locator("[data-testid=notebook-execute]:enabled").waitFor({
+    timeout: 60_000,
+  });
+
+/** A network that could not connect says so, and Try again connects. */
+async function failedNetwork(page: Page): Promise<void> {
+  const cors = { "Access-Control-Allow-Origin": "*" };
+  let script = false;
+  await page.route(`${TURNSTILE_ORIGIN}/**`, (route) =>
+    script
+      ? route.fulfill({
+        headers: cors,
+        contentType: "text/javascript",
+        body: "globalThis.turnstile = { remove() {}, render(_, o) { " +
+          "setTimeout(() => o.callback('yes')); return 'w'; } };",
+      })
+      : route.abort());
+  let relayUp = false;
+  await page.route(
+    `${RELAY}/**`,
+    (route) =>
+      relayUp
+        ? route.fulfill({ headers: cors, json: { token: "t", ttl: 600 } })
+        : route.fulfill({ headers: cors, status: 503, body: "busy" }),
+  );
+  const toggle = page.getByTestId("network-toggle");
+  const failure = page.getByTestId("network-failure");
+  const retry = page.getByTestId("network-retry");
+  await toggle.click();
+  await failure.filter({ hasText: "you are a person" }).waitFor({
+    timeout: 20_000,
+  });
+  const said = (await toggle.textContent())?.trim();
+  expect("a failed check is not on", said === "Network: not connected", said);
+  script = true;
+  await retry.click();
+  await failure.filter({ hasText: "not answering" }).waitFor({
+    timeout: 20_000,
+  });
+  expect("a busy relay is told apart from it", true);
+  relayUp = true;
+  await retry.press("Enter");
+  await toggle.filter({ hasText: "Network: on" }).waitFor({ timeout: 20_000 });
+  expect(
+    "Try again connects, and the line goes",
+    await failure.isHidden() &&
+      await toggle.evaluate((el) => document.activeElement === el),
+  );
+  await toggle.click();
 }
 
 if (import.meta.main) {
@@ -88,15 +236,16 @@ if (import.meta.main) {
     : await launchBrowser();
   try {
     const context = await browser.newContext();
-    const visit = async () => {
+    const visit = async (prepare?: (page: Page) => Promise<void>) => {
       const page = await context.newPage();
+      await prepare?.(page);
       page.on("pageerror", (error) => console.error("pageerror:", error));
       await page.goto(`${server.url}/`, { waitUntil: "domcontentloaded" });
       await page.locator("#start-sandbox:enabled").waitFor();
       return page;
     };
 
-    const first = await visit();
+    const first = await visit((page) => withFakeRelay(page, server.url));
     expect(
       "a first visit has one way in",
       await first.getByTestId("continue-saved").isHidden() &&
@@ -105,6 +254,8 @@ if (import.meta.main) {
     );
     await first.getByTestId("start-sandbox").click();
     await running(first);
+    await failedNetwork(first);
+    await escapeClosesMore(first);
     await exec(first, "echo first > ~/mine.txt");
     const said = await save(first);
     expect("Save says it is kept", /saved in this browser/.test(said), said);
@@ -113,6 +264,8 @@ if (import.meta.main) {
       "the machine goes on after Save",
       await exec(first, "cat ~/mine.txt") === "first",
     );
+    // Last: a cell that ran leaves its own status, not the `ready` Save awaits.
+    await cellKeys(first);
     await first.close();
 
     const second = await visit();
@@ -157,11 +310,7 @@ if (import.meta.main) {
       "New machine is a new one",
       await exec(third, "cat ~/mine.txt 2>/dev/null || echo none") === "none",
     );
-    const question = third.waitForEvent("dialog");
-    await third.getByTestId("save-machine").click();
-    const dialog = await question;
-    const text = dialog.message();
-    await dialog.dismiss();
+    const text = await declineSave(third);
     await third.locator("#save-machine:enabled").waitFor();
     expect("replacing another machine asks", /Replace/.test(text), text);
     // Damage the saved file, as a broken disk would.
@@ -197,12 +346,13 @@ if (import.meta.main) {
       screen,
     );
     // What runs is not the saved machine: replacing that one asks.
-    const again = fourth.waitForEvent("dialog");
     await jupyterReady(fourth);
-    await fourth.getByTestId("save-machine").click();
-    const kept = await again;
-    await kept.dismiss();
-    expect("the one that did not open is not replaced unasked", true);
+    const kept = await declineSave(fourth);
+    expect(
+      "the one that did not open is not replaced unasked",
+      /Replace/.test(kept),
+      kept,
+    );
     await fourth.close();
   } finally {
     await browser.close();
