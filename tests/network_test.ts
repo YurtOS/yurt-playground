@@ -28,10 +28,12 @@ import {
 } from "../src/network_config.ts";
 import {
   answerTokenRequest,
+  forgetRelayToken,
   networkWanted,
   pageSessionStorage,
   settleWithin,
   shareInFlight,
+  wireNetworkToggle,
 } from "../src/network_toggle.ts";
 import { contentSecurityPolicy, cspSources, withRelay } from "../src/csp.ts";
 
@@ -1127,5 +1129,103 @@ Deno.test("the network is offered only for what it would reach", () => {
     const host of ["10.0.0.1", "127.0.0.1", "172.20.1.1", "192.168.1.1", "::1"]
   ) {
     assertEquals(isPublicIpv4(host), false, host);
+  }
+});
+
+/** The network's controls over plain objects, and what they sent. */
+function fakeNetworkControls() {
+  const element = () => ({
+    hidden: true,
+    textContent: "",
+    onclick: null as (() => void) | null,
+    setAttribute() {},
+    ownerDocument: { activeElement: null },
+  });
+  const parts = {
+    toggle: element(),
+    open: element(),
+    cut: element(),
+    note: element(),
+    failure: { line: element(), text: element(), retry: element() },
+  };
+  const sent: unknown[] = [];
+  const controls = wireNetworkToggle(
+    parts as unknown as Parameters<typeof wireNetworkToggle>[0],
+    false,
+    (message) => sent.push(message),
+    null,
+  );
+  return { ...parts, controls, sent };
+}
+
+Deno.test("network: a failed connect is not shown as on, and Try again asks again", () => {
+  const { toggle, failure, controls, sent } = fakeNetworkControls();
+  toggle.onclick!();
+  assertEquals(failure.line.hidden, true);
+  controls.answered(new Error("relay token: 503"));
+  // The coordinator's own status, on, does not hide it.
+  controls.show({ enabled: true, open: 0, missed: false });
+  assertEquals(toggle.textContent, "Network: not connected");
+  assertEquals(failure.line.hidden, false);
+  assert(/^Could not connect/.test(failure.text.textContent));
+  sent.length = 0;
+  failure.retry.onclick!();
+  assertEquals(sent, [{ type: "network", on: true }]);
+  // Still not on until the answer comes.
+  assertEquals(toggle.textContent, "Network: not connected");
+  controls.answered();
+  assertEquals(failure.line.hidden, true);
+  assert(/^Network: on/.test(toggle.textContent), toggle.textContent);
+});
+
+Deno.test("network: turned off, a failure goes, and a late one is not shown", () => {
+  const { toggle, failure, controls } = fakeNetworkControls();
+  toggle.onclick!();
+  controls.answered(new Error("no"));
+  toggle.onclick!();
+  assertEquals([toggle.textContent, failure.line.hidden], [
+    "Network: off",
+    true,
+  ]);
+  controls.answered(new Error("late"));
+  assertEquals([toggle.textContent, failure.line.hidden], [
+    "Network: off",
+    true,
+  ]);
+});
+
+Deno.test("page: a human check that fails is told to the page as one", async () => {
+  const saved = globalThis.document;
+  // A page whose Turnstile script does not load.
+  (globalThis as { document?: unknown }).document = {
+    createElement: () => ({ remove() {} }),
+    head: { append: (script: { onerror(): void }) => script.onerror() },
+  };
+  forgetRelayToken();
+  try {
+    const { toggle, failure, controls } = fakeNetworkControls();
+    toggle.onclick!();
+    const posted: { error?: string }[] = [];
+    await new Promise<void>((resolve) =>
+      answerTokenRequest(
+        { postMessage: (m) => posted.push(m as { error?: string }) },
+        Promise.resolve({
+          relay: "https://relay.example",
+          siteKey: "key",
+          ports: [443],
+        }),
+        () => ({}) as HTMLElement,
+        8,
+        (error) => {
+          controls.answered(error);
+          resolve();
+        },
+      )
+    );
+    assert(/Turnstile did not load/.test(posted[0].error ?? ""));
+    assert(/you are a person/.test(failure.text.textContent));
+  } finally {
+    (globalThis as { document?: unknown }).document = saved;
+    forgetRelayToken();
   }
 });

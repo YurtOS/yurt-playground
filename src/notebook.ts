@@ -15,6 +15,9 @@ export const PYTHON_INSTALL: { available: boolean; reason: string } = {
   reason: "Python packages are not published yet",
 };
 
+/** What stands beside Run once the cell can run. */
+const RUN_HINT = "Shift+Enter to run";
+
 export type NotebookView = {
   ready(): void;
   /** No sandbox is coming (a phone, a boot that died): say so instead of
@@ -96,7 +99,7 @@ export function mountNotebook(
   stop.setAttribute("aria-label", "Stop the Python cell");
   stop.hidden = true;
   const hint = document.createElement("span");
-  hint.textContent = "one cell, on a real ipykernel in the sandbox";
+  hint.textContent = RUN_HINT;
   hint.style.color = "var(--muted)";
   actions.append(button, ...(interrupt ? [stop] : []), hint);
   const output = document.createElement("pre");
@@ -175,6 +178,15 @@ export function mountNotebook(
     show({});
     execute(id, editor.value);
   };
+  // The notebook's keys. Enter alone is a new line, and every other key stays
+  // the textarea's: Tab moves the focus on, so the keyboard is never trapped.
+  editor.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    if (!event.shiftKey && !event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    // Nothing while a cell runs: Run is disabled then.
+    button.click();
+  });
   stop.onclick = () => {
     if (pending.size === 0) return;
     // The kernel answers the interrupt with the cell's own error frame, so
@@ -194,7 +206,7 @@ export function mountNotebook(
       button.disabled = false;
       status.textContent = "ready";
       missing.hidden = true;
-      hint.textContent = "one cell, on a real ipykernel in the sandbox";
+      hint.textContent = RUN_HINT;
     },
     unavailable(state) {
       editor.disabled = true;
