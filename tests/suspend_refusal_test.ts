@@ -1,0 +1,97 @@
+import { assertEquals, assertStringIncludes } from "@std/assert";
+import { suspendRefusal } from "../src/suspend_refusal.ts";
+
+const PYTHON = 2;
+const named = (name: string, message: string) =>
+  Object.assign(new Error(message), { name });
+
+/** The kernel host's own words (worker_seal.ts, worker_host.ts, mod.ts and
+ * accept_import.ts at the pinned kernel), and what a visitor needs to hear. */
+const cases: [string, unknown, string[]][] = [
+  [
+    "a failed or finished import of a compiled module",
+    named(
+      "UnsupportedCheckpointSeal",
+      "pid 2 is not sealable: the host grew its table (a dlsym slot, a JIT module or reservation, or a module load), which the image cannot carry",
+    ),
+    ["compiled module", "even if the import failed", "Restart the kernel"],
+  ],
+  [
+    "a module that is loaded",
+    new Error("pid 2 is not sealable: it has 1 runtime-linked module(s)"),
+    ["compiled module", "Restart the kernel"],
+  ],
+  [
+    "another program that did the same",
+    new Error("pid 12 is not sealable: the host grew its table (a dlsym slot)"),
+    ["a program this notebook started", "Stop it"],
+  ],
+  [
+    "a program built without support for it",
+    new Error(
+      "pid 7 is not sealable: its module lacks validated checkpoint support",
+    ),
+    ["a program this notebook started", "Stop it"],
+  ],
+  [
+    "a cell that computes in silence",
+    new Error(
+      "sandbox seal timed out after 15000 ms; still running: pid 2 tid 2",
+    ),
+    ["when it prints, sleeps or ends"],
+  ],
+  [
+    "an open connection",
+    new Error(
+      "cannot seal: the sandbox holds a host established TCP connection (handle 3), which no image carries yet (#6286)",
+    ),
+    ["network connection", "Close it"],
+  ],
+  [
+    "a wait on a connection",
+    new Error(
+      "cannot seal: a thread waits on socket readiness (ticket 9), which no image can carry",
+    ),
+    ["network connection"],
+  ],
+  [
+    "a moment's work",
+    named("SealNotReady", "pid 9 is exiting"),
+    ["Press Suspend again"],
+  ],
+  [
+    "a moment's work, by its text",
+    new Error("cannot seal: a kernel operation must finish first; retry"),
+    ["Press Suspend again"],
+  ],
+  [
+    "no room to store it",
+    named("QuotaExceededError", "The current transaction exceeded its quota"),
+    ["no room", "Free some disk space"],
+  ],
+  [
+    "Python gone",
+    new Error("Python has exited; restart the kernel"),
+    ["Python has exited", "Restart the kernel"],
+  ],
+  [
+    "anything else",
+    new Error("cannot capture pid 2 fd 5 (inotify): no image carries it"),
+    ["Press Suspend again", "restart the kernel"],
+  ],
+];
+
+Deno.test("a refused Suspend says what happened and what to do", async (t) => {
+  for (const [name, error, wanted] of cases) {
+    await t.step(name, () => {
+      const said = suspendRefusal(error, PYTHON);
+      for (const text of wanted) assertStringIncludes(said, text);
+      // Nothing of the kernel's own vocabulary reaches the page.
+      assertEquals(
+        /\bpid\b|\btid\b|\bfd\b|seal|image|dlsym|host|ticket|#\d/i.exec(said),
+        null,
+        said,
+      );
+    });
+  }
+});

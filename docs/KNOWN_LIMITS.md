@@ -50,6 +50,9 @@ it applies to and links its issue when one is public. What does work is in the
 - **Saving is refused while a network connection is open.** While a program
   holds a connection through Yurt's relay, _Save_ and the notebook's Suspend are
   refused and say why.
+- **A compiled module ends Suspend until a restart.** Once Python in the Suspend
+  notebook has imported a `.so` file, or tried to, Suspend is refused and says
+  so. Restart the kernel to suspend again.
 - **A suspended notebook is found by its name.** Rename it and it starts afresh.
   Notebooks open in one JupyterLab page share one Python, and what is saved
   there is not resumed on the Notebook page, nor the other way round.
