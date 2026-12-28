@@ -3,6 +3,8 @@
  * suspend/resume kernel and so in one sandbox, with the same text in their
  * cells: the cell one of them was running when the page closed must go on in
  * that notebook, also once it is renamed, and must not run again in the other.
+ * An example that ships with the site is renamed too: JupyterLite still finds
+ * the original at the old path.
  *
  * Run: deno run --allow-all tests/two_notebooks_e2e.ts (needs what
  * tests/notebook_snapshot_e2e.ts needs).
@@ -109,32 +111,38 @@ if (import.meta.main) {
     await run(page, 0);
     await output(page, 0).getByText("tick 3").waitFor({ timeout: 60_000 });
 
-    /** Close the page mid-cell and open it again, `two.ipynb` first: it has
-     * time to take the cell. Then `owner`, which must get it. */
-    const reopen = async (owner: string) => {
+    const rename = async (from: string, to: string) => {
+      await page.locator(".jp-DirListing-item", { hasText: from }).click();
+      await page.keyboard.press("F2");
+      await page.locator(".jp-DirListing-editor").fill(to);
+      await page.keyboard.press("Enter");
+      await page.locator(".lm-DockPanel-tabBar .lm-mod-current", {
+        hasText: to,
+      }).waitFor({ timeout: 10_000 });
+    };
+    /** Close the page mid-cell and open it again, `other` first: it has time
+     * to take the cell, and must say nothing of it. Then `owner`, which must
+     * get it. */
+    const reopen = async (other: string, owner: string, shown: string) => {
       await page.locator(".yurt-snapshot-suspend").click();
       await panelState(page, "suspended", 60_000);
       await page.close();
       page = await context.newPage();
       await openLab(page, server.url);
-      await open(page, "two.ipynb");
-      await page.waitForTimeout(5000);
+      await open(page, other);
+      await page.waitForTimeout(3000);
       const wrong = await output(page, 0).innerText();
       if (wrong !== "") {
-        fail(`${owner}'s running cell went on in two.ipynb:\n${wrong}`);
+        fail(`${owner}'s running cell went on in ${other}:\n${wrong}`);
       }
+      const said = await page.locator(".yurt-snapshot-status").innerText();
+      if (said !== "") fail(`the panel says of ${other}: ${said}`);
       await open(page, owner);
-      await output(page, 0).getByText("tick 3").waitFor({ timeout: 30_000 });
+      await output(page, 0).getByText(shown).waitFor({ timeout: 30_000 });
     };
-    await reopen("one.ipynb");
-    await page.locator(".jp-DirListing-item", { hasText: "one.ipynb" }).click();
-    await page.keyboard.press("F2");
-    await page.locator(".jp-DirListing-editor").fill("renamed.ipynb");
-    await page.keyboard.press("Enter");
-    await page.locator(".lm-DockPanel-tabBar .lm-mod-current", {
-      hasText: "renamed.ipynb",
-    }).waitFor({ timeout: 10_000 });
-    await reopen("renamed.ipynb");
+    await reopen("two.ipynb", "one.ipynb", "tick 3");
+    await rename("one.ipynb", "renamed.ipynb");
+    await reopen("two.ipynb", "renamed.ipynb", "tick 3");
     await output(page, 0).getByText("cell ended").waitFor({ timeout: 90_000 });
     const text = await output(page, 0).innerText();
     const ticks = [...text.matchAll(/run 1 tick (\d+)/g)].map((m) =>
@@ -148,6 +156,21 @@ if (import.meta.main) {
     await output(page, 1).getByText("the cell ran 1 time(s)").waitFor({
       timeout: 60_000,
     });
+
+    const example = "suspend-resume.ipynb";
+    await open(page, example);
+    await run(page, 0);
+    await output(page, 0).getByText("prime #3 =").waitFor({ timeout: 60_000 });
+    await rename(example, "mine.ipynb");
+    await reopen(example, "mine.ipynb", "prime #3 =");
+    // It goes on from there, in the one run it had.
+    const before = (await output(page, 0).innerText()).match(/prime #/g)!;
+    await output(page, 0).getByText(`prime #${before.length + 2} =`).waitFor({
+      timeout: 30_000,
+    });
+    const starts = (await output(page, 0).innerText()).match(/prime #1 =/g);
+    if (starts?.length !== 1) fail("mine.ipynb ran its cell again");
+
     console.log(
       "two notebooks e2e: the running cell went on in its own notebook, once",
     );

@@ -4,7 +4,7 @@ import {
   startSnapshotKernel,
 } from "../src/snapshot_bridge.ts";
 import type { JupyterMessage } from "../src/jupyter_protocol.ts";
-import { claims, holds, maybeFrom } from "../src/notebook_claim.ts";
+import { claims, maybeFrom, renameIn } from "../src/notebook_claim.ts";
 
 function request(code: string, yurt_notebook?: string): JupyterMessage {
   return {
@@ -131,62 +131,33 @@ Deno.test("a cell that ended while reopening is not run again after a restart", 
     worker.say({ type: "jupyter-restarted" });
     await restarted;
     assertEquals(bridge.pendingCell, undefined);
-    assertEquals(
-      await bridge.holdsPendingCell("a.ipynb", () => Promise.resolve([])),
-      false,
-    );
+    assertEquals(bridge.claimPendingCell("a.ipynb"), false);
   }));
 
-Deno.test("a renamed notebook keeps its running cell; another one does not get it", async () => {
-  const code = "import time\nloop()";
-  const cell = { code, notebook: "a.ipynb", cellId: "id-a" };
-  const saved = (id?: string, source: string | string[] = code) => [
-    { id: "other", source: "1" },
-    { id, source },
-  ];
-  const own = saved("id-a");
-  const twin = saved("id-b");
-  const holder = (
-    path: string,
-    files: Record<string, ReturnType<typeof saved>>,
-    running: Parameters<typeof holds>[0] = cell,
-  ) => holds(running, path, (at) => Promise.resolve(files[at] ?? []));
-
-  // Renamed; also when a new notebook has the old name, even with the text.
-  assertEquals(await holder("new.ipynb", { "new.ipynb": own }), true);
-  for (const at of [saved("id-new", ""), twin]) {
-    const files = { "a.ipynb": at, "new.ipynb": own };
-    assertEquals(await holder("new.ipynb", files), true);
-  }
-  // Another notebook with the same text, before and after the rename.
-  const both = { "a.ipynb": own, "b.ipynb": twin };
-  assertEquals(await holder("a.ipynb", both), true);
-  assertEquals(await holder("b.ipynb", both), false);
-  assertEquals(
-    await holder("b.ipynb", { "new.ipynb": own, "b.ipynb": twin }),
-    false,
-  );
-  // A copy has the same ids: the one the cell was sent from gets it.
-  assertEquals(
-    await holder("copy.ipynb", { "a.ipynb": own, "copy.ipynb": own }),
-    false,
-  );
-  // Files without ids, their text in lines: the open page made the id up.
-  const old = saved(undefined, ["import time\n", "loop()"]);
-  assertEquals(await holder("a.ipynb", { "a.ipynb": old }), true);
-  assertEquals(await holder("new.ipynb", { "new.ipynb": old }), true);
-  assertEquals(
-    await holder("b.ipynb", { "a.ipynb": old, "b.ipynb": old }),
-    false,
-  );
-  // A cell the live version stored names no notebook.
-  assertEquals(await holder("b.ipynb", both, { code }), true);
-});
-
-Deno.test("a request the plugin found to be the renamed notebook's takes the cell", () => {
-  const renamed = request("loop()", "new.ipynb");
+Deno.test("a renamed notebook keeps its running cell", () => {
   const cell = { code: "loop()", notebook: "a.ipynb" };
-  assertEquals(claims(renamed, cell), false);
-  renamed.metadata.yurt_claim = true;
-  assertEquals(claims(renamed, cell), true);
+  renameIn(cell, "b.ipynb", "c.ipynb");
+  assertEquals(cell.notebook, "a.ipynb");
+  renameIn(cell, "a.ipynb", "new.ipynb");
+  assertEquals(claims(request("loop()", "new.ipynb"), cell), true);
+  // Another notebook has the old name now.
+  assertEquals(claims(request("loop()", "a.ipynb"), cell), false);
 });
+
+Deno.test("a rename moves the cell to be taken, here and in the worker", () =>
+  withBridge((bridge, worker) => {
+    const cell = { code: "loop()", executionCount: 2, notebook: "a.ipynb" };
+    worker.say({ type: "pending-cell", ...cell });
+    bridge.renameNotebook("a.ipynb", "new.ipynb");
+    assertEquals(worker.sent.at(-1), "notebook-renamed");
+    assertEquals(bridge.claimPendingCell("a.ipynb"), false);
+    assertEquals(bridge.claimPendingCell("new.ipynb"), true);
+  }));
+
+Deno.test("a cell that names no notebook goes to the first one to ask", () =>
+  withBridge((bridge, worker) => {
+    worker.say({ type: "pending-cell", code: "loop()", executionCount: 2 });
+    // Neither has sent it yet.
+    assertEquals(bridge.claimPendingCell("b.ipynb"), true);
+    assertEquals(bridge.claimPendingCell("a.ipynb"), false);
+  }));

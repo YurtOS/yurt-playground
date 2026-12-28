@@ -94,7 +94,13 @@ import {
   savedTail,
   tailToShow,
 } from "./notebook_output_tail.ts";
-import { cellIdOf, claims, maybeFrom, notebookOf } from "./notebook_claim.ts";
+import {
+  cellIdOf,
+  claims,
+  maybeFrom,
+  notebookOf,
+  renameIn,
+} from "./notebook_claim.ts";
 import { interruptGroup } from "./notebook_interrupt.ts";
 import {
   sealNotebook,
@@ -150,6 +156,8 @@ export type NotebookKernelToWorker =
     channel: JupyterRequestChannel;
   }
   | { type: "jupyter-restart" }
+  /** The page renamed a notebook. */
+  | { type: "notebook-renamed"; from: string; to: string }
   /** Seal, store, and tear the sandbox down. */
   | { type: "suspend" }
   /** Bring the stored sandbox back. */
@@ -384,7 +392,7 @@ function rebind(message: JupyterMessage): boolean {
   }
   rebindPending = false;
   current.header = message.header;
-  // Its notebook may have been renamed, or given its cells new ids.
+  // An older page stored no notebook, and one without cell ids gets new ones.
   current.notebook = notebookOf(message) ?? current.notebook;
   current.cellId = cellIdOf(message) ?? current.cellId;
   current.silent = message.content.silent === true;
@@ -1736,6 +1744,11 @@ self.onmessage = async (event: MessageEvent<NotebookKernelToWorker>) => {
         return;
       case "jupyter-restart":
         await restart();
+        return;
+      case "notebook-renamed":
+        for (const cell of [cells.current, ...cells.queued, completedPending]) {
+          renameIn(cell, msg.from, msg.to);
+        }
         return;
       case "suspend":
         await suspend();

@@ -10,7 +10,7 @@ import { guardPhoneBoot } from "./bridge_status.ts";
 import { deviceClass, notebookPlanPlatform } from "./device.ts";
 import { mountMemoryRefusedBanner } from "./memory_refused.ts";
 import { attachGuestWorkerFactory } from "./page_worker_bridge.ts";
-import { holds, maybeFrom, type SavedCell } from "./notebook_claim.ts";
+import { maybeFrom, renameIn } from "./notebook_claim.ts";
 import type { JupyterMessage } from "./jupyter_protocol.ts";
 import type {
   JupyterChannel,
@@ -57,11 +57,11 @@ export type SnapshotKernelBridge = {
    * re-running it in the notebook takes its continuation (#109). Cleared
    * once its notebook sends any cell. */
   readonly pendingCell: PendingCell | undefined;
-  /** Whether that cell is the one with its text in the notebook at `path`. */
-  holdsPendingCell(
-    path: string,
-    savedCells: (path: string) => Promise<SavedCell[]>,
-  ): Promise<boolean>;
+  /** Whether the notebook at `path`, which has a cell with that text, may take
+   * it. A cell that names no notebook goes to the first one to ask. */
+  claimPendingCell(path: string): boolean;
+  /** The page renamed a notebook: its running cell stays its own. */
+  renameNotebook(from: string, to: string): void;
 };
 
 export type PendingCell = {
@@ -219,11 +219,14 @@ export function startSnapshotKernel(
     get pendingCell() {
       return pendingCell;
     },
-    async holdsPendingCell(path, savedCells) {
-      const cell = pendingCell;
-      return cell !== undefined && await holds(cell, path, savedCells) &&
-        // Not taken, or gone, meanwhile.
-        cell === pendingCell;
+    claimPendingCell(path) {
+      if (pendingCell === undefined) return false;
+      pendingCell.notebook ??= path;
+      return pendingCell.notebook === path;
+    },
+    renameNotebook(from, to) {
+      renameIn(pendingCell, from, to);
+      worker.postMessage({ type: "notebook-renamed", from, to });
     },
   };
   return bridge;
