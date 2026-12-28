@@ -15,6 +15,7 @@ import {
 } from "./device.ts";
 import { mountMemoryRefusedBanner } from "./memory_refused.ts";
 import { attachGuestWorkerFactory } from "./page_worker_bridge.ts";
+import { maybeFrom } from "./notebook_claim.ts";
 import type { JupyterMessage } from "./jupyter_protocol.ts";
 import type {
   JupyterChannel,
@@ -59,11 +60,16 @@ export type SnapshotKernelBridge = {
   readonly snapshot: SnapshotState;
   /** After a restore on a fresh page, the cell the guest is still running:
    * re-running it in the notebook takes its continuation (#109). Cleared
-   * once any cell is sent. */
+   * once its notebook sends any cell. */
   readonly pendingCell: PendingCell | undefined;
 };
 
-export type PendingCell = { code: string; executionCount: number };
+export type PendingCell = {
+  code: string;
+  executionCount: number;
+  /** The path of the notebook the cell is in, if known. */
+  notebook?: string;
+};
 
 let bridge: SnapshotKernelBridge | undefined;
 
@@ -122,7 +128,11 @@ export function startSnapshotKernel(
         for (const listener of snapshotListeners) listener(msg.snapshot);
         return;
       case "pending-cell":
-        pendingCell = { code: msg.code, executionCount: msg.executionCount };
+        pendingCell = {
+          code: msg.code,
+          executionCount: msg.executionCount,
+          notebook: msg.notebook,
+        };
         return;
       case "pending-cell-cleared":
         // Still worth re-running when the worker can answer from its
@@ -164,7 +174,10 @@ export function startSnapshotKernel(
       return ready;
     },
     send(message, channel) {
-      if (message.header.msg_type === "execute_request") {
+      if (
+        message.header.msg_type === "execute_request" &&
+        maybeFrom(message, pendingCell?.notebook)
+      ) {
         pendingCell = undefined;
       }
       worker.postMessage({ type: "jupyter-send", message, channel });
