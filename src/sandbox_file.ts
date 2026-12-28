@@ -256,7 +256,13 @@ export type SandboxOutcome = "refused" | "restored" | "fresh" | "none";
 
 /** What Save and Load report to the page. */
 export type SandboxFileMessage =
-  | { type: "sandbox-saved"; blob: Blob; name: string }
+  | {
+    type: "sandbox-saved";
+    blob: Blob;
+    name: string;
+    /** As in `sandbox-done`: a `session` file opens in this tab alone. */
+    keyScope: SaveKeyScope;
+  }
   // The old sandbox goes now; a boot's reports follow for the new one.
   | { type: "sandbox-replacing"; action: "save" | "load" }
   | {
@@ -447,6 +453,7 @@ export function saveSandbox(deps: SandboxFileDeps): Promise<void> {
         type: "sandbox-saved",
         blob,
         name: savedFileName(new Date()),
+        keyScope,
       });
       saved = true;
     } catch (error) {

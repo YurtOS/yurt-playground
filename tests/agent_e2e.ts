@@ -311,7 +311,7 @@ if (import.meta.main) {
         null,
         { timeout: 60_000 },
       );
-      if (!await page.locator("#notebook").isVisible()) {
+      if (!await page.getByTestId("tab-python").isVisible()) {
         throw new Error("agent e2e: the Shell tab lost its Python cell");
       }
       const mixed = await page.evaluate(() =>
@@ -324,6 +324,9 @@ if (import.meta.main) {
           "agent e2e: the agent's file is in the shell's sandbox",
         );
       }
+      await page.getByTestId("more-examples").click();
+      // It asks: the machine here ends.
+      page.once("dialog", (dialog) => void dialog.accept());
       await page.locator("[data-testid=view-agent]").click();
       await page.locator("#agent[data-agent-ready]").waitFor();
       await page.locator("[data-testid=agent-download]").waitFor();
@@ -884,17 +887,25 @@ if (import.meta.main) {
       const before = await cols();
       if (
         !before || !await page.locator("#term-wrap").isVisible() ||
+        await page.locator("#notebook").isVisible()
+      ) {
+        throw new Error("agent e2e: Try does not open on the terminal alone");
+      }
+      // The Python tab, by keyboard, and back.
+      await page.getByTestId("tab-terminal").focus();
+      await page.keyboard.press("ArrowRight");
+      if (
+        await page.locator("#term-wrap").isVisible() ||
         !await page.locator("#notebook").isVisible()
       ) {
-        throw new Error("agent e2e: Shell & Python does not show both");
+        throw new Error("agent e2e: the Python tab does not show alone");
       }
-      for (const link of ["choose-notebook", "choose-lab"]) {
-        if (!await page.getByTestId(link).isVisible()) {
-          throw new Error(`agent e2e: no ${link} in Shell & Python`);
-        }
+      if (await cols() !== before) {
+        throw new Error("agent e2e: the Python tab resized the terminal");
       }
-      if (await page.locator("[data-testid=view-python]").count() !== 0) {
-        throw new Error("agent e2e: Python still has a section of its own");
+      await page.keyboard.press("ArrowLeft");
+      if (!await page.getByTestId("choose-notebook").isVisible()) {
+        throw new Error("agent e2e: no choose-notebook in Try");
       }
       await page.locator("[data-testid=view-install]").click();
       if (
@@ -909,13 +920,18 @@ if (import.meta.main) {
           `agent e2e: the hidden terminal is ${await cols()} wide`,
         );
       }
-      await page.locator("[data-testid=view-suspend]").click();
-      if (!await page.locator("#snapshots h2").isVisible()) {
-        throw new Error("agent e2e: Suspend does not show");
+      // An old link to a section that is a part of About now opens it there.
+      await page.evaluate(() => location.hash = "#suspend");
+      await page.locator("#snapshots[open]").waitFor({ timeout: 5_000 });
+      if (await page.locator("#term-wrap").isVisible()) {
+        throw new Error("agent e2e: #suspend does not leave Try");
       }
-      if (new URL(page.url()).hash !== "#suspend") {
+      await page.getByTestId("view-about").click();
+      if (new URL(page.url()).hash !== "#about") {
         throw new Error(`agent e2e: the URL says ${page.url()}`);
       }
+      await page.locator("[data-testid=view-shell]").click();
+      await page.getByTestId("more-examples").click();
       await page.locator("[data-testid=view-agent]").click();
     }
 

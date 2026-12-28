@@ -63,7 +63,7 @@ async function terminalBarFits(page: Page): Promise<void> {
     return got;
   };
   const booted = await check("booted");
-  for (const id of ["export-home", "upload-files", "network-toggle"]) {
+  for (const id of ["more-toggle", "upload-files", "network-toggle"]) {
     if (!booted.shown.includes(id)) {
       throw new Error(`terminal bar on a phone: no ${id} in ${booted.shown}`);
     }
@@ -82,9 +82,9 @@ async function terminalBarFits(page: Page): Promise<void> {
 }
 
 /** A phone's home page starts no Jupyter, so it shows no Python cell, with
- * or without `?memory=1g`: a disabled Run there looked broken. The phone
- * note says python3 runs in the terminal; the Notebook and JupyterLab
- * links stay. */
+ * or without `?memory=512m`: a disabled Run there looked broken. The phone
+ * note says python3 runs in the terminal; the Notebook link and the
+ * examples stay. */
 export async function phoneHasNoPythonCell(page: Page): Promise<void> {
   const got = await page.evaluate(() => {
     const shown = (sel: string) => {
@@ -97,12 +97,12 @@ export async function phoneHasNoPythonCell(page: Page): Promise<void> {
       python3: document.querySelector("[data-testid=phone-note] code")
         ?.textContent === "python3",
       notebookLink: shown("[data-testid=choose-notebook]"),
-      labLink: shown("[data-testid=choose-lab]"),
+      examples: shown("[data-testid=more-examples]"),
     };
   });
   if (
     got.cell || !got.note || !got.python3 || !got.notebookLink ||
-    !got.labLink
+    !got.examples
   ) {
     throw new Error(`Python cell on a phone: ${JSON.stringify(got)}`);
   }
@@ -270,8 +270,8 @@ if (import.meta.main) {
     await terminalBarFits(phone);
     await touchKeysReachable(phone);
     await phoneHasNoPythonCell(phone);
-    // `?memory=1g` gives the kernel more memory, not a Jupyter.
-    await phone.goto(`${server.url}/?memory=1g`, {
+    // `?memory=512m` gives the kernel less memory, and changes no cell.
+    await phone.goto(`${server.url}/?memory=512m`, {
       waitUntil: "domcontentloaded",
     });
     await phone.waitForFunction(() =>

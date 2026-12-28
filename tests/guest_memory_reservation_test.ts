@@ -104,21 +104,29 @@ Deno.test("every in-browser kernel load and restore goes through the playground'
   );
 });
 
-Deno.test("the Notebook pages' snapshot kernel keeps 1 GiB where the page asks for it", () => {
+Deno.test("the Suspend/Resume notebook starts on a phone too, with the 1 GiB kernel", () => {
   // The `yurt-snapshot` kernelspec (src/snapshot_bridge.ts) boots its own
-  // kernel in src/notebook_kernel_worker.ts. A phone on `?memory=1g` (and a
-  // tablet) gets the 1 GiB kernel there too, as on the ipykernel's
-  // coordinator (src/device.ts fullKernelMemory). A desktop gets no more
-  // there: its seals go to IndexedDB (src/boot.ts, `suspends`).
+  // kernel in src/notebook_kernel_worker.ts: one Python process, restored
+  // from the ready image. An iPhone ran, suspended and resumed it with the
+  // 1 GiB kernel (#572), so every device gets that. A desktop gets no more there: its seals go to
+  // IndexedDB (src/boot.ts, `suspends`).
   const read = (name: string) =>
     Deno.readTextFileSync(new URL(`../src/${name}`, import.meta.url));
   const bridge = read("snapshot_bridge.ts");
   assert(
-    bridge.includes(
-      "fullKernelMemory: fullKernelMemory(deviceClass(), memoryParam())",
-    ),
-    "snapshot_bridge.ts sends the page's ask",
+    bridge.includes("fullKernelMemory: true,"),
+    "snapshot_bridge.ts asks for it on every device",
   );
+  // Both bridges guard a phone's boot, and end the guard on every way out.
+  for (const name of ["snapshot_bridge.ts", "lite_bridge.ts"]) {
+    const source = read(name);
+    assert(source.includes("guardPhoneBoot(document, "), name);
+    assertEquals(
+      source.match(/bootOver\(\);/g)?.length,
+      source.match(/(resolveReady\(\);|rejectReady\(new )/g)?.length,
+      name,
+    );
+  }
   const worker = read("notebook_kernel_worker.ts");
   assert(
     /fullKernelMemory\?: boolean;/.test(worker),

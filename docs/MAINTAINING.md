@@ -322,11 +322,13 @@ train. The image and the seal stay, and the host and CLI of the pinned train are
 repacked with the new kernel, not compiled: yurt-sandbox's
 `scripts/repack-desktop-host.sh` refuses when the fixes also change what the
 runtime takes from the kernel crate, and yurt-sandbox's own sources must be as
-they were for that train. The packages, the snapshots and the installers are
-made and tested as for a full train, and the steps above are the same. The fixes
-must also reach yurtos-kernel main, or the next full train loses them. When a
-newer guest SDK is out, pass `--accept-sdk-drift`: this train builds nothing
-with it.
+they were for that train. The train compares those sources before its first
+dispatch and stops there, with the changed files, before it cuts a kernel
+release: cut a full train, or pass an earlier yurt-sandbox commit with
+`--sandbox-sha`. The packages, the snapshots and the installers are made and
+tested as for a full train, and the steps above are the same. The fixes must
+also reach yurtos-kernel main, or the next full train loses them. When a newer
+guest SDK is out, pass `--accept-sdk-drift`: this train builds nothing with it.
 
 Before its first dispatch, a new train (a browser-only one included, not a
 `--resume` or `--pins-only`) checks the guest SDK its kernel rev pins
@@ -556,21 +558,20 @@ booting the slim image and installing into it: a desktop browser the one with
 the Python set and Jupyter (`snapshot` in the pins), a tablet or phone the one
 with python alone (`tabletSnapshot`; a phone has had no snapshot of its own
 since 2026-11-17). The Notebook and JupyterLab pages restore the desktop's on a
-tablet too, and on a phone with `?memory=1g`, with a 1 GiB kernel
-(`notebookStart` in `src/device.ts`); without it a phone's start none. A desktop
-browser that chooses Go on the start screen (`?env=go`) restores the Go one
-instead (`goSnapshot`): the slim image with the `go` package installed and its
-build cache already holding the standard library a small program imports
-(`GO_WARMUP_IMPORTS` in `src/capture_outcome.ts`), and no Python or Jupyter.
-Phones and tablets never get it: `?env=go` there runs the device's own page,
-with a note, and the choice is shown only once the site pins a Go snapshot.
-Whenever its snapshot cannot be had or is refused, the home page boots the image
-as before, with a console note, and the Notebook and JupyterLab say that they
-cannot start; `?snapshot=0` always boots the image. Each snapshot records what
-is in that Linux, which the page shows above the terminal and the shell prints
-when it starts (it is also `/etc/motd`). A repeat visit takes the checked parts
-from the browser's cache (Cache API, keyed by each part's sha256) instead of
-downloading them again. See
+tablet and a phone too, with a 1 GiB kernel (`notebookStart` in
+`src/device.ts`). A desktop browser that chooses Go under More examples
+(`?env=go`) restores the Go one instead (`goSnapshot`): the slim image with the
+`go` package installed and its build cache already holding the standard library
+a small program imports (`GO_WARMUP_IMPORTS` in `src/capture_outcome.ts`), and
+no Python or Jupyter. Phones and tablets never get it: `?env=go` there runs the
+device's own page, with a note, and the choice is shown only once the site pins
+a Go snapshot. Whenever its snapshot cannot be had or is refused, the home page
+boots the image as before, with a console note, and the Notebook and JupyterLab
+say that they cannot start; `?snapshot=0` always boots the image. Each snapshot
+records what is in that Linux, which the page shows above the terminal and the
+shell prints when it starts (it is also `/etc/motd`). A repeat visit takes the
+checked parts from the browser's cache (Cache API, keyed by each part's sha256)
+instead of downloading them again. See
 [Downloads, memory and boot times](../README.md#downloads-memory-and-boot-times)
 for each one's size and the memory it needs.
 
@@ -582,13 +583,22 @@ automatic rerun; it captures all five on hosted runners, checks each one and
 publishes the `snapshot-<train>` prereleases), downloads the run's
 `snapshot-pins` artifact, merges its entries into `artifacts/pins.json`, checks
 each with `--check-pin` and pushes the commit to the pin PR's branch, before the
-merge prompt. When `--check-pin` keeps all five pins nothing is dispatched.
-`--local-snapshots` keeps the manual flow below (no dispatch; the train ends
-with the reminder to capture by hand). The workflow also runs on its own with
-`publish=false`: it uploads the zips and entries as workflow artifacts and
-`release-snapshot.ts --dry-run` only warns ("would refuse to publish") when the
-train's snapshot release already exists with another sha256; with `publish=true`
-that stays an error.
+merge prompt. When `--check-pin` keeps all five pins nothing is dispatched. To
+replace a snapshot by hand during a release, push its new pin to the pin PR's
+branch, with the README table that `deno run -A scripts/snapshot-table.ts`
+writes from it (the PR's checks compare the two), and `--resume`. `--check-pin`
+does not ask whether the pin's release exists: check that first, in a checkout
+with the new pins, with
+`YURT_INSTALL_SNAPSHOT=1 scripts/install-pinned-artifacts.sh`, which downloads
+each snapshot and prints a `WARNING` for one it cannot get. While the branch has
+all five entries and `--check-pin` accepts each, the train keeps them, even when
+it recorded a capture. It stops when one is refused; when one is missing it uses
+the capture, which replaces all five. `--local-snapshots` keeps the manual flow
+below (no dispatch; the train ends with the reminder to capture by hand). The
+workflow also runs on its own with `publish=false`: it uploads the zips and
+entries as workflow artifacts and `release-snapshot.ts --dry-run` only warns
+("would refuse to publish") when the train's snapshot release already exists
+with another sha256; with `publish=true` that stays an error.
 
 Nobody has to run the snapshot checks for a release: `release-snapshot.ts`, in
 CI and by hand, restores its own capture in headless Chromium before it

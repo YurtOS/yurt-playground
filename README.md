@@ -15,32 +15,35 @@ own.
 
 ## Try it
 
-**<https://play.yurtos.com>**: press _Start the sandbox_.
+**<https://play.yurtos.com>**: press _Start_.
 
 - **Boot.** The page restores a ready-made snapshot of a booted sandbox: a shell
   prompt in about 2 s and Jupyter ready in about 4.5 s on a desktop (measured in
   Chromium; WebKit, Safari's engine, takes about 7 s to Jupyter; see
   [Benchmarks](docs/BENCHMARKS.md)).
-- **First visit.** A desktop browser downloads a 65.0 MB snapshot with Python
+- **First visit.** A desktop browser downloads a 70.3 MB snapshot with Python
   and Jupyter once, plus the kernel (3 MB compressed). A tablet or phone
-  downloads a 64.7 MB snapshot with Python on the home page, plus the kernel. A
+  downloads a 52.1 MB snapshot with Python on the home page, plus the kernel. A
   repeat visit takes them from the browser's cache.
 - **Memory.** A desktop browser's sandbox has almost 2 GiB for its files and the
   kernel, 1 GiB in Safari and in the Suspend notebook. Every file is in the
   tab's memory: installed packages count.
-- **Phones and tablets boot too**: both get the shell and Python. On a tablet
-  the Notebook and JupyterLab run too, each restoring the desktop's snapshot in
-  a sandbox of its own with a 1 GiB kernel. A phone's kernel gets 512 MiB and no
-  Jupyter; `?memory=1g` gives it what a tablet gets, to try.
-- **Go, on a desktop.** Choose _Go_ on the start screen, or open `?env=go`: the
-  sandbox comes with `go` and its standard library already compiled, so the
-  first `go run` of a small program (one that imports `fmt`, `bufio`, `os`,
-  `strings`) takes about 4 s instead of about 10 minutes, and a repeated one
-  about 2 s (measured in headless Chromium). It holds no Python or Jupyter,
-  downloads a 105.1 MB snapshot once, and is never offered on a phone or tablet.
+- **Phones and tablets boot too**: both get the shell and Python. The Notebook
+  and JupyterLab run there too, each restoring the desktop's snapshot in a
+  sandbox of its own. The kernel gets 1 GiB; `?memory=512m` gives a phone's home
+  page a smaller one, which leaves room for more programs.
+- **Save and continue.** _Save_ keeps the machine's files and installed packages
+  in this browser, and the next visit offers _Continue_ beside _New machine_.
+  Only the release that saved a machine opens it.
+- **Go, on a desktop.** Under _More examples_, or open `?env=go`: the sandbox
+  comes with `go` and its standard library already compiled, so the first
+  `go run` of a small program (one that imports `fmt`, `bufio`, `os`, `strings`)
+  takes about 4 s instead of about 10 minutes, and a repeated one about 2 s
+  (measured in headless Chromium). It holds no Python or Jupyter, downloads a
+  102.3 MB snapshot once, and is never offered on a phone or tablet.
 
-The Notebook and JupyterLab links at the top of the page open the full Jupyter
-interfaces. What changed in each release is in
+_Open the full Notebook_, and JupyterLab under _More examples_, open the full
+Jupyter interfaces. What changed in each release is in
 [the release notes](https://yurtos.github.io/yurt-playground/); where it is
 going, in [the roadmap](docs/ROADMAP.md).
 
@@ -64,8 +67,8 @@ going, in [the roadmap](docs/ROADMAP.md).
 
 In the browser, files live in the tab's memory: a reload starts a fresh sandbox
 (_Download home_ saves your home directory first). Planned, not done yet: files
-that survive a reload, Python native extensions loaded at run time, and Jupyter
-on phones by default. The [roadmap](docs/ROADMAP.md) has the rest, and
+that survive a reload, and Python native extensions loaded at run time. The
+[roadmap](docs/ROADMAP.md) has the rest, and
 [Known limits](docs/KNOWN_LIMITS.md) lists what does not work yet in one place,
 and [Benchmarks](docs/BENCHMARKS.md) has the dated numbers.
 
@@ -218,12 +221,12 @@ needs the **Yurt browser bridge** extension.
 
 1. Download
    [yurt-browser-bridge.zip](https://play.yurtos.com/yurt-browser-bridge.zip)
-   (also linked from the start screen) and unzip it. On macOS, unzip it
+   (also linked under _More examples_) and unzip it. On macOS, unzip it
    somewhere the folder picker shows, such as `~/Downloads` (the picker hides
    `/private/tmp`).
 2. Open `chrome://extensions` (any Chromium browser: Chrome, Edge, Brave), turn
    on **Developer mode**, click **Load unpacked** and pick the folder.
-3. Choose **Playwright** on the start screen (or open
+3. Choose **Playwright** under **More examples** (or open
    `?platform=desktop&env=playwright`) and **Start**. The extension opens its
    own window asking whether this page's sandbox may drive the browser: click
    **Allow** (its buttons wake after a second).
@@ -420,11 +423,11 @@ playground from your own machine, for yourself or for others, see
 
 Train `playground-2026.12.28-59b754b.2`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
 
-The desktop's holds the Python set and starts the Notebook, the tablet's, which a phone's home page restores too (a tablet's Notebook and JupyterLab restore the desktop's), the interpreter alone; Go's, which a desktop browser restores when Go is chosen, holds the go package and its standard library already compiled, and no Python. A snapshot is sealed with no process in it, so nothing runs or is imported until a restore starts the shell (and, on a desktop, Jupyter). `deno run -A scripts/verify-snapshots.ts [--files] [--live]` checks each against its kind.
+The desktop's holds the Python set and starts the Notebook, the tablet's, which a phone's home page restores too (the Notebook and JupyterLab there restore the desktop's), the interpreter alone; Go's, which a desktop browser restores when Go is chosen, holds the go package and its standard library already compiled, and no Python. A snapshot is sealed with no process in it, so nothing runs or is imported until a restore starts the shell (and, on a desktop, Jupyter). `deno run -A scripts/verify-snapshots.ts [--files] [--live]` checks each against its kind.
 
 | Kind | Restored by | Release | Download | Kernel memory | RAM to restore (peak) | This Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g` | `snapshot-playground-2026.12.28-59b754b.2` | 70.3 MB in 4 parts | 412.1 MiB | ? | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 10 more packages (pkg list); also curl |
+| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone | `snapshot-playground-2026.12.28-59b754b.2` | 70.3 MB in 4 parts | 412.1 MiB | ? | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 10 more packages (pkg list); also curl |
 | tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.28-59b754b.2` | 52.1 MB in 3 parts | 248.3 MiB | ? | BusyBox shell, Python 3.14.7, 10 more packages (pkg list); also curl; no Jupyter |
 | go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.28-59b754b.2-2` | 102.3 MB in 5 parts | 461.8 MiB | ? | BusyBox shell, Go 1.28.0-rc1, 8 more packages (pkg list); also curl; no Python, no Jupyter |
 | playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.28-59b754b.2` | 46.0 MB in 3 parts | 194.3 MiB | ? | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
@@ -433,12 +436,12 @@ The desktop's holds the Python set and starts the Notebook, the tablet's, which 
 <!-- snapshot-table:end -->
 
 The page picks its platform from the device; `?platform=phone`, `tablet` or
-`desktop` overrides it as far as the device can run it, `?memory=1g` gives a
-phone's kernel the 1 GiB a tablet's has and lets its Notebook and JupyterLab
-restore the desktop's snapshot (the home page carries it on to those links),
-`?env=go` restores Go's snapshot on a desktop browser (and is ignored, with a
-note, anywhere else), and `?snapshot=0` boots the slim image instead of
-restoring a snapshot. Each download comes with the kernel (13.4 MB as a file).
+`desktop` overrides it as far as the device can run it, `?memory=512m` gives a
+phone's home page a smaller kernel than the usual 1 GiB, which leaves room for
+more programs, `?env=go` restores Go's snapshot on a desktop browser (and is
+ignored, with a note, anywhere else), and `?snapshot=0` boots the slim image
+instead of restoring a snapshot. Each download comes with the kernel (13.4 MB as
+a file).
 
 The RAM figures above are the higher of two peak renderer RSS measurements
 during a cold and a warm restore, including the page and its workers. Sampling

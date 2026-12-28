@@ -135,8 +135,8 @@ export type NotebookKernelToWorker =
     isolated: boolean;
     /** Seal this often while a cell runs; 0 disables. */
     sealEveryMs?: number;
-    /** Give the kernel at least the default 1 GiB even under a small cap: a
-     * tablet, or a phone on `?memory=1g` (src/device.ts fullKernelMemory). */
+    /** Give the kernel at least the default 1 GiB even under a small cap
+     * (src/snapshot_bridge.ts asks for it on every device). */
     fullKernelMemory?: boolean;
     /** The path of the notebook the page shows: whose record this is. */
     notebook: string;

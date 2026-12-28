@@ -243,11 +243,14 @@ type Connection = {
 export type NetworkStatus = {
   enabled: boolean;
   open: number;
+  /** A program asked for the network while it was off. */
+  missed: boolean;
 };
 
 /** The kernel's outbound TCP backend over the relay; see the module doc. */
 export class RelayTcp implements TcpSocketImpl {
   #enabled = false;
+  #missed = false;
   #next = 1;
   #connections = new Map<number, Connection>();
   /** Handles of UDP sockets the kernel bound: they reach the guest's own
@@ -276,13 +279,22 @@ export class RelayTcp implements TcpSocketImpl {
     for (const c of this.#connections.values()) {
       if (c.state !== "closed") open++;
     }
-    return { enabled: this.#enabled, open };
+    return { enabled: this.#enabled, open, missed: this.#missed };
   }
 
   /** Turn the network on or off; off also cuts every connection. */
   setEnabled(on: boolean): void {
     this.#enabled = on;
+    this.#missed = false;
     if (!on) this.cutAll();
+    this.changed(this.status());
+  }
+
+  /** A program asked for the network while it was off: tell the page once,
+   * until the network is turned on or off. */
+  miss(): void {
+    if (this.#enabled || this.#missed) return;
+    this.#missed = true;
     this.changed(this.status());
   }
 
@@ -317,7 +329,11 @@ export class RelayTcp implements TcpSocketImpl {
   // The kernel names the local port it allocated (`localPort`); the relay
   // picks its own, which the guest never sees.
   connect(host: string, port: number, _flags: number): number {
-    if (!this.#enabled) return -ENETUNREACH;
+    if (!this.#enabled) {
+      // Only what turning it on would reach.
+      if (this.ports.has(port) && isPublicIpv4(host)) this.miss();
+      return -ENETUNREACH;
+    }
     if (!this.ports.has(port)) return -EACCES;
     if (this.status().open >= MAX_CONNECTIONS) return -EAGAIN;
     const handle = this.#next++;
@@ -632,15 +648,44 @@ export function dnsAnswer(
   return out;
 }
 
+/** Names no public resolver answers: a lookup of one while the network is off
+ * is no reason to offer it. */
+const PRIVATE_NAME =
+  /(^|\.)(local|localhost|internal|intranet|lan|home|test|invalid|arpa)$/i;
+
+export function isPublicName(name: string): boolean {
+  const bare = name.replace(/\.$/, "");
+  return bare.includes(".") && !PRIVATE_NAME.test(bare);
+}
+
+/** Whether `host` is an IPv4 address outside the private, local and reserved
+ * ranges, which the relay refuses. */
+export function isPublicIpv4(host: string): boolean {
+  const parts = host.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !(n >= 0 && n <= 255))) {
+    return false;
+  }
+  const [a, b] = parts;
+  return !(a === 0 || a === 10 || a === 127 || a >= 224 ||
+    (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)));
+}
+
 /** The reply to one DNS message, or `undefined` to drop it. */
 export async function answerDns(
   query: Uint8Array,
   enabled: boolean,
   resolve: (name: string) => Promise<string[]>,
+  /** Told of a lookup of a public name (one with a dot) while off. */
+  missed: () => void = () => {},
 ): Promise<Uint8Array | undefined> {
   const question = parseDnsQuery(query);
   if (question === undefined) return undefined;
-  if (!enabled) return dnsAnswer(query, question, [], RCODE_REFUSED);
+  if (!enabled) {
+    if (question.type === TYPE_A && isPublicName(question.name)) missed();
+    return dnsAnswer(query, question, [], RCODE_REFUSED);
+  }
   // Only A records leave the tab: an AAAA (or any other) question has no
   // answer, which the resolver takes as "no such record of that type".
   if (question.type !== TYPE_A) {
@@ -822,7 +867,12 @@ export class TabNetwork {
     const dns = startDnsServer(
       mk,
       (query) =>
-        answerDns(query, this.tcp.enabled, (name) => this.relay.resolve(name)),
+        answerDns(
+          query,
+          this.tcp.enabled,
+          (name) => this.relay.resolve(name),
+          () => this.tcp.miss(),
+        ),
     );
     this.#writeResolvConf = writeResolvConf;
     if (this.tcp.enabled) writeResolvConf();

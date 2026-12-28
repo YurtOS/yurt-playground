@@ -5,6 +5,8 @@
  * survives a reload. Without this script every section simply shows.
  */
 const DEFAULT_VIEW = "shell";
+/** Names older links use for what is a part of About now. */
+const MOVED: Record<string, string> = { suspend: "snapshots" };
 
 export function mountSidebar(): void {
   const buttons = new Map<string, HTMLButtonElement>();
@@ -24,8 +26,12 @@ export function mountSidebar(): void {
     sections.set(view, [...sections.get(view) ?? [], section]);
   }
   // A view's name, or the id of anything inside one: #partner is in About.
-  const fromHash = () => {
+  const hashName = () => {
     const name = location.hash.slice(1);
+    return MOVED[name] ?? name;
+  };
+  const fromHash = () => {
+    const name = hashName();
     if (sections.has(name)) return name;
     return document.getElementById(name)?.closest<HTMLElement>("[data-view]")
       ?.dataset.view ?? DEFAULT_VIEW;
@@ -35,8 +41,8 @@ export function mountSidebar(): void {
   let wanted = fromHash();
 
   const show = () => {
-    const offered = buttons.get(wanted)?.hidden === false &&
-      sections.has(wanted);
+    // Not every view has a button: the examples and the agent are links.
+    const offered = sections.get(wanted)?.some((section) => !section.hidden);
     const current = offered ? wanted : DEFAULT_VIEW;
     for (const [name, members] of sections) {
       for (const section of members) {
@@ -46,10 +52,16 @@ export function mountSidebar(): void {
     for (const [name, button] of buttons) {
       button.setAttribute("aria-current", String(name === current));
     }
-    // A collapsible section chosen by name is there to be read.
-    for (const shown of sections.get(current) ?? []) {
-      if (shown instanceof HTMLDetailsElement) shown.open = true;
-    }
+  };
+
+  // A part of a view chosen by its name is there to be read: opened if it
+  // folds, and scrolled to (the browser's own scroll ran while it was hidden).
+  const showPart = () => {
+    const name = hashName();
+    const part = document.getElementById(name);
+    if (part === null || sections.has(name)) return;
+    if (part instanceof HTMLDetailsElement) part.open = true;
+    part.scrollIntoView();
   };
 
   // The page hides a section it does not offer here (no agent, no Python): its
@@ -79,7 +91,9 @@ export function mountSidebar(): void {
   addEventListener("hashchange", () => {
     wanted = fromHash();
     show();
+    showPart();
   });
   document.documentElement.dataset.sidebar = "";
   sync();
+  showPart();
 }

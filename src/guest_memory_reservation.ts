@@ -29,12 +29,11 @@
  * collected, or a probe whose every allocation failed) never takes a page
  * below it. *
  * A phone page whose probe stops short of {@link PROBE_LIMIT_BYTES} has a
- * small cap (an iPhone), and its kernel reserves
+ * small cap (an iPhone): on `?memory=512m` its kernel reserves
  * {@link SMALL_CAP_KERNEL_MEMORY_BYTES} instead of the default 1 GiB
  * (yurtos-kernel#4239). The guests are still sized as beside 1 GiB, so the
- * half GiB it gives back is headroom. A tablet (an iPad) keeps the default
- * 1 GiB: the owner's call, iPhone at 512 MiB and iPad at 1 GiB. Which one a
- * page is comes from the page (src/device.ts), since the coordinator Worker
+ * half GiB it gives back is headroom. Without it a phone keeps the default,
+ * as a tablet does (#572). Which one a page is comes from the page (src/device.ts), since the coordinator Worker
  * that plans has no `screen` to tell them apart.
  */
 
@@ -49,8 +48,8 @@ export const MIN_GUEST_MEMORY_RESERVATION_BYTES = 128 * MIB;
 /** The kernel's own shared memory maximum where the tab's cap is large
  *  (the kernel host's default, `DEFAULT_KERNEL_MEMORY_MAXIMUM_BYTES`). */
 export const KERNEL_MEMORY_RESERVATION_BYTES = 1024 * MIB;
-/** The kernel's memory maximum on a phone whose tab's cap is small (an
- *  iPhone, about 4 GiB): half of it goes back to the guests. The phone
+/** The kernel's memory maximum with `?memory=512m` on a phone whose tab's cap
+ *  is small (an iPhone, about 4 GiB): half of it goes back to the guests. The phone
  *  restores the tablet's snapshot, whose kernel uses about 250 MiB of it,
  *  and about 225 MiB after `pkg install python` (yurtos-kernel#4239). The
  *  kernel host passes it on as `HostState.kernelMemoryMaximumBytes`. */

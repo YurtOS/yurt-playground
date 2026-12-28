@@ -8,6 +8,8 @@ import {
   DNS_CACHE_NAMES,
   dnsAnswer,
   INBOX_CAP,
+  isPublicIpv4,
+  isPublicName,
   MAX_CONNECTIONS,
   type NetworkStatus,
   parseDnsQuery,
@@ -249,7 +251,7 @@ Deno.test("relay tcp: a connect, its handshake, and data both ways", async () =>
   // The peer's EOF.
   ws.end();
   assertEquals(tcp.recv(handle, buf, 0), 0);
-  assertEquals(statuses.at(-1), { enabled: true, open: 0 });
+  assertEquals(statuses.at(-1), { enabled: true, open: 0, missed: false });
 });
 
 Deno.test("relay tcp: the relay's refusal is the connect's errno", async () => {
@@ -1103,5 +1105,27 @@ Deno.test("network: the page's private-network check agrees with the relay's", a
     if (isIpv4Net(net) !== relayAccepts(net)) {
       throw new Error(`page and relay disagree on ${JSON.stringify(net)}`);
     }
+  }
+});
+
+Deno.test("the network is offered only for what it would reach", () => {
+  for (const name of ["pypi.org", "a.example", "pypi.org."]) {
+    assertEquals(isPublicName(name), true, name);
+  }
+  for (
+    const name of [
+      "intranet",
+      "printer.local",
+      "1.0.0.10.in-addr.arpa",
+      "x.lan",
+    ]
+  ) {
+    assertEquals(isPublicName(name), false, name);
+  }
+  assertEquals(isPublicIpv4("151.101.0.223"), true);
+  for (
+    const host of ["10.0.0.1", "127.0.0.1", "172.20.1.1", "192.168.1.1", "::1"]
+  ) {
+    assertEquals(isPublicIpv4(host), false, host);
   }
 });

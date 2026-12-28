@@ -133,9 +133,8 @@ export type PlaygroundEnv = {
    * ({@link plannedPlaygroundHostState}). */
   platform?: Platform;
   /** Give the kernel at least the host's default 1 GiB even under a
-   * small cap (src/device.ts fullKernelMemory): a tablet, a phone on
-   * `?memory=1g`, and every Notebook page that restores the desktop's
-   * snapshot. */
+   * small cap (src/device.ts fullKernelMemory): every page but a phone's
+   * home page on `?memory=512m`. */
   fullKernelMemory?: boolean;
   /** The kernel's sha256, once loaded: a later seal records it. */
   kernelSha256?: (sha256: string) => void;
@@ -477,8 +476,8 @@ export function playgroundHostState(
  * {@link playgroundHostState}, on a desktop with
  * {@link DESKTOP_KERNEL_MEMORY_BYTES} unless it `suspends`: the Suspend
  * notebook stores its seals in IndexedDB, which refuses a kernel memory over
- * about 1 GiB. `fullKernelMemory` (a phone on
- * `?memory=1g`): the phone plans as any other device, so its kernel keeps
+ * about 1 GiB. `fullKernelMemory` (a phone
+ * without `?memory=512m`): the phone plans as any other device, so its kernel keeps
  * the default maximum. A desktop page's probe does not wait for its
  * reservations to settle ({@link desktopProbeOptions}).
  */
@@ -503,7 +502,7 @@ export async function plannedPlaygroundHostState(
         { kernelMemoryMaximumBytes: DESKTOP_KERNEL_MEMORY_BYTES }),
     };
   }
-  // A phone on `?memory=1g` plans as any other device does.
+  // A phone plans as any other device does, unless on `?memory=512m`.
   const planned = await plan(
     platform === "phone" && !fullKernelMemory,
     platform === "desktop",

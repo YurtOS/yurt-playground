@@ -3,7 +3,7 @@ import {
   assertNotEquals,
   assertStringIncludes,
 } from "@std/assert";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { reassemblePublished, split } from "../scripts/release-snapshot.ts";
 import { sha256Hex } from "../src/integrity.ts";
@@ -1293,6 +1293,8 @@ async function imageStepFixture(
     kernelUntagged?: boolean;
     /** What the pinned host's release notes say of its binaries. */
     hostNotes?: string;
+    /** A file yurt-sandbox main changed after the pinned host was built. */
+    sandboxChange?: string;
     /** Pass --kernel-only (and no --ports-sha). The kernel's pr commit is
      * then a release of its own, kernel-v0.0.10, unless kernelUntagged. */
     kernelOnly?: boolean;
@@ -1362,6 +1364,8 @@ async function imageStepFixture(
       : source,
   );
   const shas: Record<string, { main: string; pr: string }> = {};
+  // The yurt-sandbox commit the pinned host's release notes name.
+  let builtSandbox = "";
   for (const name of ["ports", "kernel", "sandbox"]) {
     const origin = join(dir, `${name}-origin`);
     await command("git", ["init", "-q", "-b", "main", origin]);
@@ -1378,6 +1382,16 @@ async function imageStepFixture(
         msg,
       );
     await commit(`${name} main`);
+    if (name === "sandbox") {
+      builtSandbox = await git(origin, "rev-parse", "HEAD");
+      if (opts.sandboxChange) {
+        const file = join(origin, opts.sandboxChange);
+        await Deno.mkdir(dirname(file), { recursive: true });
+        await Deno.writeTextFile(file, "changed\n");
+        await git(origin, "add", "-A");
+        await commit("sandbox change");
+      }
+    }
     const main = await git(origin, "rev-parse", "HEAD");
     await git(origin, "checkout", "-qb", "pr");
     await commit(`${name} pr`);
@@ -1502,7 +1516,7 @@ ${
   "release view desktop-host-playground-2026.01.01-bbbbbbb --repo YurtOS/yurt-sandbox --json body --jq .body")
     echo "yurt-desktop-host + yurt-runtime-wasmtime + yurt-aot-precompile ${
       opts.hostNotes ??
-        "built from yurt-sandbox a at yurtos-kernel b, tested against k + playground-image-pinned, by run r."
+        `built from yurt-sandbox ${builtSandbox} at yurtos-kernel b, tested against k + playground-image-pinned, by run r.`
     }";;
   "release view"*) echo ${
       opts.cleanupLookup ?? "release not found"
@@ -1959,15 +1973,79 @@ Deno.test("a kernel-only train stops when the pinned host is of another kernel t
   }
 });
 
+// The paths yurt-sandbox's scripts/repack-desktop-host.sh compares.
 for (
-  const [name, hostNotes] of [
+  const sandboxChange of [
+    "src/main.rs",
+    "vendor/crate/lib.rs",
+    ".cargo/config.toml",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "scripts/build-desktop-host.sh",
+    "scripts/precompile-release-aot.sh",
+  ]
+) {
+  Deno.test(`a kernel-only train stops before its first dispatch when yurt-sandbox's ${sandboxChange} changed since the binaries were built`, async () => {
+    const f = await kernelOnlyTrain({ sandboxChange });
+    try {
+      assertEquals(f.code, 1, f.output);
+      assertStringIncludes(f.output, "yurt-sandbox's sources changed since");
+      assertStringIncludes(f.output, sandboxChange);
+      assertEquals(f.dispatches, []);
+      assertEquals(f.stateLeft, false, "a refused train left its state file");
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
+
+Deno.test("a kernel-only train goes on when yurt-sandbox changed only what the binaries are not built from", async () => {
+  const f = await kernelOnlyTrain({ sandboxChange: "scripts/other.sh" });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertEquals(f.dispatches.length, 2, f.output);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+for (
+  const [name, sha, says] of [
+    ["name no full yurt-sandbox commit", "a", "name no yurt-sandbox commit"],
+    [
+      "name a commit that is not on yurt-sandbox main",
+      "a".repeat(40),
+      "is not in yurt-sandbox main's history",
+    ],
+  ]
+) {
+  Deno.test(`a kernel-only train stops when the notes of the binaries ${name}`, async () => {
+    const f = await kernelOnlyTrain({
+      hostNotes:
+        `built from yurt-sandbox ${sha} at yurtos-kernel b, tested against k + playground-image-pinned, by run r.`,
+    });
+    try {
+      assertEquals(f.code, 1, f.output);
+      assertStringIncludes(f.output, says);
+      assertEquals(f.dispatches, []);
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
+
+for (
+  const [name, hostNotes, says] of [
     [
       "a train that only repacked",
       "of desktop-host-playground-x, repacked for yurtos-kernel b (only the kernel changed), tested against k + playground-image-pinned, by run r.",
+      "is itself a repack",
     ],
     [
       "a CLI of another image than the page's",
       "built from yurt-sandbox a at yurtos-kernel b, tested against k + playground-image-older, by run r.",
+      "for the pinned image",
     ],
   ]
 ) {
@@ -1975,7 +2053,7 @@ for (
     const f = await kernelOnlyTrain({ hostNotes });
     try {
       assertEquals(f.code, 1, f.output);
-      assertStringIncludes(f.output, "for the pinned image");
+      assertStringIncludes(f.output, says);
       assertEquals(f.dispatches, []);
     } finally {
       await f.cleanup();
@@ -5452,6 +5530,8 @@ async function snapshotStep(
     rawPins?: string;
     /** The first run's watch fails after a leg published its release. */
     failFirstWatch?: boolean;
+    /** Only this kind's --check-pin answers `checkExit`; the others pass. */
+    checkExitKind?: string;
   } = {},
 ) {
   const dir = await Deno.makeTempDir({ prefix: "release-snapshot-step-" });
@@ -5554,6 +5634,9 @@ printf 'deno %s\\n' "$*" >> "${log}"
 # The README's snapshot table: the real script rewrites README.md.
 case "$*" in *scripts/snapshot-table.ts*) echo "table of $(git rev-parse --short HEAD)" >> README.md; exit 0;; esac
 code=$(cat "${dir}/deno-exit")
+case "$*" in *"${
+      opts.checkExitKind ? `--kind ${opts.checkExitKind}` : ""
+    }"*) ;; *) code=0;; esac
 [ "$code" = 0 ] || echo "snapshot pin refused: built from k0"
 exit "$code"
 `,
@@ -5723,7 +5806,7 @@ Deno.test("the train dispatches no snapshot capture when the pins keep all five 
   try {
     assertEquals(f.code, 0, f.output);
     assertStringIncludes(f.output, "no snapshot capture dispatched");
-    assertEquals(f.calls, []);
+    assertEquals(f.calls.filter((c) => c.startsWith("gh ")), []);
     assertEquals(await f.commits(), "1");
   } finally {
     await f.cleanup();
@@ -5865,27 +5948,100 @@ Deno.test('a snapshot-pins merge that fails stops the train and pushes nothing, 
   }
 });
 
-Deno.test("a refused captured pin after a recorded snapshot success keeps that step, and a resume refuses again without a dispatch", async () => {
-  const held = {
-    snapshot: heldPin,
-    tabletSnapshot: heldPin,
-    goSnapshot: heldPin,
-    playwrightSnapshot: heldPin,
-    notebookSnapshot: heldPin,
-  };
-  const f = await snapshotStep(held, {
+// All five entries on the branch, one put there by hand after the recorded
+// capture (its release tag has the suffix -2).
+const handReplaced = {
+  snapshot: heldPin,
+  tabletSnapshot: heldPin,
+  goSnapshot: { release: "snapshot-go-2", sha256: "e".repeat(64) },
+  playwrightSnapshot: heldPin,
+  notebookSnapshot: heldPin,
+};
+const captureRecorded = () => ({
+  steps: {
+    snapshot: { dropped: "old" },
+    snapshots: { conclusion: "success", run_id: 77 },
+  },
+});
+
+Deno.test("a resume keeps the five snapshot pins on the branch when each passes --check-pin, not the recorded capture's", async () => {
+  const f = await snapshotStep(handReplaced, { state: captureRecorded() });
+  try {
+    assertEquals(f.code, 0, f.output);
+    assertStringIncludes(f.output, "DONE");
+    // Neither a download of the old capture nor a new dispatch.
+    assertEquals(f.calls.filter((c) => c.startsWith("gh ")), []);
+    const check = "deno run -A scripts/release-snapshot.ts --check-pin";
+    assertEquals(f.calls, [
+      check,
+      `${check} --kind tablet`,
+      `${check} --kind go`,
+      `${check} --kind playwright`,
+      `${check} --kind notebook`,
+    ]);
+    assertEquals((await f.pinsOnBranch()).goSnapshot, handReplaced.goSnapshot);
+    assertEquals(await f.commits(), "1");
+    assertEquals(await f.leftovers(), []);
+    const steps = (await f.state()).steps;
+    assertEquals(steps.snapshot.dropped, null);
+    assertEquals(steps.snapshots.run_id, 77);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+for (
+  const [checkExit, says] of [[3, "built from k0"], [
+    1,
+    "failed (exit 1)",
+  ]] as const
+) {
+  Deno.test(`a resume stops when --check-pin exits ${checkExit} for one snapshot pin on the branch, and does not put the old capture over it`, async () => {
+    const f = await snapshotStep(handReplaced, {
+      state: captureRecorded(),
+      checkExit,
+      checkExitKind: "go",
+    });
+    try {
+      assertEquals(f.code, 1, f.output);
+      assertStringIncludes(f.output, says);
+      assertEquals(f.output.includes("DONE"), false, f.output);
+      assertEquals(f.calls.filter((c) => c.startsWith("gh ")), []);
+      assertEquals(await f.commits(), "1");
+      assertEquals(await f.leftovers(), []);
+      assertEquals((await f.state()).steps.snapshot.dropped, "old");
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
+
+Deno.test("a resume whose branch lacks one snapshot pin takes the recorded capture, and stops when that is refused", async () => {
+  const { goSnapshot: _, ...four } = handReplaced;
+  const f = await snapshotStep(four, {
+    state: captureRecorded(),
     checkExit: 3,
-    state: {
-      steps: {
-        snapshot: { dropped: "old" },
-        snapshots: { conclusion: "success", run_id: 77 },
-      },
-    },
+    checkExitKind: "go",
   });
   try {
     assertEquals(f.code, 1, f.output);
-    assertStringIncludes(f.output, "captured snapshot pin was refused");
+    assertStringIncludes(f.output, "captured goSnapshot pin was refused");
+    assertEquals(await f.commits(), "1");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a refused pin on the branch after a recorded snapshot success keeps that step, and a resume refuses again without a dispatch", async () => {
+  const f = await snapshotStep(handReplaced, {
+    checkExit: 3,
+    state: captureRecorded(),
+  });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "was refused by --check-pin");
     assertStringIncludes(f.output, "new --train");
+    assertStringIncludes(f.output, "takes all five from the capture");
     const steps = (await f.state()).steps;
     assertEquals(steps.snapshots.conclusion, "success");
     assertEquals(steps.snapshots.run_id, 77);
@@ -5900,6 +6056,16 @@ Deno.test("a refused captured pin after a recorded snapshot success keeps that s
     // The reminder stays: nothing was captured into the pins.
     assertEquals(steps.snapshot.dropped, "old");
     assertEquals(await f.commits(), "1");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a refused pin on the branch with no capture recorded says that removing it captures all five", async () => {
+  const f = await snapshotStep(handReplaced, { checkExit: 3 });
+  try {
+    assertEquals(f.code, 1, f.output);
+    assertStringIncludes(f.output, "resume, which captures all five");
   } finally {
     await f.cleanup();
   }
