@@ -173,7 +173,9 @@ releases in it (see [Snapshots](#snapshots)). Undo it in yurt-packages, and see
 that its `mirror.yml` ran after it: that workflow copies main to Cloudflare
 after each Release run and once a day, and can be dispatched. A rolled-back page
 reads the index as it is now, not as it was when the page was built, so try a
-`pkg install` on it after a rollback.
+`pkg install` on it after a rollback. A page from before the packages moved to
+Cloudflare (#591) installs nothing in a sandbox that a later page saved, until
+the page goes forward again.
 
 ## Releasing a train
 

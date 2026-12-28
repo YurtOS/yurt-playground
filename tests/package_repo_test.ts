@@ -253,6 +253,16 @@ Deno.test("package repo: an image or a saved sandbox that names GitHub still get
   assert(trustsRelay(saved));
   assertEquals(browserTrustedRepos(saved, "file:///x/").id, "official");
   assertEquals(relayTrustedRepos(saved), undefined);
+  // Another host's copy, saved at the relay, is not Yurt's.
+  const theirs = "https://git.corp.example/YurtOS/yurt-packages/";
+  const copy = relayTrustedRepos(
+    BOTH.replace("https://pkgs.corp.example/yurt", theirs),
+    theirs,
+  )!;
+  const [first, second] = copy.split("\n\n");
+  const swapped = `${second.trimEnd()}\n\n${first}\n`;
+  assert(!trustsRelay(swapped));
+  assertEquals(browserTrustedRepos(swapped, "file:///x/").id, "official");
   // On another repository's page neither is taken for that one.
   for (const toml of [old, saved]) {
     assertEquals(browserTrustedRepos(toml, "file:///x/", MINE).id, "corp");

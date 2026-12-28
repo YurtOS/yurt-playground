@@ -932,7 +932,7 @@ async function packagesInstall(page: Page): Promise<void> {
   }
   if (!live) {
     const dir = repo ?? PACKAGES_SNAPSHOT;
-    // Nothing reaches GitHub: a file the directory lacks, or any other
+    // Nothing reaches the live repository: a file the directory lacks, or any other
     // request to the host, is a 404.
     // The coordinator Worker fetches the repository: a context route sees
     // a dedicated worker's requests, a page route does not.

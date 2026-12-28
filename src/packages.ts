@@ -68,6 +68,9 @@ export const PKG_RELAY_URL = `http://127.0.0.1:${PKG_RELAY_PORT}/`;
  * packages moved to {@link DEFAULT_PACKAGE_REPO_URL}, and of sandboxes saved
  * then: these two consecutive path segments of a GitHub URL. */
 const TRUSTED_REPO = ["YurtOS", "yurt-packages"];
+/** The address that pages before that move wrote into {@link RELAYED_FROM}. */
+const OLD_PACKAGE_REPO_URL =
+  "https://raw.githubusercontent.com/YurtOS/yurt-packages/main/";
 
 /** The image's `pkg` configuration (yurt-pkg docs/pkg.md, "Trust Inputs"). */
 export const TRUSTED_REPOS_PATH = "/etc/yurt-pkg/trusted-repos.toml";
@@ -362,12 +365,17 @@ function tableById(tables: TomlRepo[], id: string): TomlRepo | undefined {
  * `repoUrl`: a sandbox restored on a page built for another repository
  * keeps that repository's entry there, which is not this one. Otherwise by
  * its URL, the same directory with or without the final `/`. For
- * YurtOS/yurt-packages, its URL on GitHub counts too, in both places. */
+ * YurtOS/yurt-packages, its URL on GitHub counts too: the one older pages
+ * relayed, or an image's, by its path segments. */
 function isPackageRepo(table: TomlRepo, repoUrl: string): boolean {
-  const own = table.values.url ?? "";
-  const url = own === PKG_RELAY_URL ? table.relayedFrom ?? "" : own;
+  const url = table.values.url ?? "";
+  const yurts = repoUrl === DEFAULT_PACKAGE_REPO_URL;
+  if (url === PKG_RELAY_URL) {
+    return table.relayedFrom === repoUrl ||
+      (yurts && table.relayedFrom === OLD_PACKAGE_REPO_URL);
+  }
   if (sameDirectory(url, repoUrl)) return true;
-  if (repoUrl !== DEFAULT_PACKAGE_REPO_URL) return false;
+  if (!yurts) return false;
   const segments = url.split("/");
   return segments.some((segment, i) =>
     segment === TRUSTED_REPO[0] && segments[i + 1] === TRUSTED_REPO[1]
