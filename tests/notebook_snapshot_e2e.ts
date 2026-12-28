@@ -37,6 +37,10 @@ import { Buffer } from "node:buffer";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** A side module with a `dylink.0` section (one table slot) and nothing else:
+ * it loads, and has no `PyInit_broken`. */
+const BROKEN_SO = "AGFzbQEAAAAADwhkeWxpbmsuMAEEAAABAA==";
+
 /** `start`: starts, restarts and the primes cell. `cells`: cells and output
  * across a Suspend, and a newer release. Each opens the notebook itself.
  * layout_test.ts checks that ci.yml runs every one. */
@@ -942,6 +946,38 @@ if (import.meta.main) {
       );
     };
 
+    // Loading a compiled module, even one that fails to import, grows the
+    // process's function table, which no image carries. The panel says so in
+    // words a visitor can act on, and what it says to do works.
+    const refusedAfterImport = async () => {
+      await runSecond(
+        `import base64, sys
+open("/tmp/broken.so", "wb").write(base64.b64decode("${BROKEN_SO}"))
+sys.path.insert(0, "/tmp")
+try:
+    import broken
+except ImportError as e:
+    print("import failed:", type(e).__name__)`,
+      );
+      await secondPrints("import failed", "the broken module's import");
+      await cellEnds(1);
+      await panelButton("suspend").click();
+      await panelSays("not suspended: this Python");
+      const said = await page.locator(".yurt-snapshot-status").innerText();
+      if (!/compiled module/.test(said) || /pid|sealable|table/.test(said)) {
+        fail(`a Suspend after a failed import says: ${said}`);
+      }
+      await restartNow();
+      await waitForPanelState(page, "booting", 10_000);
+      await waitForPanelState(page, "running", 120_000);
+      await runSecond("print('after', 6 * 7)");
+      await secondPrints("after 42", "no cell runs after the Restart");
+      await suspendNow();
+      await panelButton("resume").click();
+      await waitForPanelState(page, "running", 60_000);
+      console.log(`notebook snapshot e2e: after a failed import: ${said}`);
+    };
+
     const restartSuspended = async () => {
       await runSecond("before = 1; print('set', before)");
       await secondPrints("set 1", "the cell before the Suspend");
@@ -1259,6 +1295,7 @@ print("cell " + "ended")`;
         longOutputReopened,
         tooBig,
         failedResume,
+        refusedAfterImport,
         restartSuspended,
         failedRestart,
       ]

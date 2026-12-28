@@ -71,6 +71,7 @@ import {
   memoryRefusedMessage,
   watchGuestMemoryRefusals,
 } from "./memory_refused.ts";
+import { notStored, suspendRefusal } from "./suspend_refusal.ts";
 import { installCoordinatorWorkerProxy } from "./page_worker_bridge.ts";
 import { playgroundGuestPortIsDirect } from "./guest_port_policy.ts";
 import {
@@ -796,7 +797,7 @@ async function sealOnce(): Promise<void> {
       indexVersion: setIndexVersion,
       attachments: { cells: structuredClone(cells) },
     }, recordKey);
-    await storeInFlight;
+    await storeInFlight.catch(notStored);
     // A Suspend waiting for this seal, or a restart that took its guest, has
     // the panel say so.
     if (!suspending && live === current) {
@@ -809,11 +810,8 @@ async function sealOnce(): Promise<void> {
     // Not under a waiting Suspend, which says itself how it ends, nor of a
     // guest a restart has killed.
     if (!suspending && live === current) {
-      status(
-        `seal skipped: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
+      console.warn("[notebook] not stored this time:", error);
+      status(`not stored: ${suspendRefusal(error, current.process.pid)}`);
     }
   } finally {
     storeInFlight = undefined;
@@ -1381,7 +1379,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
       indexVersion: setIndexVersion,
       attachments: { cells: structuredClone(cells) },
     }, recordKey);
-    await storeInFlight;
+    await storeInFlight.catch(notStored);
     if (live !== current) return;
     forgotten = false;
     live = undefined;
@@ -1399,7 +1397,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
     if (live !== current) return;
     // Still live: read its pty again.
     current.stopPump = pumpPtyMaster(current.mk, current.pty, onGuestOutput);
-    const reason = error instanceof Error ? error.message : String(error);
+    console.warn("[notebook] not suspended:", error);
     // In the state, not as an "error" message: that one says the kernel
     // failed, and the page would give up on it.
     post({
@@ -1407,11 +1405,9 @@ async function sealAndTearDown(current: Live): Promise<void> {
       snapshot: {
         state: "running",
         restoredFrom,
-        notSuspended: `not suspended: ${reason}` +
-          (/timed out/.test(reason)
-            ? ". A cell can be suspended when it prints, sleeps or ends; " +
-              "try again then."
-            : ""),
+        notSuspended: `not suspended: ${
+          suspendRefusal(error, current.process.pid)
+        }`,
       },
     });
   } finally {
