@@ -28,7 +28,7 @@ What you can use today.
 - **A ready sandbox in seconds, on every device.** Since 2026-10-29 the page
   restores a snapshot of a booted sandbox made for its device instead of booting
   and installing: a desktop browser gets the shell, Python and Jupyter (a prompt
-  in about 4 s, Jupyter in about 7 s once the 65.0 MB snapshot is downloaded;
+  in about 4 s, Jupyter in about 7 s once the 70.3 MB snapshot is downloaded;
   see [Benchmarks](BENCHMARKS.md)), a tablet or phone the shell and Python. The
   first visit downloads the snapshot once; later visits take it from the
   browser's cache. `?snapshot=0` boots the slim image instead.
@@ -144,10 +144,10 @@ Bigger directions. Each needs design work, and the order is not fixed.
 - **More of the playground on tablets and phones.** iPad and iPhone browsers
   limit the processes and memory one tab can use, which is why a long shell
   session can still run out of memory
-  ([#200](https://github.com/YurtOS/yurt-playground/issues/200)). Tablets now
-  run the Notebook and JupyterLab from the desktop's snapshot, in a sandbox of
-  their own beside a 1 GiB kernel, but not Jupyter on the home page next to the
-  shell; phones run Jupyter only on `?memory=1g`. The goal is both by default.
+  ([#200](https://github.com/YurtOS/yurt-playground/issues/200)). Tablets and
+  phones now run the Notebook and JupyterLab from the desktop's snapshot, in a
+  sandbox of their own beside a 1 GiB kernel, but not Jupyter on the home page
+  next to the shell. The goal is both.
 - **Ctrl-C for CPU-bound Python.** Ctrl-C and `kill -INT` reaching a Python
   program that is busy computing, so `KeyboardInterrupt` works.
 - **A faster JavaScript engine (experimental).** Node on Yurt runs
@@ -182,16 +182,15 @@ Bigger directions. Each needs design work, and the order is not fixed.
   it are written to disk at sync points (an explicit `sync`, or when the sandbox
   stops). Host folders you mount are on disk directly.
 - **Tablets and phones run the shell and Python** on the home page, with no
-  Jupyter there, and an agent whose model runs on OpenRouter. A tablet's
-  Notebook and JupyterLab pages restore the desktop's snapshot in a sandbox of
-  their own; a phone's start no sandbox unless the URL says `?memory=1g`.
+  Jupyter there, and an agent whose model runs on OpenRouter. Their Notebook and
+  JupyterLab pages restore the desktop's snapshot in a sandbox of their own.
 - **Go is a package, not part of the image.** Go programs run on one thread, and
   signals reach them only between system calls; in the browser the first
   `go build` takes about 17 minutes.
 - **Gemini CLI is slow to start the first time in the browser**, after it is
   installed; it starts faster in the desktop app.
-- **The first visit downloads a lot**: a 65.0 MB snapshot with Python and
-  Jupyter on a desktop, and a 64.7 MB snapshot with Python on a tablet or phone,
+- **The first visit downloads a lot**: a 70.3 MB snapshot with Python and
+  Jupyter on a desktop, and a 52.1 MB snapshot with Python on a tablet or phone,
   each plus the kernel (13.4 MB as a file). A later visit takes them from the
   browser's cache.
 

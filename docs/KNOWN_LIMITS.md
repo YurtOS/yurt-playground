@@ -54,17 +54,20 @@ it applies to and links its issue when one is public. What does work is in the
 - **A saved sandbox loads only where it was saved.** _Load sandbox_ takes a file
   saved in the same browser by the same playground release; after a playground
   update, files saved before it are refused, by name, and nothing changes.
-- **The first visit is a large download.** A desktop browser downloads a 65.0 MB
+- **The first visit is a large download.** A desktop browser downloads a 70.3 MB
   snapshot with Python and Jupyter, plus the kernel (3 MB compressed), and a
-  tablet or phone a 64.7 MB snapshot on the home page, plus the kernel; a
-  tablet's Notebook and JupyterLab pages restore the desktop snapshot instead.
-  Go's environment (`?env=go`) downloads a 105.1 MB snapshot. Later visits load
-  these from the browser's cache.
+  tablet or phone a 52.1 MB snapshot on the home page, plus the kernel; their
+  Notebook and JupyterLab pages restore the desktop snapshot instead. Go's
+  environment (`?env=go`) downloads a 102.3 MB snapshot. Later visits load these
+  from the browser's cache.
 - **Firefox is not supported.** Use Chrome or Edge on a desktop, or Safari on a
   Mac, iPhone or iPad.
 - **Tablets and phones have little memory for one tab.**
-  - A phone gets no Jupyter by default: its kernel gets 512 MiB, and
-    `?memory=1g` raises that to what a tablet gets.
+  - A phone's Notebook and JupyterLab pages were tried on an iPhone with 6 GB or
+    more, not yet on one with 4 GB or less. Where the browser closes the page
+    while Python starts, the next load says so. `?memory=512m` gives a phone's
+    home page a smaller kernel, which leaves room for more programs
+    ([#572](https://github.com/YurtOS/yurt-playground/issues/572)).
   - On a tablet or phone, an install whose downloads add up to more than 16 MiB
     is refused (256 MiB elsewhere). Even a 72 KiB install can fail with "Out of
     memory" on the tablet snapshot

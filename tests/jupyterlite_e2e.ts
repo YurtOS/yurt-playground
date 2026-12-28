@@ -2,8 +2,9 @@
  * Browser acceptance for the Jupyter Notebook interface: the JupyterLite
  * frontend at /jupyter/ drives the real ipykernel inside the sandbox through
  * the Yurt kernel plugin. Also checks the home page's gating: a phone gets
- * the choices plus a note, its Notebook page boots no sandbox, and a page served without COOP/COEP lands on the
- * unsupported page. And that output runs no script in the page's origin
+ * the choices plus a note and starts both notebooks' kernels (or says why the
+ * browser cut the last start off), and a page served without COOP/COEP lands on
+ * the unsupported page. And that output runs no script in the page's origin
  * (yurt-sandbox#382): neither a guest's `display(Javascript(...))` nor the
  * stored outputs of a supplied notebook whose cells claim to be trusted.
  * And that HTML output cannot navigate or restyle the page: it renders in a
@@ -25,7 +26,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureBundle } from "../scripts/serve.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
-import { BRIDGE_STATUS_ID, PHONE_REFUSAL } from "../src/bridge_status.ts";
+import {
+  BRIDGE_STATUS_ID,
+  PHONE_CUT_OFF,
+  phoneBootKey,
+} from "../src/bridge_status.ts";
 import { watchCspViolations } from "./csp_watch.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -915,60 +920,61 @@ if (import.meta.main) {
       fail(`a phone's home page is platform ${phonePlatform}, not phone`);
     }
     phoneCsp();
-    // Its Notebook link leads to a page that boots no sandbox there (both
-    // kernels need Python) and says why, `?start-anyway` or not.
-    const coordinators: string[] = [];
+    // Its Notebook pages start their kernels there as on any device: the
+    // ipykernel's coordinator, and the Suspend/Resume notebook's own.
+    const kernels: string[] = [];
     phone.on("request", (request) => {
-      if (/\/(coordinator|notebook_kernel)\.bundle\.js$/.test(request.url())) {
-        coordinators.push(request.url());
-      }
+      const kernel = /\/(coordinator|notebook_kernel)\.bundle\.js$/.exec(
+        request.url(),
+      );
+      if (kernel) kernels.push(kernel[1]);
     });
+    const startedKernel = async (kernel: string) => {
+      for (
+        const until = Date.now() + 60_000;
+        !kernels.includes(kernel) && Date.now() < until;
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      return kernels.includes(kernel);
+    };
+    for (
+      const [notebook, kernel] of [
+        ["suspend-resume.ipynb", "notebook_kernel"],
+        ["welcome.ipynb", "coordinator"],
+      ]
+    ) {
+      await phonePage.goto(
+        `${server.url}/jupyter/notebooks/index.html?path=${notebook}`,
+        { waitUntil: "load" },
+      );
+      if (!await startedKernel(kernel)) {
+        fail(`a phone's ${notebook} started nothing`);
+      }
+    }
+    // A tab the browser closed while the kernel was starting is loaded again
+    // with the boot still marked: that load says why and starts nothing.
+    await phonePage.goto(`${server.url}/`, { waitUntil: "load" });
+    // Leaving a page while its kernel starts, as just now, is no cut-off.
+    const left = await phonePage.evaluate((key) => {
+      const mark = sessionStorage.getItem(key);
+      sessionStorage.setItem(key, "1");
+      return mark;
+    }, phoneBootKey("ipykernel"));
+    if (left !== null) fail("a phone page left mid-start counts as cut off");
+    kernels.length = 0;
     await phonePage.goto(
-      `${server.url}/jupyter/notebooks/index.html?path=welcome.ipynb&start-anyway`,
+      `${server.url}/jupyter/notebooks/index.html?path=welcome.ipynb`,
       { waitUntil: "load" },
     );
     await phonePage.waitForFunction(
       (want) =>
         document.querySelector("[data-testid=yurt-bridge-status]")
           ?.textContent === `Yurt sandbox: ${want}`,
-      PHONE_REFUSAL,
+      PHONE_CUT_OFF,
       { timeout: 60_000 },
     );
-    if (coordinators.length > 0) {
-      fail(`a phone's Notebook page started a sandbox: ${coordinators}`);
-    }
-    // On `?memory=1g` the home page carries the ask on to its links, and
-    // the Notebook page boots, as a tablet's does: no refusal, and the
-    // coordinator that restores the desktop's snapshot is fetched.
-    await phonePage.goto(`${server.url}/?memory=1g`, { waitUntil: "load" });
-    const carried = await phonePage.getByTestId("choose-notebook")
-      .getAttribute("href");
-    if (
-      carried === null ||
-      new URL(carried, server.url).searchParams.get("memory") !== "1g"
-    ) {
-      fail(`a phone's Notebook link on ?memory=1g is ${carried}`);
-    }
-    await phonePage.goto(
-      `${server.url}/jupyter/notebooks/index.html?path=welcome.ipynb&memory=1g`,
-      { waitUntil: "load" },
-    );
-    for (
-      const until = Date.now() + 60_000;
-      coordinators.length === 0 && Date.now() < until;
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    if (coordinators.length === 0) {
-      fail("a phone's Notebook page on ?memory=1g started no sandbox");
-    }
-    const refusal = await phonePage.evaluate(() =>
-      document.querySelector("[data-testid=yurt-bridge-status]")
-        ?.textContent ?? ""
-    );
-    if (refusal.includes("do not run on phones")) {
-      fail(`a phone's Notebook page on ?memory=1g refused: ${refusal}`);
-    }
+    if (kernels.length > 0) fail(`a cut-off phone page started ${kernels}`);
     await phone.close();
 
     // A page served without COOP/COEP is the one thing that cannot work: the

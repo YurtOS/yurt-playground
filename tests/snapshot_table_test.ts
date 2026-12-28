@@ -51,7 +51,7 @@ Deno.test("the snapshot table names each kind, and says when one is not pinned",
   );
   assertStringIncludes(
     table,
-    "| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad), and on a phone with `?memory=1g` | not pinned",
+    "| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone | not pinned",
   );
   assertStringIncludes(
     table,

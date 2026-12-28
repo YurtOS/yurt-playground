@@ -7,7 +7,7 @@
  * (src/memory_refused.ts): progress while the sandbox boots, gone once the
  * kernel answers, and a failure kept on screen.
  */
-import { deviceClass, fullKernelMemory, memoryParam } from "./device.ts";
+import { deviceClass } from "./device.ts";
 import { PYTHON_INSTALL, PYTHON_MISSING_TEXT } from "./notebook.ts";
 
 export const BRIDGE_STATUS_ID = "yurt-bridge-status";
@@ -82,26 +82,59 @@ export function showBridgeState(doc: Document, state: BridgeState): void {
   line.textContent = text ?? "";
 }
 
-/** Why the Notebook and JupyterLab pages boot nothing on a phone. */
-export const PHONE_REFUSAL =
-  "the Notebook and JupyterLab do not run on phones: a phone tab has too " +
-  "little memory for Python. Use a desktop browser, a tablet, the desktop " +
-  "app or the command line; the home page runs the shell here. To try " +
-  "anyway, with the 1 GiB kernel a tablet gets, add ?memory=1g to the URL.";
+/** What a phone's Notebook page says after the browser closed the tab while
+ * its kernel was starting. */
+export const PHONE_CUT_OFF =
+  "the browser closed this page while Python was starting: this phone's tab " +
+  "has too little memory for it. Close other tabs and reload to try once " +
+  "more, or use a desktop browser, a tablet, the desktop app or the command " +
+  "line; the home page runs the shell here.";
+
+/** Where a phone's Notebook page remembers that its kernel (`kernel`, one of
+ * the two bridges) is starting. */
+export function phoneBootKey(kernel: "ipykernel" | "snapshot"): string {
+  return `yurt-notebook-booting-${kernel}`;
+}
 
 /**
- * On a phone, say why there is no kernel and throw, before any sandbox
- * boots: both kernels need Python, and installing it ran an iPhone tab out
- * of memory for new processes. There is no `?start-anyway` here, since
- * without Python these pages have nothing to run; `?memory=1g` (`asked`)
- * runs them as on a tablet (src/device.ts fullKernelMemory).
+ * Before a phone's Notebook page boots a sandbox. A phone's browser that runs
+ * out of memory closes the tab and loads it again, which would start the same
+ * boot and end the same way. So the boot is remembered until it is over, and
+ * the load after one that never ended says why and throws instead; the load
+ * after that tries again. Leaving or reloading on purpose fires `pagehide`,
+ * which a closed tab does not. Returns what to call once the kernel is ready
+ * or its boot failed. Any other device: nothing is remembered.
  */
-export function refuseOnPhone(
+export function guardPhoneBoot(
   doc: Document,
+  kernel: "ipykernel" | "snapshot",
   device: ReturnType<typeof deviceClass> = deviceClass(),
-  asked: string | null = memoryParam(),
-): void {
-  if (fullKernelMemory(device, asked)) return;
-  showBridgeState(doc, { state: "error", text: PHONE_REFUSAL });
-  throw new Error(PHONE_REFUSAL);
+  storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem"> = () =>
+    sessionStorage,
+  onLeave: (leave: () => void) => void = (leave) =>
+    globalThis.addEventListener("pagehide", leave),
+): () => void {
+  if (device !== "phone") return () => {};
+  const key = phoneBootKey(kernel);
+  const over = () => {
+    try {
+      storage().removeItem(key);
+    } catch {
+      // Storage blocked: nothing was remembered.
+    }
+  };
+  let cutOff = false;
+  try {
+    cutOff = storage().getItem(key) !== null;
+    storage().setItem(key, "1");
+  } catch {
+    // Storage blocked: the kernel still boots, a cut-off boot is unexplained.
+  }
+  if (cutOff) {
+    over();
+    showBridgeState(doc, { state: "error", text: PHONE_CUT_OFF });
+    throw new Error(PHONE_CUT_OFF);
+  }
+  onLeave(over);
+  return over;
 }

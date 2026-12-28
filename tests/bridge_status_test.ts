@@ -2,8 +2,8 @@ import { assert, assertEquals, assertThrows } from "@std/assert";
 import {
   BRIDGE_STATUS_ID,
   describeBridgeState,
-  PHONE_REFUSAL,
-  refuseOnPhone,
+  guardPhoneBoot,
+  PHONE_CUT_OFF,
   showBridgeState,
 } from "../src/bridge_status.ts";
 import { PYTHON_INSTALL, PYTHON_MISSING_TEXT } from "../src/notebook.ts";
@@ -91,9 +91,9 @@ Deno.test("lite_bridge shows every state the coordinator posts", () => {
   );
   for (
     const shown of [
-      /msg\.type === "python-missing"\) \{[^]*?show\(\{ state: "python-missing", error: msg\.error \}\);\s*rejectReady\(/,
+      /msg\.type === "python-missing"\) \{[^]*?show\(\{ state: "python-missing", error: msg\.error \}\);\s*bootOver\(\);\s*rejectReady\(/,
       /msg\.type === "error"\) \{[^}]*show\(\{ state: "error", text: msg\.message \}\);/,
-      /show\(\{ state: "ready" \}\);\s*resolveReady\(\);/,
+      /show\(\{ state: "ready" \}\);\s*bootOver\(\);\s*resolveReady\(\);/,
       /worker\.onerror = [^}]*show\(\{ state: "error"/,
     ]
   ) {
@@ -131,43 +131,66 @@ Deno.test("a failed Python install says why and how to try again", () => {
   );
 });
 
-Deno.test("the Notebook pages boot nothing on a phone, and say why", () => {
-  // A desktop or tablet goes on to boot: no line, no throw.
-  for (const device of ["desktop", "tablet"] as const) {
-    const { doc, body } = fakeDocument();
-    refuseOnPhone(doc, device);
-    assertEquals(body.length, 0, device);
-  }
+/** A `sessionStorage` over a map, and the page's `pagehide`. */
+function fakeStorage() {
+  const kept = new Map<string, string>();
+  let leave = () => {};
+  return {
+    kept,
+    storage: () => ({
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
+    }),
+    onLeave: (listener: () => void) => {
+      leave = listener;
+    },
+    leave: () => leave(),
+  };
+}
+
+Deno.test("a phone's Notebook boots; after a boot the browser cut off it says why, once", () => {
   const { doc, body } = fakeDocument();
-  assertThrows(() => refuseOnPhone(doc, "phone"), Error, PHONE_REFUSAL);
+  const s = fakeStorage();
+  const boot = () =>
+    guardPhoneBoot(doc, "ipykernel", "phone", s.storage, s.onLeave);
+  boot();
+  assertEquals(body.length, 0);
+  // The tab was closed and loaded again: no second boot at once.
+  assertThrows(boot, Error, PHONE_CUT_OFF);
   const [line] = body;
   assertEquals(line.dataset.state, "error");
   assertEquals(line.attributes.get("role"), "alert");
-  assertEquals(line.textContent, `Yurt sandbox: ${PHONE_REFUSAL}`);
-  assert(/desktop browser/.test(line.textContent));
-  assert(/the home page runs the shell here/.test(line.textContent));
-  assert(/\?memory=1g/.test(line.textContent));
+  assertEquals(line.textContent, `Yurt sandbox: ${PHONE_CUT_OFF}`);
+  // The next load tries again.
+  boot();
 });
 
-Deno.test("on ?memory=1g a phone's Notebook pages boot, as a tablet's do", () => {
-  for (const asked of ["1g", "1G"]) {
-    const { doc, body } = fakeDocument();
-    refuseOnPhone(doc, "phone", asked);
-    assertEquals(body.length, 0, asked);
+Deno.test("a boot that ended, or a page left on purpose, is no cut-off boot", () => {
+  const { doc, body } = fakeDocument();
+  const s = fakeStorage();
+  const boot = () =>
+    guardPhoneBoot(doc, "snapshot", "phone", s.storage, s.onLeave);
+  boot()();
+  boot();
+  s.leave();
+  assertEquals(s.kept.size, 0);
+  boot();
+  // The page's other kernel has a boot of its own.
+  guardPhoneBoot(doc, "ipykernel", "phone", s.storage, s.onLeave);
+  assertEquals(body.length, 0);
+});
+
+Deno.test("no other device remembers a boot, and blocked storage stops none", () => {
+  const { doc, body } = fakeDocument();
+  for (const device of ["desktop", "tablet"] as const) {
+    const s = fakeStorage();
+    guardPhoneBoot(doc, "ipykernel", device, s.storage, s.onLeave);
+    assertEquals(s.kept.size, 0, device);
   }
-  // Any other value is no ask.
-  for (const asked of [null, "512m", "2g", ""]) {
-    const { doc } = fakeDocument();
-    assertThrows(
-      () => refuseOnPhone(doc, "phone", asked),
-      Error,
-      PHONE_REFUSAL,
-    );
-  }
-  // A tablet boots with it or without.
-  for (const asked of [null, "1g"]) {
-    const { doc, body } = fakeDocument();
-    refuseOnPhone(doc, "tablet", asked);
-    assertEquals(body.length, 0);
-  }
+  const blocked = () => {
+    throw new Error("storage is blocked");
+  };
+  guardPhoneBoot(doc, "ipykernel", "phone", blocked, () => {})();
+  assertEquals(body.length, 0);
 });

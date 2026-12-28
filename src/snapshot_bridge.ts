@@ -6,13 +6,8 @@
  * Bundled to `public/snapshot-bridge.js` and imported by the `jupyterlite/`
  * extension at runtime for the `yurt-snapshot` kernelspec.
  */
-import { refuseOnPhone } from "./bridge_status.ts";
-import {
-  deviceClass,
-  fullKernelMemory,
-  memoryParam,
-  notebookPlanPlatform,
-} from "./device.ts";
+import { guardPhoneBoot } from "./bridge_status.ts";
+import { deviceClass, notebookPlanPlatform } from "./device.ts";
 import { mountMemoryRefusedBanner } from "./memory_refused.ts";
 import { attachGuestWorkerFactory } from "./page_worker_bridge.ts";
 import type { JupyterMessage } from "./jupyter_protocol.ts";
@@ -72,7 +67,7 @@ export function startSnapshotKernel(
   workerUrl = siteUrl("./notebook_kernel.bundle.js"),
 ): SnapshotKernelBridge {
   if (bridge !== undefined) return bridge;
-  refuseOnPhone(document);
+  const bootOver = guardPhoneBoot(document, "snapshot");
   const worker = new Worker(workerUrl);
   watchServerSession(worker);
   attachGuestWorkerFactory(worker);
@@ -106,10 +101,12 @@ export function startSnapshotKernel(
       case "error":
         for (const listener of statusListeners) listener(msg.message);
         for (const listener of errorListeners) listener(msg.message);
+        bootOver();
         rejectReady(new Error(msg.message));
         return;
       case "notebook-ready":
       case "jupyter-restarted":
+        bootOver();
         resolveReady();
         return;
       case "jupyter-message":
@@ -138,13 +135,16 @@ export function startSnapshotKernel(
   worker.onerror = (event) => {
     const message = event.message || "notebook kernel worker failed";
     for (const listener of errorListeners) listener(message);
+    bootOver();
     rejectReady(new Error(message));
   };
   worker.postMessage({
     type: "start",
     isolated: globalThis.crossOriginIsolated === true,
-    // A tablet's kernel, and a phone's on `?memory=1g`, keep 1 GiB.
-    fullKernelMemory: fullKernelMemory(deviceClass(), memoryParam()),
+    // 1 GiB on every device, a phone included: this sandbox is one Python
+    // process, restored from the ready image, and an iPhone ran, suspended
+    // and resumed it so (#572).
+    fullKernelMemory: true,
     platform: notebookPlanPlatform(deviceClass()),
     notebook: new URLSearchParams(location.search).get("path") ?? "",
   });

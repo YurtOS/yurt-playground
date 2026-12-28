@@ -157,7 +157,7 @@ type ToWorker =
     // (src/guest_memory_reservation.ts).
     platform?: Platform;
     // The kernel gets at least the default 1 GiB even under a small cap
-    // (src/device.ts fullKernelMemory): a tablet, a phone on `?memory=1g`,
+    // (src/device.ts fullKernelMemory): every page but a phone's home page on `?memory=512m`,
     // a Notebook page restoring the desktop's snapshot.
     fullKernelMemory?: boolean;
     // `?snapshot=1`: restore the sealed sandbox (src/sandbox_snapshot.ts)

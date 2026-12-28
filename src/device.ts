@@ -3,8 +3,8 @@
  * runs the shell only, restoring the tablet's snapshot (python alone, no
  * Jupyter). A tablet's Notebook and JupyterLab pages run Jupyter from the
  * desktop's snapshot, in a sandbox of their own with a 1 GiB kernel (a
- * desktop's has more: src/guest_memory_reservation.ts); a phone's boot
- * nothing unless `?memory=1g` ({@link fullKernelMemory}).
+ * desktop's has more: src/guest_memory_reservation.ts), and so do a phone's
+ * ({@link notebookStart}).
  *
  * iPadOS Safari reports a Mac, at any width (a 13" iPad in landscape is
  * wider than many laptops). An iPad reports 5 touch points, a Mac 0
@@ -229,14 +229,10 @@ export function withEnv(href: string, env: Env): string {
   return url.href;
 }
 
-/** `?memory=` (case aside): `1g` gives a phone's page what a tablet's has
- * ({@link fullKernelMemory}); anything else, or none, changes nothing. */
+/** `?memory=` (case aside): `512m` gives a phone's home page the smaller
+ * kernel ({@link fullKernelMemory}), which leaves the tab's memory for more
+ * programs; anything else, or none, changes nothing. */
 export const MEMORY_PARAM = "memory";
-
-/** Whether `?memory=` (`asked`) asks for the 1 GiB kernel. */
-export function largeMemoryAsked(asked: string | null | undefined): boolean {
-  return asked?.toLowerCase() === "1g";
-}
 
 /** `?memory=` in `href`, or null when it has none (or there is no URL). */
 export function memoryParam(
@@ -248,42 +244,37 @@ export function memoryParam(
 }
 
 /**
- * Whether a page running as `platform` gives its kernel the kernel host's
- * default 1 GiB maximum or more (DESKTOP_KERNEL_MEMORY_BYTES). A desktop and
- * a tablet always do: an iPad's Notebook ran numpy beside a 1 GiB
- * kernel. A phone's kernel takes the smaller maximum an iPhone tab's cap
- * leaves room for
- * (src/guest_memory_reservation.ts SMALL_CAP_KERNEL_MEMORY_BYTES) and runs
- * no Jupyter, unless `?memory=1g` (`asked`) says to try what a tablet runs.
+ * Whether the home page running as `platform` gives its kernel the kernel
+ * host's default 1 GiB maximum or more (DESKTOP_KERNEL_MEMORY_BYTES). Every
+ * device does (an iPhone ran Python and Jupyter beside a 1 GiB kernel, #572),
+ * but a phone on `?memory=512m` (`asked`): its kernel takes the smaller
+ * maximum (src/guest_memory_reservation.ts SMALL_CAP_KERNEL_MEMORY_BYTES),
+ * which leaves room for more programs under a small cap. The Notebook pages
+ * run a sandbox of their own with 1 GiB on every device
+ * ({@link notebookStart}).
  */
 export function fullKernelMemory(
   platform: Platform,
   asked: string | null | undefined,
 ): boolean {
-  return platform !== "phone" || largeMemoryAsked(asked);
+  return platform !== "phone" || asked?.toLowerCase() !== "512m";
 }
 
 /**
  * What the Notebook and JupyterLab pages (src/lite_bridge.ts) ask the
- * coordinator for on `device`, given `?memory=` (`asked`): wherever they
- * run Jupyter in the tab ({@link fullKernelMemory}), the desktop's snapshot,
- * which holds the Python set and the Jupyter kernel, with no fallback to
- * the image (installing them took a minute or more on every visit, and on
- * an iPad the install ran the tab out of memory) and at least the
- * 1 GiB default for the kernel. A phone without `?memory=1g`, and the desktop
- * app (`nativeApp`, whose sandbox is native), ask for none of it.
+ * coordinator for: the desktop's snapshot, which holds the Python set and the
+ * Jupyter kernel, with no fallback to the image (installing them took a
+ * minute or more on every visit, and on an iPad and an iPhone the install ran
+ * the tab out of memory), and at least the 1 GiB default for the kernel. The
+ * desktop app (`nativeApp`, whose sandbox is native) asks for none of it.
  */
-export function notebookStart(
-  device: Platform,
-  asked: string | null | undefined,
-  nativeApp: boolean,
-): {
+export function notebookStart(nativeApp: boolean): {
   snapshot?: "restore";
   snapshotKind?: "desktop";
   snapshotRequired?: true;
   fullKernelMemory?: true;
 } {
-  if (nativeApp || !fullKernelMemory(device, asked)) return {};
+  if (nativeApp) return {};
   return {
     snapshot: "restore",
     snapshotKind: "desktop",
@@ -299,17 +290,4 @@ export function notebookStart(
  * default maximum there rather than the small cap's. */
 export function notebookPlanPlatform(device: Platform): Platform | undefined {
   return device === "desktop" ? "desktop" : undefined;
-}
-
-/** `href` with `?memory=1g` set when `asked` asks for it, every other
- * parameter and the fragment kept: the home page's Notebook and JupyterLab
- * links carry it on. */
-export function withMemory(
-  href: string,
-  asked: string | null | undefined,
-): string {
-  if (!largeMemoryAsked(asked)) return href;
-  const url = new URL(href);
-  url.searchParams.set(MEMORY_PARAM, "1g");
-  return url.href;
 }
