@@ -20,7 +20,7 @@ import {
   JupyterFrontEndPlugin,
 } from "@jupyterlab/application";
 import { INotebookTracker, NotebookActions } from "@jupyterlab/notebook";
-import type { KernelMessage } from "@jupyterlab/services";
+import type { Contents, KernelMessage } from "@jupyterlab/services";
 import { IKernel, IKernelClient, IKernelSpecs } from "@jupyterlite/services";
 import { ISignal, Signal } from "@lumino/signaling";
 import { outputFramePlugin } from "./output_frame";
@@ -71,6 +71,9 @@ type SnapshotState =
   }
   | { state: "resuming" };
 
+/** A cell of a notebook file; older formats give it no id. */
+type SavedCell = { id?: string; source: string | string[] };
+
 /** Shape of `snapshot-bridge.js` (see `src/snapshot_bridge.ts`). */
 type SnapshotKernelBridge = PlaygroundKernelBridge & {
   /** The worker's failures; absent from a bridge older than it. */
@@ -83,8 +86,17 @@ type SnapshotKernelBridge = PlaygroundKernelBridge & {
   onSnapshot(listener: (state: SnapshotState) => void): () => void;
   readonly snapshot: SnapshotState;
   readonly pendingCell:
-    | { code: string; executionCount: number; notebook?: string }
+    | {
+      code: string;
+      executionCount: number;
+      notebook?: string;
+      cellId?: string;
+    }
     | undefined;
+  holdsPendingCell(
+    path: string,
+    savedCells: (path: string) => Promise<SavedCell[]>,
+  ): Promise<boolean>;
 };
 
 type BridgeModule = {
@@ -276,8 +288,10 @@ class YurtKernel implements IKernel {
   constructor(
     options: IKernel.IOptions,
     start: () => Promise<PlaygroundKernelBridge | SnapshotKernelBridge>,
-    /** The path of the notebook this kernel is for, once it has one. */
-    private _notebook: () => string | undefined = () => undefined,
+    /** Adds to a request which notebook it is from. */
+    private _address: (
+      msg: KernelMessage.IMessage,
+    ) => Promise<KernelMessage.IMessage> = (msg) => Promise.resolve(msg),
   ) {
     this._id = options.id;
     this._name = options.name;
@@ -419,6 +433,7 @@ class YurtKernel implements IKernel {
     const b = this._bridge!;
     const generation = this._generation;
     await b.ready;
+    msg = await this._address(msg);
     if (this._isDisposed) return;
     if (generation !== this._generation) {
       if (!this._internal.has(msg.header.msg_id)) {
@@ -447,13 +462,7 @@ class YurtKernel implements IKernel {
         resolve,
       });
     });
-    const notebook = this._notebook();
-    b.send(
-      notebook === undefined
-        ? msg
-        : { ...msg, metadata: { ...msg.metadata, yurt_notebook: notebook } },
-      channel,
-    );
+    b.send(msg, channel);
     await replied;
   }
 
@@ -612,11 +621,55 @@ class YurtKernel implements IKernel {
   private _disposed = new Signal<this, void>(this);
 }
 
-/** The open notebook whose session owns this kernel. */
-function notebookPanel(tracker: INotebookTracker | null, kernelId: string) {
+/** The open notebook whose session owns this kernel: with `cellId`, the one
+ * with that cell, as two notebooks can be on one kernel. */
+function notebookPanel(
+  tracker: INotebookTracker | null,
+  kernelId: string,
+  cellId?: string,
+) {
   return tracker?.find((widget) =>
-    widget.sessionContext.session?.kernel?.id === kernelId
+    widget.sessionContext.session?.kernel?.id === kernelId &&
+    (cellId === undefined ||
+      widget.content.widgets.some((cell) => cell.model.id === cellId))
   );
+}
+
+/** The cells of the notebook file at `path`; none if it is gone. */
+async function savedCells(
+  contents: Contents.IManager,
+  path: string,
+): Promise<SavedCell[]> {
+  try {
+    // JupyterLite keeps an uploaded notebook as text until it is saved.
+    const file = await contents.get(path, { format: "json", content: true });
+    return file.content?.cells ?? [];
+  } catch {
+    // A file that cannot be read is no evidence against any notebook.
+    return [];
+  }
+}
+
+/** `msg` with the path of the notebook that has the cell it runs, and whether
+ * that is the cell a restored sandbox is running. A console's has no cell. */
+async function addressed(
+  msg: KernelMessage.IMessage,
+  b: SnapshotKernelBridge,
+  tracker: INotebookTracker | null,
+  contents: Contents.IManager,
+  kernelId: string,
+): Promise<KernelMessage.IMessage> {
+  const cellId = msg.metadata.cellId;
+  if (typeof cellId !== "string") return msg;
+  const path = notebookPanel(tracker, kernelId, cellId)?.context.path;
+  if (path === undefined) return msg;
+  const yurt_claim =
+    (msg.content as { code?: string }).code === b.pendingCell?.code &&
+    await b.holdsPendingCell(path, (at) => savedCells(contents, at));
+  return {
+    ...msg,
+    metadata: { ...msg.metadata, yurt_notebook: path, yurt_claim },
+  };
 }
 
 /**
@@ -631,6 +684,7 @@ function notebookPanel(tracker: INotebookTracker | null, kernelId: string) {
 async function takePendingCell(
   b: SnapshotKernelBridge,
   tracker: INotebookTracker | null,
+  contents: Contents.IManager,
   kernelId: string,
 ): Promise<void> {
   const pending = b.pendingCell;
@@ -644,12 +698,23 @@ async function takePendingCell(
     const panel = notebookPanel(tracker, kernelId);
     another = panel !== undefined && pending.notebook !== undefined &&
       panel.context.path !== pending.notebook;
-    const index = panel?.content.widgets.findIndex((cell) =>
+    const sameText = panel?.content.widgets.filter((cell) =>
       cell.model.type === "code" &&
       cell.model.sharedModel.getSource() === pending.code
-    ) ?? -1;
-    if (panel !== undefined && !another && index >= 0) {
-      panel.content.activeCellIndex = index;
+    ) ?? [];
+    if (panel !== undefined && sameText.length > 0) {
+      if (
+        !await b.holdsPendingCell(
+          panel.context.path,
+          (at) => savedCells(contents, at),
+        )
+      ) {
+        if (b.pendingCell === undefined) return;
+        break;
+      }
+      const cell = sameText.find((cell) => cell.model.id === pending.cellId) ??
+        sameText[0];
+      panel.content.activeCellIndex = panel.content.widgets.indexOf(cell);
       await NotebookActions.run(panel.content, panel.sessionContext);
       return;
     }
@@ -661,8 +726,9 @@ async function takePendingCell(
   // has no cell with that source, so the continuation has no cell to land
   // in; the guest keeps running it and the next cell queues behind it.
   const line = another
-    ? `the restored sandbox is still running a cell of ${pending.notebook}; ` +
-      "open that notebook to see its output, or Interrupt the kernel to free it"
+    ? "the restored sandbox is still running a cell of another notebook, " +
+      `${pending.notebook} when the cell started; open that notebook to see ` +
+      "its output, or Interrupt the kernel to free it"
     : "the restored sandbox is still running a cell this notebook " +
       "does not contain (edited after the last save?); its output cannot be " +
       "shown -- Interrupt the kernel to free it";
@@ -731,15 +797,22 @@ const plugin: JupyterFrontEndPlugin<void> = {
       },
       create: async (options: IKernel.IOptions): Promise<IKernel> => {
         const tracker = await app.resolveOptionalService(INotebookTracker);
+        const contents = app.serviceManager.contents;
         const kernel = new YurtKernel(
           options,
           snapshotBridge,
-          () => notebookPanel(tracker, options.id)?.context.path,
+          async (msg) =>
+            addressed(msg, await snapshotBridge(), tracker, contents, options.id),
         );
         kernels.set(options.id, kernel);
         // A failed boot is reported through `ready` itself; nothing to add.
         kernel.ready.then(async () => {
-          await takePendingCell(await snapshotBridge(), tracker, options.id);
+          await takePendingCell(
+            await snapshotBridge(),
+            tracker,
+            contents,
+            options.id,
+          );
         }).catch(() => {});
         return kernel;
       },

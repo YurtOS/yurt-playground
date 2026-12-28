@@ -4,7 +4,7 @@ import {
   startSnapshotKernel,
 } from "../src/snapshot_bridge.ts";
 import type { JupyterMessage } from "../src/jupyter_protocol.ts";
-import { claims, maybeFrom } from "../src/notebook_claim.ts";
+import { claims, holds, maybeFrom } from "../src/notebook_claim.ts";
 
 function request(code: string, yurt_notebook?: string): JupyterMessage {
   return {
@@ -93,7 +93,12 @@ Deno.test("after a failed start, two notebooks' restarts start the kernel once",
 
 Deno.test("a cell of one notebook leaves another's running cell to be taken", () =>
   withBridge((bridge, worker) => {
-    const pending = { code: "loop()", executionCount: 2, notebook: "a.ipynb" };
+    const pending = {
+      code: "loop()",
+      executionCount: 2,
+      notebook: "a.ipynb",
+      cellId: "id-a",
+    };
     const run = (code: string, yurt_notebook?: string) =>
       bridge.send(request(code, yurt_notebook), "shell");
     worker.say({ type: "pending-cell", ...pending });
@@ -111,4 +116,77 @@ Deno.test("only its own notebook claims a running cell, by its text", () => {
   // A console names no notebook; nor does a cell an older page stored.
   assertEquals(maybeFrom(request("loop()"), "a.ipynb"), true);
   assertEquals(claims(request("loop()", "a.ipynb"), { code: "loop()" }), true);
+});
+
+Deno.test("a cell that ended while reopening is not run again after a restart", () =>
+  withBridge(async (bridge, worker) => {
+    const cell = { code: "loop()", executionCount: 2, notebook: "a.ipynb" };
+    worker.say({ type: "pending-cell", ...cell });
+    worker.say({ type: "notebook-ready" });
+    worker.say({ type: "pending-cell-cleared", answerable: true });
+    bridge.send(request("1", "b.ipynb"), "shell");
+    assertEquals(bridge.pendingCell?.code, "loop()");
+    const restarted = bridge.restart();
+    await new Promise((resolve) => setTimeout(resolve));
+    worker.say({ type: "jupyter-restarted" });
+    await restarted;
+    assertEquals(bridge.pendingCell, undefined);
+    assertEquals(
+      await bridge.holdsPendingCell("a.ipynb", () => Promise.resolve([])),
+      false,
+    );
+  }));
+
+Deno.test("a renamed notebook keeps its running cell; another one does not get it", async () => {
+  const code = "import time\nloop()";
+  const cell = { code, notebook: "a.ipynb", cellId: "id-a" };
+  const saved = (id?: string, source: string | string[] = code) => [
+    { id: "other", source: "1" },
+    { id, source },
+  ];
+  const own = saved("id-a");
+  const twin = saved("id-b");
+  const holder = (
+    path: string,
+    files: Record<string, ReturnType<typeof saved>>,
+    running: Parameters<typeof holds>[0] = cell,
+  ) => holds(running, path, (at) => Promise.resolve(files[at] ?? []));
+
+  // Renamed; also when a new notebook has the old name, even with the text.
+  assertEquals(await holder("new.ipynb", { "new.ipynb": own }), true);
+  for (const at of [saved("id-new", ""), twin]) {
+    const files = { "a.ipynb": at, "new.ipynb": own };
+    assertEquals(await holder("new.ipynb", files), true);
+  }
+  // Another notebook with the same text, before and after the rename.
+  const both = { "a.ipynb": own, "b.ipynb": twin };
+  assertEquals(await holder("a.ipynb", both), true);
+  assertEquals(await holder("b.ipynb", both), false);
+  assertEquals(
+    await holder("b.ipynb", { "new.ipynb": own, "b.ipynb": twin }),
+    false,
+  );
+  // A copy has the same ids: the one the cell was sent from gets it.
+  assertEquals(
+    await holder("copy.ipynb", { "a.ipynb": own, "copy.ipynb": own }),
+    false,
+  );
+  // Files without ids, their text in lines: the open page made the id up.
+  const old = saved(undefined, ["import time\n", "loop()"]);
+  assertEquals(await holder("a.ipynb", { "a.ipynb": old }), true);
+  assertEquals(await holder("new.ipynb", { "new.ipynb": old }), true);
+  assertEquals(
+    await holder("b.ipynb", { "a.ipynb": old, "b.ipynb": old }),
+    false,
+  );
+  // A cell the live version stored names no notebook.
+  assertEquals(await holder("b.ipynb", both, { code }), true);
+});
+
+Deno.test("a request the plugin found to be the renamed notebook's takes the cell", () => {
+  const renamed = request("loop()", "new.ipynb");
+  const cell = { code: "loop()", notebook: "a.ipynb" };
+  assertEquals(claims(renamed, cell), false);
+  renamed.metadata.yurt_claim = true;
+  assertEquals(claims(renamed, cell), true);
 });

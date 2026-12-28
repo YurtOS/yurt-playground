@@ -15,7 +15,7 @@ import {
 } from "./device.ts";
 import { mountMemoryRefusedBanner } from "./memory_refused.ts";
 import { attachGuestWorkerFactory } from "./page_worker_bridge.ts";
-import { maybeFrom } from "./notebook_claim.ts";
+import { holds, maybeFrom, type SavedCell } from "./notebook_claim.ts";
 import type { JupyterMessage } from "./jupyter_protocol.ts";
 import type {
   JupyterChannel,
@@ -62,6 +62,11 @@ export type SnapshotKernelBridge = {
    * re-running it in the notebook takes its continuation (#109). Cleared
    * once its notebook sends any cell. */
   readonly pendingCell: PendingCell | undefined;
+  /** Whether that cell is the one with its text in the notebook at `path`. */
+  holdsPendingCell(
+    path: string,
+    savedCells: (path: string) => Promise<SavedCell[]>,
+  ): Promise<boolean>;
 };
 
 export type PendingCell = {
@@ -69,6 +74,7 @@ export type PendingCell = {
   executionCount: number;
   /** The path of the notebook the cell is in, if known. */
   notebook?: string;
+  cellId?: string;
 };
 
 let bridge: SnapshotKernelBridge | undefined;
@@ -114,8 +120,12 @@ export function startSnapshotKernel(
         for (const listener of errorListeners) listener(msg.message);
         rejectReady(new Error(msg.message));
         return;
-      case "notebook-ready":
       case "jupyter-restarted":
+        // The cell died with its guest; taken now, it would run again.
+        pendingCell = undefined;
+        resolveReady();
+        return;
+      case "notebook-ready":
         resolveReady();
         return;
       case "jupyter-message":
@@ -132,6 +142,7 @@ export function startSnapshotKernel(
           code: msg.code,
           executionCount: msg.executionCount,
           notebook: msg.notebook,
+          cellId: msg.cellId,
         };
         return;
       case "pending-cell-cleared":
@@ -209,6 +220,12 @@ export function startSnapshotKernel(
     },
     get pendingCell() {
       return pendingCell;
+    },
+    async holdsPendingCell(path, savedCells) {
+      const cell = pendingCell;
+      return cell !== undefined && await holds(cell, path, savedCells) &&
+        // Not taken, or gone, meanwhile.
+        cell === pendingCell;
     },
   };
   return bridge;

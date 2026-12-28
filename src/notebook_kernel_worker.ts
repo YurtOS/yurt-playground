@@ -94,7 +94,7 @@ import {
   savedTail,
   tailToShow,
 } from "./notebook_output_tail.ts";
-import { claims, maybeFrom, notebookOf } from "./notebook_claim.ts";
+import { cellIdOf, claims, maybeFrom, notebookOf } from "./notebook_claim.ts";
 import { interruptGroup } from "./notebook_interrupt.ts";
 import {
   sealNotebook,
@@ -201,6 +201,7 @@ export type NotebookKernelFromWorker =
     executionCount: number;
     /** The path of the notebook the cell is in, if known. */
     notebook?: string;
+    cellId?: string;
   }
   /** That cell finished (or died) before anyone re-ran it. `answerable`:
    *  a re-run of it is answered from the record (its output and count)
@@ -228,6 +229,7 @@ type ExecuteRequest = {
   storeHistory: boolean;
   /** The path of the notebook it is in, if it said. */
   notebook?: string;
+  cellId?: string;
 };
 
 /** What a seal has to carry for the cells to continue where they were. */
@@ -382,6 +384,9 @@ function rebind(message: JupyterMessage): boolean {
   }
   rebindPending = false;
   current.header = message.header;
+  // Its notebook may have been renamed, or given its cells new ids.
+  current.notebook = notebookOf(message) ?? current.notebook;
+  current.cellId = cellIdOf(message) ?? current.cellId;
   current.silent = message.content.silent === true;
   current.storeHistory = message.content.store_history !== false;
   publishStatus(current.header, "busy");
@@ -547,6 +552,7 @@ function enqueueExecute(message: JupyterMessage): void {
     silent: message.content.silent === true,
     storeHistory: message.content.store_history !== false,
     notebook: notebookOf(message),
+    cellId: cellIdOf(message),
   });
   runNextCell();
 }
@@ -1677,6 +1683,7 @@ async function startOnce(): Promise<void> {
           type: "pending-cell",
           code: cells.current.code,
           notebook: cells.current.notebook,
+          cellId: cells.current.cellId,
           executionCount: cells.executionCount + 1,
         });
       }

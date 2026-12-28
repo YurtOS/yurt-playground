@@ -2,7 +2,7 @@
  * Browser acceptance for two notebooks on one JupyterLab page, both on the
  * suspend/resume kernel and so in one sandbox, with the same text in their
  * cells: the cell one of them was running when the page closed must go on in
- * that notebook, and must not run again in the other.
+ * that notebook, also once it is renamed, and must not run again in the other.
  *
  * Run: deno run --allow-all tests/two_notebooks_e2e.ts (needs what
  * tests/notebook_snapshot_e2e.ts needs).
@@ -22,9 +22,10 @@ const CODE = `import time
 runs = globals().get("runs", 0) + 1
 for i in range(120): print("run", runs, "tick", i, flush=True); time.sleep(0.25)
 print("cell " + "ended")`;
-const NOTEBOOK = {
-  cells: [CODE, 'print("the cell ran", runs, "time(s)")'].map((source) => ({
+const notebook = (name: string) => ({
+  cells: [CODE, 'print("the cell ran", runs, "time(s)")'].map((source, i) => ({
     cell_type: "code",
+    id: `${name}-${i}`,
     execution_count: null,
     metadata: {},
     outputs: [],
@@ -38,8 +39,8 @@ const NOTEBOOK = {
     },
   },
   nbformat: 4,
-  nbformat_minor: 4,
-};
+  nbformat_minor: 5,
+});
 
 function fail(message: string): never {
   throw new Error(message);
@@ -97,37 +98,50 @@ if (import.meta.main) {
     const chooser = page.waitForEvent("filechooser", { timeout: 20_000 });
     await page.locator('[title^="Upload Files"]').first().click();
     await (await chooser).setFiles(
-      ["one.ipynb", "two.ipynb"].map((name) => ({
-        name,
+      ["one", "two"].map((name) => ({
+        name: `${name}.ipynb`,
         mimeType: "application/json",
-        buffer: Buffer.from(JSON.stringify(NOTEBOOK)),
+        buffer: Buffer.from(JSON.stringify(notebook(name))),
       })),
     );
     await open(page, "two.ipynb");
     await open(page, "one.ipynb");
     await run(page, 0);
     await output(page, 0).getByText("tick 3").waitFor({ timeout: 60_000 });
-    await page.locator(".yurt-snapshot-suspend").click();
-    await panelState(page, "suspended", 60_000);
-    await page.close();
 
-    // The other notebook is opened first, and has time to take the cell.
-    page = await context.newPage();
-    await openLab(page, server.url);
-    await open(page, "two.ipynb");
-    await page.waitForTimeout(5000);
-    const wrong = await output(page, 0).innerText();
-    if (wrong !== "") {
-      fail(`one.ipynb's running cell went on in two.ipynb:\n${wrong}`);
-    }
-    await open(page, "one.ipynb");
+    /** Close the page mid-cell and open it again, `two.ipynb` first: it has
+     * time to take the cell. Then `owner`, which must get it. */
+    const reopen = async (owner: string) => {
+      await page.locator(".yurt-snapshot-suspend").click();
+      await panelState(page, "suspended", 60_000);
+      await page.close();
+      page = await context.newPage();
+      await openLab(page, server.url);
+      await open(page, "two.ipynb");
+      await page.waitForTimeout(5000);
+      const wrong = await output(page, 0).innerText();
+      if (wrong !== "") {
+        fail(`${owner}'s running cell went on in two.ipynb:\n${wrong}`);
+      }
+      await open(page, owner);
+      await output(page, 0).getByText("tick 3").waitFor({ timeout: 30_000 });
+    };
+    await reopen("one.ipynb");
+    await page.locator(".jp-DirListing-item", { hasText: "one.ipynb" }).click();
+    await page.keyboard.press("F2");
+    await page.locator(".jp-DirListing-editor").fill("renamed.ipynb");
+    await page.keyboard.press("Enter");
+    await page.locator(".lm-DockPanel-tabBar .lm-mod-current", {
+      hasText: "renamed.ipynb",
+    }).waitFor({ timeout: 10_000 });
+    await reopen("renamed.ipynb");
     await output(page, 0).getByText("cell ended").waitFor({ timeout: 90_000 });
     const text = await output(page, 0).innerText();
     const ticks = [...text.matchAll(/run 1 tick (\d+)/g)].map((m) =>
       Number(m[1])
     );
     if (ticks.length !== 120 || ticks.some((tick, i) => tick !== i)) {
-      fail(`one.ipynb shows ticks ${ticks.join(" ")}`);
+      fail(`renamed.ipynb shows ticks ${ticks.join(" ")}`);
     }
     await open(page, "two.ipynb");
     await run(page, 1);
