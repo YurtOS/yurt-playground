@@ -137,13 +137,13 @@ if (import.meta.main) {
       }
       const status = page.locator(".yurt-snapshot-status");
       const said = await status.innerText();
-      if (!said.includes(`a cell of ${owner} is still running`)) {
+      if (!said.includes(`A cell of ${owner} is still running`)) {
         fail(`the panel says of ${other}: ${said}`);
       }
       await open(page, owner);
       await output(page, 0).getByText(shown).waitFor({ timeout: 30_000 });
       const left = await status.innerText();
-      if (left.includes("a cell of")) fail(`the panel still says: ${left}`);
+      if (left.includes("A cell of")) fail(`the panel still says: ${left}`);
     };
     await reopen("two.ipynb", "one.ipynb", "tick 3");
     await rename("one.ipynb", "renamed.ipynb");

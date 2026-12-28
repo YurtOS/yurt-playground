@@ -249,21 +249,29 @@ function mountSnapshotPanel(b: SnapshotKernelBridge): void {
       error = refused;
       statusLine.textContent = error;
     }
-    if (b.pendingCell === undefined || b.pendingCell.ended) note = "";
-    if (error === undefined) statusLine.textContent = note;
+    if (b.pendingCell === undefined || b.pendingCell.ended) setNote("");
+    // The same state again says only that a cell ended: a message that came
+    // with it, such as why Python exited, stays.
+    if (error === undefined && state !== shown) statusLine.textContent = note;
+    shown = state;
   };
+  let shown: SnapshotState | undefined;
   /** What cells wait for, shown until that cell ends or is taken. */
   let note = "";
+  /** Changes the note alone: another message on the line stays. */
+  const setNote = (text: string) => {
+    const other = statusLine.textContent!.replace(note, "").trim();
+    note = text;
+    if (error !== undefined) return;
+    statusLine.textContent = [other, note].filter(Boolean).join(" ");
+  };
   /** The last failure, shown until the reader acts again. */
   let error: string | undefined;
   const clearError = () => {
     error = undefined;
     delete panel.dataset.error;
   };
-  panelStatus = (text) => {
-    note = text;
-    render(b.snapshot);
-  };
+  panelStatus = setNote;
   render(b.snapshot);
   b.onSnapshot(render);
   b.onStatus((text) => {
@@ -679,9 +687,9 @@ async function takePendingCell(
     ) {
       if (!pending.ended) {
         panelStatus?.(
-          `a cell of ${pending.notebook} is still running; new cells wait ` +
+          `A cell of ${pending.notebook} is still running; new cells wait ` +
             "until it ends -- open that notebook to see it, or Interrupt " +
-            "the kernel to stop it",
+            "the kernel to stop it.",
         );
       }
       return;
