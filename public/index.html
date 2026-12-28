@@ -81,7 +81,8 @@
       a:focus-visible,
       button:focus-visible,
       summary:focus-visible,
-      textarea:focus-visible {
+      textarea:focus-visible,
+      #packages-search:focus-visible {
         outline: 2px solid var(--ochre);
         outline-offset: 2px;
       }
@@ -343,10 +344,6 @@
       .bar-action[disabled] {
         cursor: progress;
       }
-      /* Installed, not busy: nothing to wait for. */
-      #packages:not([data-install="running"]) .bar-action[disabled] {
-        cursor: default;
-      }
       /* Packages: install from YurtOS/yurt-packages into this tab. */
       #packages {
         border-bottom: 1px solid var(--rule);
@@ -357,20 +354,60 @@
         color: var(--muted);
         max-width: 72ch;
       }
-      #packages table {
-        border-collapse: collapse;
-      }
-      #packages td {
-        padding: 2px 16px 2px 0;
-      }
-      /* No note: the line takes no room, but stays in the accessibility
-         tree (display:none would drop it, as hidden does). */
+      /* An empty line takes no room, but stays in the accessibility tree
+         (display:none would drop it, as hidden does). */
+      #packages-state:empty,
+      #packages-status:empty,
       #packages-installed-error:empty {
         margin: 0;
       }
-      #packages td.size {
+      #packages-search {
+        box-sizing: border-box;
+        width: min(100%, 24rem);
+        margin: 0 0 8px;
+        padding: 4px 8px;
+        font: inherit;
+        color: var(--text);
+        background: var(--ground);
+        border: 1px solid var(--rule);
+        border-radius: 4px;
+      }
+      /* Scrolls by itself, so the search and the terminal stay near. */
+      #packages-list {
+        max-height: 40vh;
+        overflow-y: auto;
+      }
+      #packages ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      #packages li {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 5px 4px;
+        border-bottom: 1px solid var(--rule);
+      }
+      #packages li > :first-child {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      #packages li small {
         color: var(--muted);
-        text-align: right;
+        font-size: inherit;
+      }
+      #packages .strip {
+        margin: 0;
+        padding: 0;
+        border: 0;
+      }
+      #packages h2 {
+        margin: 0;
+        padding: 10px 4px 6px;
+        font: inherit;
+        color: var(--ochre);
       }
       #term-wrap {
         position: relative;
@@ -1171,41 +1208,31 @@
               </div>
               <div id="packages" data-testid="packages" hidden>
                 <p>
-                  Install a package from
-                  <!-- hosted --><a
-                    href="https://github.com/YurtOS/yurt-packages"
-                  >YurtOS/yurt-packages</a><!-- /hosted -->
-                  <!-- server this server /server -->
-                  into this sandbox: press
-                  <em>Install</em>, wait for <code>installed</code> below the
-                  list, then run the package's command in the terminal.
-                  <!-- hosted -->The sandbox has no network, so this page
-                  downloads the package,<!-- /hosted -->
-                  <!-- server This page downloads the package from this server,
-                  whether the sandbox's network is on or off, /server -->
-                  and the sandbox's own
-                  <code>pkg</code> checks its signature and installs it.
-                  <code>sudo pkg install NAME</code> in the terminal does the
-                  same, through this page.
+                  Click Install, then type its name in the terminal. Reloading
+                  the page removes what you installed, unless you
+                  <em>Save</em> first.
                 </p>
-                <p>
-                  Installed packages live in this tab's memory, like every file
-                  here: a reload loses them unless you <em>Save</em> first. A
-                  size is the package's own download; its dependencies add
-                  theirs. A tablet or phone has much less memory, so installs
-                  whose downloads add up to more than 16 MiB are refused there.
+                <input
+                  type="search"
+                  id="packages-search"
+                  data-testid="packages-search"
+                  aria-label="Search packages"
+                  placeholder="Search packages"
+                  autocomplete="off"
+                  spellcheck="false"
+                >
+                <p
+                  id="packages-state"
+                  data-testid="packages-state"
+                  role="status"
+                >
+                  Loading the package list
                 </p>
-                <p id="packages-state" data-testid="packages-state">
-                  loading the package list
-                </p>
-                <table>
-                  <tbody id="packages-list" data-testid="packages-list"></tbody>
-                </table>
                 <p
                   id="packages-status"
                   data-testid="packages-status"
                   role="status"
-                  aria-live="polite"
+                  tabindex="-1"
                 >
                 </p>
                 <p
@@ -1215,6 +1242,17 @@
                   aria-live="polite"
                 >
                 </p>
+                <div id="packages-list" data-testid="packages-list">
+                  <ul id="packages-programs" aria-label="Programs"></ul>
+                  <details class="strip" id="packages-libraries" hidden>
+                    <summary><h2>Libraries and build tools</h2></summary>
+                    <ul aria-label="Libraries and build tools"></ul>
+                  </details>
+                  <section id="packages-installed" hidden>
+                    <h2>Installed</h2>
+                    <ul aria-label="Installed"></ul>
+                  </section>
+                </div>
               </div>
               <div id="term-wrap">
                 <div id="term"></div>
