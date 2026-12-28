@@ -475,6 +475,17 @@ function rememberBooting(status: string | undefined): void {
     // Storage blocked: the boot still runs, a cut-off one is just unexplained.
   }
 }
+/** Leaving or reloading mid-boot is the visitor's doing, and fires `pagehide`;
+ * a tab that the browser killed does not. */
+addEventListener("pagehide", () => {
+  if (bootStatus !== undefined) cutOffBoot();
+});
+addEventListener("pageshow", (event) => {
+  // Back from the back/forward cache: the boot goes on.
+  if ((event as PageTransitionEvent).persisted && bootStatus !== undefined) {
+    rememberBooting(bootStatus);
+  }
+});
 function cutOffBoot(): string | undefined {
   try {
     const status = sessionStorage.getItem(BOOTING_KEY) ?? undefined;
