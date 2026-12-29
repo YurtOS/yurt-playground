@@ -30,6 +30,7 @@ import {
   stageNotebook,
 } from "../src/notebook_guest.ts";
 import { interruptGroup } from "../src/notebook_interrupt.ts";
+import { FrameSender } from "../src/notebook_send.ts";
 import { leaderOf } from "../src/snapshot_store.ts";
 import { posixTimeZone } from "../src/notebook_stage.ts";
 import { readYurtimgFile } from "../src/stage.ts";
@@ -489,6 +490,20 @@ Deno.test({
         const { ename } = await error(code, true);
         assert(/^(KeyboardInterrupt|CancelledError)$/.test(ename), ename);
       }
+      // Code of the user's that IPython runs before the cell's own: it ends,
+      // and the cell too.
+      const hooked = [
+        "def hook(info):",
+        "    ip.events.unregister('pre_run_cell', hook)",
+        "    print('tick', flush=True)",
+        "    while True: pass",
+        "ip = get_ipython()",
+        "ip.events.register('pre_run_cell', hook)",
+      ].join("\n");
+      await runCell(booted, hooked);
+      const out = await runCell(booted, "print('the cell' + ' ran')", true);
+      assertEquals(errorFrames(out).at(-1)?.ename, "KeyboardInterrupt");
+      assert(!out.includes("the cell ran"), out);
       // Between cells an interrupt is not for Python, whatever handler the
       // last cell left behind.
       for (const handler of ["SIG_IGN", "SIG_DFL"]) {
@@ -750,6 +765,97 @@ Deno.test({
       }
     }
     assert(seen[0] !== seen[1], seen.join());
+  },
+});
+
+Deno.test({
+  name: "a cell larger than the terminal's buffer runs, and so does the next",
+  sanitizeOps: false, // as above
+  sanitizeResources: false,
+  async fn() {
+    const booted = await bootCellServer();
+    if (booted === undefined) return;
+    const { host: mk, pty, process } = booted;
+    const sender = new FrameSender();
+    const send = (code: string) =>
+      sender.send(mk, pty, { t: "exec", code }, () => false);
+    try {
+      await send(`s = "${"a\u00e9".repeat(200_000)}"\nprint(len(s))`);
+      await waitFor(
+        () => booted.out.includes('{"t": "done", "count": 1}'),
+        "the large cell",
+        30_000,
+      );
+      await send("print('next')");
+      await waitFor(
+        () => booted.out.includes('{"t": "done", "count": 2}'),
+        "the cell after it",
+        30_000,
+      );
+      assertEquals(streamed(booted.out), "400000\nnext\n");
+      // An interrupt before the cell's code starts, which takes a while for a
+      // large one, ends it as a later one does. And only it.
+      for (const [index, after] of [0, 5, 20, 100].entries()) {
+        const from = booted.out.length;
+        await send(
+          `s = "${"a".repeat(400_000)}"\nimport time\n` +
+            "for i in range(200): time.sleep(0.05)\nprint('ran')",
+        );
+        await waitFor(
+          () => booted.out.includes('{"t": "started"}', from),
+          "the cell's start",
+          30_000,
+        );
+        await new Promise((resolve) => setTimeout(resolve, after));
+        interruptGroup(mk, process.pid);
+        await waitFor(
+          () => booted.out.includes(`{"t": "done", "count": ${3 + 2 * index}}`),
+          "the interrupted cell",
+          30_000,
+        );
+        const frames = errorFrames(booted.out.slice(from));
+        assertEquals(frames.map((frame) => frame.ename), ["KeyboardInterrupt"]);
+        assert(!frames[0].traceback.join().includes("cell_server.py"));
+        await send("print('after')");
+        await waitFor(
+          () => booted.out.includes(`{"t": "done", "count": ${4 + 2 * index}}`),
+          "the cell after it",
+          30_000,
+        );
+        assertEquals(streamed(booted.out.slice(from)), "after\n");
+      }
+      // One for a cell whose code never starts does not reach the next cell.
+      const bad = booted.out.length;
+      await send(`s = "${"a".repeat(400_000)}"\n1 +`);
+      await waitFor(
+        () => booted.out.includes('{"t": "started"}', bad),
+        "the start of the cell with a syntax error",
+        30_000,
+      );
+      interruptGroup(mk, process.pid);
+      await waitFor(
+        () => /"t": "done".*\n/.test(booted.out.slice(bad)),
+        "the end of the cell with a syntax error",
+        30_000,
+      );
+      const last = booted.out.length;
+      await send("print('last')");
+      await waitFor(
+        () => /"t": "done".*\n/.test(booted.out.slice(last)),
+        "the last cell",
+        30_000,
+      );
+      assertEquals(streamed(booted.out.slice(last)), "last\n");
+      // A small cell is written at once: a seal has nothing to wait for.
+      assertEquals([sender.busy, sender.longSends], [false, 6]);
+      // A guest that is gone reads nothing; the write must not wait for it.
+      mk.killProcess(process.pid, 9);
+      await sender.send(mk, pty, { code: "a".repeat(400_000) }, () => true);
+    } finally {
+      booted.stopPump();
+      mk.killProcess(process.pid, 9);
+      mk.dispose();
+    }
   },
 });
 

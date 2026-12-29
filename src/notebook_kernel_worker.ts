@@ -103,6 +103,7 @@ import {
   renameIn,
 } from "./notebook_claim.ts";
 import { interruptGroup } from "./notebook_interrupt.ts";
+import { FrameSender } from "./notebook_send.ts";
 import {
   sealNotebook,
   spawnNotebook,
@@ -252,6 +253,10 @@ type CellState = {
   partial: Uint8Array[];
   /** The guest's cell server marks its frames (src/notebook_frames.ts). */
   marksFrames: boolean;
+  /** The guest's cell server says when it has a cell, and whether it has said
+   *  so of the current one: only then does it heed an interrupt. */
+  tellsStart: boolean;
+  started: boolean;
   /** What the current cell has produced so far (bounded), replayed into the
    *  cell a reopened notebook re-runs to take the continuation. */
   outputTail: OutputTail;
@@ -265,6 +270,8 @@ const cells: CellState = {
   queued: [],
   partial: [],
   marksFrames: false,
+  tellsStart: false,
+  started: false,
   outputTail: emptyTail(),
   error: undefined,
 };
@@ -539,10 +546,12 @@ function answerLocally(
  *  being suspended (its image may be taken already), it waits for the Resume. */
 let interruptHeld = false;
 
-/** Send it, if a guest can take it now. The guest ignores one between cells,
- *  but an image from an earlier build has a guest that it would end. */
+/** Send it, if a guest can take it now: one whose Python has the cell. It
+ *  ignores one that comes earlier. An image from an earlier build does not say
+ *  when it has the cell, and one sent between cells would end its Python. */
 function sendInterrupt(): void {
   if (live === undefined || live === leaving || !interruptHeld) return;
+  if (sender.busy || cells.tellsStart && !cells.started) return;
   interruptHeld = false;
   if (cells.current === undefined) return;
   try {
@@ -579,6 +588,7 @@ function runNextCell(): void {
   const next = cells.queued.shift();
   if (next === undefined) return;
   cells.current = next;
+  cells.started = false;
   cells.outputTail = emptyTail();
   cells.error = undefined;
   startSealTicks();
@@ -589,13 +599,10 @@ function runNextCell(): void {
       execution_count: cells.executionCount + 1,
     });
   }
-  const frame = JSON.stringify({ t: "exec", code: next.code }) + "\n";
-  try {
-    if (exited.has(live.process)) {
-      throw new Error("Python has exited; restart the kernel");
-    }
-    live.mk.ptyMasterWrite(live.pty, new TextEncoder().encode(frame));
-  } catch (error) {
+  const guest = live;
+  const gone = () => live !== guest || exited.has(guest.process);
+  const failed = (error: unknown) => {
+    if (cells.current !== next) return; // failed already, with its guest
     finishCell({
       t: "error",
       ename: "KernelGone",
@@ -605,11 +612,21 @@ function runNextCell(): void {
       traceback: [],
     });
     finishCell({ t: "done", count: cells.executionCount + 1 });
+  };
+  try {
+    if (gone()) throw new Error("Python has exited; restart the kernel");
+    sender.send(guest.mk, guest.pty, { t: "exec", code: next.code }, gone)
+      ?.then(sendInterrupt, failed);
+  } catch (error) {
+    failed(error);
   }
 }
 
+const sender = new FrameSender();
+
 type GuestFrame =
-  | { t: "ready" }
+  | { t: "ready"; starts?: boolean }
+  | { t: "started" }
   | { t: "stream"; name: "stdout" | "stderr"; text: string }
   /** `text`: from an earlier build's cell server, in a suspended notebook. */
   | {
@@ -626,8 +643,14 @@ type GuestFrame =
  *  to the cell in progress. */
 function handleFrame(frame: GuestFrame): void {
   if (frame.t === "ready") {
+    cells.tellsStart = frame.starts === true;
     // A fresh guest (boot or restart); a restored one never says it again.
     for (const waiter of [...readyWaiters]) waiter();
+    return;
+  }
+  if (frame.t === "started") {
+    cells.started = true;
+    sendInterrupt();
     return;
   }
   finishCell(frame);
@@ -643,7 +666,9 @@ function showRich(
   if (!cell.silent) send(cell.header, "iopub", type, content);
 }
 
-function finishCell(frame: Exclude<GuestFrame, { t: "ready" }>): void {
+function finishCell(
+  frame: Exclude<GuestFrame, { t: "ready" | "started" }>,
+): void {
   const current = cells.current;
   if (current === undefined) return;
   const parent = current.header;
@@ -778,12 +803,18 @@ async function sealOnce(): Promise<void> {
   sealing = true;
   const generation = sealGeneration;
   try {
+    while (sender.busy) await sender.idle(SEAL_DEADLINE_MS);
+    const sends = sender.longSends;
     const image = await sealNotebook(
       current.mk,
       current.process.pid,
       SEAL_DEADLINE_MS,
     );
     if (live !== current || forgotten || generation !== sealGeneration) {
+      return;
+    }
+    if (sends !== sender.longSends) { // may have half a cell
+      sealRequested = true;
       return;
     }
     const sealedAt = Date.now();
@@ -1219,6 +1250,8 @@ async function restoreStored(
         // From an earlier build, which kept it as text.
         [new TextEncoder().encode(saved.partialLine ?? "")];
       cells.marksFrames = saved.marksFrames === true;
+      cells.tellsStart = saved.tellsStart === true;
+      cells.started = saved.started === true;
       cells.outputTail = savedTail(saved.outputTail);
       cells.error = saved.error;
     }
@@ -1353,12 +1386,15 @@ async function suspend(): Promise<void> {
 async function sealAndTearDown(current: Live): Promise<void> {
   sealing = true;
   const startedAt = performance.now();
-  // Nothing the guest writes from here reaches the page: what is unread
-  // stays in the pty and goes into the image, and Resume delivers it. Read
-  // while the store below is awaited (the guest runs on until teardown), a
-  // line would show now and again from the resumed guest.
-  current.stopPump();
   try {
+    // No cell starts now, so none is on its way after this.
+    if (sender.busy) await sender.idle(SEAL_DEADLINE_MS);
+    if (live !== current) return;
+    // Nothing the guest writes from here reaches the page: what is unread
+    // stays in the pty and goes into the image, and Resume delivers it. Read
+    // while the store below is awaited (the guest runs on until teardown), a
+    // line would show now and again from the resumed guest.
+    current.stopPump();
     const image = await sealNotebook(
       current.mk,
       current.process.pid,
@@ -1396,6 +1432,7 @@ async function sealAndTearDown(current: Live): Promise<void> {
   } catch (error) {
     if (live !== current) return;
     // Still live: read its pty again.
+    current.stopPump();
     current.stopPump = pumpPtyMaster(current.mk, current.pty, onGuestOutput);
     console.warn("[notebook] not suspended:", error);
     // In the state, not as an "error" message: that one says the kernel
