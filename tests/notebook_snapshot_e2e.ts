@@ -847,7 +847,7 @@ if (import.meta.main) {
       const suspendAndReopen = async () => {
         await suspendNow();
         const said = await page.locator(".yurt-snapshot-state")
-          .getByText("the notebook is saved").waitFor({ timeout: 10_000 })
+          .getByText("the notebook was saved").waitFor({ timeout: 10_000 })
           .then(() => true, () => false);
         await page.close();
         page = await openNotebook();
@@ -874,7 +874,7 @@ display({"image/svg+xml": "<svg><text>a plot</text></svg>", "text/plain": "a plo
           )}`,
         );
       }
-      if (!said) fail("the panel does not say that the notebook is saved");
+      if (!said) fail("the panel does not say that the notebook was saved");
       await runSecond("print('still', kept)");
       await secondPrints("still 41", "Python did not come back");
 

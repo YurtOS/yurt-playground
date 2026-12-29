@@ -204,7 +204,7 @@ function describeSnapshot(state: SnapshotState): string {
 }
 
 /** What became of the notebooks a Suspend saves. */
-type SaveOutcome = { unsaved: string[] };
+type SaveOutcome = { saved: number; unsaved: string[] };
 
 /**
  * Save the notebooks that run on this sandbox: its image holds Python, not
@@ -217,6 +217,7 @@ async function saveNotebooks(
 ): Promise<SaveOutcome> {
   const unsaved = [...refused];
   const saves: Promise<void>[] = [];
+  let saved = 0;
   tracker?.forEach((panel) => {
     if (panel.sessionContext.session?.kernel?.name !== SNAPSHOT_KERNEL) return;
     const { context } = panel;
@@ -226,20 +227,26 @@ async function saveNotebooks(
       if (context.model.dirty) unsaved.push(context.path);
       return;
     }
-    saves.push(context.save().catch(() => {
+    saves.push(context.save().then(() => {
+      saved++;
+    }, () => {
       unsaved.push(context.path);
     }));
   });
   await Promise.all(saves);
-  return { unsaved };
+  return { saved, unsaved };
 }
 
 function describeSave(saved: SaveOutcome | undefined): string {
   if (saved === undefined) return "; saving the notebook…";
-  return saved.unsaved.length === 0
-    ? "; the notebook is saved too"
-    : `; ${saved.unsaved.join(", ")} was not saved: closing the tab loses ` +
-      "its new outputs and edits";
+  if (saved.unsaved.length === 0) {
+    // Not for a console, nor a notebook that was closed.
+    return saved.saved === 0
+      ? ""
+      : "; the notebook was saved with it (save it again if you edit it)";
+  }
+  return `; ${saved.unsaved.join(", ")} was not saved: closing the tab loses ` +
+    "its new outputs and edits";
 }
 
 /**

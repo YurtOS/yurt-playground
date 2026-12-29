@@ -22,7 +22,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** `runs` lives in the sandbox: it counts how often the cell really ran. */
 const CODE = `import time
 runs = globals().get("runs", 0) + 1
-for i in range(120): print("run", runs, "tick", i, flush=True); time.sleep(0.25)
+for i in range(200): print("run", runs, "tick", i, flush=True); time.sleep(0.25)
 print("cell " + "ended")`;
 const notebook = (name: string) => ({
   cells: [CODE, 'print("the cell ran", runs, "time(s)")'].map((source, i) => ({
@@ -123,7 +123,7 @@ if (import.meta.main) {
     /** Close the page mid-cell and open it again, `other` first: it has time
      * to take the cell, and must only say whose it is. Then `owner`, which
      * must get it. */
-    const reopen = async (other: string, owner: string, shown: string) => {
+    const reopen = async (other: string, owner: string) => {
       await page.locator(".yurt-snapshot-suspend").click();
       await panelState(page, "suspended", 60_000);
       await page.close();
@@ -141,19 +141,31 @@ if (import.meta.main) {
         fail(`the panel says of ${other}: ${said}`);
       }
       await open(page, owner);
-      await output(page, 0).getByText(shown).waitFor({ timeout: 30_000 });
-      const left = await status.innerText();
-      if (left.includes("A cell of")) fail(`the panel still says: ${left}`);
+      // Suspend saved the notebook, so it opens with the output up to there:
+      // only more of it shows that the cell went on.
+      const lines = async () =>
+        (await output(page, 0).innerText()).split("\n").length;
+      const saved = await lines();
+      if (saved < 3) fail(`${owner} was saved without its output`);
+      const deadline = Date.now() + 30_000;
+      let left = await status.innerText();
+      while (left.includes("A cell of") || await lines() < saved + 2) {
+        if (Date.now() > deadline) {
+          fail(`the cell of ${owner} did not go on; the panel says: ${left}`);
+        }
+        await page.waitForTimeout(100);
+        left = await status.innerText();
+      }
     };
-    await reopen("two.ipynb", "one.ipynb", "tick 3");
+    await reopen("two.ipynb", "one.ipynb");
     await rename("one.ipynb", "renamed.ipynb");
-    await reopen("two.ipynb", "renamed.ipynb", "tick 3");
+    await reopen("two.ipynb", "renamed.ipynb");
     await output(page, 0).getByText("cell ended").waitFor({ timeout: 90_000 });
     const text = await output(page, 0).innerText();
     const ticks = [...text.matchAll(/run 1 tick (\d+)/g)].map((m) =>
       Number(m[1])
     );
-    if (ticks.length !== 120 || ticks.some((tick, i) => tick !== i)) {
+    if (ticks.length !== 200 || ticks.some((tick, i) => tick !== i)) {
       fail(`renamed.ipynb shows ticks ${ticks.join(" ")}`);
     }
     await open(page, "two.ipynb");
@@ -167,7 +179,7 @@ if (import.meta.main) {
     await run(page, 0);
     await output(page, 0).getByText("prime #3 =").waitFor({ timeout: 60_000 });
     await rename(example, "mine.ipynb");
-    await reopen(example, "mine.ipynb", "prime #3 =");
+    await reopen(example, "mine.ipynb");
     // It goes on from there, in the one run it had.
     const before = (await output(page, 0).innerText()).match(/prime #/g)!;
     await output(page, 0).getByText(`prime #${before.length + 2} =`).waitFor({
@@ -175,6 +187,23 @@ if (import.meta.main) {
     });
     const starts = (await output(page, 0).innerText()).match(/prime #1 =/g);
     if (starts?.length !== 1) fail("mine.ipynb ran its cell again");
+
+    // With its notebooks closed there is none to save, and the panel must not
+    // say that one was.
+    const close = page.locator(
+      ".lm-DockPanel-tabBar .lm-TabBar-tab.lm-mod-current .lm-TabBar-tabCloseIcon",
+    );
+    const discard = page.locator(".jp-Dialog-button", { hasText: "Discard" });
+    while (await page.locator(".jp-NotebookPanel").count() > 0) {
+      await close.first().click();
+      await page.waitForTimeout(500);
+      if (await discard.count() > 0) await discard.click();
+    }
+    await page.locator(".yurt-snapshot-suspend").click();
+    await panelState(page, "suspended", 60_000);
+    await page.waitForTimeout(500);
+    const state = await page.locator(".yurt-snapshot-state").innerText();
+    if (/notebook/.test(state)) fail(`no notebook is open, but: ${state}`);
 
     console.log(
       "two notebooks e2e: the running cell went on in its own notebook, once",
