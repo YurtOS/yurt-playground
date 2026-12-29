@@ -550,7 +550,6 @@ if (import.meta.main) {
     if (runs("start")) {
       // A shell command, suspended while it runs, finishes once resumed.
       const second = () => page.locator(".jp-CodeCell").nth(1);
-      const secondCode = await second().locator(".cm-content").innerText();
       await second().locator(".cm-content").fill(
         "import subprocess; subprocess.run('for i in 1 2 3 4 5 6; do echo tick $i; sleep 1; done; uname', shell=True, capture_output=True, text=True).stdout",
       );
@@ -576,7 +575,6 @@ if (import.meta.main) {
             .innerText()})`,
         )
       );
-      await second().locator(".cm-content").fill(secondCode);
       console.log(
         "notebook snapshot e2e: a shell command finished after suspend and resume",
       );
@@ -686,10 +684,13 @@ if (import.meta.main) {
           )?.textContent?.includes("KeyboardInterrupt") === true,
         undefined,
         { timeout: 60_000 },
+      ).catch(async () =>
+        fail(`no KeyboardInterrupt: ${await page.locator("body").innerText()}`)
       );
       await cellEnds(0);
       const total = (await primesPrinted(page)).length;
-      await page.locator(".jp-CodeCell").nth(1).click();
+      // Each Suspend above saved what that cell held then.
+      await second().locator(".cm-content").fill("len(primes), primes[-3:]");
       await page.keyboard.press("Shift+Enter");
       await page.waitForFunction(
         (count) =>
@@ -698,6 +699,11 @@ if (import.meta.main) {
           )?.textContent?.includes(`(${count}, [`) === true,
         total,
         { timeout: 60_000 },
+      ).catch(async () =>
+        fail(
+          `${total} primes were printed; the next cell: ${await second()
+            .innerText()}`,
+        )
       );
       console.log(
         "notebook snapshot e2e: state survived suspend, resume and interrupt",
@@ -833,6 +839,121 @@ if (import.meta.main) {
         "a cell run while suspended did not run after Resume",
       );
       console.log("notebook snapshot e2e: a cell run while suspended ran");
+    };
+
+    // Suspend saves the notebook too: the tab closed right after, without a
+    // Save, the outputs are there when it is opened again, each once.
+    const suspendSaves = async () => {
+      const suspendAndReopen = async () => {
+        await suspendNow();
+        const said = await page.locator(".yurt-snapshot-state")
+          .getByText("the notebook was saved").waitFor({ timeout: 10_000 })
+          .then(() => true, () => false);
+        await page.close();
+        page = await openNotebook();
+        return said;
+      };
+      const output = (cell: number) =>
+        page.locator(".jp-CodeCell").nth(cell).locator(".jp-OutputArea")
+          .first().innerText();
+      await runSecond(
+        `kept = 41
+print("kept is", kept)
+display({"image/svg+xml": "<svg><text>a plot</text></svg>", "text/plain": "a plot"}, raw=True)`,
+      );
+      await secondPrints("kept is 41", "the cell before the Suspend");
+      await secondEnds();
+      const plot = () =>
+        cellTwo().locator(".jp-OutputArea-output").nth(1).count();
+      if (await plot() !== 1) fail("the cell shows no plot");
+      const said = await suspendAndReopen();
+      if (!(await output(1)).includes("kept is 41") || await plot() !== 1) {
+        fail(
+          `a finished cell's output is gone after a Suspend: ${await output(
+            1,
+          )}`,
+        );
+      }
+      if (!said) fail("the panel does not say that the notebook was saved");
+      await runSecond("print('still', kept)");
+      await secondPrints("still 41", "Python did not come back");
+
+      // A cell in progress, and one whose text was changed since it started.
+      const running = () => page.locator(".jp-CodeCell").nth(2);
+      const code = `import time
+for i in range(40): print("step", i, flush=True); time.sleep(0.25)
+print("cell " + "ended")`;
+      for (const edit of ["", "\n# edited"]) {
+        await running().locator(".cm-content").fill(code);
+        await page.keyboard.press("Shift+Enter");
+        await running().getByText(/step 8\b/).first().waitFor({
+          timeout: 40_000,
+        });
+        if (edit !== "") {
+          await running().locator(".cm-content").fill(code + edit);
+        }
+        await suspendAndReopen();
+        await running().getByText("cell ended").first().waitFor({
+          timeout: 60_000,
+        }).catch(async () =>
+          fail(
+            `a cell in progress${
+              edit && ", edited,"
+            } did not go on: ${await output(
+              2,
+            )} (panel: ${await page.locator(".yurt-snapshot-panel")
+              .innerText()})`,
+          )
+        );
+        const steps = [...(await output(2)).matchAll(/step (\d+)/g)]
+          .map((m) => Number(m[1]));
+        if (steps.join() !== Array.from({ length: 40 }, (_, i) => i).join()) {
+          fail(`a cell in progress shows after a Suspend: ${steps}`);
+        }
+        if (!(await output(1)).includes("still 41")) {
+          fail("the cell above the one in progress lost its output");
+        }
+        const source = await running().locator(".cm-content").innerText();
+        if (source.includes("# edited") !== (edit !== "")) {
+          fail(`the edit of the cell in progress was lost: ${source}`);
+        }
+      }
+      console.log("notebook snapshot e2e: Suspend saved the notebook");
+    };
+
+    // The browser does not store the document: the Suspend holds all the same.
+    const notebookNotSaved = async () => {
+      await page.evaluate(() => {
+        const proto = IDBObjectStore.prototype;
+        const put = proto.put;
+        proto.put = function (...args) {
+          if (this.name === "files") {
+            throw new DOMException("no room", "QuotaExceededError");
+          }
+          return put.apply(this, args);
+        };
+        Object.assign(globalThis, { storeAgain: () => proto.put = put });
+      });
+      await runSecond("print('unsaved', 6 * 7)");
+      await secondPrints("unsaved 42", "the cell before the failed save");
+      await suspendNow();
+      const state = page.locator(".yurt-snapshot-state");
+      await state.getByText("was not saved").waitFor({ timeout: 10_000 })
+        .catch(async () =>
+          fail(`the panel after a failed save: ${await state.innerText()}`)
+        );
+      // JupyterLab's own word of it: once, not for each save.
+      await page.locator(".jp-Dialog-footer button").click();
+      await page.waitForTimeout(500);
+      if (await page.locator(".jp-Dialog").count() !== 0) {
+        fail("a failed save is reported twice");
+      }
+      await page.evaluate(() =>
+        (globalThis as unknown as { storeAgain(): void }).storeAgain()
+      );
+      await panelButton("resume").click();
+      await waitForPanelState(page, "running", 60_000);
+      console.log("notebook snapshot e2e: suspended though the save failed");
     };
 
     // Interrupted while it waits for the Resume: it does not run then.
@@ -1020,7 +1141,9 @@ except ImportError as e:
     // so only a reopened notebook queues one: behind the cell it does not have.
     const interruptedQueue = async () => {
       await runSecond("import time\nfor _ in range(100): time.sleep(0.2)");
-      await cellTwo().locator(".cm-content").fill("pass");
+      await cellTwo().locator(".cm-content").click();
+      await page.keyboard.press("Escape");
+      await page.keyboard.type("dd");
       await page.waitForTimeout(1_000);
       await suspendNow();
       await page.close();
@@ -1159,8 +1282,6 @@ print(f"ended: {run}")`;
       await runSecond(code.replace("PAUSE", "0.25"));
       await secondPrints("step 8", "the NumPy cell");
       const run = await printed(/run (\w+)/);
-      // The notebook too: the reopened one finds the cell by its code.
-      await page.keyboard.press("ControlOrMeta+s");
       await suspendNow();
       if (/ended: \w/.test(await cellTwo().innerText())) {
         fail("the NumPy cell ended before the Suspend");
@@ -1219,7 +1340,6 @@ for i in range(140): print("tick", i, flush=True); time.sleep(0.25)
 print("cell " + "ended")`;
         await runSecond(code);
         await printsUpTo("all printed", "a cell with long output");
-        await page.keyboard.press("ControlOrMeta+s");
         await suspendNow();
         if ((await cellTwo().textContent())!.includes("cell ended")) {
           fail("the cell with long output ended before the Suspend");
@@ -1266,6 +1386,9 @@ print("cell " + "ended")`;
       await page.waitForTimeout(31_000);
       await panelButton("suspend").click();
       await panelSays("not suspended");
+      // The notebook may not fit either, and JupyterLab says so.
+      await page.locator(".jp-Dialog-footer button").click({ timeout: 5_000 })
+        .catch(() => {});
       await devtools.send("Storage.overrideQuotaForOrigin", { origin });
       await devtools.detach();
       console.log(
@@ -1284,6 +1407,8 @@ print("cell " + "ended")`;
     for (
       const scene of !runs("cells") ? [] : [
         suspendedCell,
+        suspendSaves,
+        notebookNotSaved,
         interruptedCell,
         interruptedQueue,
         interruptedInProgress,
