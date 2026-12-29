@@ -490,6 +490,20 @@ Deno.test({
         const { ename } = await error(code, true);
         assert(/^(KeyboardInterrupt|CancelledError)$/.test(ename), ename);
       }
+      // Code of the user's that IPython runs before the cell's own: it ends,
+      // and the cell too.
+      const hooked = [
+        "def hook(info):",
+        "    ip.events.unregister('pre_run_cell', hook)",
+        "    print('tick', flush=True)",
+        "    while True: pass",
+        "ip = get_ipython()",
+        "ip.events.register('pre_run_cell', hook)",
+      ].join("\n");
+      await runCell(booted, hooked);
+      const out = await runCell(booted, "print('the cell' + ' ran')", true);
+      assertEquals(errorFrames(out).at(-1)?.ename, "KeyboardInterrupt");
+      assert(!out.includes("the cell ran"), out);
       // Between cells an interrupt is not for Python, whatever handler the
       // last cell left behind.
       for (const handler of ["SIG_IGN", "SIG_DFL"]) {

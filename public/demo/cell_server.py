@@ -58,6 +58,7 @@ try:
     import ipykernel.kernelbase
     from ipykernel.iostream import IOPubThread, OutStream
     from ipykernel.kernelapp import IPKernelApp
+    from IPython.core.events import EventManager
     from IPython.core.interactiveshell import InteractiveShell
     from jupyter_client import BlockingKernelClient
     from jupyter_client.channels import ZMQSocketChannel
@@ -115,9 +116,11 @@ def on_interrupt(signum, frame):
     from a second click, once the cell's code has ended and IPython shows the
     first one's error, which would be lost. A later one may: showing it can run
     the cell's own code. One that comes before the cell's code starts is kept
-    for its start: run_cell_code() below."""
+    for its start: run_cell_code() below. If a hook of the user's runs then
+    (%autoreload, an AST transformer), it is raised there too: IPython goes on
+    to the cell."""
     global interrupted, early
-    writing = running = showing = executing = False
+    writing = running = showing = executing = hook = False
     called = None
     while frame is not None:
         code = frame.f_code
@@ -131,13 +134,17 @@ def on_interrupt(signum, frame):
             showing = (frame.f_back is not None
                        and frame.f_back.f_code.co_filename == code.co_filename)
         elif code is InteractiveShell.run_cell_async.__code__:
-            if begun and (running and not showing or time.monotonic() - raised >= 3):
+            early = not begun
+            if hook if early else running and not showing or time.monotonic() - raised >= 3:
                 if not writing:
                     interrupt()
                 interrupted = True
                 return
             # The one that ran it, if any, is still running.
             showing = False
+        elif code in (EventManager.trigger.__code__, InteractiveShell.transform_ast.__code__):
+            # It calls a hook, or IPython's own.
+            hook = called is not None and called.co_filename != code.co_filename
         elif code is ipykernel.kernelbase.Kernel.execute_request.__code__:
             executing = True
         called, frame = code, frame.f_back
