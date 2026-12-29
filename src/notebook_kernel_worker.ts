@@ -252,6 +252,10 @@ type CellState = {
   partial: Uint8Array[];
   /** The guest's cell server marks its frames (src/notebook_frames.ts). */
   marksFrames: boolean;
+  /** The guest's cell server says when it has a cell, and whether it has said
+   *  so of the current one: only then does it heed an interrupt. */
+  tellsStart: boolean;
+  started: boolean;
   /** What the current cell has produced so far (bounded), replayed into the
    *  cell a reopened notebook re-runs to take the continuation. */
   outputTail: OutputTail;
@@ -265,6 +269,8 @@ const cells: CellState = {
   queued: [],
   partial: [],
   marksFrames: false,
+  tellsStart: false,
+  started: false,
   outputTail: emptyTail(),
   error: undefined,
 };
@@ -539,12 +545,12 @@ function answerLocally(
  *  being suspended (its image may be taken already), it waits for the Resume. */
 let interruptHeld = false;
 
-/** Send it, if a guest can take it now. The guest ignores one between cells,
- *  but an image from an earlier build has a guest that it would end. Nor does it
- *  notice one before it has the whole cell. */
+/** Send it, if a guest can take it now: one whose Python has the cell. It
+ *  ignores one that comes earlier. An image from an earlier build does not say
+ *  when it has the cell, and one sent between cells would end its Python. */
 function sendInterrupt(): void {
   if (live === undefined || live === leaving || !interruptHeld) return;
-  if (sender.busy) return; // sent after the cell
+  if (sender.busy || cells.tellsStart && !cells.started) return;
   interruptHeld = false;
   if (cells.current === undefined) return;
   try {
@@ -581,6 +587,7 @@ function runNextCell(): void {
   const next = cells.queued.shift();
   if (next === undefined) return;
   cells.current = next;
+  cells.started = false;
   cells.outputTail = emptyTail();
   cells.error = undefined;
   startSealTicks();
@@ -617,7 +624,8 @@ function runNextCell(): void {
 const sender = new FrameSender();
 
 type GuestFrame =
-  | { t: "ready" }
+  | { t: "ready"; starts?: boolean }
+  | { t: "started" }
   | { t: "stream"; name: "stdout" | "stderr"; text: string }
   /** `text`: from an earlier build's cell server, in a suspended notebook. */
   | {
@@ -634,8 +642,14 @@ type GuestFrame =
  *  to the cell in progress. */
 function handleFrame(frame: GuestFrame): void {
   if (frame.t === "ready") {
+    cells.tellsStart = frame.starts === true;
     // A fresh guest (boot or restart); a restored one never says it again.
     for (const waiter of [...readyWaiters]) waiter();
+    return;
+  }
+  if (frame.t === "started") {
+    cells.started = true;
+    sendInterrupt();
     return;
   }
   finishCell(frame);
@@ -651,7 +665,9 @@ function showRich(
   if (!cell.silent) send(cell.header, "iopub", type, content);
 }
 
-function finishCell(frame: Exclude<GuestFrame, { t: "ready" }>): void {
+function finishCell(
+  frame: Exclude<GuestFrame, { t: "ready" | "started" }>,
+): void {
   const current = cells.current;
   if (current === undefined) return;
   const parent = current.header;
@@ -1236,6 +1252,8 @@ async function restoreStored(
         // From an earlier build, which kept it as text.
         [new TextEncoder().encode(saved.partialLine ?? "")];
       cells.marksFrames = saved.marksFrames === true;
+      cells.tellsStart = saved.tellsStart === true;
+      cells.started = saved.started === true;
       cells.outputTail = savedTail(saved.outputTail);
       cells.error = saved.error;
     }
