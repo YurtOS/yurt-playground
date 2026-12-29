@@ -49,12 +49,18 @@ function image(pages = 84): SandboxSealImage {
     kernelMemory[i] = i % 251;
   }
   return {
-    version: 7,
+    version: 10,
     kernelToken: 0x1234n,
     kernelMemory,
     processes: [],
     hostWaits: [],
     sharedBackings: [],
+    tcpReceive: [],
+    hostMounts: [],
+    startupMounts: null,
+    hostFiles: [],
+    hostDirectories: [],
+    hostHandleCounters: { file: 0n, selector: 0n },
     monotonicNs: 5n,
     realtimeOffsetNs: 0n,
     kernelBuildDigest: Uint8Array.from(
@@ -111,10 +117,16 @@ function rawZip(
 
 function manifestFor(memoryBytes: number, built = savedBuiltFrom(PINS)) {
   return {
-    version: 7,
+    version: 10,
     kernelToken: { $bigint: "4660" },
     hostWaits: [],
     sharedBackings: [],
+    tcpReceive: [],
+    hostMounts: [],
+    startupMounts: null,
+    hostFiles: [],
+    hostDirectories: [],
+    hostHandleCounters: { file: { $bigint: "0" }, selector: { $bigint: "0" } },
     monotonicNs: { $bigint: "5" },
     realtimeOffsetNs: { $bigint: "0" },
     kernelBuildDigest: { $bytes: PINS.kernelWasm.sha256 },
@@ -466,14 +478,14 @@ Deno.test("a file saved by an earlier playground (seal version 2) is refused by 
   for (const key of [TEST_KEY, null, OTHER_KEY]) {
     await refusedUntouched(
       await storedZip({ ...earlier, version: 2 }, memory, key),
-      /^This file was saved by an earlier version of the playground, whose saved machines this one does not load \(holds a seal image of version 2; this page reads version 7 only\)$/,
+      /^This file was saved by an earlier version of the playground, whose saved machines this one does not load \(holds a seal image of version 2; this page reads version 10 only\)$/,
     );
   }
 });
 
 Deno.test("a file of a later or unnamed seal version is refused as another version's, before anything changes", async () => {
   const memory = image().kernelMemory;
-  for (const version of [8, undefined]) {
+  for (const version of [11, undefined]) {
     const manifest: Record<string, unknown> = {
       ...manifestFor(memory.byteLength),
       version,
@@ -482,7 +494,7 @@ Deno.test("a file of a later or unnamed seal version is refused as another versi
     await refusedUntouched(
       await storedZip(manifest, memory),
       new RegExp(
-        `^This file was saved by another version of the playground, whose saved machines this one does not load \\(holds a seal image of version ${version}; this page reads version 7 only\\)$`,
+        `^This file was saved by another version of the playground, whose saved machines this one does not load \\(holds a seal image of version ${version}; this page reads version 10 only\\)$`,
       ),
     );
   }
@@ -494,7 +506,7 @@ Deno.test("a seal version whose text has a space or a `;` gets the plain refusal
     await refusedUntouched(
       await storedZip({ ...manifestFor(memory.byteLength), version }, memory),
       new RegExp(
-        `^not a saved machine this page opens: sandbox snapshot holds a seal image of version ${version}; this page reads version 7 only$`,
+        `^not a saved machine this page opens: sandbox snapshot holds a seal image of version ${version}; this page reads version 10 only$`,
       ),
     );
   }
@@ -644,7 +656,7 @@ Deno.test("unsigned files with an unrecognized format or seal version get the si
       { version: 0 },
       { version: "2" },
       { version: 2.5 },
-      { version: 7 },
+      { version: 10 },
     ]
   ) {
     await refusedUntouched(

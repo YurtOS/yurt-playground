@@ -199,6 +199,21 @@ export function sealVersionRefusal(
       typeof backing?.id === "bigint" && backing.bytes instanceof Uint8Array
     )
   ) return "names no sharedBackings list";
+  for (
+    const key of ["tcpReceive", "hostMounts", "hostFiles", "hostDirectories"]
+  ) {
+    if (!Array.isArray(manifest[key])) return `names no ${key} list`;
+  }
+  if (
+    manifest.startupMounts !== null &&
+    !(manifest.startupMounts instanceof Uint8Array)
+  ) return "names startupMounts that are neither bytes nor null";
+  const counters = manifest.hostHandleCounters as
+    | { file?: unknown; selector?: unknown }
+    | undefined;
+  if (
+    typeof counters?.file !== "bigint" || typeof counters.selector !== "bigint"
+  ) return "names no hostHandleCounters";
   return undefined;
 }
 

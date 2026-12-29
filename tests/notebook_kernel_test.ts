@@ -153,9 +153,10 @@ Deno.test({
     await waitFor(() => primes() >= 5, "five primes", 60_000);
 
     const sealed = await mk.sealSandbox({ deadlineMs: 20_000 });
-    // Only the stdlib is staged: with the whole image the kernel's memory
-    // (the ramfs) would be ~400 MB, copied on every seal.
-    assert(sealed.kernelMemory.byteLength < 64 * 1024 * 1024);
+    // Only the stdlib, NumPy, matplotlib and Jupyter's files are staged (87 MiB
+    // of kernel memory): with the whole image the kernel's memory (the ramfs)
+    // would be ~400 MB, copied on every seal.
+    assert(sealed.kernelMemory.byteLength < 112 * 1024 * 1024);
     booted.stopPump();
     mk.killProcess(process.pid, 9);
     mk.dispose();
@@ -250,7 +251,7 @@ Deno.test({
     const sealed = await mk.sealSandbox({ deadlineMs: 20_000 });
     assert(sealed.processes.length > 1, "the command is in the image");
     // Copied on every seal: BusyBox adds about 8 MiB, the whole image ~400.
-    assert(sealed.kernelMemory.byteLength < 64 * 1024 * 1024);
+    assert(sealed.kernelMemory.byteLength < 112 * 1024 * 1024);
     booted.stopPump();
     mk.killProcess(process.pid, 9);
     mk.dispose();

@@ -28,7 +28,7 @@ const pins = parsePins(raw);
 const identity = { ...notebookIdentity(pins), pythonSet: SET };
 
 const IMAGE = {
-  version: 7,
+  version: 10,
   kernelMemory: new Uint8Array(16).fill(1),
   processes: [{
     pid: 1,

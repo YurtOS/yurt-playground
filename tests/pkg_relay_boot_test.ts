@@ -162,7 +162,7 @@ Deno.test({
       const [selected, image] = said.split("\nimage:");
       assertStringIncludes(selected, "\n1\n");
       assertStringIncludes(selected, `url = "${PKG_RELAY_URL}"`);
-      assertStringIncludes(image, "yurt-packages");
+      assertStringIncludes(image, "https://packages.yurtos.com/");
       assert(!image.includes(PKG_RELAY_URL), image);
     } finally {
       session.dispose();
