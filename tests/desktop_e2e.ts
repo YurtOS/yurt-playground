@@ -134,6 +134,10 @@ async function driveApi(
   ) {
     throw new Error(`exec: ${JSON.stringify(result)}`);
   }
+  // The image's init keeps a `sleep` of its own, which every user sees.
+  const sleeps = async () =>
+    (await exec({ cmd: "pgrep sleep | wc -l" })).stdout.trim();
+  const before = await sleeps();
   const started = Date.now();
   // The orphan `sleep 1` makes the guest's init (BusyBox) reap it at 1 s
   // and then sleep a second, so the pipeline the deadline kills at 1.5 s
@@ -149,9 +153,9 @@ async function driveApi(
   if (Date.now() - started > 20_000) {
     throw new Error(`the deadline took ${Date.now() - started} ms`);
   }
-  const left = await exec({ cmd: "pgrep sleep | wc -l" });
-  if (left.stdout.trim() !== "0") {
-    throw new Error(`sleeps survived the kill: ${JSON.stringify(left)}`);
+  const left = await sleeps();
+  if (before === "" || left !== before) {
+    throw new Error(`sleeps after the kill: "${left}", before: "${before}"`);
   }
   const bytes = new Uint8Array([0, 255, 10, 65]);
   const put = await api("/fs/content?path=/home/user/api.bin", {

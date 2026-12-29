@@ -14,7 +14,7 @@ const cases: [string, unknown, string[]][] = [
     "a failed or finished import of a compiled module",
     named(
       "UnsupportedCheckpointSeal",
-      "pid 2 is not sealable: the host grew its table (a dlsym slot, a JIT module or reservation, or a module load), which the image cannot carry",
+      "pid 2 is not sealable: the host grew its table (a dlsym slot, or a module load), which the image cannot carry",
     ),
     ["compiled module", "even if the import failed", "Restart the kernel"],
   ],
@@ -22,6 +22,13 @@ const cases: [string, unknown, string[]][] = [
     "a module that is loaded",
     new Error("pid 2 is not sealable: it has 1 runtime-linked module(s)"),
     ["compiled module", "Restart the kernel"],
+  ],
+  [
+    "the same, in the kernel's words",
+    new Error(
+      "cannot seal: address space 2 holds a dlopen'ed module; a checkpoint cannot carry it until the rest of slice 21 (#4248)",
+    ),
+    ["compiled module", "even if the import failed", "Restart the kernel"],
   ],
   [
     "another program that did the same",

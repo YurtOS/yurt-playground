@@ -62,7 +62,7 @@ export function suspendRefusal(refusal: unknown, pythonPid: number): string {
     return "a program this notebook started is still running and cannot be " +
       "stored. Stop it, or wait for it to end, and press Suspend again.";
   }
-  if (/grew its table|runtime-linked module/.test(detail)) {
+  if (/grew its table|runtime-linked module|dlopen'ed module/.test(detail)) {
     // The kernel host gives no table slot back, so a load that failed counts
     // too, until the process is a new one.
     return "this Python has used a compiled module (a .so file, or ctypes), " +
