@@ -148,6 +148,9 @@ if (import.meta.main) {
     await shot("limit");
     for (let left = max; left > 2; left--) await press("term-close");
 
+    await tabs.nth(1).click();
+    await run("echo second-$((5+5))");
+    await see(page, /second-10/);
     await page.getByTestId("save-machine").and(page.locator(":enabled"))
       .waitFor({ timeout: BOOT_MS });
     await press("save-machine");
@@ -161,15 +164,26 @@ if (import.meta.main) {
     );
     check(/"kept":true/.test(done!), `Save with two tabs: ${done}`);
     await page.locator("#term-new[aria-disabled=false]").waitFor();
+    check(await tabs.count() === 2, "Save leaves both tabs");
+    await press("term-tab-1");
+    await run("echo first-again-$((3+4))");
+    await see(page, /first-again-7/);
+
+    await page.goto(server.url, { waitUntil: "domcontentloaded" });
+    await press("continue-saved");
+    await page.locator("#term-new[aria-disabled=false]")
+      .waitFor({ timeout: BOOT_MS });
+    await page.locator("#term-tabs").waitFor();
+    check(await tabs.count() === 2, "Continue brings both tabs back");
+    await see(page, /second-10/);
     check(
-      await page.locator("#term-tabs").isHidden() && await tabs.count() === 1,
-      "one tab after a Save",
+      await tabs.nth(1).getAttribute("aria-selected") === "true",
+      "the one shown, with its text",
     );
-    await see(page, PROMPT);
-    await open();
     await run("echo again-$((3+4))");
     await see(page, /again-7/);
-    check(true, "a tab opens in the restored machine");
+    await press("term-tab-1");
+    check(/listed-2/.test(await text(page)), "the other has its own");
   } catch (error) {
     await shot("failed");
     throw error;

@@ -2,14 +2,13 @@
  * Save sandbox and Load sandbox (yurt-playground#8): the running in-tab
  * sandbox as a file the user keeps, and such a file restored in place.
  *
- * The file is the snapshot zip of src/sandbox_snapshot.ts, sealed with no
- * process in it: the sandbox's files and installed packages, not its
- * running programs (the shell and Jupyter start again on it, as after a
- * boot). Save seals the sandbox, hands the zip to the page, and restores
- * the same seal in place, so the session goes on. Load reads and checks
- * the whole file while the running sandbox is untouched -- the zip, its
- * manifest, the build it was saved under, its memory against the device's
- * limit, every entry's CRC-32 -- and only then replaces the sandbox.
+ * The file is the snapshot zip of src/sandbox_snapshot.ts, with the running
+ * programs and the terminals they are on (src/sandbox_live.ts). Save seals
+ * the sandbox while it runs, and stops nothing: what cannot be sealed is
+ * refused. Load reads and checks the whole file while the running sandbox is
+ * untouched -- the zip, its manifest, the build it was saved under, its
+ * memory against the device's limit, every entry's CRC-32 -- and only then
+ * replaces the sandbox, whose programs go on where they were.
  *
  * A loaded file becomes the sandbox: its programs are what runs next.
  * Load is wired for the in-tab sandbox. It restores only a file this
@@ -17,9 +16,7 @@
  * the running sandbox is replaced. Validating an untrusted seal in the JS
  * host stays a kernel question (yurt-playground#8).
  */
-import type { SandboxSealImage } from "@yurt/kernel-host-interface-js";
 import type { Pins } from "./pins.ts";
-import type { PageSeal } from "./root_store.ts";
 import {
   type SaveKey,
   type SaveKeyScope,
@@ -31,6 +28,7 @@ import {
   decodeSandboxSnapshot,
   encodeSandboxSnapshot,
   FORMAT,
+  type LoadedSeal,
   manifestSigningBytes,
   memoryHasher,
   SEAL_VERSION,
@@ -40,6 +38,11 @@ import {
   SnapshotMismatch,
 } from "./sandbox_snapshot.ts";
 import { DESKTOP_KERNEL_MEMORY_BYTES } from "./guest_memory_reservation.ts";
+import {
+  LIVE_FORMAT,
+  processesRefusal,
+  runningRefusal,
+} from "./sandbox_live.ts";
 
 const MIB = 1024 * 1024;
 const WASM_PAGE_BYTES = 64 * 1024;
@@ -92,7 +95,8 @@ export function savedFileName(at: Date): string {
   }-${two(at.getHours())}${two(at.getMinutes())}.zip`;
 }
 
-/** Why a Load refuses kernel memory of `bytes`, or undefined. */
+/** Why a Load refuses kernel memory of `bytes`, so why a Save does too, or
+ * undefined. */
 export function memoryRefusal(
   bytes: number,
   smallDevice: boolean,
@@ -118,14 +122,13 @@ export function memoryRefusal(
 }
 
 /** Why a decoded seal is not one a Load restores, or undefined: what the
- * page can check of the host's own fields. A seal with no process (every
- * Save's) has no host wait; scratch the host would adopt lies inside the
+ * page can check of the host's own fields. Every host wait and terminal is
+ * of a process in it; scratch the host would adopt lies inside the
  * memory. The kernel state inside the memory is the kernel's question
  * (yurt-playground#8). */
-export function sealRefusal(image: SandboxSealImage): string | undefined {
-  if (image.processes.length !== 0 || image.hostWaits.length !== 0) {
-    return `it holds ${image.processes.length} processes and ${image.hostWaits.length} host waits, not none`;
-  }
+export function sealRefusal(image: LoadedSeal): string | undefined {
+  const running = runningRefusal(image, image.terminals);
+  if (running !== undefined) return running;
   const bytes = image.kernelMemory.byteLength;
   const outside = image.executor?.freeScratch.find(({ start, length }) =>
     !Number.isSafeInteger(start) || !Number.isSafeInteger(length) ||
@@ -153,8 +156,8 @@ export async function decodeLoadedSnapshot(
    * saveKeys held): only a file one of them signed loads, and that is
    * checked before anything else in the file is believed. */
   keys: CryptoKey[],
-): Promise<SandboxSealImage> {
-  let image: SandboxSealImage;
+): Promise<LoadedSeal> {
+  let image: LoadedSeal;
   /** The memory's sha256 the signature covers. */
   let signedMemory: string | undefined;
   /** The memory as read, hashed as it comes. */
@@ -164,8 +167,9 @@ export async function decodeLoadedSnapshot(
       body,
       expected,
       undefined,
-      (memoryBytes) => {
-        const why = memoryRefusal(memoryBytes, smallDevice);
+      (memoryBytes, processBytes) => {
+        const why = memoryRefusal(memoryBytes, smallDevice) ??
+          processesRefusal(processBytes, smallDevice);
         if (why !== undefined) throw new LoadRefused(`this snapshot: ${why}`);
         return Promise.resolve();
       },
@@ -175,7 +179,8 @@ export async function decodeLoadedSnapshot(
         // An obsolete seal can only be refused, even when it predates signing.
         const version = manifest.version;
         if (
-          manifest.format === FORMAT && typeof version === "number" &&
+          (manifest.format === FORMAT || manifest.format === LIVE_FORMAT) &&
+          typeof version === "number" &&
           Number.isInteger(version) && version > 0 && version < SEAL_VERSION
         ) {
           throw new SnapshotMismatch(sealVersionRefusal(manifest));
@@ -238,7 +243,7 @@ export async function decodeLoadedSnapshot(
 /** A seal on its way to the restore, which empties it as it takes the
  * image: nothing else holds the (up to 2 GiB) memory once the new kernel
  * has its copy. */
-export type SealBox = { image?: PageSeal };
+export type SealBox = { image?: LoadedSeal };
 
 /** How a replace's boot ended: whether a shell came up, and what became
  * of Jupyter there (`none`: a page that starts none, a phone's or
@@ -250,9 +255,14 @@ export type ReplaceOutcome = {
 };
 
 /** Where a Save or a Load left the page's sandbox: `refused`, untouched;
- * `restored`, the seal is running; `fresh`, the seal did not start and a
- * fresh sandbox did; `none`, neither did. */
-export type SandboxOutcome = "refused" | "restored" | "fresh" | "none";
+ * `running`, saved and untouched; `restored`, the loaded one is running;
+ * `fresh`, that did not start and a fresh sandbox did; `none`, neither did. */
+export type SandboxOutcome =
+  | "refused"
+  | "running"
+  | "restored"
+  | "fresh"
+  | "none";
 
 /** What Save and Load report to the page. */
 export type SandboxFileMessage =
@@ -266,7 +276,7 @@ export type SandboxFileMessage =
   // A Save while the machine starts: it goes ahead once that is over.
   | { type: "sandbox-waiting" }
   // The old sandbox goes now; a boot's reports follow for the new one.
-  | { type: "sandbox-replacing"; action: "save" | "load" }
+  | { type: "sandbox-replacing" }
   | {
     type: "sandbox-done";
     action: "save" | "load";
@@ -286,9 +296,9 @@ export type SandboxFileMessage =
 export function sandboxFileOk(
   done: Extract<SandboxFileMessage, { type: "sandbox-done" }>,
 ): boolean {
+  if (done.action === "save") return done.saved === true;
   return done.outcome === "restored" &&
-    (done.jupyter === "ready" || done.jupyter === "none") &&
-    (done.action === "load" || done.saved === true);
+    (done.jupyter === "ready" || done.jupyter === "none");
 }
 
 /** What Save and Load need from the worker. */
@@ -296,11 +306,8 @@ export type SandboxFileDeps = {
   /** This page can replace its sandbox in place: the in-tab one, not a
    * capture's, on a kernel whose root is its memory. */
   canReplace: boolean;
-  /** Stop every guest process and seal the running sandbox (it runs
-   * nothing more afterwards); undefined when none runs that can.
-   * `sealing` is called just before the seal begins, once nothing else
-   * (an install) can run first: from there the sandbox is going. */
-  seal: ((sealing: () => void) => Promise<PageSeal>) | undefined;
+  /** Seal the sandbox, which runs on; undefined when none runs that can. */
+  seal: (() => Promise<LoadedSeal>) | undefined;
   pins: () => Promise<Pins>;
   /** This origin's save key (src/save_key.ts saveKeys): what Save signs
    * with, and its scope. */
@@ -311,9 +318,8 @@ export type SandboxFileDeps = {
   /** A phone or tablet page. */
   smallDevice: boolean;
   /** Drop the running sandbox and start the shell (and Jupyter) on the
-   * box's seal as a boot would, taking it out of the box: after a Save the
-   * same machine goes on, a Load brings another. */
-  replace(box: SealBox, action: "save" | "load"): Promise<ReplaceOutcome>;
+   * box's seal as a boot would, taking it out of the box. */
+  replace(box: SealBox): Promise<ReplaceOutcome>;
   /** After a sandbox that did not come up: a fresh one, said so; whether
    * its shell came up. */
   startFresh(why: string): Promise<boolean>;
@@ -374,16 +380,15 @@ async function freshOrNone(
 async function replaceWith(
   deps: SandboxFileDeps,
   box: SealBox,
-  action: "save" | "load",
 ): Promise<{
   outcome: SandboxOutcome;
   jupyter?: ReplaceOutcome["jupyter"];
   why?: string;
 }> {
-  const what = action === "save" ? "the saved machine" : "the loaded machine";
+  const what = "the loaded machine";
   let result: ReplaceOutcome;
   try {
-    result = await deps.replace(box, action);
+    result = await deps.replace(box);
   } catch (error) {
     result = { up: false, error: errorText(error) };
   } finally {
@@ -406,52 +411,34 @@ async function replaceWith(
   return { outcome: await freshOrNone(deps, why), why };
 }
 
-/** Save sandbox: seal, hand the file over, restore the same seal in place.
- * A seal that fails has already stopped the shell and leaves no way back:
- * a fresh sandbox follows, said so. */
+/** Save sandbox: seal it as it runs and hand the file over. The sandbox runs
+ * on, whatever comes of it. */
 export function saveSandbox(deps: SandboxFileDeps): Promise<void> {
   return reported(deps, "save", async () => {
-    const seal = deps.seal;
-    if (!deps.canReplace || seal === undefined) {
-      return { outcome: "refused", why: "this machine cannot be saved" };
+    const refused = (why: string) =>
+      ({ outcome: "refused", saved: false, why }) as const;
+    if (!deps.canReplace || deps.seal === undefined) {
+      return refused("this machine cannot be saved");
     }
-    // The key first, while the sandbox still runs: a key store that fails
-    // or hangs never leaves it sealed.
     let saveKey: SaveKey;
     try {
       saveKey = await deps.key();
     } catch (error) {
-      return {
-        outcome: "refused",
-        why: `no key to sign the file with: ${errorText(error)}`,
-      };
+      return refused(`no key to sign the file with: ${errorText(error)}`);
     }
-    const box: SealBox = {};
-    let sealing = false;
-    try {
-      box.image = await seal(() => {
-        sealing = true;
-        deps.post({ type: "sandbox-replacing", action: "save" });
-      });
-    } catch (error) {
-      if (!sealing) {
-        // Refused before it began: the sandbox is as it was.
-        return { outcome: "refused", saved: false, why: errorText(error) };
-      }
-      const why = `saving failed: ${
-        errorText(error)
-      }; its shell had already stopped, so a fresh machine starts and this one's files are gone`;
-      return { outcome: await freshOrNone(deps, why), saved: false, why };
-    }
-    let saved = false;
-    let failed: string | undefined;
     const { key, scope: keyScope } = saveKey;
     try {
+      const image = await deps.seal();
+      const why = memoryRefusal(image.kernelMemory.length, deps.smallDevice);
+      if (why !== undefined) {
+        return refused(`this machine cannot be saved: ${why}`);
+      }
       const blob = await encodeSandboxSnapshot(
-        box.image,
+        image,
         savedBuiltFrom(await deps.pins()),
         undefined,
         (bytes) => signBytes(key, bytes),
+        deps.smallDevice,
       );
       deps.post({
         type: "sandbox-saved",
@@ -459,13 +446,10 @@ export function saveSandbox(deps: SandboxFileDeps): Promise<void> {
         name: savedFileName(new Date()),
         keyScope,
       });
-      saved = true;
+      return { outcome: "running", saved: true, keyScope };
     } catch (error) {
-      // Sealed, but no file: the session still comes back on the seal.
-      failed = `saving failed: ${errorText(error)}`;
+      return refused(errorText(error));
     }
-    const back = await replaceWith(deps, box, "save");
-    return { ...back, saved, keyScope, why: failed ?? back.why };
   });
 }
 
@@ -507,7 +491,7 @@ export function loadSandbox(deps: SandboxFileDeps, file: Blob): Promise<void> {
           : why,
       };
     }
-    deps.post({ type: "sandbox-replacing", action: "load" });
-    return await replaceWith(deps, box, "load");
+    deps.post({ type: "sandbox-replacing" });
+    return await replaceWith(deps, box);
   });
 }

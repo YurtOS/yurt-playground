@@ -125,7 +125,10 @@ export type AshSession = {
   process: NonNullable<PlaygroundSession["process"]>;
   signal: NonNullable<PlaygroundSession["signal"]>;
   seal: NonNullable<PlaygroundSession["seal"]>;
+  save: NonNullable<PlaygroundSession["save"]>;
   terminals: NonNullable<PlaygroundSession["terminals"]>;
+  /** The terminals a continued machine had beside the first, by id. */
+  restoredTerms: Map<number, MemoryTerm>;
   readFile: NonNullable<PlaygroundSession["readFile"]>;
   /** Every "This Linux" remark the boot told the page, in order. */
   remarks: string[];
@@ -142,6 +145,8 @@ export type AshSessionOptions = {
   imagePath?: string;
   /** A sandbox {@link AshSession.seal} returned, to start from. */
   saved?: Awaited<ReturnType<AshSession["seal"]>>;
+  /** A machine {@link AshSession.save} returned, to continue. */
+  loaded?: Awaited<ReturnType<AshSession["save"]>>;
 };
 
 export async function bootAshSession(
@@ -153,6 +158,7 @@ export async function bootAshSession(
   const term = memoryTerm();
   let shown = "";
   const remarks: string[] = [];
+  const restoredTerms = new Map<number, MemoryTerm>();
   const session = await bootPlayground({
     isolated: true,
     fetchBytes: fetchViaHandler,
@@ -163,6 +169,12 @@ export async function bootAshSession(
     linuxRemark: (remark) => remarks.push(remark),
     pkgRelay: options.pkgRelay,
     imagePath: options.imagePath,
+    sealImage: () => options.loaded,
+    restoredTerminal(id) {
+      const term = memoryTerm();
+      restoredTerms.set(id, term);
+      return { term, closed: () => restoredTerms.delete(id) };
+    },
     savedSession: options.saved === undefined ? undefined : async () => ({
       image: options.saved!,
       pty: 0,
@@ -191,6 +203,8 @@ export async function bootAshSession(
     process: session.process,
     signal: session.signal,
     seal: session.seal,
+    save: session.save!,
+    restoredTerms,
     terminals: session.terminals!,
     readFile: session.readFile!,
     remarks,

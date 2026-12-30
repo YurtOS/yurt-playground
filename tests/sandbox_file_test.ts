@@ -159,7 +159,6 @@ function harness(
 ) {
   const posted: SandboxFileMessage[] = [];
   const replaced: SandboxSealImage[] = [];
-  const actions: ("save" | "load")[] = [];
   const fresh: string[] = [];
   const deps: SandboxFileDeps = {
     canReplace,
@@ -168,8 +167,7 @@ function harness(
     key: () => Promise.resolve({ key: TEST_KEY, scope }),
     held: () => Promise.resolve({ keys: [TEST_KEY], scope }),
     smallDevice: small,
-    replace: (box, action) => {
-      actions.push(action);
+    replace: (box) => {
       // The restore takes the seal out of the box.
       replaced.push(box.image!);
       box.image = undefined;
@@ -192,15 +190,14 @@ function harness(
     assert(last?.type === "sandbox-done", JSON.stringify(last?.type));
     return last;
   };
-  return { deps, posted, replaced, actions, fresh, done };
+  return { deps, posted, replaced, fresh, done };
 }
 
-/** A worker's seal: it begins (`sealing`), then gives `image` or throws. */
+/** A worker's seal: gives `image` or throws. */
 const sealOf = (
   image: () => SandboxSealImage | Error,
 ): NonNullable<SandboxFileDeps["seal"]> =>
-(sealing) => {
-  sealing();
+() => {
   const got = image();
   return got instanceof Error ? Promise.reject(got) : Promise.resolve(got);
 };
@@ -214,27 +211,19 @@ async function savedFile(sealed = image()): Promise<Blob> {
   return saved.blob;
 }
 
-Deno.test("Save seals, hands over a file Load takes, and restores the same seal in place", async () => {
+Deno.test("Save hands over a file Load takes, and leaves the sandbox running", async () => {
   const sealed = image();
   const h = harness({ seal: sealOf(() => sealed) });
   await saveSandbox(h.deps);
-  // The sandbox is going from the moment the seal begins, before the
-  // file is made.
-  assertEquals(h.posted.map((m) => m.type), [
-    "sandbox-replacing",
-    "sandbox-saved",
-    "sandbox-done",
-  ]);
-  assertEquals(h.replaced, [sealed]);
-  assertEquals(h.actions, ["save"]);
-  assertEquals(h.fresh, []);
+  assertEquals(h.posted.map((m) => m.type), ["sandbox-saved", "sandbox-done"]);
+  assertEquals([h.replaced, h.fresh], [[], []]);
   const done = h.done();
   assertEquals(
-    [done.outcome, done.saved, done.jupyter, done.why],
-    ["restored", true, "ready", undefined],
+    [done.outcome, done.saved, done.why],
+    ["running", true, undefined],
   );
   assert(sandboxFileOk(done));
-  const saved = h.posted[1];
+  const saved = h.posted[0];
   assert(saved.type === "sandbox-saved");
   assert(/^yurt-sandbox-\d{4}-\d\d-\d\d-\d{4}\.zip$/.test(saved.name));
   assertEquals(
@@ -248,25 +237,25 @@ Deno.test("Save seals, hands over a file Load takes, and restores the same seal 
   );
 });
 
-Deno.test("a Save whose seal fails starts a fresh sandbox and says the files are gone", async () => {
-  const h = harness({ seal: sealOf(() => new Error("stuck")) });
+Deno.test("a phone does not save a machine it could not load", async () => {
+  const sealed = image(LOAD_MEMORY_MAX_SMALL_BYTES / 65536 + 1);
+  const h = harness({ seal: sealOf(() => sealed), small: true });
   await saveSandbox(h.deps);
-  assertEquals(h.replaced, []);
-  assertEquals(h.fresh.length, 1);
-  const done = h.done();
-  assertEquals([done.outcome, done.saved], ["fresh", false]);
-  assert(/saving failed: stuck.*files are gone/.test(done.why ?? ""));
-  assert(!sandboxFileOk(done));
+  assertEquals(h.done().outcome, "refused");
+  assert(/over the 512 MiB/.test(h.done().why ?? ""), h.done().why);
 });
 
-Deno.test("a seal refused before it begins (no sandbox left to seal) changes nothing", async () => {
-  const h = harness({
-    seal: () => Promise.reject(new Error("no sandbox runs to save")),
-  });
+Deno.test("a sandbox that cannot be sealed is refused with the reason, and runs on", async () => {
+  const h = harness({ seal: sealOf(() => new Error("stuck")) });
   await saveSandbox(h.deps);
-  assertEquals(h.fresh, [], "no fresh sandbox for one that never began");
+  assertEquals([h.replaced, h.fresh], [[], []]);
   assertEquals(h.posted.map((m) => m.type), ["sandbox-done"]);
-  assertEquals(h.done().outcome, "refused");
+  const done = h.done();
+  assertEquals(
+    [done.outcome, done.saved, done.why],
+    ["refused", false, "stuck"],
+  );
+  assert(!sandboxFileOk(done));
 });
 
 Deno.test("a page that cannot replace its sandbox, or has none that seals, refuses with nothing changed", async () => {
@@ -297,7 +286,6 @@ Deno.test("Load needs no running sandbox, only a page that can replace one", asy
   const h = harness();
   await loadSandbox(h.deps, file);
   assertEquals(h.replaced, [sealed]);
-  assertEquals(h.actions, ["load"]);
   assertEquals(h.posted.map((m) => m.type), [
     "sandbox-replacing",
     "sandbox-done",
@@ -387,14 +375,14 @@ Deno.test("a throw outside the outcomes still ends in exactly one sandbox-done",
   assert(/post threw; reload the page/.test(later[0].why ?? ""));
 });
 
-Deno.test("Save hands the restore its seal and keeps none", async () => {
+Deno.test("Load hands the restore its seal and keeps none", async () => {
   let box: SealBox | undefined;
-  const h = harness({ seal: sealOf(() => image()) });
+  const h = harness();
   h.deps.replace = (given) => {
     box = given;
     return Promise.resolve({ up: true, jupyter: "ready" });
   };
-  await saveSandbox(h.deps);
+  await loadSandbox(h.deps, await savedFile());
   assert(box !== undefined);
   assertEquals(box.image, undefined, "emptied even when the restore did not");
 });
@@ -703,9 +691,8 @@ Deno.test("Save signs its file, and says when the key lives only in this tab", a
 Deno.test("Save takes the key before it seals: a key that cannot be had leaves the sandbox as it was", async () => {
   let sealed = false;
   const h = harness({
-    seal: (sealing) => {
+    seal: () => {
       sealed = true;
-      sealing();
       return Promise.resolve(image());
     },
   });

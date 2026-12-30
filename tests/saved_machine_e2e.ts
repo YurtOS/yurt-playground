@@ -96,7 +96,7 @@ async function pressSave(page: Page): Promise<string> {
       document.documentElement.dataset.sandboxFileDone!
     ),
   );
-  if (done.kept !== true || done.outcome !== "restored") {
+  if (done.kept !== true || done.outcome !== "running") {
     throw new Error(
       `Save: ${JSON.stringify(done)}: ${await page.locator("#status")
         .textContent()}`,
@@ -329,45 +329,26 @@ if (import.meta.main) {
     await escapeClosesMore(first);
     await exec(first, "echo first > ~/mine.txt");
     await jupyterReady(first);
-    // Stored is saved: the button does not wait for Jupyter to come back.
-    const buttonBack = first.waitForFunction(() =>
-      document.querySelector("#save-machine")!.textContent === "Saving…"
-    ).then(() =>
-      first.waitForFunction(
-        () =>
-          document.querySelector("#save-machine")!.textContent === "Save" &&
-          (document.documentElement.dataset.sandboxFileDone ?? "not yet"),
-        undefined,
-        { timeout: BOOT_MS },
-      )
-    ).then((seen) => seen.jsonValue());
     await first.evaluate(() =>
       (globalThis as unknown as { said: string[] }).said.length = 0
     );
+    // What only the running programs know.
+    await first.locator("#term textarea").focus();
+    await first.keyboard.type("KEPT=still-$((40 + 2))\n", { delay: 20 });
+    await first.keyboard.type("clear\n", { delay: 20 });
+    await first.waitForTimeout(500);
     const before = await terminalText(first);
     expect("the terminal has a prompt", /\$$/.test(before), before);
     const said = await pressSave(first);
-    expect(
-      "Save ends once the machine is stored",
-      await buttonBack === "not yet",
-      await buttonBack,
-    );
     const words = await first.evaluate(() =>
       (globalThis as unknown as { said: string[] }).said
     );
     expect(
-      "Save resumes, in the page's words and its worker's",
-      words.some((word) => /^page: .*Resuming the machine/.test(word)) &&
-        words.includes("worker: resuming the machine") &&
-        !words.some((word) => /restoring/i.test(word)),
+      "Save starts nothing again",
+      !words.some((word) => /restoring|resuming|starting/i.test(word)),
       words,
     );
-    // The new shell's prompt can still be on its way.
-    let after = await terminalText(first);
-    for (let i = 0; i < 50 && after !== before; i++) {
-      await first.waitForTimeout(100);
-      after = await terminalText(first);
-    }
+    const after = await terminalText(first);
     expect("Save leaves the terminal as it was", after === before, {
       before,
       after,
@@ -406,6 +387,12 @@ if (import.meta.main) {
       `Continue brings the files back, in ${back} ms`,
       await exec(second, "cat ~/mine.txt") === "first",
     );
+    await second.locator("#term textarea").focus();
+    await second.keyboard.type("echo [$KEPT]\n", { delay: 20 });
+    await second.locator("#term .xterm-rows").filter({
+      hasText: "[still-42]",
+    }).waitFor({ timeout: 20_000 });
+    expect("Continue goes on in the same shell", true);
     // Its own machine: saved again without a question.
     let asked = "";
     second.on("dialog", (dialog) => {

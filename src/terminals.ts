@@ -21,6 +21,9 @@ export type TerminalToWorker =
 
 export type TerminalFromWorker =
   | { type: "out"; bytes: number[]; term?: number }
+  /** One a restored machine had open beside the first; `active` when it was
+   * the one shown. */
+  | { type: "terminal-restored"; term: number; active: boolean }
   /** It is gone: its shell exited, the sandbox was replaced or, with
    * `why`, it did not open. */
   | { type: "terminal-closed"; term: number; why?: string };
@@ -96,6 +99,14 @@ export function createWorkerTerminals(
       } else if (m.type === "terminal-show") {
         shells()?.show(m.term);
       }
+    },
+    /** The page's terminal for one a restored machine had open, sized as the
+     * first until the page has made its tab. */
+    restored(id: number, active: boolean) {
+      const { cols, rows } = first;
+      const term: PlaygroundTerm = add(id, { cols, rows });
+      post({ type: "terminal-restored", term: id, active });
+      return { term, closed: () => closed(id) };
     },
     /** The sandbox is gone: one terminal is left, without the handlers that
      * hold its kernel. */
