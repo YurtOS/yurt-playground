@@ -10,25 +10,29 @@ import {
   untilListening,
 } from "../relay/container.ts";
 import { inNets } from "../relay/policy.ts";
-import {
-  createRelay,
-  type RelayConnection,
-  RelayFull,
-} from "../relay/relay.ts";
+import { createRelay, type RelayConnection } from "../relay/relay.ts";
 
 const LOCAL = "127.0.0.1";
 const bytes = (text: string) => new TextEncoder().encode(text);
 
+/** A free port below those a system gives to outgoing connections: one of
+ * these could take it before the program listens. */
 function freePort(): number {
-  const listener = Deno.listen({ hostname: LOCAL, port: 0 });
-  listener.close();
-  return listener.addr.port;
+  for (;;) {
+    const port = 10_000 + Math.floor(Math.random() * 20_000);
+    try {
+      Deno.listen({ hostname: "0.0.0.0", port }).close();
+      return port;
+    } catch (error) {
+      if (!(error instanceof Deno.errors.AddrInUse)) throw error;
+    }
+  }
 }
 
 /** Run egress.cjs until `use` is done. */
 async function withEgress(
   config: Partial<EgressConfig>,
-  use: (dial: Dial, kill: () => void) => Promise<void>,
+  use: (dial: Dial, kill: () => void, listen: number) => Promise<void>,
 ) {
   const listen = freePort();
   const child = new Deno.Command("node", {
@@ -38,7 +42,17 @@ async function withEgress(
     ],
     env: {
       EGRESS: JSON.stringify(
-        { listen, nets: ["127.0.0.0/8"], ports: [], max: 128, ...config },
+        {
+          listen,
+          nets: ["127.0.0.0/8"],
+          ports: [],
+          max: 128,
+          maxPerCaller: 32,
+          connectMs: 20_000,
+          stallMs: 60_000,
+          idleMs: 60_000,
+          ...config,
+        },
       ),
     },
     stdout: "null",
@@ -55,7 +69,7 @@ async function withEgress(
   };
   try {
     await untilListening(dial, 20_000);
-    await use(dial, kill);
+    await use(dial, kill, listen);
   } finally {
     kill();
     await child.status;
@@ -117,6 +131,13 @@ async function read(connection: RelayConnection, n = Infinity) {
   return new Uint8Array(got);
 }
 
+const through = (
+  containers: Dial[],
+  host: string,
+  port: number,
+  caller = "198.51.100.7",
+) => connectThrough(containers, host, port, caller);
+
 const TEST = { sanitizeOps: false, sanitizeResources: false };
 
 Deno.test("relay container: only Cloudflare's addresses go through it, and nothing falls back", async () => {
@@ -131,8 +152,16 @@ Deno.test("relay container: only Cloudflare's addresses go through it, and nothi
       return Promise.reject(new Error("container"));
     }],
   );
-  await assertRejects(() => connect("104.16.7.34", 443), Error, "container");
-  await assertRejects(() => connect("151.101.0.223", 443), Error, "direct");
+  await assertRejects(
+    () => connect("104.16.7.34", 443, "a"),
+    Error,
+    "container",
+  );
+  await assertRejects(
+    () => connect("151.101.0.223", 443, "a"),
+    Error,
+    "direct",
+  );
   assertEquals(went, ["container", "direct 151.101.0.223"]);
 });
 
@@ -153,7 +182,7 @@ Deno.test("relay container: bytes go both ways, whole", TEST, async () => {
     echo,
     (port) =>
       withEgress({ ports: [port] }, async (dial) => {
-        const connection = await connectThrough([dial], LOCAL, port);
+        const connection = await through([dial], LOCAL, port);
         const sent = new Uint8Array(300_000).map((_, i) => i % 251);
         const reading = read(connection, sent.length);
         await write(connection, sent);
@@ -172,7 +201,7 @@ Deno.test(
       conn.close();
     }, (port) =>
       withEgress({ ports: [port] }, async (dial) => {
-        const connection = await connectThrough([dial], LOCAL, port);
+        const connection = await through([dial], LOCAL, port);
         assertEquals(await read(connection), bytes("all of it"));
         connection.close();
       }));
@@ -187,7 +216,7 @@ Deno.test(
       echo,
       (port) =>
         withEgress({ ports: [port] }, async (dial, kill) => {
-          const connection = await connectThrough([dial], LOCAL, port);
+          const connection = await through([dial], LOCAL, port);
           await write(connection, bytes("half"));
           assertEquals(await read(connection, 4), bytes("half"));
           kill();
@@ -211,7 +240,7 @@ Deno.test(
         { ports: [port], nets: ["127.0.0.2/32"] },
         async (dial) => {
           await assertRejects(
-            () => connectThrough([dial], LOCAL, port),
+            () => through([dial], LOCAL, port),
             Error,
             "refused",
           );
@@ -219,7 +248,7 @@ Deno.test(
       );
       await withEgress({ ports: [port + 1] }, async (dial) => {
         await assertRejects(
-          () => connectThrough([dial], LOCAL, port),
+          () => through([dial], LOCAL, port),
           Error,
           "refused",
         );
@@ -227,7 +256,7 @@ Deno.test(
       await withEgress({ ports: [port] }, async (dial) => {
         for (const host of ["localhost", "::1", "127.1", "0177.0.0.1", ""]) {
           await assertRejects(
-            () => connectThrough([dial], host, port),
+            () => through([dial], host, port),
             Error,
             "refused",
           );
@@ -245,7 +274,7 @@ Deno.test(
     const port = freePort();
     await withEgress({ ports: [port] }, async (dial) => {
       await assertRejects(
-        () => connectThrough([dial], LOCAL, port),
+        () => through([dial], LOCAL, port),
         Error,
         "refused",
       );
@@ -265,21 +294,21 @@ Deno.test(
           (first) =>
             withEgress({ ports: [port], max: 1 }, async (second) => {
               const both = [first, second];
-              const one = await connectThrough(both, LOCAL, port);
+              const one = await through(both, LOCAL, port);
               await assertRejects(
-                () => connectThrough([first], LOCAL, port),
-                RelayFull,
+                () => through([first], LOCAL, port),
+                Error,
+                "full",
               );
-              const two = await connectThrough(both, LOCAL, port);
+              const two = await through(both, LOCAL, port);
               await assertRejects(
-                () => connectThrough(both, LOCAL, port),
-                RelayFull,
+                () => through(both, LOCAL, port),
+                Error,
+                "full",
               );
               // An end frees its place.
               one.close();
-              const again = await retry(() =>
-                connectThrough([first], LOCAL, port)
-              );
+              const again = await retry(() => through([first], LOCAL, port));
               await write(again, bytes("room"));
               assertEquals(await read(again, 4), bytes("room"));
               again.close();
@@ -311,7 +340,7 @@ Deno.test(
       got.resolve(await new Response(conn.readable).text());
     }, (port) =>
       withEgress({ ports: [port] }, async (dial) => {
-        const connection = await connectThrough([dial], LOCAL, port);
+        const connection = await through([dial], LOCAL, port);
         await write(connection, bytes("last words"));
         connection.close();
         assertEquals(await got.promise, "last words");
@@ -330,7 +359,7 @@ Deno.test(
       conn.close();
     }, (port) =>
       withEgress({ ports: [port] }, async (dial) => {
-        const connection = await connectThrough([dial], LOCAL, port);
+        const connection = await through([dial], LOCAL, port);
         let before = -1;
         while (taken !== before) {
           before = taken;
@@ -343,14 +372,292 @@ Deno.test(
   },
 );
 
-Deno.test("relay container: a full one is the relay's own answer to too many connections", async () => {
+Deno.test(
+  "relay container: one caller cannot take the places of the others",
+  TEST,
+  async () => {
+    await withServer(
+      echo,
+      (port) =>
+        withEgress(
+          { ports: [port], maxPerCaller: 1 },
+          (first) =>
+            withEgress({ ports: [port] }, async (second) => {
+              const both = [first, second];
+              const one = await through(both, LOCAL, port, "2001:db8:1:2::/64");
+              // Refused, not sent on to the next container.
+              await assertRejects(
+                () => through(both, LOCAL, port, "2001:db8:1:2::/64"),
+                Error,
+                "refused",
+              );
+              (await through([first], LOCAL, port, "203.0.113.9")).close();
+              one.close();
+              (await retry(() =>
+                through([first], LOCAL, port, "2001:db8:1:2::/64")
+              )).close();
+            }),
+        ),
+    );
+  },
+);
+
+/** Connect through the program at one port to the server at the other, send it
+ * more than fits on the way, and leave. */
+const LEAVE_STUCK = `
+const [listen, port] = process.argv.slice(1);
+const page = require("net").connect(listen, "127.0.0.1");
+page.write("127.0.0.1 " + port + " leaving\\n");
+page.once("data", (answer) => {
+  if (answer[0] === 1) process.stdout.write("connected");
+  page.write(Buffer.alloc(16 << 20));
+  setTimeout(() => process.exit(), 300);
+});`;
+
+for (const sends of [false, true]) {
+  Deno.test(
+    `relay container: a server that ${
+      sends ? "only sends" : "takes nothing"
+    } loses its place when the page has left`,
+    TEST,
+    async () => {
+      const sending: number[] = [];
+      await withServer(
+        // Never reads.
+        (conn) => {
+          if (!sends) return;
+          sending.push(
+            setInterval(() => conn.write(bytes(".")).catch(() => {}), 50),
+          );
+        },
+        (port) =>
+          withEgress(
+            { ports: [port], max: 1, stallMs: 500 },
+            async (dial, _, listen) => {
+              // A process of its own: Deno closes no connection with a write
+              // that waits.
+              const { stdout } = await new Deno.Command("node", {
+                args: ["-e", LEAVE_STUCK, String(listen), String(port)],
+                stderr: "inherit",
+              }).output();
+              assertEquals(new TextDecoder().decode(stdout), "connected");
+              (await retry(() => through([dial], LOCAL, port))).close();
+            },
+          ),
+      );
+      sending.forEach(clearInterval);
+    },
+  );
+}
+
+Deno.test(
+  "relay container: a quiet connection outlives the wait for a stuck server",
+  TEST,
+  async () => {
+    await withServer(
+      echo,
+      (port) =>
+        withEgress({ ports: [port], stallMs: 200 }, async (dial) => {
+          const connection = await through([dial], LOCAL, port);
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          await write(connection, bytes("still"));
+          assertEquals(await read(connection, 5), bytes("still"));
+          connection.close();
+        }),
+    );
+  },
+);
+
+Deno.test(
+  "relay container: a connection nothing passes on is cut, and frees its place",
+  TEST,
+  async () => {
+    await withServer(
+      echo,
+      (port) =>
+        withEgress({ ports: [port], max: 1, idleMs: 500 }, async (dial) => {
+          const quiet = await through([dial], LOCAL, port);
+          await assertRejects(() => read(quiet));
+          (await retry(() => through([dial], LOCAL, port))).close();
+          quiet.close();
+        }),
+    );
+  },
+);
+
+Deno.test(
+  "relay container: a page that leaves during the connect harms nobody",
+  TEST,
+  async () => {
+    await withServer(
+      echo,
+      (port) =>
+        withEgress({ ports: [port] }, async (dial) => {
+          const other = await through([dial], LOCAL, port);
+          for (let i = 0; i < 100; i++) {
+            const leaving = await dial();
+            await write(leaving, bytes(`${LOCAL} ${port} leaving\n`));
+            leaving.close();
+          }
+          await write(other, bytes("still here"));
+          assertEquals(await read(other, 10), bytes("still here"));
+          other.close();
+        }),
+    );
+  },
+);
+
+Deno.test(
+  "relay container: a page that leaves during the connect gives its place back",
+  TEST,
+  async () => {
+    // TEST-NET-1: nobody answers there. Where it is unreachable the connect
+    // fails by itself, and this shows less.
+    await withServer(
+      echo,
+      (port) =>
+        withEgress({
+          ports: [port],
+          nets: ["192.0.2.0/24", "127.0.0.0/8"],
+          max: 1,
+        }, async (dial) => {
+          const leaving = await dial();
+          await write(leaving, bytes(`192.0.2.1 ${port} leaving\n`));
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          leaving.close();
+          (await retry(() => through([dial], LOCAL, port))).close();
+        }),
+    );
+  },
+);
+
+Deno.test(
+  "relay container: a download is whole and gives its place back while the page still sends",
+  TEST,
+  async () => {
+    const size = 300_000;
+    const many = 30;
+    await withServer(async (conn) => {
+      let left = new Uint8Array(size);
+      while (left.length) left = left.subarray(await conn.write(left));
+      await conn.closeWrite();
+      for await (const _ of conn.readable);
+    }, (port) =>
+      withEgress({ ports: [port], max: many }, async (dial) => {
+        const download = async () => {
+          const connection = await through([dial], LOCAL, port);
+          const writer = connection.writable.getWriter();
+          const sending = setInterval(
+            () => writer.write(bytes(".")).catch(() => {}),
+            1,
+          );
+          let got = 0;
+          try {
+            for await (const chunk of connection.readable) {
+              got += chunk.length;
+              await new Promise((resolve) => setTimeout(resolve, 5));
+            }
+          } catch {
+            // Cut: `got` shows it, or that only the end is missing.
+            got = -got;
+          }
+          clearInterval(sending);
+          connection.close();
+          return got;
+        };
+        const all = () => Promise.all(Array.from({ length: many }, download));
+        assertEquals(await all(), Array(many).fill(size));
+        const again = await Promise.all(
+          Array.from(
+            { length: many },
+            () => retry(() => through([dial], LOCAL, port)),
+          ),
+        );
+        for (const connection of again) connection.close();
+      }));
+  },
+);
+
+Deno.test(
+  "relay container: an upload arrives whole when the page leaves right after it",
+  TEST,
+  async () => {
+    // The server reads late, so one of these sizes fills the buffers on the
+    // way and leaves its last bytes in the program when the page's end comes.
+    const sizes = Array.from({ length: 100 }, (_, i) => (i + 1) * 32 * 1024);
+    const arrived: Promise<number>[] = [];
+    await withServer(
+      (conn) => {
+        arrived.push((async () => {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          let got = 0;
+          for await (const chunk of conn.readable) got += chunk.length;
+          return got;
+        })());
+      },
+      (port) =>
+        withEgress({ ports: [port], maxPerCaller: 128 }, async (dial) => {
+          await Promise.all(sizes.map(async (size) => {
+            const connection = await through([dial], LOCAL, port);
+            await write(connection, new Uint8Array(size));
+            connection.close();
+          }));
+          const got = (await Promise.all(arrived)).sort((a, b) => a - b);
+          assertEquals(got, sizes);
+        }),
+    );
+  },
+);
+
+Deno.test(
+  "relay container: a server that does not answer is refused in time",
+  TEST,
+  async () => {
+    // TEST-NET-1, as above.
+    await withEgress(
+      { ports: [443], nets: ["192.0.2.0/24"], connectMs: 500 },
+      async (dial) => {
+        const began = Date.now();
+        await assertRejects(
+          () => through([dial], "192.0.2.1", 443),
+          Error,
+          "refused",
+        );
+        assert(Date.now() - began < 5000);
+      },
+    );
+  },
+);
+
+Deno.test("relay container: a try that never answers does not hold up the next", async () => {
+  let tries = 0;
+  await untilListening(() => {
+    if (++tries === 1) return new Promise<RelayConnection>(() => {});
+    return Promise.resolve({
+      readable: ReadableStream.from([Uint8Array.of(3)]),
+      writable: new WritableStream(),
+      close: () => {},
+    });
+  }, 5000);
+  assertEquals(tries, 2);
+});
+
+Deno.test("relay container: past them all the page is told that the connection is refused", async () => {
+  // EAGAIN, as at the relay's own limits, would tell the guest to wait.
+  const full: Dial = () =>
+    Promise.resolve({
+      readable: ReadableStream.from([Uint8Array.of(2)]),
+      writable: new WritableStream(),
+      close: () => {},
+    });
   const closed = Promise.withResolvers<[number?, string?]>();
   const relay = createRelay({
     secret: "a test secret of thirty-two chars",
     allowedOrigins: ["https://playground.example"],
     humanCheck: "none",
     resolve: () => Promise.resolve([]),
-    connect: () => Promise.reject(new RelayFull()),
+    connect: (ip, port, caller) =>
+      connectThrough([full, full], ip, port, caller),
     upgrade: () => ({
       socket: {
         send: () => {},
@@ -372,5 +679,5 @@ Deno.test("relay container: a full one is the relay's own answer to too many con
     `/tcp?host=104.16.7.34&port=443&token=${encodeURIComponent(token)}`,
     { Upgrade: "websocket" },
   );
-  assertEquals(await closed.promise, [4011, "too many connections are open"]);
+  assertEquals(await closed.promise, [4111, "could not connect"]);
 });

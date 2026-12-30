@@ -57,10 +57,6 @@ export type RelayConnection = {
   close(): void;
 };
 
-/** A connect's refusal by a platform that holds all the connections it can:
- * the page is told what it is told at the relay's own limits. */
-export class RelayFull extends Error {}
-
 /** The server side of an accepted WebSocket. */
 export type RelayWebSocket = {
   send(data: string | Uint8Array): void;
@@ -186,9 +182,9 @@ export type RelayPlatform = {
   allowedOrigins: readonly string[];
   /** A name's IPv4 addresses (A records); none when it has none. */
   resolve(name: string): Promise<string[]>;
-  /** Connect to `ip:port`; rejects when the connection fails, with
-   * {@link RelayFull} when the platform has no room for it. */
-  connect(ip: string, port: number): Promise<RelayConnection>;
+  /** Connect to `ip:port` for `caller` ({@link clientKey}); rejects when the
+   * connection fails. */
+  connect(ip: string, port: number, caller: string): Promise<RelayConnection>;
   /** Accept a WebSocket upgrade: the socket and the 101 response. */
   upgrade(request: Request): { socket: RelayWebSocket; response: Response };
   /** A platform's own limit on `/token` per caller ({@link clientKey}),
@@ -219,7 +215,6 @@ export const ECONNRESET = 104;
 export const EAGAIN = 11;
 /** WebSocket close codes 4000-4999 are the application's. */
 export const CLOSE_ERRNO_BASE = 4000;
-const TOO_MANY = "too many connections are open";
 const MIN_SECRET_LENGTH = 32;
 /** Bookkeeping of the past is swept at most this often. */
 const PRUNE_EVERY_MS = 30_000;
@@ -692,7 +687,7 @@ export function createRelay(platform: RelayPlatform): Relay {
       byClient.open + byClient.abandoned >= limits.socketsPerClient ||
       live.size + abandonedTotal >= limits.socketsTotal
     ) {
-      return refuse(EAGAIN, TOO_MANY);
+      return refuse(EAGAIN, "too many connections are open");
     }
     if (
       byToken.bytes >= limits.bytesPerToken ||
@@ -960,7 +955,7 @@ export function createRelay(platform: RelayPlatform): Relay {
     });
     tell({ type: "connecting", ...who, address: host, port, names });
     // A throw is a failed connect too.
-    const dial = (async () => await platform.connect(host, port))();
+    const dial = (async () => await platform.connect(host, port, client))();
     const settled = () => {
       connecting = false;
       if (ended) abandon(-1);
@@ -1001,10 +996,6 @@ export function createRelay(platform: RelayPlatform): Relay {
         clearTimeout(timer);
         // A connection that comes up after its timeout is closed then.
         dial.then((late) => late.close(), () => {});
-        if (error instanceof RelayFull) {
-          end(CLOSE_ERRNO_BASE + EAGAIN, TOO_MANY);
-          return;
-        }
         const timedOut = error instanceof Error &&
           error.message === "timed out";
         end(

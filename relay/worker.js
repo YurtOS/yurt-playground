@@ -6,10 +6,7 @@
 // Workers' connect() cannot reach Cloudflare's own addresses (sites behind
 // Cloudflare), so those connects go through a container (container.ts).
 import { connect } from "cloudflare:sockets";
-import { DurableObject } from "cloudflare:workers";
-import { CLOUDFLARE_NETS, connectVia, untilListening } from "./container.ts";
-import EGRESS_PROGRAM from "./egress.cjs";
-import { ALLOWED_PORTS } from "./policy.ts";
+import { connectVia, opened } from "./container.ts";
 import {
   createRelay,
   hostnamesOf,
@@ -34,94 +31,11 @@ async function resolve(name) {
     .map((record) => record.data);
 }
 
-/** `socket`, once it is up. */
-async function opened(socket) {
-  await socket.opened;
-  return {
-    readable: socket.readable,
-    writable: socket.writable,
-    close: () => socket.close(),
-  };
-}
-
 const connectTcp = (ip, port) => opened(connect({ hostname: ip, port }));
 
-/** The containers there can be, by name: the second starts when the first
- * is full. Each costs money while it runs. */
+/** The containers there can be (container_worker.js), by name: the second
+ * starts when the first is full. Each costs money while it runs. */
 const CONTAINERS = ["egress-1", "egress-2"];
-const CONNECTIONS_PER_CONTAINER = 128;
-const EGRESS_PORT = 8080;
-/** Within the relay's own connect timeout. */
-const START_MS = 12_000;
-/** How long a container outlives its last connection. */
-const LINGER_MS = 60_000;
-
-const toEgress = (host) => opened(host.connect(`egress:${EGRESS_PORT}`));
-
-/** One container: starts it when it is needed, and passes connections on.
- * Only this Worker can reach it, through its binding. */
-export class RelayEgress extends DurableObject {
-  /** Settles when the container listens. */
-  #listening;
-
-  constructor(ctx, env) {
-    super(ctx, env);
-    if (ctx.container.running) {
-      ctx.blockConcurrencyWhile(() =>
-        ctx.container.setInactivityTimeout(LINGER_MS)
-      );
-    }
-  }
-
-  #dial = () => toEgress(this.ctx.container.getTcpPort(EGRESS_PORT));
-
-  #up() {
-    const { container } = this.ctx;
-    if (!container.running) {
-      container.start({
-        image: "cloudflare/debian-trixie",
-        instance: "lite",
-        enableInternet: true,
-        entrypoint: ["node", "-e", EGRESS_PROGRAM],
-        env: {
-          EGRESS: JSON.stringify({
-            listen: EGRESS_PORT,
-            nets: CLOUDFLARE_NETS,
-            ports: [...ALLOWED_PORTS],
-            max: CONNECTIONS_PER_CONTAINER,
-          }),
-        },
-      });
-      container.monitor().catch((error) =>
-        console.error(`egress container: ${error}`)
-      );
-      this.#listening = undefined;
-    }
-    this.#listening ??= container.setInactivityTimeout(LINGER_MS)
-      .then(() => untilListening(this.#dial, START_MS))
-      .catch((error) => {
-        this.#listening = undefined;
-        throw error;
-      });
-    return this.#listening;
-  }
-
-  /** A connection lasts as long as this does. */
-  async connect(socket) {
-    let egress;
-    try {
-      await this.#up();
-      egress = await this.#dial();
-      const up = socket.readable.pipeTo(egress.writable);
-      const down = egress.readable.pipeTo(socket.writable);
-      await Promise.race([down, up.then(() => down)]);
-    } catch {
-      // The stream stops without its last frame: a reset to the relay.
-    } finally {
-      await Promise.allSettled([socket.close(), egress?.close()]);
-    }
-  }
-}
 
 function upgrade() {
   const [client, server] = Object.values(new WebSocketPair());
@@ -149,7 +63,11 @@ export default {
           connect: connectVia(
             connectTcp,
             CONTAINERS.map((name) => () =>
-              toEgress(env.EGRESS.getByName(name))
+              opened(
+                env.EGRESS.getByName(name).connect("container:1", {
+                  allowHalfOpen: true,
+                }),
+              )
             ),
           ),
           upgrade,
