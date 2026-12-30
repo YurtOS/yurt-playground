@@ -845,7 +845,9 @@ This needs no train: the snapshots are captured on the pinned one.
 1. Publish the package, and wait for yurt-packages' `mirror.yml` to copy the new
    index. A capture takes the newest set that the live index offers.
 2. See which snapshots hold it (here `go`). This prints their pin keys:
-   `goSnapshot` is the kind `go`, and `snapshot` is the kind `desktop`.
+   `goSnapshot` is the kind `go`, and `snapshot` is the kind `desktop`. After
+   `python-set` it is always `desktop tablet notebook`: the notebook holds the
+   set's `python-seal`.
 
    ```sh
    jq -r --arg p go 'to_entries[] | select(.key | endswith("napshot")) | select([.value.contents.packages[]?.name, (.value.builtFrom.pythonSet | split("@")[0])] | index($p)) | .key' artifacts/pins.json
@@ -853,10 +855,10 @@ This needs no train: the snapshots are captured on the pinned one.
 
 3. Capture those kinds from main. `number` is the first that no release of these
    kinds has for this train (`gh release list`): a published snapshot is never
-   replaced.
+   replaced. Here it is 3, and `<train>` is `train` in `artifacts/pins.json`.
 
    ```sh
-   gh workflow run release-snapshots.yml --ref main -f kinds="go" -f number=2 -f publish=true
+   gh workflow run release-snapshots.yml --ref main -f train=<train> -f kinds="go" -f number=3 -f publish=true
    ```
 
 4. On a new branch from main, put the run's entries into the pins and write the
@@ -869,4 +871,8 @@ This needs no train: the snapshots are captured on the pinned one.
    deno run -A scripts/snapshot-table.ts
    ```
 
-5. Open a pull request with both files, merge it, and [deploy](#previews).
+5. Measure each new snapshot's `restorePeakMiB` (see above): its new pin has
+   none. Then run `snapshot-table.ts` again: the table shows it.
+6. Open a pull request with both files, merge it, and [deploy](#previews).
+7. A package under a copyleft license also needs its sources published, in a
+   `gpl-sources-packages-<date>` release in yurt-packages.

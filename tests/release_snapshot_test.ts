@@ -1147,6 +1147,8 @@ Deno.test("release-snapshots.yml captures the kinds asked for, the train's five 
     workflow,
     "kind: ${{ fromJSON(needs.inputs.outputs.kinds) }}",
   );
+  // The merge reads the inputs job's output, so it must need that job.
+  assertStringIncludes(workflow, "needs: [inputs, capture]");
 
   const cwd = await Deno.makeTempDir();
   try {
