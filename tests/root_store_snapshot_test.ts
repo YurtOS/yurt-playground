@@ -49,7 +49,7 @@ import {
 const BUILT: BuiltFrom = {
   kernelSha256: "ab".repeat(32),
   kernelRev: "3d32068f59dcbbffd1aa7a9482e6b5e6f75472b1",
-  sealVersion: 7,
+  sealVersion: 10,
   bootSetup: BOOT_SETUP,
   imageSha256: "cd".repeat(32),
   pythonSealSha256: "ef".repeat(32),
@@ -76,12 +76,18 @@ function bytes(length: number, seed: number): Uint8Array {
 
 function memory(length: number): SandboxSealImage {
   return {
-    version: 7,
+    version: 10,
     kernelToken: 0x1234n,
     kernelMemory: bytes(length, 7),
     processes: [],
     hostWaits: [],
     sharedBackings: [],
+    tcpReceive: [],
+    hostMounts: [],
+    startupMounts: null,
+    hostFiles: [],
+    hostDirectories: [],
+    hostHandleCounters: { file: 0n, selector: 0n },
     monotonicNs: 5n,
     realtimeOffsetNs: 0n,
     kernelBuildDigest: Uint8Array.from(

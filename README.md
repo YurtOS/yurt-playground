@@ -377,9 +377,9 @@ against the published pins.
 A second kernelspec, _Python 3 (Yurt, suspend/resume)_, runs `ipykernel` on a
 CPython built so the sandbox can be sealed: its notebook has Suspend and Resume
 buttons, and a cell that is printing when you suspend carries on at the same
-line when you resume, from the image in the browser's IndexedDB. Like any
-Jupyter kernel it is inside an event loop: in a cell, `await` a coroutine rather
-than calling `asyncio.run()`.
+line when you resume, from the image in the browser's IndexedDB. Suspend saves
+the notebook with its outputs too. Like any Jupyter kernel it is inside an event
+loop: in a cell, `await` a coroutine rather than calling `asyncio.run()`.
 
 ## Installing more
 
@@ -428,16 +428,16 @@ playground from your own machine, for yourself or for others, see
 <!-- snapshot-table:start (scripts/snapshot-table.ts) -->
 <!-- deno-fmt-ignore-start -->
 
-Train `playground-2026.12.28-59b754b.2`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
+Train `playground-2026.12.29-7753e7c`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
 
 The desktop's holds the Python set and starts the Notebook, the tablet's, which a phone's home page restores too (the Notebook and JupyterLab there restore the desktop's), the interpreter alone; Go's, which a desktop browser restores when Go is chosen, holds the go package and its standard library already compiled, and no Python. A snapshot is sealed with no process in it, so nothing runs or is imported until a restore starts the shell (and, on a desktop, Jupyter). `deno run -A scripts/verify-snapshots.ts [--files] [--live]` checks each against its kind.
 
 | Kind | Restored by | Release | Download | Kernel memory | RAM to restore (peak) | This Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone | `snapshot-playground-2026.12.28-59b754b.2` | 70.3 MB in 4 parts | 412.1 MiB | ? | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 10 more packages (pkg list); also curl |
-| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.28-59b754b.2` | 52.1 MB in 3 parts | 248.3 MiB | ? | BusyBox shell, Python 3.14.7, 10 more packages (pkg list); also curl; no Jupyter |
-| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.28-59b754b.2-2` | 102.3 MB in 5 parts | 461.8 MiB | ? | BusyBox shell, Go 1.28.0-rc1, 8 more packages (pkg list); also curl; no Python, no Jupyter |
-| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.28-59b754b.2` | 46.0 MB in 3 parts | 194.3 MiB | ? | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone | `snapshot-playground-2026.12.29-7753e7c` | 71.8 MB in 4 parts | 413.8 MiB | ? | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 10 more packages (pkg list); also curl |
+| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.29-7753e7c` | 53.5 MB in 3 parts | 250.1 MiB | ? | BusyBox shell, Python 3.14.7, 10 more packages (pkg list); also curl; no Jupyter |
+| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.29-7753e7c` | 102.3 MB in 5 parts | 460.6 MiB | ? | BusyBox shell, Go 1.28.0-rc1, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.29-7753e7c` | 46.0 MB in 3 parts | 194.4 MiB | ? | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
 | rust | desktop browser that chose Rust: `?platform=desktop&env=rust` | not pinned: sets up Python, with a note | | | | |
 
 <!-- deno-fmt-ignore-end -->

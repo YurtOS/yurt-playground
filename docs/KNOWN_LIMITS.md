@@ -54,8 +54,9 @@ it applies to and links its issue when one is public. What does work is in the
   notebook has imported a `.so` file, or tried to, Suspend is refused and says
   so. Restart the kernel to suspend again.
 - **A suspended notebook is found by its name.** Rename it and it starts afresh.
-  Notebooks open in one JupyterLab page share one Python, and what is saved
-  there is not resumed on the Notebook page, nor the other way round.
+  Notebooks open in one JupyterLab page share one Python. What is suspended
+  there is not resumed on the Notebook page, nor the other way round: the
+  notebook opens with its outputs, but Python starts afresh.
 - **A saved machine opens only where it was saved.** _Continue_ opens the last
   one this browser saved, and _Open a saved file_ a file saved in the same
   browser by the same playground release; after a playground update, machines

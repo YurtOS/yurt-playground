@@ -212,7 +212,7 @@ export type SnapshotContents = {
 /** The seal image version this page's host writes and restores, the
  * only one it reads (src/sandbox_snapshot.ts checks it against the host's
  * own type). */
-export const SEAL_VERSION = 7;
+export const SEAL_VERSION = 10;
 
 /** The page's boot setup, as a snapshot records it: bump it when
  * src/boot.ts changes what a boot stages beside the image or how it sets
@@ -391,7 +391,7 @@ export const NOTEBOOK_FORMAT = 101;
 /** Bump it when public/demo/cell_server.py or src/notebook_guest.ts changes, so
  * a page never starts an image that holds the older one
  * (tests/notebook_image_test.ts). */
-export const NOTEBOOK_SETUP = 3;
+export const NOTEBOOK_SETUP = 4;
 
 /** What a ready notebook image made under `pins` records. */
 export function notebookIdentity(
