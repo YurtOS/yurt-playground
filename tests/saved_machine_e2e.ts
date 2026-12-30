@@ -301,7 +301,25 @@ if (import.meta.main) {
     await failedNetwork(first);
     await escapeClosesMore(first);
     await exec(first, "echo first > ~/mine.txt");
-    const said = await save(first);
+    await jupyterReady(first);
+    // Stored is saved: the button does not wait for Jupyter to come back.
+    const buttonBack = first.waitForFunction(() =>
+      document.querySelector("#save-machine")!.textContent === "Saving…"
+    ).then(() =>
+      first.waitForFunction(
+        () =>
+          document.querySelector("#save-machine")!.textContent === "Save" &&
+          (document.documentElement.dataset.sandboxFileDone ?? "not yet"),
+        undefined,
+        { timeout: BOOT_MS },
+      )
+    ).then((seen) => seen.jsonValue());
+    const said = await pressSave(first);
+    expect(
+      "Save ends once the machine is stored",
+      await buttonBack === "not yet",
+      await buttonBack,
+    );
     expect("Save says it is kept", /saved in this browser/.test(said), said);
     await running(first);
     expect(

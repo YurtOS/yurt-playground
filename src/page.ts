@@ -900,7 +900,7 @@ function boot(
     };
   }
   // pip needs the sandbox's own network, which not every page has, and
-  // NumPy, which a phone and a tablet lack (the Packages panel adds it).
+  // more memory than a phone or a tablet gives a tab.
   void relayPromise.then((relay) =>
     byId("try-pandas").hidden = !PANDAS_PUBLISHED || relay === undefined ||
       smallDevice
@@ -1141,9 +1141,15 @@ function wireSandboxFile(status: StatusLine): void {
     if (on) addEventListener("beforeunload", holdTab);
     else removeEventListener("beforeunload", holdTab);
   };
-  saveLost = () => showSaving(false);
   /** How that went: why it did not, or undefined. */
   let kept: Promise<string | undefined> | undefined;
+  /** The sandbox's worker failed meanwhile: a store that still ends well
+   * does not replace what the page says of that. */
+  let lost = false;
+  saveLost = () => {
+    showSaving(false);
+    lost = true;
+  };
   const load = byId("load-sandbox") as HTMLButtonElement;
   const input = byId("load-input") as HTMLInputElement;
   const mark = document.documentElement.dataset;
@@ -1185,6 +1191,7 @@ function wireSandboxFile(status: StatusLine): void {
       return;
     }
     keeping = true;
+    lost = false;
     showSaving(true);
     status.notice("saving this machine: keep this tab open", {
       waiting: true,
@@ -1238,8 +1245,18 @@ function wireSandboxFile(status: StatusLine): void {
       // Signed for this tab alone, it would take the place of one that opens.
       if (keeping && message.keyScope === "session") {
         kept = Promise.resolve("this browser keeps no data for this site");
-      } else if (keeping) kept = keepFile(message.blob);
-      else downloadBlob(message.blob, message.name);
+      } else if (keeping) {
+        const storing = kept = keepFile(message.blob);
+        // Safe from here on: Jupyter alone takes seconds more to come back.
+        void storing.then((unkept) => {
+          if (unkept !== undefined || lost || kept !== storing) return;
+          showSaving(false);
+          status.notice(
+            "saved in this browser. The machine is starting again",
+            { waiting: true },
+          );
+        });
+      } else downloadBlob(message.blob, message.name);
       return;
     }
     if (message.type !== "sandbox-done") return;
@@ -1427,15 +1444,11 @@ function wireUpload(status: StatusLine): void {
   });
 }
 
-/** Install pandas with pip, over the sandbox's own network. A phone's or a
- * tablet's Python comes without NumPy, which pip would build from source:
- * `addNumpy` installs ours first. */
-async function pipInstallPandas(addNumpy: () => Promise<unknown>) {
+/** Install pandas with pip, over the sandbox's own network. */
+async function pipInstallPandas() {
   const { yurt } = globalThis as unknown as { yurt: Yurt };
-  const numpy = await yurt.exec("python3 -c 'import numpy'");
-  if (!("code" in numpy) || numpy.code !== 0) await addNumpy();
-  // The image's pip asks once, and the relay may not answer at first: a phone
-  // is still proving that a person holds it, or just changed networks.
+  // The image's pip asks once, and the relay may not answer at first: the
+  // page is still proving that a person uses it, or just changed networks.
   const result = await yurt.exec(`${TRY_PANDAS} --retries 3`, {
     timeoutMs: 5 * 60_000,
   });
@@ -1454,9 +1467,11 @@ async function pipInstallPandas(addNumpy: () => Promise<unknown>) {
 }
 
 /** The "Packages" control: the repository's packages, each with an
- * Install (src/packages.ts), and pandas from pip. One install at a time;
- * progress and the outcome land in the panel's own status line. */
-function wirePackages(): void {
+ * Install (src/packages.ts), and pandas from pip, but not on a `smallDevice`:
+ * its install took the page to 2.5 GB, and an iPhone closed the tab. One
+ * install at a time; progress and the outcome land in the panel's own status
+ * line. */
+function wirePackages(smallDevice: boolean): void {
   const toggle = byId("packages-toggle") as HTMLButtonElement;
   const panel = byId("packages");
   const search = byId("packages-search") as HTMLInputElement;
@@ -1507,10 +1522,11 @@ function wirePackages(): void {
     if (rows.size === 0) return;
     const installed = new Set(known);
     if (hasPandas) installed.add(PANDAS);
-    // pandas needs pip, and a page that has a network to turn on.
+    // pandas needs pip, memory, and a page that has a network to turn on.
     const names = [...rows.keys()].filter((name) =>
       name !== PANDAS || hasPandas ||
-      (!network.hidden && (known.has("pip") || inImage.has("pip")))
+      (!smallDevice && !network.hidden &&
+        (known.has("pip") || inImage.has("pip")))
     );
     const groups = groupPackages(
       names,
@@ -1561,12 +1577,8 @@ function wirePackages(): void {
     const started = installedPanel.installStarted();
     try {
       if (name === PANDAS) {
-        const say = "Installing pandas. It can take a minute or two.";
-        status.textContent = say;
-        await pipInstallPandas(async () => {
-          await packageInstall!("numpy", (m) => status.textContent = m);
-          status.textContent = say;
-        });
+        status.textContent = "Installing pandas. It can take a minute or two.";
+        await pipInstallPandas();
         hasPandas = true;
       } else {
         const output = await packageInstall(
@@ -1820,7 +1832,7 @@ async function runPage(): Promise<void> {
   const shellOnly = desktop === undefined && device === "tablet";
   // The panel's installs run in the coordinator, capped like the tab's
   // other installs (16 MiB on a phone or tablet: boot's `smallDevice`).
-  wirePackages();
+  wirePackages(device !== "desktop");
   // Only the in-tab kernel has the memory problem; the desktop app's page
   // runs the sandbox natively. A tab the browser reloaded mid-boot gets no
   // sandbox unless `?start-anyway`. (A phone gets one: it restores the

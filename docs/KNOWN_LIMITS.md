@@ -93,6 +93,9 @@ it applies to and links its issue when one is public. What does work is in the
     while Python starts, the next load says so. `?memory=512m` gives a phone's
     home page a smaller kernel, which leaves room for more programs
     ([#572](https://github.com/YurtOS/yurt-playground/issues/572)).
+  - pandas is for a computer. Its install takes the page to about 2.5 GB in
+    Safari's engine, and an iPhone closed the tab, so _Packages_ does not offer
+    it there.
   - On a tablet or phone, an install whose downloads add up to more than 16 MiB
     is refused (256 MiB elsewhere).
   - On iPad Safari, the shell-only page runs out of memory after about 28
