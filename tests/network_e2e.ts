@@ -317,6 +317,24 @@ if (import.meta.main) {
       "curl -sS --max-time 20 https://pypi.org/simple/ -o /dev/null",
     );
     expect("off again: curl fails", offAgain.code !== 0, offAgain);
+
+    // The button that types it needs no network turned on first.
+    await page.getByTestId("try-pandas").click();
+    expect(
+      "Install pandas turns the network on",
+      await toggle.getAttribute("aria-pressed") === "true",
+      await toggle.textContent(),
+    );
+    let pandas: Exec | undefined;
+    for (let i = 0; i < 90; i++) {
+      pandas = await exec(
+        page,
+        "python3 -c 'import pandas; print(pandas.__version__)'",
+      );
+      if (pandas.code === 0) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    expect("Install pandas installs it", pandas?.code === 0, pandas);
     checkCsp();
     await page.close();
     await notebookHasTheNetwork(browser, site.url);

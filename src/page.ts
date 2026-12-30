@@ -873,6 +873,12 @@ function boot(
     byId(id).onclick = () => {
       // What it types shows in the terminal, whichever tab is up.
       byId("tab-terminal").click();
+      // pip needs the network; its first lookup waits for the relay.
+      const network = byId("network-toggle");
+      if (
+        command === TRY_PANDAS &&
+        network.getAttribute("aria-pressed") !== "true"
+      ) network.click();
       worker.postMessage({ type: "in", text: `${command}\r` });
       document.querySelector<HTMLElement>("#term textarea")?.focus();
     };
