@@ -871,8 +871,9 @@ This needs no train: the snapshots are captured on the pinned one.
    deno run -A scripts/snapshot-table.ts
    ```
 
-5. Measure each new snapshot's `restorePeakMiB` (see above): its new pin has
-   none. Then run `snapshot-table.ts` again: the table shows it.
+5. Measure each new snapshot's `restorePeakMiB` (see above; the notebook's pin
+   has none): its new pin lacks it. Then run `snapshot-table.ts` again: the
+   table shows it.
 6. Open a pull request with both files, merge it, and [deploy](#previews).
 7. A package under a copyleft license also needs its sources published, in a
    `gpl-sources-packages-<date>` release in yurt-packages.
