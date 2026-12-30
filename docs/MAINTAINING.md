@@ -461,9 +461,9 @@ Then the train, as above. After its deploy:
    before step 7: LAPACK is built inside that CLI and image, and yurt-packages
    refuses its pin if those lines change afterwards.
 6. Rebuild the packages on the lists above with the new SDK, and test each
-   archive in a sandbox of the train's CLI before it is published. Give a
-   rebuild the next `yurt_N`; `pkg` does not rank a bare number (`3`) above a
-   `yurt_N`.
+   archive in a sandbox of the train's CLI (before the train, of the pinned one)
+   before it is published. Give a rebuild the next `yurt_N`; `pkg` does not rank
+   a bare number (`3`) above a `yurt_N`.
 7. Publish them with yurt-packages' `publish-package.yml`, one run at a time,
    from a commit on yurt-ports main (`ports_sha`), with `allow_new_build=true`
    for a rebuild of a published version. Most take 8 to 13 minutes, the Python

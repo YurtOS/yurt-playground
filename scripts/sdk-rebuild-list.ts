@@ -2,7 +2,7 @@
 // a copy of an SDK file the new SDK changed. A copy is a whole file, or a
 // member of a static library, since a package may repack one. A package's own
 // build of a library the new SDK changed counts too: a library with the same
-// file name and a member the new SDK does not have.
+// file name and other members than the new SDK's.
 //
 //   scripts/sdk-rebuild-list.ts <old-sdk> <new-sdk> <packages>
 //
@@ -57,18 +57,17 @@ export function archiveMembers(
 interface Tree {
   /** Each piece of the files: its digest, and where it is. */
   pieces: Map<string, string>;
-  /** Each static library: where it is, and its members' digests. */
-  libraries: Map<string, string[]>;
+  /** Each static library: where it is, and its members' digests as one text. */
+  libraries: Map<string, string>;
 }
 
 async function readTree(dir: string): Promise<Tree> {
   const pieces = new Map<string, string>();
-  const libraries = new Map<string, string[]>();
+  const libraries = new Map<string, string>();
   const add = async (bytes: Uint8Array, where: string) => {
-    if (bytes.length < MIN_BYTES) return [];
     const key = await digest(bytes);
-    if (!pieces.has(key)) pieces.set(key, where);
-    return [key];
+    if (bytes.length >= MIN_BYTES && !pieces.has(key)) pieces.set(key, where);
+    return key;
   };
   const walk = async (at: string) => {
     for await (const entry of Deno.readDir(at)) {
@@ -83,9 +82,9 @@ async function readTree(dir: string): Promise<Tree> {
       }
       const members = [];
       for (const { name, data } of archiveMembers(bytes)) {
-        members.push(...await add(data, `${where}(${name})`));
+        members.push(await add(data, `${where}(${name})`));
       }
-      libraries.set(where, members);
+      libraries.set(where, members.sort().join(""));
     }
   };
   await walk(dir);
@@ -96,6 +95,16 @@ export interface Rebuild {
   package: string;
   /** The package's pieces that are not the new SDK's. */
   stale: string[];
+}
+
+/** The builds of each library, by file name. */
+function builds({ libraries }: Tree): Map<string, Set<string>> {
+  const found = new Map<string, Set<string>>();
+  for (const [where, members] of libraries) {
+    const name = basename(where);
+    found.set(name, (found.get(name) ?? new Set()).add(members));
+  }
+  return found;
 }
 
 export async function sdkRebuildList(
@@ -110,14 +119,10 @@ export async function sdkRebuildList(
   if (before.pieces.size === 0 || after.pieces.size === 0) {
     throw new Error("an SDK directory has no files");
   }
-  const isNew = (key: string) => after.pieces.has(key);
-  const changed = new Set<string>();
-  for (const [where, members] of before.libraries) {
-    if (!members.every(isNew)) changed.add(basename(where));
-  }
-  for (const [where, members] of after.libraries) {
-    if (!members.every((key) => before.pieces.has(key))) {
-      changed.add(basename(where));
+  const changed = builds(after);
+  for (const [name, old] of builds(before)) {
+    if (changed.get(name)?.symmetricDifference(old).size === 0) {
+      changed.delete(name);
     }
   }
   const names = [];
@@ -130,11 +135,11 @@ export async function sdkRebuildList(
     const held = await readTree(join(packages, name));
     const stale: string[] = [];
     for (const [key, where] of held.pieces) {
-      if (before.pieces.has(key) && !isNew(key)) stale.push(where);
+      if (before.pieces.has(key) && !after.pieces.has(key)) stale.push(where);
     }
     for (const [where, members] of held.libraries) {
       if (
-        changed.has(basename(where)) && !members.every(isNew) &&
+        changed.get(basename(where))?.has(members) === false &&
         !stale.some((piece) => piece.startsWith(where))
       ) stale.push(`${where} (own build)`);
     }

@@ -65,22 +65,27 @@ Deno.test("only packages with a copy of a changed SDK file are named", async () 
       "jq/usr/bin/jq": text("jq"),
       // Its own, older build of a changed library.
       "lapack/usr/lib/libc.a": archive({ "changed.o": text("older") }),
+      // A changed library without the member that changed.
+      "part/usr/lib/libc.a": archive({ "kept.o": kept }),
+      "empty/usr/lib/libc.a": archive({}),
       // Its own build of a library the SDK does not have.
       "own/usr/lib/libown.a": archive({ "changed.o": text("older") }),
       // Rebuilt already.
       "done/usr/lib/crt1.o": text("crt after"),
-      "done/usr/lib/libc.a": archive({ "changed.o": after }),
+      "done/usr/lib/libc.a": archive({ "kept.o": kept, "changed.o": after }),
     }),
   ]);
   try {
     const [oldSdk, newSdk, packages] = roots;
     assertEquals(await sdkRebuildList(oldSdk, newSdk, packages), [
       { package: "clang", stale: ["usr/lib/crt1.o"] },
+      { package: "empty", stale: ["usr/lib/libc.a (own build)"] },
       {
         package: "flang",
         stale: ["usr/lib/all.a(a-name-over-fifteen-bytes.o)"],
       },
       { package: "lapack", stale: ["usr/lib/libc.a (own build)"] },
+      { package: "part", stale: ["usr/lib/libc.a (own build)"] },
     ]);
     assertEquals(await sdkRebuildList(newSdk, newSdk, packages), []);
   } finally {
