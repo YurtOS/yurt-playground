@@ -49,8 +49,8 @@ own.
   footprint in Activity Monitor). No Python or Jupyter, and never on a phone or
   tablet.
 - **Plots.** `pip install matplotlib` works with _Network_ on. The
-  suspend/resume notebook has NumPy and matplotlib ready, and a cell that is
-  drawing carries on after Suspend and Resume.
+  suspend/resume notebook has NumPy and matplotlib ready, and your variables and
+  plots are still there after Suspend and Resume.
 
 _Open the full Notebook_, and JupyterLab under _More examples_, open the full
 Jupyter interfaces. What changed in each release is in
