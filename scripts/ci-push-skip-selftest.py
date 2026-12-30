@@ -43,7 +43,11 @@ while args:
     else:
         path = a
 if path == "graphql":
-    # Keyed by the pull request number: the query text is the script's.
+    # Keyed by the pull request number. Both ways a base changes are asked for:
+    # by hand, and by GitHub when the base branch is deleted.
+    query = next(f for f in fields if f.startswith("query="))
+    for event in ("BASE_REF_CHANGED_EVENT", "AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT"):
+        assert event in query, event
     path = "graphql:" + next(f for f in fields if f.startswith("number="))[7:]
 elif fields:
     path += "?" + "&".join(fields)
@@ -65,6 +69,17 @@ sys.stdout.write(done.stdout)
 sys.stderr.write(done.stderr)
 sys.exit(done.returncode)
 '''
+
+
+# GitHub's answers for two pull requests of this repository, 2026-12-30:
+# `totalCount` counts the whole timeline, whatever `itemTypes` asks for; only
+# `filteredCount` counts the base changes.
+NEVER_RETARGETED = {"totalCount": 6, "filteredCount": 0}  # 607
+RETARGETED = {"totalCount": 35, "filteredCount": 1}  # 546
+
+
+def timeline(counts):
+    return {"data": {"repository": {"pullRequest": {"timelineItems": counts}}}}
 
 
 def table(
@@ -114,9 +129,7 @@ def table(
                 for r in runs
             ]
         },
-        "graphql:7": {
-            "data": {"repository": {"pullRequest": {"timelineItems": {"totalCount": 0}}}}
-        },
+        "graphql:7": timeline(NEVER_RETARGETED),
         f"repos/{REPO}/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={PARENT}&per_page=100": {
             "workflow_runs": [
                 {"run_number": n, "status": st, "conclusion": c}
@@ -305,10 +318,15 @@ class PushSkip(unittest.TestCase):
 
     def test_a_retargeted_pull_request_runs(self):
         api = table()
-        api["graphql:7"]["data"]["repository"]["pullRequest"]["timelineItems"] = {
-            "totalCount": 1
-        }
-        self.assertSkip(api, "false")
+        api["graphql:7"] = timeline(RETARGETED)
+        log = self.assertSkip(api, "false")
+        self.assertIn("changed its base branch (1)", log)
+
+    def test_a_timeline_without_the_filtered_count_runs(self):
+        for counts in ({"totalCount": 0}, {"totalCount": 0, "filteredCount": None}, None):
+            api = table()
+            api["graphql:7"] = timeline(counts)
+            self.assertSkip(api, "false")
 
     def test_main_must_have_been_green_at_the_parent(self):
         for runs in (

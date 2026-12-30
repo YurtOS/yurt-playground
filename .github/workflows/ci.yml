@@ -226,6 +226,8 @@ jobs:
       # The push-skip step's decisions, against a fake gh.
       - name: Push-skip selftest
         run: python3 scripts/ci-push-skip-selftest.py
+      - name: Deploy tests plan selftest
+        run: python3 scripts/deploy-tests-plan-selftest.py
       # The desktop release's apt index, with packages and keys made here.
       - name: apt index selftest
         if: steps.docs.outputs.docs_only != 'true'
