@@ -32,7 +32,16 @@ export function createPlaygroundTerminal(host: unknown): PageTerm {
   fit.fit();
   // A hidden tab has no size, which fit() leaves alone; shown again, it is
   // fitted here.
-  const resized = new ResizeObserver(() => fit.fit());
+  let visible = pane.offsetWidth > 0;
+  const resized = new ResizeObserver(() => {
+    const shown = pane.offsetWidth > 0 && !visible;
+    visible = pane.offsetWidth > 0;
+    // A zoom or another display makes xterm measure its letters again, and
+    // hidden ones are 0 wide: they would be drawn a cell apart. Any option
+    // set anew has it measure them now; this one changes nothing else.
+    if (shown) term.options.windowOptions = { ...term.options.windowOptions };
+    fit.fit();
+  });
   resized.observe(pane);
   term.focus();
   return {
