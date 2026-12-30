@@ -1,6 +1,8 @@
 // Names the published packages to rebuild for a new guest SDK: those that hold
 // a copy of an SDK file the new SDK changed. A copy is a whole file, or a
-// member of a static library, since a package may repack one.
+// member of a static library, since a package may repack one. A package's own
+// build of a library the new SDK changed counts too: a library with the same
+// file name and a member the new SDK does not have.
 //
 //   scripts/sdk-rebuild-list.ts <old-sdk> <new-sdk> <packages>
 //
@@ -9,7 +11,7 @@
 //
 // A program that is only linked with an SDK library is not named: any libc
 // change would name every program. Rebuild those a fix is for.
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 
 const AR_MAGIC = "!<arch>\n";
 const AR_HEADER = 60;
@@ -52,13 +54,21 @@ export function archiveMembers(
   return members;
 }
 
-/** Each piece of the files under `dir`: its digest, and where it is. */
-async function pieces(dir: string): Promise<Map<string, string>> {
-  const found = new Map<string, string>();
+interface Tree {
+  /** Each piece of the files: its digest, and where it is. */
+  pieces: Map<string, string>;
+  /** Each static library: where it is, and its members' digests. */
+  libraries: Map<string, string[]>;
+}
+
+async function readTree(dir: string): Promise<Tree> {
+  const pieces = new Map<string, string>();
+  const libraries = new Map<string, string[]>();
   const add = async (bytes: Uint8Array, where: string) => {
-    if (bytes.length < MIN_BYTES) return;
+    if (bytes.length < MIN_BYTES) return [];
     const key = await digest(bytes);
-    if (!found.has(key)) found.set(key, where);
+    if (!pieces.has(key)) pieces.set(key, where);
+    return [key];
   };
   const walk = async (at: string) => {
     for await (const entry of Deno.readDir(at)) {
@@ -71,18 +81,20 @@ async function pieces(dir: string): Promise<Map<string, string>> {
       if (latin1.decode(bytes.subarray(0, AR_MAGIC.length)) !== AR_MAGIC) {
         continue;
       }
+      const members = [];
       for (const { name, data } of archiveMembers(bytes)) {
-        await add(data, `${where}(${name})`);
+        members.push(...await add(data, `${where}(${name})`));
       }
+      libraries.set(where, members);
     }
   };
   await walk(dir);
-  return found;
+  return { pieces, libraries };
 }
 
 export interface Rebuild {
   package: string;
-  /** The package's pieces that only the old SDK has. */
+  /** The package's pieces that are not the new SDK's. */
   stale: string[];
 }
 
@@ -91,9 +103,22 @@ export async function sdkRebuildList(
   newSdk: string,
   packages: string,
 ): Promise<Rebuild[]> {
-  const [before, after] = await Promise.all([pieces(oldSdk), pieces(newSdk)]);
-  if (before.size === 0 || after.size === 0) {
+  const [before, after] = await Promise.all([
+    readTree(oldSdk),
+    readTree(newSdk),
+  ]);
+  if (before.pieces.size === 0 || after.pieces.size === 0) {
     throw new Error("an SDK directory has no files");
+  }
+  const isNew = (key: string) => after.pieces.has(key);
+  const changed = new Set<string>();
+  for (const [where, members] of before.libraries) {
+    if (!members.every(isNew)) changed.add(basename(where));
+  }
+  for (const [where, members] of after.libraries) {
+    if (!members.every((key) => before.pieces.has(key))) {
+      changed.add(basename(where));
+    }
   }
   const names = [];
   for await (const entry of Deno.readDir(packages)) {
@@ -102,9 +127,16 @@ export async function sdkRebuildList(
   if (names.length === 0) throw new Error(`${packages} has no packages`);
   const rebuilds: Rebuild[] = [];
   for (const name of names.sort()) {
-    const stale = [];
-    for (const [key, where] of await pieces(join(packages, name))) {
-      if (before.has(key) && !after.has(key)) stale.push(where);
+    const held = await readTree(join(packages, name));
+    const stale: string[] = [];
+    for (const [key, where] of held.pieces) {
+      if (before.pieces.has(key) && !isNew(key)) stale.push(where);
+    }
+    for (const [where, members] of held.libraries) {
+      if (
+        changed.has(basename(where)) && !members.every(isNew) &&
+        !stale.some((piece) => piece.startsWith(where))
+      ) stale.push(`${where} (own build)`);
     }
     if (stale.length > 0) rebuilds.push({ package: name, stale: stale.sort() });
   }

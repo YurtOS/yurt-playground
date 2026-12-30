@@ -63,8 +63,13 @@ Deno.test("only packages with a copy of a changed SDK file are named", async () 
       "rust/usr/lib/libstd.rlib": archive({ "kept.o": kept }),
       "rust/usr/version": new TextEncoder().encode("65"),
       "jq/usr/bin/jq": text("jq"),
+      // Its own, older build of a changed library.
+      "lapack/usr/lib/libc.a": archive({ "changed.o": text("older") }),
+      // Its own build of a library the SDK does not have.
+      "own/usr/lib/libown.a": archive({ "changed.o": text("older") }),
       // Rebuilt already.
       "done/usr/lib/crt1.o": text("crt after"),
+      "done/usr/lib/libc.a": archive({ "changed.o": after }),
     }),
   ]);
   try {
@@ -75,6 +80,7 @@ Deno.test("only packages with a copy of a changed SDK file are named", async () 
         package: "flang",
         stale: ["usr/lib/all.a(a-name-over-fifteen-bytes.o)"],
       },
+      { package: "lapack", stale: ["usr/lib/libc.a (own build)"] },
     ]);
     assertEquals(await sdkRebuildList(newSdk, newSdk, packages), []);
   } finally {
