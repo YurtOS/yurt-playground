@@ -3,16 +3,17 @@
 // Times a shell loop that starts small programs, in the Yurt playground page
 // in Playwright's Chromium. Prints JSON lines: ms per command for each of
 // LOOPS loops of N commands, after one loop thrown away. `empty` is the cost of
-// the loop itself, with nothing started.
-// Usage: node process-start.mjs PAGE_URL [LOOPS] [N]
+// the loop itself, with nothing started. `python` runs PYTHON_N per loop.
+// Usage: node process-start.mjs PAGE_URL [LOOPS] [N] [PYTHON_N]
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
-const [url, loops = "7", n = "40"] = process.argv.slice(2);
+const [url, loops = "7", n = "40", pythonN = "5"] = process.argv.slice(2);
 const commands = {
   empty: ":",
   true: "/bin/true",
   pipe: "/bin/true | /bin/cat",
+  python: "python3 -c pass",
 };
 const browser = await chromium.launch({ headless: true });
 try {
@@ -54,7 +55,7 @@ try {
         }
       }
       return times.slice(1);
-    }, [cmd, Number(loops), Number(n)]);
+    }, [cmd, Number(loops), Number(name === "python" ? pythonN : n)]);
     console.log(JSON.stringify({ command: name, ms }));
   }
 } finally {
