@@ -11,6 +11,27 @@ compatibility_date = "2025-09-01"
 workers_dev = true
 preview_urls = false
 
+# egress.cjs is handed to the container as text.
+[[rules]]
+type = "Text"
+globs = ["**/egress.cjs"]
+fallthrough = true
+
+# The container that reaches sites behind Cloudflare (container.ts). It needs
+# the Workers Paid plan. worker.js names its image and size, and the two
+# there can be: this scheduling policy takes no max_instances.
+[[containers]]
+class_name = "RelayEgress"
+scheduling_policy = "durable_object"
+
+[[durable_objects.bindings]]
+name = "EGRESS"
+class_name = "RelayEgress"
+
+[exports.RelayEgress]
+type = "durable-object"
+storage = "sqlite"
+
 [vars]
 # The playground's exact origins, comma-separated (https://host, no path):
 # only their pages get tokens.
