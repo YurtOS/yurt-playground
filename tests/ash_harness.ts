@@ -125,6 +125,7 @@ export type AshSession = {
   process: NonNullable<PlaygroundSession["process"]>;
   signal: NonNullable<PlaygroundSession["signal"]>;
   seal: NonNullable<PlaygroundSession["seal"]>;
+  terminals: NonNullable<PlaygroundSession["terminals"]>;
   readFile: NonNullable<PlaygroundSession["readFile"]>;
   /** Every "This Linux" remark the boot told the page, in order. */
   remarks: string[];
@@ -190,6 +191,7 @@ export async function bootAshSession(
     process: session.process,
     signal: session.signal,
     seal: session.seal,
+    terminals: session.terminals!,
     readFile: session.readFile!,
     remarks,
     refreshRemark: session.refreshRemark!,

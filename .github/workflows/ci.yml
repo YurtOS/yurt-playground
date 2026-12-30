@@ -333,6 +333,7 @@ jobs:
           browser_bridge,
           sandbox_file,
           saved_machine,
+          terminal_tabs,
           memory_budget,
           storage_blocked,
           server_page,
