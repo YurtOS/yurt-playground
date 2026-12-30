@@ -407,15 +407,15 @@ playground from your own machine, for yourself or for others, see
   `sudo pkg install clang python-dev` first (10 s together), then
   `pip install NAME`. Without them the build stops at
   `No such file or directory: 'clang'`.
-- **Browser:** the sandbox has no network until you press _Network_, so the page
-  fetches packages for it. `sudo pkg update`, then `sudo pkg install NAME`,
-  works in the terminal as on the desktop: the page answers `pkg` on the
-  sandbox's loopback and downloads only files of the package repository. Or
-  press _Packages_ in the terminal's bar, then _Install_ next to a package.
-  Either way the sandbox's own `pkg` checks every signature, sha256 and size
-  before it installs, and the terminal and the panel share one cache. With
-  _Network_ off, `pip install` and `wget` fail: programs in the sandbox then
-  have no network of their own.
+- **Browser:** the sandbox has no network until you press _Network_ (or _Install
+  pandas_, which turns it on), so the page fetches packages for it.
+  `sudo pkg update`, then `sudo pkg install NAME`, works in the terminal as on
+  the desktop: the page answers `pkg` on the sandbox's loopback and downloads
+  only files of the package repository. Or press _Packages_ in the terminal's
+  bar, then _Install_ next to a package. Either way the sandbox's own `pkg`
+  checks every signature, sha256 and size before it installs, and the terminal
+  and the panel share one cache. With _Network_ off, `pip install` and `wget`
+  fail: programs in the sandbox then have no network of their own.
   - Installed packages live in the tab's memory, like every file there, and a
     reload loses them
     ([#81](https://github.com/YurtOS/yurt-playground/issues/81)), except the

@@ -90,12 +90,14 @@ export const PACKAGE_INFO: ReadonlyMap<string, PackageInfo> = new Map(
 /** The names to show, by group. A package pkg installed is only under
  * `installed`; what the image has outside pkg (`inImage`) and what is
  * {@link NOT_LISTED} is nowhere. Every word of `query` must be in the
- * name, the description or the command. */
+ * name, the description or the command. One in `stay` keeps its place when
+ * it gets installed: its row does not jump away from the finger. */
 export function groupPackages(
   names: Iterable<string>,
   installed: ReadonlySet<string>,
   inImage: ReadonlySet<string>,
   query = "",
+  stay: ReadonlySet<string> = new Set(),
 ): { programs: string[]; libraries: string[]; installed: string[] } {
   const words = query.toLowerCase().split(/\s+/);
   const order = [...PACKAGE_INFO.keys()];
@@ -118,7 +120,13 @@ export function groupPackages(
     const text = `${name} ${info?.about ?? ""} ${info?.command ?? ""}`
       .toLowerCase();
     if (!words.every((word) => text.includes(word))) continue;
-    groups[has ? "installed" : info?.library ? "libraries" : "programs"]
+    groups[
+      has && !stay.has(name)
+        ? "installed"
+        : info?.library
+        ? "libraries"
+        : "programs"
+    ]
       .push(name);
   }
   return groups;
