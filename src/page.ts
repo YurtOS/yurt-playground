@@ -1384,8 +1384,19 @@ async function pipInstallPandas(addNumpy: () => Promise<unknown>) {
   const { yurt } = globalThis as unknown as { yurt: Yurt };
   const numpy = await yurt.exec("python3 -c 'import numpy'");
   if (!("code" in numpy) || numpy.code !== 0) await addNumpy();
-  const result = await yurt.exec(TRY_PANDAS, { timeoutMs: 5 * 60_000 });
+  // The image's pip asks once, and the relay may not answer at first: a phone
+  // is still proving that a person holds it, or just changed networks.
+  const result = await yurt.exec(`${TRY_PANDAS} --retries 3`, {
+    timeoutMs: 5 * 60_000,
+  });
   if ("code" in result && result.code === 0) return;
+  // What pip says when it could read no index at all.
+  if (/\(from versions: none\)/.test(result.stderr)) {
+    throw new Error(
+      "pandas is not installed: the network did not answer. " +
+        "Press Install to try again.",
+    );
+  }
   const cause = result.stderr.split("\n").find((line) => /^ERROR/.test(line));
   throw new Error(
     `${TRY_PANDAS} failed: ${cause ?? "it did not finish"}`,
@@ -1462,10 +1473,6 @@ function wirePackages(): void {
         ? "Installed"
         : `Too big for a ${deviceClass()}`;
       button.disabled = busy || stopped;
-      if (name === PANDAS) {
-        button.textContent = networkOff() ? "Turn on network" : "Install";
-        button.setAttribute("aria-label", `${button.textContent} for pandas`);
-      }
     }
     const note = rows.get(PANDAS)?.row.querySelector<HTMLElement>(".needs");
     if (note) note.hidden = hasPandas || !networkOff();
@@ -1480,7 +1487,7 @@ function wirePackages(): void {
   });
   const install = async (name: string) => {
     if (packageInstall === undefined || busy || stopped) return;
-    if (name === PANDAS && networkOff()) return network.click();
+    if (name === PANDAS && networkOff()) network.click();
     busy = true;
     panel.dataset.install = "running";
     // The button goes once it is installed; the outcome is told here.
@@ -1587,7 +1594,7 @@ function wirePackages(): void {
       if (info) text.append(document.createElement("br"), info.about);
       if (info?.command) say(`(type ${info.command})`);
       if (name === PANDAS) {
-        const needs = say("Network must be on.");
+        const needs = say("Needs the network: Install turns it on.");
         needs.className = "needs";
         needs.prepend(document.createElement("br"));
       }

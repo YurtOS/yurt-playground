@@ -374,6 +374,12 @@
         border: 1px solid var(--rule);
         border-radius: 4px;
       }
+      /* An iPhone zooms the page into a smaller field, and stays there. */
+      @media (pointer: coarse) {
+        #packages-search {
+          font-size: 16px;
+        }
+      }
       /* Scrolls by itself, so the search and the terminal stay near. */
       #packages-list {
         max-height: 40vh;
