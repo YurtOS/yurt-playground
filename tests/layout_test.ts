@@ -209,8 +209,11 @@ Deno.test("CI fetches the pinned kernel wasm and playground image for integratio
     ),
     true,
   );
+  const scenesScript = await Deno.readTextFile(
+    new URL("../scripts/ci-scenes.sh", import.meta.url),
+  );
   assertEquals(
-    workflow.includes("exec docker run --rm --init --ipc=host"),
+    scenesScript.includes("docker run --rm --init --ipc=host"),
     true,
   );
   // The tag is derived from an exact pin; a range would name no image.
@@ -245,19 +248,19 @@ Deno.test("CI fetches the pinned kernel wasm and playground image for integratio
   // The browser artifacts are materialized by the site inputs (deno task
   // pin runs scripts/pin-artifacts.ts).
   assertEquals(workflow.includes("deno task pin"), true);
-  // One job per scene since #123, so the scene is the matrix value and the
-  // run line is templated; every `tests/<scene>_e2e.ts` must exist. A scene
-  // `<file>-<part>` is one part of a file, which gets the part as argument.
+  // A leg is one scene, or short scenes joined by `+` that share a runner;
+  // scripts/ci-scenes.sh runs them. Every `tests/<scene>_e2e.ts` must exist. A
+  // scene `<file>-<part>` is one part of a file, which gets the part as
+  // argument.
   const legs = workflow.match(/scene: \[([^\]]+)\]/)?.[1]
     .split(",").map((s) => s.trim()).filter((s) => s !== "") ?? [];
-  const scenes = legs.map((leg) => leg.split("-")[0]);
+  const sceneNames = legs.flatMap((leg) => leg.split("+"));
+  assertEquals(new Set(sceneNames).size, sceneNames.length, "a scene twice");
+  const scenes = sceneNames.map((scene) => scene.split("-")[0]);
   assertEquals(scenes.includes("playground"), true, `scenes: ${scenes}`);
   assertEquals(workflow.includes("SCENE: ${{ matrix.scene }}"), true);
   assertEquals(
-    workflow.includes(
-      'IFS=- read -r file part <<< "$SCENE"\n' +
-        '            exec deno run --allow-all "tests/${file}_e2e.ts" ${part:+"$part"}',
-    ),
+    workflow.includes('run: scripts/ci-scenes.sh "$SCENE"\n'),
     true,
   );
   // A part that no leg names would never run.
@@ -265,10 +268,10 @@ Deno.test("CI fetches the pinned kernel wasm and playground image for integratio
     new URL("../tests/notebook_snapshot_e2e.ts", import.meta.url),
   )).match(/^const PARTS = (\[.+\]);$/m)?.[1];
   assertEquals(
-    legs.filter((leg) => leg.includes("-")),
+    sceneNames.filter((scene) => scene.includes("-")),
     JSON.parse(parts ?? "[]").map((p: string) => `notebook_snapshot-${p}`),
   );
-  assertEquals(legs.includes("notebook_snapshot"), parts === undefined);
+  assertEquals(sceneNames.includes("notebook_snapshot"), parts === undefined);
   const testsDir = new URL("../tests", import.meta.url);
   for (const scene of scenes) {
     assertEquals(
@@ -1114,4 +1117,41 @@ Deno.test("the deploy installs its tools by hash", async () => {
   const wanted = pins(await read("jupyterlite/requirements.txt"));
   assertEquals(wanted.length > 0, true);
   assertEquals(wanted.filter((pin) => !locked.includes(pin)), []);
+});
+
+Deno.test("an acceptance leg runs all its scenes and fails if one does", async () => {
+  const bin = await Deno.makeTempDir();
+  try {
+    // Stands in for deno: the `agent` scene fails.
+    await Deno.writeTextFile(
+      `${bin}/deno`,
+      '#!/bin/sh\necho "ran $*"\ncase "$*" in *agent_e2e*) exit 1 ;; esac\n',
+      { mode: 0o755 },
+    );
+    const run = async (leg: string) => {
+      const { code, stdout } = await new Deno.Command("bash", {
+        args: [
+          new URL("../scripts/ci-scenes.sh", import.meta.url).pathname,
+          leg,
+        ],
+        env: { PATH: `${bin}:${Deno.env.get("PATH")}` },
+      }).output();
+      const out = new TextDecoder().decode(stdout);
+      return { code, out, ran: out.match(/^ran .*$/gm) };
+    };
+    const ran = (args: string) => `ran run --allow-all tests/${args}`;
+    const red = await run("snapshot+agent+server_page");
+    assertEquals(red.code, 1);
+    assertEquals(red.ran, [
+      ran("snapshot_e2e.ts"),
+      ran("agent_e2e.ts"),
+      ran("server_page_e2e.ts"),
+    ]);
+    assertMatch(red.out, /^::error::failed scenes: agent$/m);
+    const green = await run("notebook_snapshot-cells");
+    assertEquals(green.code, 0);
+    assertEquals(green.ran, [ran("notebook_snapshot_e2e.ts cells")]);
+  } finally {
+    await Deno.remove(bin, { recursive: true });
+  }
 });

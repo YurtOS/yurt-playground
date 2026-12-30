@@ -302,9 +302,13 @@ jobs:
           echo "shard ${{ matrix.shard }}: ${files[*]}"
           deno test --no-check --allow-read --allow-write --allow-env --allow-net --allow-run "${files[@]}"
 
-  # One browser scene per job: each boots its own sandbox, and two of them
-  # on one 4-vCPU runner starve each other (both timed out when tried side
-  # by side on a single runner, 2026-09-15) -- separate runners do not.
+  # One browser scene at a time on a runner: each boots its own sandbox, and
+  # two side by side on one 4-vCPU runner starve each other (both timed out,
+  # 2026-09-15). Every leg first spends over a minute on its inputs, so the
+  # short scenes share a leg, one after another (scripts/ci-scenes.sh). Keep a
+  # shared leg well under the longest single scene (about 9 min in all), so it
+  # never sets the run's time. webkit runs alone: it once ran out of memory
+  # after memory_budget.
   acceptance:
     name: acceptance (${{ matrix.scene }})
     needs: checks
@@ -321,24 +325,21 @@ jobs:
       fail-fast: false
       matrix:
         # `<file>` or `<file>-<part>`: tests/<file>_e2e.ts, given the part.
+        # Scenes joined by `+` share a leg; MERGE_TIER names whole legs.
         scene: [
           playground,
           jupyterlite,
-          snapshot,
           notebook_snapshot-start,
           notebook_snapshot-cells,
-          two_notebooks,
           notebook_simulation,
-          agent,
+          storage_blocked+snapshot+agent+two_notebooks,
+          server_page+terminal_tabs,
+          memory_budget,
           webkit,
           slim,
           browser_bridge,
           sandbox_file,
           saved_machine,
-          terminal_tabs,
-          memory_budget,
-          storage_blocked,
-          server_page,
         ]
         exclude: ${{ fromJSON(needs.checks.outputs.exclude) }}
     env:
@@ -408,24 +409,7 @@ jobs:
           YURT_KERNEL_ROOT: ../yurtos-kernel
           PLAYGROUND_REQUIRE_ARTIFACTS: "1"
           SCENE: ${{ matrix.scene }}
-        run: |
-          set -euo pipefail
-          if [ "$SCENE" != webkit ]; then
-            IFS=- read -r file part <<< "$SCENE"
-            exec deno run --allow-all "tests/${file}_e2e.ts" ${part:+"$part"}
-          fi
-          # The same deno, workspace and deno cache, as this runner's user so
-          # nothing in the workspace ends up owned by root. --init: deno is
-          # not PID 1, so a timeout's signal stops it and WebKit.
-          version=$(jq -r .imports.playwright deno.json)
-          deno_dir=$(deno info --json | jq -r .denoDir)
-          exec docker run --rm --init --ipc=host --user "$(id -u):$(id -g)" \
-            -e HOME=/tmp -e DENO_DIR="$deno_dir" \
-            -e YURT_KERNEL_ROOT -e PLAYGROUND_REQUIRE_ARTIFACTS \
-            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$deno_dir:$deno_dir" \
-            -v "$(command -v deno):/usr/local/bin/deno:ro" -w "$PWD" \
-            "mcr.microsoft.com/playwright:v${version#npm:playwright@}-noble" \
-            deno run --allow-all tests/webkit_e2e.ts
+        run: scripts/ci-scenes.sh "$SCENE"
 
   # One context for the legs above, under the name `main`'s ruleset requires.
   # Renaming the single job they replaced would otherwise have orphaned that
