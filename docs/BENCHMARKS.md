@@ -561,11 +561,11 @@ and highest round:
 | NumPy `int64` matrix multiply, 128x128   | 1.47 ms        | 2.64x (3.89 ms, 2.64-2.67)    | 1.51x (2.2 ms, 1.49-1.53)     | 1.19x (1.75 ms, 1.19-1.21)    |
 | **geometric mean of the first seven**    | 1x             | **4.05x**                     | **3.00x**                     | **2.62x**                     |
 
-Not everything gained. In the page, nbody took as long as before (4.73x against
-4.63x). In `yurt run`, the `int64` product went from 2.24x to 2.64x, about where
-it was before the PGO builds. Neither was investigated. This train does not have
-the cheaper checks for interrupting a program, a change to Wasmtime that no
-release has yet.
+Not everything gained. In the page, nbody took about 3% longer than on
+2026-12-26 (494 ms against 479 ms). In `yurt run`, the `int64` product went from
+2.24x to 2.64x, about where it was before the PGO builds. Neither was
+investigated. This train does not have the cheaper checks for interrupting a
+program, a change to Wasmtime that no release has yet.
 
 The same benchmark, run by run (geometric means of the seven, native CPython =
 1; the two rows of 2026-12-23 on train `05b5f56.2` are one run):
@@ -613,9 +613,10 @@ the lowest and highest round, the two trains alternating on the same machine:
 | `/bin/true \| /bin/cat` | 53.9 (53.7-54.2)                | 50.3 (50.2-50.5)                |
 | `python3 -c pass`       | 381 (371-383)                   | 354 (347-364)                   |
 
-The larger step was the train before: in the run of 2026-12-26, `/bin/true` went
-from 51.2 ms on `playground-2026.12.23-05b5f56.2` to 23.1 ms, because the page
-now starts a new program on what an ended one left instead of from nothing.
+The larger step came with `playground-2026.12.26-7f31fe0`: in the run of
+2026-12-26, `/bin/true` went from 51.2 ms on `playground-2026.12.23-05b5f56.2`
+to 23.1 ms, because the page now starts a new program on what an ended one left
+instead of from nothing.
 
 Both pages ran in headless Chromium 153 and were served from the machine itself,
 so the network to the site is not in the numbers. Safari does not reuse programs
@@ -624,27 +625,33 @@ this way, and was not measured.
 ### What the ratio is made of
 
 **Asyncify**, the instrumentation that lets Yurt suspend a guest (for `fork` and
-checkpoints), was the largest known part, and this train changes how it is run.
-The figures for it come from separate measurements on ten other workloads, not
-from this run:
+checkpoints), was the largest known part. The trains since
+`playground-2026.12.26-7f31fe0` change how it is run, for `yurt run` from
+`playground-2026.12.27-0628091` on and for the page from
+`playground-2026.12.28-59b754b.2` on. The figures in this list come from
+separate measurements on ten other workloads, not from this run:
 
 - **`yurt run`:** a program used to do Asyncify's bookkeeping in every call.
   Wasmtime now copies the program's frames when it is suspended, and ordinary
   calls run a form of each function without the bookkeeping. CPython took 39%
   less time with this, on x86-64, and 1.07x as long as the same Python without
-  Asyncify (recorded in a repository that is not public). A program that forks
-  or is checkpointed keeps the slower form in the calls that were running at
-  that moment, until they return.
+  Asyncify (recorded in a repository that is not public). Here `yurt run` took
+  28% less, with every other change since included; why it is less than 39% was
+  not investigated. A program that forks or is checkpointed keeps the slower
+  form in the calls that were running at that moment, until they return.
 - **The page:** it installs its own build of the interpreter, `python-browser`,
   in which most of the bookkeeping is gone. An earlier build of it went from
   1.59x to 1.11x of a Python without Asyncify
   ([yurt-playground#564](https://github.com/YurtOS/yurt-playground/pull/564)).
 
-What is left is WebAssembly itself, the engines' code generation, and **the
-build**: the native CPython has link-time and post-link optimisation on top of
-PGO, and Yurt's has PGO alone, so the ratio is not wasm's cost alone. Other
-changes between the two trains were not separated from these. Why the page is
-faster than `yurt run` was not investigated.
+What is left of Asyncify is thus one remaining cost. Another in `yurt run` is
+the **checks for interrupting a program**, which made the published Python take
+about 1.15x as long as without them on x86-64 (measured separately, in a
+repository that is not public). The rest is WebAssembly itself, the engines'
+code generation, and **the build**: the native CPython has link-time and
+post-link optimisation on top of PGO, and Yurt's has PGO alone. The changes
+between the trains were not separated from each other in this run. Why the page
+is faster than `yurt run` was not investigated.
 
 `fork` and checkpoints were tried in `yurt run` on this train: a Python that
 forks from 150 calls deep, 50 times, and a computing Python that is
@@ -714,7 +721,7 @@ NODE_PATH=$PWD/node_modules BENCH=$PWD/pyperformance-1.14.0/pyperformance/data-f
   NATIVE=$PWD/native/bin/python YURT_IMAGE=playground PAGE='https://yurt-playground.pages.dev/?start' \
   PYODIDE=$PWD/package OUT=$PWD/python.jsonl ROUNDS=5 \
   bash $B/scripts/run.sh && python3 $B/scripts/summarize.py python.jsonl
-# Program starts, the train before against this one:
+# Program starts, the train of 2026-12-26 against this one:
 NODE_PATH=$PWD/node_modules OLD=https://11bb791c.yurt-playground.pages.dev \
   NEW=https://yurt-playground.pages.dev OUT=$PWD/process-start.jsonl \
   bash $B/scripts/process-start.sh && python3 $B/scripts/summarize-pairs.py process-start.jsonl
