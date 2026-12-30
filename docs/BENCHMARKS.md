@@ -562,11 +562,11 @@ and highest round:
 | **geometric mean of the first seven**    | 1x             | **4.05x**                     | **3.00x**                     | **2.62x**                     |
 
 Not everything gained. In the page, nbody took about 3% longer than on
-2026-12-26 (494 ms against 479 ms); the rounds of the two runs overlap, so that
-may be noise. In `yurt run`, the `int64` product went from 2.24x to 2.64x, about
-where it was before the PGO builds. Neither was investigated. This train does
-not have the cheaper checks for interrupting a program, a change to Wasmtime
-that no release has yet.
+2026-12-26: 494 ms (rounds 486-503) against 479 ms (467-487), on two machines of
+the same type. In `yurt run`, the `int64` product went from 2.24x to 2.64x,
+about where it was before the PGO builds. Neither was investigated. This train
+does not have the cheaper checks for interrupting a program, a change to
+Wasmtime that no release has yet.
 
 The same benchmark, run by run (geometric means of the seven, native CPython =
 1; the two rows of 2026-12-23 on train `05b5f56.2` are one run):
@@ -726,9 +726,11 @@ NODE_PATH=$PWD/node_modules BENCH=$PWD/pyperformance-1.14.0/pyperformance/data-f
 NODE_PATH=$PWD/node_modules OLD=https://11bb791c.yurt-playground.pages.dev \
   NEW=https://32a82b23.yurt-playground.pages.dev OUT=$PWD/process-start.jsonl \
   bash $B/scripts/process-start.sh && python3 $B/scripts/summarize-pairs.py process-start.jsonl
-# The CLIs of 2026-12-23 and 2026-12-26: in an empty directory, install the .deb
-# and download the playground.yurtimg of desktop-playground-2026.12.26-7f31fe0,
-# unpack pyperformance there as above, then:
+# The CLIs of 2026-12-23 and 2026-12-26. This replaces the CLI installed above.
+mkdir old-new && cd old-new && tar xzf ../pyperformance-1.14.0.tar.gz
+O=https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.26-7f31fe0
+curl -fLO $O/playground.yurtimg && curl -fLO $O/yurt-x86_64-unknown-linux-gnu.deb
+sudo apt-get install -y --allow-downgrades ./yurt-x86_64-unknown-linux-gnu.deb
 sudo bash $B/scripts/old-new.sh && python3 $B/scripts/summarize-pairs.py old-new.jsonl
 ```
 
