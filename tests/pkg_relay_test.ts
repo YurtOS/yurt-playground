@@ -17,13 +17,13 @@ import {
 } from "../src/pkg_relay.ts";
 import {
   browserTrustedRepos,
+  CLANG_REFUSAL,
   formatBytes,
   INSTALL_MAX_BYTES,
   PACKAGE_REPO_URL,
   PKG_RELAY_URL,
   relayTrustedRepos,
   sha256Hex,
-  TABLET_MAX_BYTES,
 } from "../src/packages.ts";
 
 const get = (target: string, headers: [string, string][] = []) =>
@@ -100,7 +100,7 @@ Deno.test("upstreamUrl maps a path into the repository and nowhere else", () => 
 
 Deno.test("relayReply refuses other methods, bodies and paths without fetching", async () => {
   const { fetch, calls } = upstream("x");
-  const options = { tablet: false, fetch };
+  const options = { fetch };
   const post: RelayRequest = { ...get("/index.json"), method: "POST" };
   assertEquals((await relayReply(post, options)).status, 405);
   const head: RelayRequest = { ...get("/index.json"), method: "HEAD" };
@@ -128,7 +128,7 @@ Deno.test("relayReply fetches a simple GET: no guest header, no redirect, creden
       "If-None-Match",
       '"y"',
     ]]),
-    { tablet: false, fetch },
+    { fetch },
   );
   assertEquals(calls.length, 1);
   const { url, init } = calls[0];
@@ -142,18 +142,16 @@ Deno.test("relayReply fetches a simple GET: no guest header, no redirect, creden
 Deno.test("relayReply passes a 404 and a 403 on and turns other failures into 502", async () => {
   for (const status of [404, 403]) {
     const { fetch } = upstream("nope", { status });
-    const reply = await relayReply(get("/x.json"), { tablet: false, fetch });
+    const reply = await relayReply(get("/x.json"), { fetch });
     assertEquals(reply.status, status);
   }
   const broken = upstream("oops", { status: 500 });
   const reply = await relayReply(get("/x.json"), {
-    tablet: false,
     fetch: broken.fetch,
   });
   assertEquals(reply.status, 502);
   assertStringIncludes(await textOf(reply), "HTTP 500");
   const thrown = await relayReply(get("/x.json"), {
-    tablet: false,
     fetch: () => Promise.reject(new TypeError("redirect refused")),
   });
   assertEquals(thrown.status, 502);
@@ -172,7 +170,7 @@ Deno.test("relayReply sends metadata with its own length, not the upstream's (gz
       `/index-bundles/${"ab12".repeat(16)}.bundle`,
     ]
   ) {
-    const reply = await relayReply(get(path), { tablet: false, fetch });
+    const reply = await relayReply(get(path), { fetch });
     assertEquals(reply.status, 200);
     assert("body" in reply);
     assertEquals(await textOf(reply), body);
@@ -188,14 +186,12 @@ Deno.test("relayReply sends metadata with its own length, not the upstream's (gz
 Deno.test("relayReply refuses metadata over 4 MiB", async () => {
   const { fetch } = upstream(new Uint8Array(4 * 1024 * 1024 + 1));
   const reply = await relayReply(get("/packages/big.json"), {
-    tablet: false,
     fetch,
   });
   assertEquals(reply.status, 413);
   assertStringIncludes(await textOf(reply), "big.json is over 4.0 MiB");
   // A network error while reading the same body stays a 502.
   const broken = await relayReply(get("/packages/big.json"), {
-    tablet: false,
     fetch: () =>
       Promise.resolve(
         new Response(
@@ -215,19 +211,17 @@ Deno.test("relayReply gives the index an ETag of its bytes and a 304 for it", as
   const etag = `"sha256-${await sha256Hex(new TextEncoder().encode(index))}"`;
   for (const path of ["/index.json", "/index.json.bundle"]) {
     const { fetch } = upstream(index);
-    const first = await relayReply(get(path), { tablet: false, fetch });
+    const first = await relayReply(get(path), { fetch });
     assertEquals(first.status, 200);
     assertEquals(header(first, "ETag"), etag);
     assertEquals(await textOf(first), index);
     const again = await relayReply(get(path, [["If-None-Match", etag]]), {
-      tablet: false,
       fetch: upstream(index).fetch,
     });
     assertEquals(again.status, 304);
     assertEquals((await bodyOf(again)).byteLength, 0);
     // A newer index: the old validator does not match.
     const newer = await relayReply(get(path, [["If-None-Match", etag]]), {
-      tablet: false,
       fetch: upstream(`${index} `).fetch,
     });
     assertEquals(newer.status, 200);
@@ -241,7 +235,6 @@ Deno.test("relayReply streams an archive under its exact length", async () => {
     headers: { "content-length": String(archive.byteLength) },
   });
   const reply = await relayReply(get("/artifacts/a.yurtpkg"), {
-    tablet: false,
     fetch,
     onFetch: (_, received) => seen.push(received),
   });
@@ -257,7 +250,6 @@ Deno.test("relayReply cuts an archive whose body is not its Content-Length", asy
       headers: { "content-length": String(length) },
     });
     const reply = await relayReply(get("/artifacts/a.yurtpkg"), {
-      tablet: false,
       fetch,
     });
     assert("chunks" in reply);
@@ -265,43 +257,79 @@ Deno.test("relayReply cuts an archive whose body is not its Content-Length", asy
   }
 });
 
-Deno.test("relayReply caps an archive per device", async () => {
-  const over = (bytes: number) =>
-    upstream(new ReadableStream(), {
-      headers: { "content-length": String(bytes) },
-    }).fetch;
-  const tablet = await relayReply(get("/artifacts/a.yurtpkg"), {
+Deno.test("relayReply serves a 20 MiB archive whole", async () => {
+  const archive = new Uint8Array(20 * 1024 * 1024).map((_, i) => i % 251);
+  const { fetch } = upstream(archive, {
+    headers: { "content-length": String(archive.byteLength) },
+  });
+  const reply = await relayReply(get("/artifacts/a.yurtpkg"), {
+    fetch,
+  });
+  assertEquals(reply.status, 200);
+  const body = await bodyOf(reply);
+  assertEquals(body.byteLength, archive.byteLength);
+  assertEquals(await sha256Hex(body), await sha256Hex(archive));
+});
+
+Deno.test("relayReply has no smaller limit on a phone or tablet", async () => {
+  const length = 16 * 1024 * 1024 + 1;
+  // `tablet` is what a phone's page passed when it had a 16 MiB limit.
+  const options = {
     tablet: true,
-    fetch: over(TABLET_MAX_BYTES + 1),
-  });
-  assertEquals(tablet.status, 413);
+    appleMobile: true,
+    fetch: upstream(new ReadableStream(), {
+      headers: { "content-length": String(length) },
+    }).fetch,
+  };
+  const reply = await relayReply(get("/artifacts/a.yurtpkg"), options);
+  assertEquals(reply.status, 200);
+  if ("cancel" in reply) reply.cancel();
+});
+
+Deno.test("relayReply refuses clang on an iPhone or iPad, fetching nothing", async () => {
+  const archive = "/artifacts/clang/23.1.7/clang-23.1.7-yurt_7.yurtpkg";
+  for (const path of [archive, `${archive}.bundle`]) {
+    const { fetch, calls } = upstream("bytes");
+    const reply = await relayReply(get(path), { fetch, appleMobile: true });
+    assertEquals(reply.status, 413);
+    assertEquals((await textOf(reply)).trim(), CLANG_REFUSAL);
+    assertEquals(calls, []);
+  }
+  // Its metadata is part of every `pkg update`, and other names are not it.
+  for (
+    const path of [
+      "/packages/by-hash/clang.json",
+      "/artifacts/clang-tidy/1/clang-tidy-1.yurtpkg.bundle",
+    ]
+  ) {
+    const { fetch } = upstream("bytes");
+    const reply = await relayReply(get(path), { fetch, appleMobile: true });
+    assertEquals(reply.status, 200);
+  }
+  const { fetch } = upstream("bytes");
   assertEquals(
-    (await textOf(tablet)).trim(),
-    `a.yurtpkg is ${formatBytes(TABLET_MAX_BYTES + 1)} ` +
-      `(${TABLET_MAX_BYTES + 1} bytes); a tablet installs at ` +
-      "most 16 MiB per package. Use a desktop browser.",
+    (await relayReply(get(`${archive}.bundle`), { fetch })).status,
+    200,
   );
-  assertStringIncludes(
-    new TextDecoder().decode(replyHead(tablet)),
-    "413 Payload Too Large",
-  );
-  const desktop = await relayReply(get("/artifacts/a.yurtpkg"), {
-    tablet: false,
-    fetch: over(INSTALL_MAX_BYTES + 1),
+});
+
+Deno.test("relayReply refuses an archive over the install limit", async () => {
+  const reply = await relayReply(get("/artifacts/a.yurtpkg"), {
+    fetch: upstream(new ReadableStream(), {
+      headers: { "content-length": String(INSTALL_MAX_BYTES + 1) },
+    }).fetch,
   });
-  assertEquals(desktop.status, 413);
+  assertEquals(reply.status, 413);
   assertEquals(
-    (await textOf(desktop)).trim(),
+    (await textOf(reply)).trim(),
     `a.yurtpkg is ${formatBytes(INSTALL_MAX_BYTES + 1)} ` +
       `(${INSTALL_MAX_BYTES + 1} bytes); a browser tab ` +
       "installs at most 256 MiB per package.",
   );
-  const fits = await relayReply(get("/artifacts/a.yurtpkg"), {
-    tablet: false,
-    fetch: over(TABLET_MAX_BYTES + 1),
-  });
-  assertEquals(fits.status, 200);
-  if ("cancel" in fits) fits.cancel();
+  assertStringIncludes(
+    new TextDecoder().decode(replyHead(reply)),
+    "413 Payload Too Large",
+  );
 });
 
 Deno.test("relayReply gives up on a fetch that stalls", async () => {
@@ -310,7 +338,6 @@ Deno.test("relayReply gives up on a fetch that stalls", async () => {
       init.signal!.addEventListener("abort", () => reject(init.signal!.reason))
     );
   const reply = await relayReply(get("/index.json"), {
-    tablet: false,
     fetch: stalled,
     stallMs: 20,
   });
@@ -402,7 +429,7 @@ function idleKernel() {
 
 Deno.test("startPkgRelay polls accept while it runs, and calls nothing after stop", async () => {
   const { calls, kernel } = idleKernel();
-  const relay = startPkgRelay(kernel, { tablet: false });
+  const relay = startPkgRelay(kernel, {});
   await new Promise((r) => setTimeout(r, 250));
   const accepts = calls.filter((m) => m === METHOD.SYS_SOCKET_ACCEPT).length;
   // Every 100 ms, not a spin.
@@ -427,7 +454,7 @@ Deno.test("startPkgRelay throws when the port cannot be bound", () => {
   };
   let error: unknown;
   try {
-    startPkgRelay(refusing, { tablet: false });
+    startPkgRelay(refusing, {});
   } catch (e) {
     error = e;
   }
@@ -443,7 +470,6 @@ Deno.test("relayTrustedRepos leaves a file it cannot read as it is", () => {
 Deno.test("relayReply refuses an archive with no Content-Length", async () => {
   const { fetch } = upstream(new Uint8Array(10));
   const reply = await relayReply(get("/artifacts/a.yurtpkg"), {
-    tablet: false,
     fetch,
   });
   assertEquals(reply.status, 502);
@@ -493,7 +519,6 @@ Deno.test("stop ends a connection mid-fetch: its fetch is aborted, and nothing c
   const { calls, kernel } = busyKernel("GET /index.json HTTP/1.1\r\n\r\n");
   let fetched: AbortSignal | undefined;
   const relay = startPkgRelay(kernel, {
-    tablet: false,
     fetch: (url, init) => {
       fetched = init.signal!;
       return hanging(url, init);
@@ -526,7 +551,7 @@ Deno.test("a kernel that throws stops the relay instead of killing its loop", as
       if (throwing) throw new Error("kernel trapped");
       return kernel.syscall(method);
     },
-  }, { tablet: false });
+  }, {});
   throwing = true;
   await new Promise((r) => setTimeout(r, 250));
   const after = calls.length;

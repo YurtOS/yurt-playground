@@ -19,13 +19,13 @@ import { METHOD } from "@yurt/kernel-host-interface-js";
 import { fetchRetryingBusy } from "./fetch_retry.ts";
 import {
   checkRelative,
+  CLANG_REFUSAL,
   formatBytes,
   INSTALL_MAX_BYTES,
   METADATA_MAX_BYTES,
   PACKAGE_REPO_URL,
   PKG_RELAY_PORT,
   sha256Hex,
-  TABLET_MAX_BYTES,
 } from "./packages.ts";
 
 export const AF_INET = 2;
@@ -48,8 +48,10 @@ export type RelayKernel = {
 export type RelayFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export type RelayOptions = {
-  /** A tablet's cap per response ({@link TABLET_MAX_BYTES}, #200). */
-  tablet: boolean;
+  /** An iPhone or iPad (src/device.ts): clang's archive is refused
+   * unfetched, and pkg then installs nothing (it applies no archive before
+   * it has them all). */
+  appleMobile?: boolean;
   /** On a server's page, the image's entry the relay serves
    * (src/packages.ts `packageRepoId`), asked at each boot. When it throws,
    * the sandbox starts without packages. */
@@ -197,12 +199,10 @@ export async function relayReply(
   const url = upstreamUrl(request.target);
   if (typeof url !== "string") return text(403, url.refused);
   const path = request.target.slice(1);
-  const cap = options.tablet ? TABLET_MAX_BYTES : INSTALL_MAX_BYTES;
+  if (options.appleMobile === true && path.startsWith("artifacts/clang/")) {
+    return text(413, CLANG_REFUSAL);
+  }
   const archiveName = path.slice(path.lastIndexOf("/") + 1);
-  const limitText = options.tablet
-    ? `a tablet installs at most ${formatBytes(cap).replace(".0 ", " ")}`
-    : `a browser tab installs at most ${formatBytes(cap).replace(".0 ", " ")}`;
-  const advice = options.tablet ? " Use a desktop browser." : "";
   const guard = stallGuard(options.stallMs ?? STALL_MS, options.stopped);
   let response: Response;
   try {
@@ -249,14 +249,14 @@ export async function relayReply(
       await reader.cancel();
       return text(502, `${url}: no Content-Length for an archive`);
     }
-    if (upstreamLength > cap) {
+    if (upstreamLength > INSTALL_MAX_BYTES) {
       guard.done();
       await reader.cancel();
       return text(
         413,
         `${archiveName} is ${formatBytes(upstreamLength)} ` +
-          `(${upstreamLength} bytes); ${limitText} ` +
-          `per package.${advice}`,
+          `(${upstreamLength} bytes); a browser tab installs at most ` +
+          `${formatBytes(INSTALL_MAX_BYTES).replace(".0 ", " ")} per package.`,
       );
     }
     return {

@@ -96,8 +96,11 @@ it applies to and links its issue when one is public. What does work is in the
   - pandas is for a computer. Its install takes the page to about 2.5 GB in
     Safari's engine, and an iPhone closed the tab, so _Packages_ does not offer
     it there.
-  - On a tablet or phone, an install whose downloads add up to more than 16 MiB
-    is refused (256 MiB elsewhere).
+  - clang, and what needs it (Rust, `python-dev`), is refused on an iPhone or
+    iPad: in Safari's engine, with an iPhone profile on a Mac, `clang --version`
+    took the page to about 6 GB, and compiling a small C program went past 15 GB
+    without finishing. In Chrome with an Android phone's profile it compiled at
+    about 2.4 GB. No real phone was tried.
   - On iPad Safari, the shell-only page runs out of memory after about 28
     commands ([#200](https://github.com/YurtOS/yurt-playground/issues/200)).
   - On an iPad, the Notebook page crashes the tab when Network is on

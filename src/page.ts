@@ -36,10 +36,12 @@ import {
 } from "./capture_outcome.ts";
 import {
   catalogRows,
+  clangRefusal,
   formatBytes,
   loadCatalog,
   packagesInImage,
   plannedInstalls,
+  relayedInstallPlan,
   sizeRefusal,
   TRUSTED_REPOS_PATH,
 } from "./packages.ts";
@@ -56,6 +58,7 @@ import {
 } from "./install_request.ts";
 import { createPlaygroundTerminal } from "./terminal.ts";
 import {
+  appleMobile,
   chooseEnv,
   choosePlatform,
   deviceClass,
@@ -686,7 +689,6 @@ function boot(
         type: "pkg-install",
         req,
         name,
-        tablet: smallDevice,
       })
     )
     : undefined;
@@ -1004,6 +1006,7 @@ function boot(
         : undefined,
       snapshotKind: kind,
       tablet: smallDevice,
+      appleMobile: appleMobile(),
       platform,
       // Every kernel keeps 1 GiB but a phone's on `?memory=512m`.
       fullKernelMemory: fullKernelMemory(platform, memoryParam()),
@@ -1496,7 +1499,8 @@ function wirePackages(smallDevice: boolean): void {
       row: HTMLElement;
       button: HTMLButtonElement;
       done: HTMLElement;
-      tooBig: boolean;
+      /** Why this device does not install it. */
+      refused: string | undefined;
     }
   >();
   let busy = false;
@@ -1543,11 +1547,10 @@ function wirePackages(smallDevice: boolean): void {
     state.textContent = Object.values(groups).flat().length === 0
       ? "No package matches."
       : "";
-    for (const [name, { button, done, tooBig }] of rows) {
-      done.hidden = !(button.hidden = installed.has(name) || tooBig);
-      done.textContent = installed.has(name)
-        ? "Installed"
-        : `Too big for a ${deviceClass()}`;
+    for (const [name, { button, done, refused }] of rows) {
+      done.hidden =
+        !(button.hidden = installed.has(name) || refused !== undefined);
+      done.textContent = installed.has(name) ? "Installed" : refused ?? "";
       button.disabled = busy || stopped;
       button.textContent = name === installing ? "Installing" : "Install";
       button.setAttribute("aria-label", `${button.textContent} ${name}`);
@@ -1653,6 +1656,10 @@ function wirePackages(smallDevice: boolean): void {
       // why an install over the image's own files is refused.
       console.warn(`Packages: every package listed: ${error}`);
     }
+    const listed = catalog;
+    /** `name` and what it brings along. */
+    const brings = (name: string) =>
+      relayedInstallPlan(listed, name, new Set()).map((r) => r.name);
     for (const { name, version, size } of offered) {
       const info = PACKAGE_INFO.get(name);
       const row = document.createElement("li");
@@ -1684,9 +1691,14 @@ function wirePackages(smallDevice: boolean): void {
       button.addEventListener("click", () => install(name));
       const done = document.createElement("span");
       row.append(text, button, done);
-      const tooBig =
-        sizeRefusal(size, deviceClass() !== "desktop") !== undefined;
-      rows.set(name, { row, button, done, tooBig });
+      const refused = sizeRefusal(size) !== undefined
+        ? `Too big for a ${deviceClass()}`
+        : clangRefusal(brings(name), appleMobile()) !== undefined
+        ? name === "clang"
+          ? "Needs a computer or an Android phone"
+          : "Needs a computer"
+        : undefined;
+      rows.set(name, { row, button, done, refused });
     }
     installedPanel.render();
   };
@@ -1830,8 +1842,6 @@ async function runPage(): Promise<void> {
   // keeps everything.
   const device = platform;
   const shellOnly = desktop === undefined && device === "tablet";
-  // The panel's installs run in the coordinator, capped like the tab's
-  // other installs (16 MiB on a phone or tablet: boot's `smallDevice`).
   wirePackages(device !== "desktop");
   // Only the in-tab kernel has the memory problem; the desktop app's page
   // runs the sandbox natively. A tab the browser reloaded mid-boot gets no

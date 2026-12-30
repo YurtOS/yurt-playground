@@ -160,8 +160,10 @@ type ToWorker =
     // the image ships (src/python_install.ts). Absent, such an image is
     // reported as `python-missing`, as before.
     python?: PythonRequest;
-    // A tablet or phone: installs over 16 MiB are refused there.
+    // A tablet or phone: Load takes less memory there.
     tablet?: boolean;
+    // An iPhone or iPad (src/device.ts appleMobile): clang is refused.
+    appleMobile?: boolean;
     // What the page runs as (src/device.ts): a phone's kernel takes the
     // small cap's memory maximum, a desktop's the larger one
     // (src/guest_memory_reservation.ts).
@@ -243,7 +245,7 @@ type ToWorker =
   // The Packages panel's install of one package (src/packages.ts), run
   // here like the automatic Python install and queued with it: one
   // install at a time. Progress comes back as `pkg-progress`.
-  | { type: "pkg-install"; req: number; name: string; tablet: boolean }
+  | { type: "pkg-install"; req: number; name: string }
   // The Packages panel opened: what pkg has installed, as `pkg-installed`.
   | { type: "pkg-read-installed" }
   // An agent run ended: seal the sandbox into browser storage. It runs nothing
@@ -423,7 +425,7 @@ async function servePackages(msg: ToWorker): Promise<void> {
       pkgTouched.add(session);
       return installPackage(msg.name, {
         host: workerPackageHost(session),
-        tablet: msg.tablet,
+        appleMobile,
         progress: (text) => post({ type: "pkg-progress", req, text }),
         // As the terminal installs: one repository cache for both (a
         // server's page picks its trust entry again instead).
@@ -580,7 +582,6 @@ async function captureSnapshot(
       pkgTouched.add(session);
       return installPackage(name, {
         host: workerPackageHost(session),
-        tablet: false,
         progress: (text) => post({ type: "status", text }),
       });
     });
@@ -749,6 +750,8 @@ let replaceSandbox: SandboxFileDeps["replace"] | undefined;
 const sandboxKeys = saveKeys(() => indexedDbKeyStore());
 /** A phone or tablet page: Load takes less memory there. */
 let smallDevice = false;
+/** An iPhone or iPad: clang is refused there. */
+let appleMobile = false;
 /** The worker's terminal, once `start` made it. */
 let sandboxTerm: PlaygroundTerm | undefined;
 
@@ -1091,6 +1094,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
   const term = workerTerm({ cols: msg.cols, rows: msg.rows });
   sandboxTerm = term;
   smallDevice = msg.tablet === true;
+  appleMobile = msg.appleMobile === true;
   const restoreKind: SnapshotKind = msg.snapshotKind ?? "desktop";
   runningKind = restoreKind;
   const env = {
@@ -1142,7 +1146,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
     // The terminal's `pkg` fetches through the page (src/pkg_relay.ts);
     // the desktop app's guest has the network itself.
     pkgRelay: kernelPorts === undefined
-      ? { tablet: msg.tablet === true, repoId: packageRepoId }
+      ? { appleMobile, repoId: packageRepoId }
       : undefined,
     cdpBridge: kernelPorts === undefined && msg.cdpBridge === true
       ? {
@@ -1223,7 +1227,6 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
                 installed: have ?? python.installed,
               }, {
                 host: workerPackageHost(session),
-                tablet,
                 progress,
                 cache,
                 resolved: (releases) => {
@@ -1377,7 +1380,6 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
             pkgTouched.add(goSession);
             return installPackage(goFallbackRequest(goSet, have), {
               host: workerPackageHost(goSession),
-              tablet: false,
               progress: (text) => post({ type: "status", text }),
               cache,
             });

@@ -1,5 +1,6 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
+  appleMobile,
   chooseEnv,
   choosePlatform,
   fullKernelMemory,
@@ -126,6 +127,22 @@ Deno.test("a phone restores the tablet's snapshot, with python, like a tablet", 
   assertEquals(TABLET_PYTHON_SET.includes("python"), true);
 });
 
+Deno.test("an iPhone or iPad is told from a Mac and from Android", () => {
+  const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15";
+  const is = (userAgent: string, maxTouchPoints: number) =>
+    appleMobile({ userAgent, maxTouchPoints });
+  assertEquals(
+    is("Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X)", 5),
+    true,
+  );
+  assertEquals(is(mac, 5), true);
+  assertEquals(is(mac, 0), false);
+  assertEquals(
+    is("Mozilla/5.0 (Linux; Android 16; Pixel 7) Chrome/150.0", 5),
+    false,
+  );
+});
+
 Deno.test("a Firefox older than 150 is told apart from every browser that runs the sandbox", () => {
   const old = [
     // Desktop, Android, and a Gecko fork that keeps the token.
@@ -197,6 +214,17 @@ Deno.test("the pages ask for what notebookStart and fullKernelMemory say", async
   assertStringIncludes(
     await read("page.ts"),
     "fullKernelMemory: fullKernelMemory(platform, memoryParam())",
+  );
+  // Whether this is an iPhone or iPad, from both pages to both installs.
+  for (const page of ["lite_bridge.ts", "page.ts"]) {
+    assertStringIncludes(await read(page), "appleMobile: appleMobile(),");
+  }
+  const worker = await read("coordinator_worker.ts");
+  assertStringIncludes(worker, "appleMobile = msg.appleMobile === true;");
+  assertStringIncludes(worker, "{ appleMobile, repoId: packageRepoId }");
+  assertStringIncludes(
+    worker,
+    "installPackage(msg.name, {\n        host: workerPackageHost(session),\n        appleMobile,",
   );
 });
 

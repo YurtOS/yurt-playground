@@ -60,7 +60,7 @@ Deno.test({
       ),
     });
     const session = await bootAshSession({
-      pkgRelay: { tablet: false, fetch: upstream.fetch },
+      pkgRelay: { fetch: upstream.fetch },
     });
     if (!session) return;
     try {
@@ -142,7 +142,6 @@ Deno.test({
     const boot = (repoId: string) =>
       bootAshSession({
         pkgRelay: {
-          tablet: false,
           fetch: upstream.fetch,
           repoId: () => Promise.resolve(repoId),
         },
@@ -197,7 +196,7 @@ Deno.test({
   sanitizeOps: false,
   sanitizeResources: false,
   async fn() {
-    const pkgRelay = { tablet: false, fetch: fakeUpstream({}).fetch };
+    const pkgRelay = { fetch: fakeUpstream({}).fetch };
     // Saved by a page that is no server's: the entry is at that page's relay.
     const first = await bootAshSession({ pkgRelay });
     if (!first) return;
@@ -265,7 +264,7 @@ Deno.test({
   sanitizeOps: false,
   sanitizeResources: false,
   async fn() {
-    const pkgRelay = { tablet: false, fetch: fakeUpstream({}).fetch };
+    const pkgRelay = { fetch: fakeUpstream({}).fetch };
     const first = await bootAshSession();
     if (!first) return;
     await typeCommand(
@@ -329,7 +328,7 @@ Deno.test({
   sanitizeOps: false,
   sanitizeResources: false,
   async fn() {
-    const pkgRelay = { tablet: false, fetch: fakeUpstream({}).fetch };
+    const pkgRelay = { fetch: fakeUpstream({}).fetch };
     const first = await bootAshSession();
     if (!first) return;
     await typeCommand(
@@ -404,7 +403,7 @@ Deno.test("pkg relay: a trust file written short is not kept, and the whole one 
       choosePackageEntry(
         { write: (text) => said += text },
         mk,
-        { tablet: false, repoId: () => Promise.resolve(id) },
+        { repoId: () => Promise.resolve(id) },
       );
     // The copy a server's page keeps: cut after its first entry.
     files.set(TRUSTED_REPOS_PATH, both);
@@ -464,7 +463,7 @@ Deno.test({
     const archive = new Uint8Array(size).map((_, i) => (i * 31) & 0xff);
     const upstream = fakeUpstream({ "artifacts/big.yurtpkg": archive });
     const session = await bootAshSession({
-      pkgRelay: { tablet: false, fetch: upstream.fetch },
+      pkgRelay: { fetch: upstream.fetch },
     });
     if (!session) return;
     try {
@@ -514,7 +513,7 @@ Deno.test({
     }
     const upstream = fakeUpstream(files);
     const session = await bootAshSession({
-      pkgRelay: { tablet: false, fetch: upstream.fetch },
+      pkgRelay: { fetch: upstream.fetch },
     });
     if (!session) return;
     try {
@@ -548,7 +547,7 @@ Deno.test({
     const name = Deno.env.get("PLAYGROUND_PKG_NAME") ?? "pkgconf";
     const session = await bootAshSession({
       requireArtifacts: true,
-      pkgRelay: { tablet: false },
+      pkgRelay: {},
     });
     try {
       const term = session!.term;
