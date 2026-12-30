@@ -489,6 +489,37 @@ Deno.test("a Jupyter restart during the boot's start is refused at once; one aft
   assertEquals(events, ["refused", "restarted"]);
 });
 
+Deno.test("a Save pressed during the start waits for it, and for one that follows", async () => {
+  const lifecycle = kernelLifecycle();
+  const ends: (() => void)[] = [];
+  const start = () =>
+    lifecycle.start(() => new Promise<void>((end) => ends.push(end)));
+  const events: string[] = [];
+  const save = () =>
+    lifecycle.afterStart(
+      () => {
+        events.push("saved");
+        return Promise.resolve();
+      },
+      () => events.push("waiting"),
+    );
+  const first = start();
+  const saving = save();
+  assertEquals(events, ["waiting"]);
+  // A saved machine that did not open: a new one starts at once.
+  const both = first.then(start);
+  ends[0]();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assertEquals(events, ["waiting"]);
+  ends[1]();
+  await both;
+  await saving;
+  assertEquals(events, ["waiting", "saved"]);
+  // With nothing starting it goes at once.
+  await save();
+  assertEquals(events, ["waiting", "saved", "saved"]);
+});
+
 Deno.test("a restart or install that throws does not stop the next one", async () => {
   const lifecycle = kernelLifecycle();
   await assertRejects(

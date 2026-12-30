@@ -66,6 +66,16 @@ Deno.test("an action's error during boot gives way once the boot settles", () =>
   assertEquals(element.textContent, "download home failed: exit 1");
 });
 
+Deno.test("a Save that waits for the boot is said until the boot settles", () => {
+  const { element, status, fire } = line();
+  status.notice("will save", { waiting: true });
+  fire();
+  status.progress("starting Jupyter (20 s)");
+  assertEquals(element.textContent, "will save");
+  status.progress("running", { settled: true });
+  assertEquals(element.textContent, "running");
+});
+
 Deno.test("an error hold also ends after the long timeout", () => {
   const { element, status, fire } = line();
   status.progress("starting Jupyter (5 s)");

@@ -50,10 +50,14 @@ const jupyterReady = (page: Page) =>
     { timeout: BOOT_MS },
   );
 
-/** Press Save once Jupyter is up (before, it is refused: nothing changes), and
- * what the page says of it. */
+/** Press Save, and what the page says of it. */
 async function save(page: Page): Promise<string> {
   await jupyterReady(page);
+  return await pressSave(page);
+}
+
+/** The same without waiting for Jupyter first. */
+async function pressSave(page: Page): Promise<string> {
   await page.evaluate(() =>
     delete document.documentElement.dataset.sandboxFileDone
   );
@@ -244,6 +248,24 @@ if (import.meta.main) {
       await page.locator("#start-sandbox:enabled").waitFor();
       return page;
     };
+
+    // Nothing changed in it, and Jupyter is not up yet: Save waits for that.
+    const eager = await (await browser.newContext()).newPage();
+    await eager.goto(`${server.url}/`, { waitUntil: "domcontentloaded" });
+    await eager.locator("#start-sandbox:enabled").click();
+    await running(eager);
+    await eager.getByTestId("save-machine").and(eager.locator(":enabled"))
+      .waitFor();
+    const early = await eager.getByTestId("notebook-status").textContent();
+    const waited = await pressSave(eager);
+    expect(
+      `Save pressed while Jupyter is at "${early}" is kept`,
+      early !== "ready" && /saved in this browser/.test(waited),
+      { early, waited },
+    );
+    await eager.reload({ waitUntil: "domcontentloaded" });
+    await eager.getByTestId("continue-saved").waitFor();
+    await eager.context().close();
 
     const first = await visit((page) => withFakeRelay(page, server.url));
     expect(
