@@ -64,7 +64,7 @@ Deno.test("the page's own downloads and pkg's both ask a busy host again", async
       fetchWithProgress("https://example.test/x", 100),
       relayReply(
         { method: "GET", target: "/index.json", headers: new Map() },
-        { tablet: false, fetch: relay.send },
+        { fetch: relay.send },
       ),
     ]);
     assertEquals(new TextDecoder().decode(bytes), "body");

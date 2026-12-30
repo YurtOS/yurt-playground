@@ -70,7 +70,7 @@ going, in [the roadmap](docs/ROADMAP.md).
 | Jupyter Notebook and JupyterLab   | ✓                                                                              | ✓                                                  |
 | Node.js 22                        | as a package                                                                   | ✓ in the image                                     |
 | Gemini CLI                        | as a package (it needs the desktop app's network for its API)                  | as a package: `sudo pkg install gemini-cli`        |
-| Go, Rust, `gh`, clang (C and C++) | as packages, desktop; `gh` on a tablet too (under the 16 MiB cap)              | as packages                                        |
+| Go, Rust, `gh`, clang (C and C++) | as packages; not clang and Rust on an iPhone or iPad                           | as packages                                        |
 | Runs in                           | the tab (WebAssembly, no server)                                               | the native Yurt runtime on your machine            |
 | Boots                             | the slim image, or a snapshot of it with Python installed                      | the full image                                     |
 | Network from inside the sandbox   | off until _Network_ is on, then via the relay; `pkg` always works              | yes (Python verifies TLS; BusyBox `wget` does not) |
@@ -422,9 +422,10 @@ playground from your own machine, for yourself or for others, see
     Python set: it comes back with the snapshot, or, when the page boots the
     slim image, from the layer the browser kept of its first install.
   - A tablet or phone has much less memory for one tab
-    ([#200](https://github.com/YurtOS/yurt-playground/issues/200)), so there an
-    install whose downloads add up to more than 16 MiB is refused. Elsewhere the
-    limit is 256 MiB.
+    ([#200](https://github.com/YurtOS/yurt-playground/issues/200)), so a large
+    program can close it there. clang, and what needs it (Rust, `python-dev`),
+    is refused on an iPhone or iPad. On every device, an install from _Packages_
+    whose downloads add up to more than 256 MiB is refused.
 
 ## Downloads, memory and boot times
 

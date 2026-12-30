@@ -94,11 +94,6 @@ export const STAGING_DIR = "/var/cache/yurt-pkg/browser/staging";
  * as a rollback. */
 export const CACHE_ROOT = "/var/cache/yurt-pkg/browser-repos";
 
-/** A tablet tab runs out of memory well before a desktop one does (#200):
- * there, an install whose downloads (archives, signatures, index and
- * metadata) add up to more than this is refused. */
-export const TABLET_MAX_BYTES = 16 * 1024 * 1024;
-
 /** The most one install downloads on any device: the archives are held in
  * the tab while they are staged, then unpacked into the same memory. */
 export const INSTALL_MAX_BYTES = 256 * 1024 * 1024;
@@ -556,21 +551,25 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
-/** Where a bigger install works, when the page has it to offer. */
-const DESKTOP_APP = SERVER_PAGE ? "" : " or the desktop app";
+/** What an iPhone or iPad says to clang: in Safari's engine `clang --version`
+ * took the page to about 6 GB, and compiling a small C program past 15 GB,
+ * where the tab is closed long before. */
+export const CLANG_REFUSAL =
+  "clang needs more memory than an iPhone or iPad gives a web page. " +
+  "Use a computer or an Android phone.";
 
-/** Why an install of `bytes` is refused on this device, if it is. */
-export function sizeRefusal(
-  bytes: number,
-  tablet: boolean,
+/** Why these packages are not installed on this device, if they are not. */
+export function clangRefusal(
+  names: Iterable<string>,
+  appleMobile: boolean | undefined,
 ): string | undefined {
-  if (tablet && bytes > TABLET_MAX_BYTES) {
-    return `${
-      formatBytes(bytes)
-    } is more than a tablet or phone tab has memory for ` +
-      `(the limit here is ${formatBytes(TABLET_MAX_BYTES)}); ` +
-      `use a desktop browser${DESKTOP_APP}`;
-  }
+  return appleMobile === true && [...names].includes("clang")
+    ? CLANG_REFUSAL
+    : undefined;
+}
+
+/** Why an install of `bytes` is refused, if it is. */
+export function sizeRefusal(bytes: number): string | undefined {
   if (bytes > INSTALL_MAX_BYTES) {
     return `${formatBytes(bytes)} is more than one tab installs ` +
       `(the limit is ${formatBytes(INSTALL_MAX_BYTES)})` +
@@ -844,7 +843,7 @@ export const METADATA_MAX_BYTES = 4 * 1024 * 1024;
 
 /** `fetch` with progress, failing unless the response is OK, and as soon as
  * the response passes `limit` bytes, so a response larger than the index
- * says is never held whole (the tablet limit counts on it). */
+ * says is never held whole. */
 export const fetchWithProgress = async (
   url: string,
   limit: number,
@@ -1507,7 +1506,8 @@ export async function installPackage(
 
 type InstallOptions = {
   host: PackageHost;
-  tablet: boolean;
+  /** An iPhone or iPad (src/device.ts), where clang is refused. */
+  appleMobile?: boolean;
   progress: (message: string) => void;
   fetcher?: Fetcher;
   base?: string;
@@ -1762,7 +1762,9 @@ async function installWatched(
   const staged = [...archives.values()].reduce((s, b) => s + b.byteLength, 0) +
     catalog.indexBytes.byteLength + catalog.indexBundle.byteLength +
     [...catalog.metadata.values()].reduce((s, m) => s + m.bytes.byteLength, 0);
-  const refusal = sizeRefusal(total + staged, options.tablet);
+  const refusal =
+    clangRefusal(releases.map((r) => r.name), options.appleMobile) ??
+      sizeRefusal(total + staged);
   if (refusal !== undefined) throw new Error(`${name}: ${refusal}`);
   let done = 0;
   for (const release of releases) {
@@ -1959,10 +1961,9 @@ async function installRelayed(
     (bytes) => new Set(parseInstalledList(bytes).map((r) => r.name)),
   ).catch(() => new Set<string>());
   const plan = relayedInstallPlan(catalog, name, installed);
-  const refusal = sizeRefusal(
-    plan.reduce((sum, release) => sum + release.size, 0),
-    options.tablet,
-  );
+  const refusal =
+    clangRefusal(plan.map((release) => release.name), options.appleMobile) ??
+      sizeRefusal(plan.reduce((sum, release) => sum + release.size, 0));
   if (refusal !== undefined) throw new Error(`${name}: ${refusal}`);
   const extra = plan.filter((release) => release.name !== name);
   if (extra.length > 0) {

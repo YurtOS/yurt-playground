@@ -136,12 +136,14 @@ does as `KERNEL_PID`.
      no `Content-Length` gets a 502 rather than being held whole. Streaming
      keeps pkg's 60 s ureq budget close to the desktop's, and keeps only one
      chunk in the page's memory.
-   - **Size caps.** Each response is capped at `INSTALL_MAX_BYTES`, and at
-     `TABLET_MAX_BYTES` on a tablet; a 413 says which limit it hit. Metadata
-     over `METADATA_MAX_BYTES` is a 413 too. On a tablet, the total across one
-     terminal install is not capped. The panel keeps its own per-install
-     estimate (`sizeRefusal`), and a terminal user who passes it meets the same
-     out-of-memory risk as #200. This is documented, not enforced.
+   - **Size caps.** (The tablet cap was removed on 2026-12-30: archives stream
+     through the relay. An iPhone or iPad is refused clang instead.) Each
+     response is capped at `INSTALL_MAX_BYTES`, and at `TABLET_MAX_BYTES` on a
+     tablet; a 413 says which limit it hit. Metadata over `METADATA_MAX_BYTES`
+     is a 413 too. On a tablet, the total across one terminal install is not
+     capped. The panel keeps its own per-install estimate (`sizeRefusal`), and a
+     terminal user who passes it meets the same out-of-memory risk as #200. This
+     is documented, not enforced.
 4. **Progress.** `onFetch(path, received, total)` posts to the page. PR 3's
    panel uses it.
 5. **Stop.** The relay lives exactly as long as the session's `mk`. `stop()`

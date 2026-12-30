@@ -12,6 +12,8 @@ import {
   CACHE_ROOT,
   type Catalog,
   catalogRows,
+  CLANG_REFUSAL,
+  clangRefusal,
   type Fetcher,
   fetchWithProgress,
   IMAGE_TRUSTED_REPOS_PATH,
@@ -41,7 +43,6 @@ import {
   type StagedFile,
   STAGING_DIR,
   stalledSandboxWhy,
-  TABLET_MAX_BYTES,
   TRUSTED_REPOS_PATH,
 } from "../src/packages.ts";
 import { TOOL_PACKAGES } from "../src/snapshot_pin.ts";
@@ -219,15 +220,10 @@ Deno.test("paths the repository names stay inside the staged copy", () => {
   );
 });
 
-Deno.test("a tablet refuses what a desktop browser installs", () => {
-  assertEquals(sizeRefusal(TABLET_MAX_BYTES, true), undefined);
+Deno.test("one install is refused only past the tab's 256 MiB", () => {
+  assertEquals(sizeRefusal(256 * 1024 * 1024), undefined);
   assertEquals(
-    sizeRefusal(TABLET_MAX_BYTES + 1, true)?.includes("tablet"),
-    true,
-  );
-  assertEquals(sizeRefusal(40 * 1024 * 1024, false), undefined);
-  assertEquals(
-    sizeRefusal(1024 * 1024 * 1024, false)?.includes("desktop app"),
+    sizeRefusal(1024 * 1024 * 1024)?.includes("desktop app"),
     true,
   );
 });
@@ -264,12 +260,13 @@ async function fakeRepo(
   extra: Partial<PackageVersion> = {},
   /** Further releases of greet the index lists. */
   more: PackageVersion[] = [],
+  name = "greet",
 ) {
   const enc = (value: unknown) =>
     new TextEncoder().encode(JSON.stringify(value));
-  const url = "artifacts/greet/0.1.0/greet-0.1.0-yurt_0.yurtpkg";
+  const url = `artifacts/${name}/0.1.0/${name}-0.1.0-yurt_0.yurtpkg`;
   const meta = enc({
-    name: "greet",
+    name,
     versions: [
       version("0.1.0", "yurt_0", {
         url,
@@ -286,15 +283,15 @@ async function fakeRepo(
       index_version: 4,
       expires_at: "2099-01-01T00:00:00Z",
       packages: {
-        greet: {
+        [name]: {
           sha256: await sha256Hex(meta),
           size: 1,
-          url: "packages/greet.json",
+          url: `packages/${name}.json`,
         },
       },
     }),
     "index.json.bundle": enc("index bundle"),
-    "packages/greet.json": meta,
+    [`packages/${name}.json`]: meta,
     [url]: archive,
     [`${url}.bundle`]: enc("archive bundle"),
   };
@@ -341,7 +338,6 @@ Deno.test("pkg plans the install; the page stages exactly what it names", async 
   const messages: string[] = [];
   const output = await installPackage("greet", {
     host,
-    tablet: false,
     fetcher,
     progress: (m) => messages.push(m),
     installing: () => messages.push(`installing: run ${runs.length + 1}`),
@@ -404,7 +400,6 @@ Deno.test("a relayed install by name runs the user's own pkg commands and stages
   const messages: string[] = [];
   const output = await installPackage("greet", {
     host,
-    tablet: false,
     fetcher,
     progress: (m) => messages.push(m),
     relayed: true,
@@ -424,6 +419,48 @@ Deno.test("a relayed install by name runs the user's own pkg commands and stages
   );
 });
 
+Deno.test("installPackage refuses clang on an iPhone or iPad before it installs", async () => {
+  const fetcher = await fakeRepo(new Uint8Array([1]), {}, [], "clang");
+  const named = (run: typeof PLAN) => ({
+    ...run,
+    stdout: run.stdout.replaceAll("greet", "clang"),
+    stderr: run.stderr.replaceAll("greet", "clang"),
+  });
+  // Relayed, pkg runs once; staged by the page, it plans first.
+  for (const plans of [[], [named(PLAN)]]) {
+    const install = async (appleMobile: boolean) => {
+      const { host, runs } = fakeHost(...plans, named(INSTALLED));
+      const done = await installPackage("clang", {
+        host,
+        fetcher,
+        progress: () => {},
+        relayed: plans.length === 0,
+        appleMobile,
+      }).catch((error) => error.message);
+      return { done, runs: runs.length };
+    };
+    assertEquals(await install(true), {
+      done: `clang: ${CLANG_REFUSAL}`,
+      runs: plans.length,
+    });
+    assertEquals(await install(false), {
+      done: "install clang 0.1.0-yurt_0",
+      runs: plans.length + 1,
+    });
+  }
+});
+
+Deno.test("clang, and what brings it, is refused on an iPhone or iPad only", () => {
+  assertEquals(clangRefusal(["clang"], true), CLANG_REFUSAL);
+  assertEquals(
+    clangRefusal(["ca-certificates", "clang", "rust"], true),
+    CLANG_REFUSAL,
+  );
+  assertEquals(clangRefusal(["go", "gh"], true), undefined);
+  assertEquals(clangRefusal(["clang"], false), undefined);
+  assertEquals(clangRefusal(["clang"], undefined), undefined);
+});
+
 Deno.test("a relayed install names pkg's cause when it fails", async () => {
   const fetcher = await fakeRepo(new Uint8Array([1]));
   const host: PackageHost = {
@@ -440,7 +477,6 @@ Deno.test("a relayed install names pkg's cause when it fails", async () => {
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
         relayed: true,
@@ -450,8 +486,8 @@ Deno.test("a relayed install names pkg's cause when it fails", async () => {
   );
 });
 
-Deno.test("a relayed install on a tablet refuses what its estimate says is too big", async () => {
-  const fetcher = await fakeRepo(new Uint8Array(TABLET_MAX_BYTES + 1));
+Deno.test("a relayed install of a 20 MiB package runs", async () => {
+  const fetcher = await fakeRepo(new Uint8Array(20 * 1024 * 1024));
   let ran = false;
   const host: PackageHost = {
     readFile: () => Promise.resolve(new Uint8Array()),
@@ -460,19 +496,13 @@ Deno.test("a relayed install on a tablet refuses what its estimate says is too b
       return Promise.resolve(INSTALLED);
     },
   };
-  await assertRejects(
-    () =>
-      installPackage("greet", {
-        host,
-        tablet: true,
-        fetcher,
-        progress: () => {},
-        relayed: true,
-      }),
-    Error,
-    "tablet",
-  );
-  assertEquals(ran, false);
+  await installPackage("greet", {
+    host,
+    fetcher,
+    progress: () => {},
+    relayed: true,
+  });
+  assertEquals(ran, true);
 });
 
 Deno.test("relayedInstallPlan adds the dependencies not installed yet, once each", () => {
@@ -516,7 +546,6 @@ Deno.test("a relayed install with a broken installed list still runs, estimating
   };
   await installPackage("greet", {
     host,
-    tablet: false,
     fetcher,
     progress: () => {},
     relayed: true,
@@ -547,7 +576,6 @@ Deno.test("a relayed install that goes silent is a stall, and runs pkg recover",
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
         relayed: true,
@@ -623,7 +651,6 @@ Deno.test("an install whose sandbox stops answering fails as stalled, not foreve
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: (m) => messages.push(m),
         stallMs: 100,
@@ -661,7 +688,6 @@ Deno.test("a download that stops is a stall outside the sandbox, and the install
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: (m) => messages.push(m),
         stallMs: 100,
@@ -689,7 +715,6 @@ Deno.test("a slow install that keeps beating is not stalled, however long", asyn
   ]);
   const output = await installPackage("greet", {
     host,
-    tablet: false,
     fetcher,
     progress: () => {},
     stallMs: 100,
@@ -708,7 +733,6 @@ Deno.test("a run that beats but never finishes ends at the ceiling", async () =>
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
         stallMs: 100,
@@ -737,7 +761,6 @@ Deno.test("a host that cannot watch its runs is never called stalled during one"
   };
   const output = await installPackage("greet", {
     host,
-    tablet: false,
     fetcher,
     progress: () => {},
     stallMs: 100,
@@ -758,7 +781,6 @@ Deno.test("pkg running out of memory (Safari) fails at once, with its own words"
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
       }),
@@ -777,7 +799,6 @@ Deno.test("a plan names only releases the index lists", async () => {
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
       }),
@@ -801,7 +822,6 @@ Deno.test("an install with nothing to install downloads nothing", async () => {
   assertEquals(
     await installPackage("greet", {
       host,
-      tablet: false,
       fetcher,
       progress: () => {},
       installing: () => fail("nothing is installed"),
@@ -822,7 +842,6 @@ Deno.test("a download that does not match the index is never handed over", async
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher: corrupt,
         progress: () => {},
       }),
@@ -846,7 +865,6 @@ Deno.test("a refusal from the guest's pkg names its cause, not its summary", asy
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
       }),
@@ -869,7 +887,6 @@ Deno.test("the cause comes from pkg's errors, not from its other output", async 
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
       }),
@@ -925,7 +942,6 @@ Deno.test("a release the page cannot fetch fails only its own install", async ()
       () =>
         installPackage("greet", {
           host,
-          tablet: false,
           fetcher,
           progress: () => {},
         }),
@@ -1021,7 +1037,6 @@ Deno.test("a pinned set is one exact `pkg install` and must plan exactly the pin
   const messages: string[] = [];
   await installPackage({ label: "Greet", releases: [pin] }, {
     host,
-    tablet: false,
     fetcher,
     progress: (m) => messages.push(m),
   });
@@ -1039,7 +1054,6 @@ Deno.test("a pinned set is one exact `pkg install` and must plan exactly the pin
       () =>
         installPackage({ label: "Greet", releases: [{ ...pin, ...other }] }, {
           host: refusing,
-          tablet: false,
           fetcher,
           progress: () => {},
         }),
@@ -1069,7 +1083,6 @@ Deno.test("a pinned set is one exact `pkg install` and must plan exactly the pin
     () =>
       installPackage({ label: "Greet", releases: [pin] }, {
         host: extra,
-        tablet: false,
         fetcher: withLibx,
         progress: () => {},
       }),
@@ -1095,7 +1108,6 @@ Deno.test("a cached archive that is still the release is used without a download
   const { host, runs } = fakeHost(PLAN, INSTALLED);
   await installPackage("greet", {
     host,
-    tablet: false,
     fetcher,
     cache,
     progress: () => {},
@@ -1125,7 +1137,6 @@ Deno.test("a server's page installs by the entry's id, never with a cached signa
       : Promise.resolve(new Uint8Array());
   await installPackage("greet", {
     host,
-    tablet: false,
     fetcher: await fakeRepo(archive),
     cache,
     repoId: "official",
@@ -1142,7 +1153,6 @@ Deno.test("a server's page installs by the entry's id, never with a cached signa
     async () =>
       installPackage("greet", {
         host: fakeHost(PLAN, INSTALLED).host,
-        tablet: false,
         fetcher: await fakeRepo(archive),
         repoId: "corp",
         progress: () => {},
@@ -1165,7 +1175,6 @@ Deno.test("a server's page installs a name only by the image's own file, and for
   const install = async (host: PackageHost) =>
     await installPackage("greet", {
       host,
-      tablet: false,
       fetcher: await fakeRepo(archive),
       cache,
       repoId: "official",
@@ -1195,7 +1204,6 @@ Deno.test("a server's page installs a name only by the image's own file, and for
   check.host.readFile = without.host.readFile;
   await installPackage("greet", {
     host: check.host,
-    tablet: false,
     fetcher: await fakeRepo(archive),
     repoId: "official",
     trustedReposPath: TRUSTED_REPOS_PATH,
@@ -1213,7 +1221,6 @@ Deno.test("a cached archive that is not the release is dropped and downloaded ag
   const { host } = fakeHost(PLAN, INSTALLED);
   await installPackage("greet", {
     host,
-    tablet: false,
     fetcher,
     cache,
     progress: () => {},
@@ -1238,7 +1245,6 @@ Deno.test("what pkg refused is not kept for the next try", async () => {
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         cache,
         progress: () => {},
@@ -1262,7 +1268,6 @@ Deno.test("a signature downloaded on a failed try is not kept for the next", asy
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         cache,
         progress: () => {},
@@ -1446,7 +1451,6 @@ Deno.test("a set's install keeps only its own cache entries", async () => {
   const { host, runs } = fakeHost(PLAN, INSTALLED);
   await installPackage({ label: "Greet", set: ["greet"] }, {
     host,
-    tablet: false,
     fetcher,
     cache,
     progress: () => {},
@@ -1472,7 +1476,6 @@ Deno.test("a set's install lets pkg add a dependency outside the set; a pinned l
   const messages: string[] = [];
   await installPackage({ label: "Greet", set: ["greet"] }, {
     host,
-    tablet: false,
     fetcher,
     progress: (m) => messages.push(m),
   });
@@ -1545,7 +1548,6 @@ Deno.test("a pinned list that must verify all: others allowed, no plan may skip 
   };
   const options = (host: PackageHost) => ({
     host,
-    tablet: false,
     fetcher,
     progress: () => {},
   });
@@ -1775,7 +1777,6 @@ Deno.test("a set's install says which releases its own index read resolved to", 
   const resolved: string[][] = [];
   await installPackage({ label: "Greet", set: ["greet"] }, {
     host,
-    tablet: false,
     fetcher,
     cache: memoryCache({}).cache,
     progress: () => {},
@@ -1845,7 +1846,6 @@ Deno.test("a run past the ceiling, still beating, runs no recovery: it would wai
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
         stallMs: 100,
@@ -1880,7 +1880,6 @@ Deno.test("a silent recovery past both limits did nothing; a failed one's reason
       () =>
         installPackage("greet", {
           host,
-          tablet: false,
           fetcher,
           progress: () => {},
           stallMs: 100,
@@ -1902,7 +1901,6 @@ Deno.test("a silent recovery past both limits did nothing; a failed one's reason
       () =>
         installPackage("greet", {
           host,
-          tablet: false,
           fetcher,
           progress: () => {},
           stallMs: 100,
@@ -1927,7 +1925,6 @@ Deno.test("a run silent for the stall window when the ceiling also passes is a s
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
         stallMs: 100,
@@ -1953,7 +1950,6 @@ Deno.test("a sandbox thrown away after the install runs no recovery after a stal
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
         stallMs: 100,
@@ -1980,7 +1976,6 @@ Deno.test("a recovery killed by a signal, saying nothing, says so", async () => 
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
         stallMs: 100,
@@ -2003,7 +1998,6 @@ Deno.test("after the page gives up on a pkg run, pkg recover runs before the fai
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: (m) => messages.push(m),
         stallMs: 100,
@@ -2039,7 +2033,6 @@ Deno.test("a recovery that fails or stops making progress says the sandbox takes
       () =>
         installPackage("greet", {
           host,
-          tablet: false,
           fetcher,
           progress: () => {},
           stallMs: 100,
@@ -2067,7 +2060,6 @@ Deno.test("a download that stalls runs no recovery: pkg never started", async ()
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
         stallMs: 100,
@@ -2109,7 +2101,6 @@ Deno.test("a live recovery keeps telling the page it is still going", async () =
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: (m) => messages.push(m),
         stallMs: 100,
@@ -2139,7 +2130,6 @@ Deno.test("a recovery that keeps beating past the ceiling is given up on", async
     () =>
       installPackage("greet", {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
         stallMs: 100,
@@ -2263,7 +2253,6 @@ Deno.test("a set's install asks pkg only for what is not installed, and says the
     },
     {
       host,
-      tablet: false,
       fetcher,
       progress: () => {},
       resolved: (releases) => {
@@ -2285,7 +2274,6 @@ Deno.test("a verify-all list with nothing to verify is refused before pkg runs, 
     () =>
       installPackage({ label: "Seal", releases: [], verifyAll: true }, {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
       }),
@@ -2329,7 +2317,6 @@ Deno.test("a bare-spec pin already installed at another build is refused, not ta
   const pin = await bareSpecPin(archive);
   const options = (host: PackageHost) => ({
     host,
-    tablet: false,
     fetcher,
     progress: () => {},
   });
@@ -2406,7 +2393,6 @@ Deno.test("a bare-spec pin's plan is held to the pinned build", async () => {
     () =>
       installPackage({ label: "Greet", releases: [pin] }, {
         host,
-        tablet: false,
         fetcher,
         progress: () => {},
       }),
@@ -2429,7 +2415,6 @@ Deno.test("verify-all holds a bare-spec pin to pkg's plan", async () => {
   };
   const options = (host: PackageHost) => ({
     host,
-    tablet: false,
     fetcher,
     progress: () => {},
   });
@@ -2513,7 +2498,6 @@ Deno.test("a set's tools of a non-yurt_N build are held to the set's releases by
   });
   const options = (host: PackageHost) => ({
     host,
-    tablet: false,
     fetcher,
     progress: () => {},
   });

@@ -68,12 +68,12 @@ What you can use today.
   releases
   ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068),
   [2026.10.27](https://yurtos.github.io/yurt-playground/#playground-2026.10.27-3d32068)).
-- **Go, `gh` and clang in a desktop browser (`gh` on a tablet too).** The `go`
-  toolchain builds and runs programs in the tab (the first `go build` compiles
-  the standard library, which takes about 17 minutes there), `gh` reaches GitHub
-  through the relay once _Network_ is on (installed with `pkg` on an iPad too,
-  where packages over 16 MiB are refused), and `clang` compiles C and C++ inside
-  the sandbox ([Packages](https://yurtos.github.io/yurt-playground/#packages)).
+- **Go, `gh` and clang in the browser (clang not on an iPhone or iPad).** The
+  `go` toolchain builds and runs programs in the tab (the first `go build`
+  compiles the standard library, which takes about 17 minutes there), `gh`
+  reaches GitHub through the relay once _Network_ is on (installed with `pkg` on
+  an iPad too), and `clang` compiles C and C++ inside the sandbox
+  ([Packages](https://yurtos.github.io/yurt-playground/#packages)).
 - **Upload files** from your device into the browser sandbox
   ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068)).
 - **Desktop app** for macOS (Apple Silicon) and Debian/Ubuntu. The sandbox runs
@@ -144,9 +144,9 @@ Bigger directions. Each needs design work, and the order is not fixed.
   upstream yet. The `go` package runs in the browser tab and in a desktop
   sandbox, on one thread. It is large (a 59.4 MB download, held entirely in the
   tab's memory), so it stays an opt-in install rather than part of the image,
-  and the first `go build` in the tab is slow. On iPad it is over the 16 MiB
-  install limit today, and the per-tab process and memory limits are a further
-  question, since `go build` starts several compiler and linker processes.
+  and the first `go build` in the tab is slow. On iPad the per-tab process and
+  memory limits are an open question, since `go build` starts several compiler
+  and linker processes.
 - **More of the playground on tablets and phones.** iPad and iPhone browsers
   limit the processes and memory one tab can use, which is why a long shell
   session can still run out of memory
@@ -174,10 +174,9 @@ Bigger directions. Each needs design work, and the order is not fixed.
 - **Installed packages in the browser are lost on reload**, like every other
   file there ([#81](https://github.com/YurtOS/yurt-playground/issues/81)),
   except the Python set: it comes back with the snapshot, or, when the page
-  boots the slim image, from the layer the browser kept of its first install. A
-  tablet or phone refuses installs whose downloads add up to more than 16 MiB,
-  since one tab there has much less memory
-  ([#200](https://github.com/YurtOS/yurt-playground/issues/200)).
+  boots the slim image, from the layer the browser kept of its first install. On
+  a tablet or phone one tab has much less memory, so a large program can close
+  it ([#200](https://github.com/YurtOS/yurt-playground/issues/200)).
 - **Files in the browser are kept in memory only.** A page reload starts a fresh
   sandbox and loses everything you wrote, except a sandbox you saved with _Save
   sandbox_, by the suspend/resume notebook or by the snapshot demo. Use

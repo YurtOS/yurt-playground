@@ -1018,7 +1018,6 @@ async function verifySeal(
       },
       {
         host: workerPackageHost(session),
-        tablet: false,
         progress: (text) => status(text),
         cache: await sealCache(),
         // Booted above without a relay, so with the image's own file alone.

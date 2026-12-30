@@ -43,14 +43,21 @@ export function deviceClass(): "phone" | "tablet" | "desktop" {
   return "desktop";
 }
 
+/** An iPhone, iPod or iPad, whatever its browser (each is WebKit): iPadOS, and
+ * iPhone Safari's "Request Desktop Website", report a Mac with touch points
+ * (deviceClass). */
+export function appleMobile(
+  nav: { userAgent: string; maxTouchPoints: number } = navigator,
+): boolean {
+  return /iPad|iPhone|iPod/.test(nav.userAgent) ||
+    (/Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1);
+}
+
 /** Whether the page is typed into with an on-screen keyboard: a coarse
  * pointer, or iOS. iPadOS reports a Mac with touch points (deviceClass), and
  * an iPad with a trackpad attached reports a fine pointer. */
 export function touchDevice(): boolean {
-  const ua = navigator.userAgent;
-  return matchMedia("(pointer: coarse)").matches ||
-    /iPad|iPhone|iPod/.test(ua) ||
-    (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  return matchMedia("(pointer: coarse)").matches || appleMobile();
 }
 
 /** A Firefox older than 150, or a Gecko browser built from one: their user
