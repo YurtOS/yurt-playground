@@ -1,7 +1,7 @@
 # Maintaining the playground
 
 Notes for the people who build and release this repository. Building it needs a
-checkout of the Yurt kernel, which is not public yet, next to this one
+checkout of the Yurt kernel, which is not public, next to this one
 (`../yurtos-kernel`, at the `kernelWasm.rev` that `artifacts/pins.json` names).
 Everyone else should use the hosted page or the releases: they are the supported
 way to run the playground.
@@ -194,8 +194,17 @@ publishes nothing; `--pins-only` regenerates the pins from releases cut by hand.
 A train is finished only when every step here is done. The script does steps 1
 and 4; the others are by hand, and nothing checks them yet:
 
+0. Before the train, publish the packages that its images install, and the
+   wheels for a new Python build (yurt-pypi, then the wheels page in
+   yurt-packages): the images and the scorecard take both from the live index.
+   Take a kernel commit whose heavy test tier passed, and set `YURT_KERNEL_ROOT`
+   to a clean checkout of it for every playground command, the commit hooks
+   included. A kernel that changes what a sealed sandbox holds needs a new
+   `SEAL_VERSION`.
 1. Run `scripts/release-playground.sh` up to its question: the releases, the pin
-   PR and the snapshots.
+   PR and the snapshots. Rust's snapshot is captured by hand (see
+   [Snapshots](#snapshots)). `scripts/measure-boot.ts` prints each snapshot's
+   `peakRendererMiB`; copy it to `restorePeakMiB` in the pins.
 2. Write the release notes: a new entry at the top of `index.html` on the
    `gh-pages` branch, plus its Upcoming and Packages parts when they changed.
    Claim only what the train's own releases hold.
@@ -221,7 +230,8 @@ and 4; the others are by hand, and nothing checks them yet:
    step 4: it builds main's page with the train's pins, runs the image in a
    browser on both architectures and tags it `<train>` and `latest`. A tag is
    never replaced: after a fix to the page, add `-f revision=2` for the tag
-   `<train>-2` (then 3, and so on) and `latest`. If a push fails, run it again;
+   `<train>-2` (then 3, and so on) and `latest`. Run it once every change to the
+   page that this release should have is on main. If a push fails, run it again;
    refused because the tag is there, check by hand that `latest` has the same
    digest. A `--browser-only` train publishes it too.
 
@@ -233,8 +243,9 @@ and 4; the others are by hand, and nothing checks them yet:
    Docker Hub can rule out that someone else replaces a tag. `latest` stays
    movable.
 7. When there is a new guest SDK or Yurt Rust release, update `yurtos/yurt-sdk`
-   too: pin it in `docker/yurt-sdk/PINS`, then run `sdk-image.yml` with
-   `push=true`.
+   too, in yurt-sandbox: pin it in `docker/yurt-sdk/PINS`, move the playground
+   image that `docker/yurt-sdk/test_image.py` boots to the train's, then run
+   `sdk-image.yml` with `push=true`.
 8. When the kernel or the CLI changed, rebuild the PoC image `yurtos/yurt-poc`
    on the train's releases, with the owner's OK for the push. YurtOS/poc's
    `viber/poc/docker/BUILD.md` has the steps: `viber-aot.yml` with the train's
@@ -269,6 +280,8 @@ and 4; the others are by hand, and nothing checks them yet:
    - **`pip install` check:** install several packages that carry native
      extensions (`.so` files), import each and call into it, then install one
      package Yurt does not support and check that it fails with a clear message.
+   - **New packages:** after publishing one, install it from the live index as a
+     user would and run it.
    - **Older Linux:** after a new guest SDK or Rust release, its Linux archives
      pass `scripts/check-bundle-floor.sh` in yurt-toolchain on both
      architectures. On the Mac the x86_64 archive is checked statically only, so
@@ -289,10 +302,10 @@ and 4; the others are by hand, and nothing checks them yet:
     shell/userland suite, plus timings. Add the latest LTP nightly result (its
     cases run and passed) and the agents (`pkg install gemini-cli`, then
     `gemini --version`). Compare with the previous train's rates and file each
-    new failure as an issue on that Project. The 2026-12-23 baseline (train
-    `playground-2026.12.22-d0a5a6b.2`) is PyPI 134 of 150 (soupsieve's import
-    check needs bs4), npm 55 of 61, shell 59 of 63 (no `flock` or `mkfifo`
-    applet, and `timeout` does not exit with 124).
+    new failure as an issue on that Project. On 2026-12-30 (train
+    `playground-2026.12.29-7753e7c`) they were PyPI 138 of 150 (soupsieve's
+    import check needs bs4), npm 57 of 61, shell 59 of 63 (no `flock` or
+    `mkfifo` applet, and `timeout` does not exit with 124).
 11. When a number or a fact on <https://yurtos.com> changed, update it in
     YurtOS/yurtos-site (`public/index.html`, and `onepager/CLAIMS.md` for the
     onepagers) and deploy by hand, with the owner's OK:
@@ -654,7 +667,7 @@ measured. No train captures it yet, so one that drops its pin ends with the
 reminder to capture it by hand; to have the train do it, add it to the matrix of
 `.github/workflows/release-snapshots.yml` and to `snapshot_pin_keys` in
 `scripts/release-playground.sh`. The capture of 2026-12-30, of the published
-package, took about 2 minutes on a Mac and made 180.6 MB, with 785 MiB of kernel
+package, took about 2 minutes on a Mac and made 180.7 MB, with 784 MiB of kernel
 memory. `rustc` itself takes about 1 s of a build; the rest is the link, which
 starts `wasm-ld` and the post-link step without `clang-23`. The first run of
 each program also costs its load: 1.3 s for `rustc`, 1.6 s for `wasm-ld`.
@@ -720,7 +733,7 @@ it. When the index cannot be read, the page restores the snapshot too. So:
 | Home page, desktop: Playwright            | boots the image; installs only node, once the user allows the browser bridge     |
 | Home page, tablet or phone; the Agent tab | a shell without Python                                                           |
 | Notebook, JupyterLab                      | do not start                                                                     |
-| CI, the tablet's                          | `memory_budget` fails on every PR that is not docs-only                          |
+| CI, the tablet's                          | `memory_budget` and `webkit` fail on every PR that is not docs-only              |
 | CI, the desktop's                         | `jupyterlite` fails (PRs leave it out); `sandbox_file` installs and may time out |
 
 To re-pin, capture each refused kind again with a new `--tag`

@@ -23,8 +23,9 @@ browser                                your machine
 The container keeps no state. It runs as an ordinary user, needs no privilege,
 and writes nothing. It is published for linux/amd64 and linux/arm64 on
 [Docker Hub](https://hub.docker.com/r/yurtos/yurt-server/tags), one tag for each
-release (`playground-<date>-<revision>`). Name a tag rather than `latest` for a
-server that others use, so that it changes when you decide.
+release (`playground-<date>-<revision>`), and `-2` after it when the page was
+fixed later. Name a tag rather than `latest` for a server that others use, so
+that it changes when you decide.
 
 ## Try it on your own machine
 

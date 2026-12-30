@@ -13,8 +13,8 @@ actually shipped is in the
 progress right now is in their
 [Upcoming](https://yurtos.github.io/yurt-playground/#upcoming) section.
 
-_Last updated 2026-12-10, after train
-[playground-2026.12.10-e7aee5a](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a)._
+_Last updated 2026-12-30, after train
+[playground-2026.12.29-7753e7c](https://yurtos.github.io/yurt-playground/#playground-2026.12.29-7753e7c)._
 
 ## Now
 
@@ -28,10 +28,16 @@ What you can use today.
 - **A ready sandbox in seconds, on every device.** Since 2026-10-29 the page
   restores a snapshot of a booted sandbox made for its device instead of booting
   and installing: a desktop browser gets the shell, Python and Jupyter (a prompt
-  in about 4 s, Jupyter in about 7 s once the 70.3 MB snapshot is downloaded;
+  in about 2 s, Jupyter in about 4.5 s once the 71.6 MB snapshot is downloaded;
   see [Benchmarks](BENCHMARKS.md)), a tablet or phone the shell and Python. The
   first visit downloads the snapshot once; later visits take it from the
   browser's cache. `?snapshot=0` boots the slim image instead.
+- **Rust in a desktop browser.** `?env=rust` opens a sandbox with `rustc`, Cargo
+  and a `main.rs` to start from; `rust` is a package too.
+- **pandas and matplotlib.** `pip install` gets wheels built for Yurt from
+  Yurt's own package site, in the browser with _Network_ on, on phones too. The
+  suspend/resume notebook has matplotlib ready.
+- **Firefox.** Version 150 and newer, on a computer and on Android.
 - **Phones and tablets boot.** Both get the tablet's snapshot, sized for their
   memory (the shell and Python), and a key bar under the terminal adds Esc, Tab,
   a sticky Ctrl, history and cursor keys and Paste, which the on-screen keyboard
@@ -71,7 +77,7 @@ What you can use today.
 - **Upload files** from your device into the browser sandbox
   ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068)).
 - **Desktop app** for macOS (Apple Silicon) and Debian/Ubuntu. The sandbox runs
-  natively, boots in seconds and has real network access. Its image (a 55.9 MB
+  natively, boots in seconds and has real network access. Its image (a 54.8 MB
   download) is the slim image plus the Python set, Node.js, Datasette and the
   command-line tools; the CPython headers and static library are the
   `python-dev` package.
@@ -93,9 +99,10 @@ What you can use today.
   file_ brings them back, in place of the running sandbox, in the browser and on
   the playground release that saved the file
   ([2026.11.24](https://yurtos.github.io/yurt-playground/#playground-2026.11.24-d1b6f29)).
-- **Kernel fixes in most trains**; the latest kernel (0.0.24,
-  [2026.12.10](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a))
-  keeps the sandbox's clocks right across a saved sandbox and a notebook resume.
+- **Kernel fixes in most trains**, such as the one of
+  [2026.12.10](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a)
+  that keeps the sandbox's clocks right across a saved sandbox and a notebook
+  resume.
 
 ## Next
 
@@ -125,8 +132,6 @@ it says so.
 
 Bigger directions. Each needs design work, and the order is not fixed.
 
-- **Python native extensions loaded from a `.so` at run time**, rather than
-  built into Python as NumPy is today.
 - **Notebook persistence.** Suspend/Resume already keeps a notebook's sandbox in
   the browser; the direction is notebooks and their files that you can close and
   come back to as a matter of course.
@@ -156,9 +161,7 @@ Bigger directions. Each needs design work, and the order is not fixed.
   WebAssembly inside the sandbox is being measured; it is not in the image and
   stays off by default.
 - **More demos**, for example a web server inside the sandbox with an in-page
-  preview ([#168](https://github.com/YurtOS/yurt-playground/issues/168)) and
-  compiling and running a program inside the sandbox
-  ([#172](https://github.com/YurtOS/yurt-playground/issues/172)). The
+  preview ([#168](https://github.com/YurtOS/yurt-playground/issues/168)). The
   [open issues](https://github.com/YurtOS/yurt-playground/issues) list others.
 
 ## Known limits today
@@ -190,8 +193,8 @@ Bigger directions. Each needs design work, and the order is not fixed.
   `go build` takes about 17 minutes.
 - **Gemini CLI is slow to start the first time in the browser**, after it is
   installed; it starts faster in the desktop app.
-- **The first visit downloads a lot**: a 70.3 MB snapshot with Python and
-  Jupyter on a desktop, and a 52.1 MB snapshot with Python on a tablet or
+- **The first visit downloads a lot**: a 71.6 MB snapshot with Python and
+  Jupyter on a desktop, and a 53.3 MB snapshot with Python on a tablet or
   phone's home page, each plus the kernel (13.4 MB as a file). A later visit
   takes them from the browser's cache.
 

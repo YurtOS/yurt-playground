@@ -21,9 +21,9 @@ own.
   prompt in about 2 s and Jupyter ready in about 4.5 s on a desktop (measured in
   Chromium; WebKit, Safari's engine, takes about 7 s to Jupyter; see
   [Benchmarks](docs/BENCHMARKS.md)).
-- **First visit.** A desktop browser downloads a 70.3 MB snapshot with Python
+- **First visit.** A desktop browser downloads a 71.6 MB snapshot with Python
   and Jupyter once, plus the kernel (3 MB compressed). A tablet or phone
-  downloads a 52.1 MB snapshot with Python on the home page, plus the kernel. A
+  downloads a 53.3 MB snapshot with Python on the home page, plus the kernel. A
   repeat visit takes them from the browser's cache.
 - **Memory.** A desktop browser's sandbox has almost 2 GiB for its files and the
   kernel, 1 GiB in Safari and in the Suspend notebook. Every file is in the
@@ -44,10 +44,14 @@ own.
 - **Rust, on a desktop.** `?env=rust`: `rustc`, `cargo` and the linker, with a
   `~/main.rs` to start from. The first `rustc main.rs && ./main` takes about 8
   s, a repeated one 4 s, and `cargo new` with its first build 6 s (headless
-  Chromium on a Mac, medians of three). The download is 180.6 MB, and the tab
+  Chromium on a Mac, medians of three). In Safari 27.2 every build takes about
+  40 s; in 26.0 `rustc` crashes the tab. The download is 180.7 MB, and the tab
   needs about 3 GB of memory while it links, 3.6 GB in `cargo build` (its
   footprint in Activity Monitor). No Python or Jupyter, and never on a phone or
   tablet.
+- **Plots.** `pip install matplotlib` works with _Network_ on. The
+  suspend/resume notebook has NumPy and matplotlib ready, and your variables and
+  plots are still there after Suspend and Resume.
 
 _Open the full Notebook_, and JupyterLab under _More examples_, open the full
 Jupyter interfaces. What changed in each release is in
@@ -56,26 +60,26 @@ going, in [the roadmap](docs/ROADMAP.md).
 
 ## What works today
 
-|                                 | Browser                                                                        | Desktop app                                        |
-| ------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------- |
-| Shell (BusyBox `ash`), `curl`   | ✓                                                                              | ✓                                                  |
-| git                             | as a package                                                                   | as a package: `sudo pkg install git`               |
-| Python 3.14                     | ✓                                                                              | ✓                                                  |
-| NumPy                           | ✓ desktop                                                                      | ✓                                                  |
-| Jupyter Notebook and JupyterLab | ✓ desktop                                                                      | ✓                                                  |
-| Node.js 22                      | as a package                                                                   | ✓ in the image                                     |
-| Gemini CLI                      | as a package (it needs the desktop app's network for its API)                  | as a package: `sudo pkg install gemini-cli`        |
-| Go, `gh`, clang (C and C++)     | as packages, desktop; `gh` on a tablet too (under the 16 MiB cap)              | as packages                                        |
-| Runs in                         | the tab (WebAssembly, no server)                                               | the native Yurt runtime on your machine            |
-| Boots                           | the slim image, or a snapshot of it with Python installed                      | the full image                                     |
-| Network from inside the sandbox | off until _Network_ is on, then via the relay; `pkg` always works              | yes (Python verifies TLS; BusyBox `wget` does not) |
-| Works offline                   | yes, after the sandbox is up                                                   | yes                                                |
-| Needs                           | Chrome, Edge or Firefox 150+ (desktop, Android), or Safari (Mac, iPhone, iPad) | macOS (Apple Silicon) or Debian/Ubuntu             |
+|                                   | Browser                                                                        | Desktop app                                        |
+| --------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------- |
+| Shell (BusyBox `ash`), `curl`     | ✓                                                                              | ✓                                                  |
+| git                               | as a package                                                                   | as a package: `sudo pkg install git`               |
+| Python 3.14                       | ✓                                                                              | ✓                                                  |
+| NumPy                             | ✓ (`pip install numpy` in a phone's or tablet's terminal)                      | ✓                                                  |
+| pandas, matplotlib                | `pip install`, with _Network_ on                                               | `pip install`                                      |
+| Jupyter Notebook and JupyterLab   | ✓                                                                              | ✓                                                  |
+| Node.js 22                        | as a package                                                                   | ✓ in the image                                     |
+| Gemini CLI                        | as a package (it needs the desktop app's network for its API)                  | as a package: `sudo pkg install gemini-cli`        |
+| Go, Rust, `gh`, clang (C and C++) | as packages, desktop; `gh` on a tablet too (under the 16 MiB cap)              | as packages                                        |
+| Runs in                           | the tab (WebAssembly, no server)                                               | the native Yurt runtime on your machine            |
+| Boots                             | the slim image, or a snapshot of it with Python installed                      | the full image                                     |
+| Network from inside the sandbox   | off until _Network_ is on, then via the relay; `pkg` always works              | yes (Python verifies TLS; BusyBox `wget` does not) |
+| Works offline                     | yes, after the sandbox is up                                                   | yes                                                |
+| Needs                             | Chrome, Edge or Firefox 150+ (desktop, Android), or Safari (Mac, iPhone, iPad) | macOS (Apple Silicon) or Debian/Ubuntu             |
 
 In the browser, files live in the tab's memory: a reload starts a fresh sandbox
 (_Download home_ saves your home directory first). Planned, not done yet: files
-that survive a reload, and Python native extensions loaded at run time. The
-[roadmap](docs/ROADMAP.md) has the rest, and
+that survive a reload. The [roadmap](docs/ROADMAP.md) has the rest, and
 [Known limits](docs/KNOWN_LIMITS.md) lists what does not work yet in one place,
 and [Benchmarks](docs/BENCHMARKS.md) has the dated numbers.
 
@@ -90,7 +94,7 @@ set. By default it restores a snapshot of that image instead of booting it: on a
 desktop with the Python set installed (or, when Go is chosen, with `go` and a
 warm build cache instead), on a tablet or phone with Python alone.
 
-The desktop app and `yurt run playground` boot the **full image** (a 55.9 MB
+The desktop app and `yurt run playground` boot the **full image** (a 54.8 MB
 download): the slim image plus the Python set, Node.js, Datasette and `bash`,
 `zsh`, `make`, `jq`, `sqlite3`, `zstd` and `xz`. Gemini CLI is a package in
 both: `sudo pkg install gemini-cli`.
@@ -375,11 +379,12 @@ checks you can do yourself, including re-hashing files the page downloaded
 against the published pins.
 
 A second kernelspec, _Python 3 (Yurt, suspend/resume)_, runs `ipykernel` on a
-CPython built so the sandbox can be sealed: its notebook has Suspend and Resume
-buttons, and a cell that is printing when you suspend carries on at the same
-line when you resume, from the image in the browser's IndexedDB. Suspend saves
-the notebook with its outputs too. Like any Jupyter kernel it is inside an event
-loop: in a cell, `await` a coroutine rather than calling `asyncio.run()`.
+CPython built so the sandbox can be sealed, with NumPy and matplotlib linked in:
+its notebook has Suspend and Resume buttons, and a cell that is printing when
+you suspend carries on at the same line when you resume, from the image in the
+browser's IndexedDB. Suspend saves the notebook with its outputs too. Like any
+Jupyter kernel it is inside an event loop: in a cell, `await` a coroutine rather
+than calling `asyncio.run()`.
 
 ## Installing more
 
@@ -394,16 +399,14 @@ playground from your own machine, for yourself or for others, see
 - **Desktop app and `yurt run`:** the sandbox has a network, so
   `sudo pkg update`, then `sudo pkg install NAME`, in the terminal. Every `pkg`
   command needs root (it writes its cache and state under system directories),
-  which is what the passwordless `sudo` is for. `pip install` of pure-Python
-  packages and matching wheels works there too; the image carries wheels for
-  `cffi`, `markupsafe` and `regex` in `/usr/local/share/yurt-wheels`. The native
-  `.so` files of `cffi` and `regex` load; `markupsafe`'s wheel has no native
-  part yet, so it runs as pure Python. A package with a C extension and no wheel
-  is built from source, which needs a compiler and Python's headers:
-  `sudo pkg update` and `sudo pkg install clang python-dev` first (10 s
-  together), then `pip install NAME`. Without them, `pip install msgpack` stops
-  at `No such file or directory: 'clang'`; with them it took 155 s and its `.so`
-  loads.
+  which is what the passwordless `sudo` is for. `pip install` works there too,
+  for pure-Python packages and for those with a wheel built for Yurt (NumPy,
+  pandas, matplotlib and [others](docs/KNOWN_LIMITS.md#everywhere)). A package
+  with a C extension and no wheel is built from source, which needs a compiler
+  and Python's headers: `sudo pkg update` and
+  `sudo pkg install clang python-dev` first (10 s together), then
+  `pip install NAME`. Without them the build stops at
+  `No such file or directory: 'clang'`.
 - **Browser:** the sandbox has no network until you press _Network_ (or _Install
   pandas_, which turns it on), so the page fetches packages for it.
   `sudo pkg update`, then `sudo pkg install NAME`, works in the terminal as on
@@ -454,8 +457,8 @@ download comes with the kernel (13.4 MB as a file).
 The RAM figures above are the higher of two peak renderer RSS measurements
 during a cold and a warm restore, including the page and its workers. Sampling
 continued through the shell probe and, for desktop Python, until Jupyter was
-ready. We ran `scripts/measure-boot.ts` on Linux ARM64 with headless Chromium
-140.0.7339.16 on 2026-12-14.
+ready. We ran `scripts/measure-boot.ts` with headless Chromium on an Apple
+Silicon Mac on 2026-12-30.
 
 The timing table below uses earlier local runs of the same tool. Downloads were
 local. The phone rows are from 2026-11-17, when phones started restoring the
@@ -483,8 +486,8 @@ Maintainers: releasing, previews and snapshot tooling are in
 
 Yurt's own code (this repository, the kernel, runtime and tooling) is licensed
 under Apache-2.0; see [LICENSE](LICENSE). Most of those repositories are not
-public yet, and this site and the releases ship them as binaries. The guest SDK
-and its runtime libraries, which are linked into programs built for Yurt, are
+public, and this site and the releases ship them as binaries. The guest SDK and
+its runtime libraries, which are linked into programs built for Yurt, are
 MIT-licensed. Third-party software in the images keeps its own license; the
 [third-party licenses and source](https://github.com/YurtOS/yurt-playground/releases?q=gpl-sources-playground&expanded=true)
 releases, one per train, list each component and carry the source of the GPL,

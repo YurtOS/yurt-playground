@@ -14,23 +14,28 @@ it applies to and links its issue when one is public. What does work is in the
   from source for Yurt, as BusyBox, CPython, git and the packages in
   [yurt-packages](https://github.com/YurtOS/yurt-packages) are. An x86-64 or
   arm64 Linux binary, or a Docker image, does not run as it is.
-- **Python native extensions need a wheel built for Yurt, or a build from
-  source.** A package's native `.so` loads at run time: in the desktop app and
-  `yurt`, from a `linux_wasm32` wheel (the image carries `cffi`, `cryptography`,
-  `jiter`, `markupsafe`, `msgpack`, `pydantic-core`, `regex`, `rpds-py` and
-  `watchfiles` in `/usr/local/share/yurt-wheels`) or after a build from source
-  with `clang` and `python-dev` installed (see the
-  [README](../README.md#installing-more)); in the browser tab, from such a wheel
-  uploaded with _Upload_ and installed with
-  `pip install --no-deps --no-index FILE`. A build from source in the tab is
-  untested. NumPy and pyzmq are built into the Python set itself.
+- **Python packages with native code need a wheel built for Yurt, or a build
+  from source.** `pip` finds the ready ones by itself: `ast-serialize`,
+  `bcrypt`, `cffi`, `contourpy`, `cryptography`, `httptools`, `jiter`,
+  `kiwisolver`, `librt`, `markupsafe`, `matplotlib`, `msgpack`, `numpy`,
+  `orjson`, `pandas`, `pillow`, `pydantic-core`, `regex`, `rpds-py`, `tiktoken`
+  and `watchfiles`. For any other, install `clang` and `python-dev` and let
+  `pip` build it (see the [README](../README.md#installing-more)). A build from
+  source in the browser tab is untested.
+- **Pillow reads and writes PNG, GIF, BMP and uncompressed TIFF, not JPEG, WebP
+  or AVIF.** Saving a matplotlib figure as one of those is an error that names
+  the format; PNG, SVG and PDF work.
+- **Some `ctypes` callbacks work only on the thread that made them.** Callbacks
+  with common signatures work from every thread, up to a number of live ones for
+  each signature. Making one past that, or with another signature, gives a
+  `RuntimeWarning`; if another thread calls it, Python crashes.
+- **`ctypes` needs a C function's real types.** On Linux a wrong declaration
+  often goes unnoticed; here Python stops with exit code 132. Set
+  `restype = None` for a function that returns nothing (the default is `int`),
+  and `argtypes` for the fixed arguments of one that takes a variable number.
 - **Installing packages needs root.** `sudo pkg install …`; `pkg list`, `search`
   and `info` work without it. The sandbox's default user has a passwordless
   `sudo`.
-- **Programs compiled inside the sandbox have two gaps.** One that starts a
-  thread with `pthread_create` hangs, and C++ code needs `-fwasm-exceptions` to
-  catch exceptions; without it the program aborts when it throws. Programs built
-  outside with the `yurtos/yurt-sdk` image have neither.
 
 ## In the browser
 
@@ -47,6 +52,13 @@ it applies to and links its issue when one is public. What does work is in the
   `pkg install` works, but runs up to about twice as long.
 - **Ctrl-C does not stop a Python program that is busy computing.** The terminal
   stays with it until you reload.
+- **Python's process pools are unreliable.** `multiprocessing.Pool` and
+  `ProcessPoolExecutor` with two or more workers can hang or fail: processes in
+  the tab do not share memory live, so their locks do not hold. Use
+  `ThreadPoolExecutor` instead.
+- **Very deep recursion inside Python's own C code ends Python.** Printing a
+  list nested thousands deep, or a `__repr__` that calls itself, stops it where
+  Linux raises `RecursionError`. A plain recursive function raises the error.
 - **Saving is refused while a network connection is open.** While a program
   holds a connection through Yurt's relay, _Save_ and the notebook's Suspend are
   refused and say why.
@@ -62,16 +74,19 @@ it applies to and links its issue when one is public. What does work is in the
   browser by the same playground release; after a playground update, machines
   saved before it are refused, by name, and nothing changes. Clearing the site's
   data removes a machine kept in the browser.
-- **The first visit is a large download.** A desktop browser downloads a 71.8 MB
+- **The first visit is a large download.** A desktop browser downloads a 71.6 MB
   snapshot with Python and Jupyter, plus the kernel (3 MB compressed), and a
-  tablet or phone a 53.5 MB snapshot on the home page, plus the kernel; their
+  tablet or phone a 53.3 MB snapshot on the home page, plus the kernel; their
   Notebook and JupyterLab pages restore the desktop snapshot instead. Go's
   environment (`?env=go`) downloads a 102.3 MB snapshot, and Rust's
-  (`?env=rust`) a 180.6 MB one. Later visits load these from the browser's
+  (`?env=rust`) a 180.7 MB one. Later visits load these from the browser's
   cache.
 - **Rust needs a computer with memory to spare.** A tab that compiles with
   `rustc` takes about 3 GB while it links, and 3.6 GB in `cargo build`; it was
   not tried on a computer with 8 GB.
+- **Rust is slow in Safari, and needs a new one.** Each build takes about 40 s
+  in the engine of Safari 27.2, against 4 to 8 s in Chromium. In the engine of
+  Safari 26.0, `rustc` crashes the tab. Versions between the two were not tried.
 - **Tablets and phones have little memory for one tab.**
   - A phone's Notebook and JupyterLab pages were tried on an iPhone with 6 GB or
     more, not yet on one with 4 GB or less. Where the browser closes the page
@@ -79,26 +94,24 @@ it applies to and links its issue when one is public. What does work is in the
     home page a smaller kernel, which leaves room for more programs
     ([#572](https://github.com/YurtOS/yurt-playground/issues/572)).
   - On a tablet or phone, an install whose downloads add up to more than 16 MiB
-    is refused (256 MiB elsewhere). Even a 72 KiB install can fail with "Out of
-    memory" on the tablet snapshot
-    ([#270](https://github.com/YurtOS/yurt-playground/issues/270)).
+    is refused (256 MiB elsewhere).
   - On iPad Safari, the shell-only page runs out of memory after about 28
     commands ([#200](https://github.com/YurtOS/yurt-playground/issues/200)).
   - On an iPad, the Notebook page crashes the tab when Network is on
     ([#392](https://github.com/YurtOS/yurt-playground/issues/392)).
-- **Go is desktop-only.** The Go environment is not offered on a phone or
-  tablet.
+- **Go and Rust are desktop-only.** Their environments are not offered on a
+  phone or tablet.
 - **The network is off until you turn it on, and narrow when it is on.**
   Programs in the sandbox have no network until you press Network above the
-  terminal (or Install pandas, which turns it on). Their connections then go out
-  through Yurt's relay, only to ports 80, 443 and 9418 at public addresses,
+  terminal (or Install for pandas, which turns it on). Their connections then go
+  out through Yurt's relay, only to ports 80, 443 and 9418 at public addresses,
   never to your local network. Sites served by Cloudflare cannot be reached
   through the relay. The npm registry is one, so `npm install` does not work in
   the tab; it does in the desktop app and with `yurt`. `sudo pkg install` works
   either way, because the page fetches signed packages for it. `pip install`
-  does not: with Network off it finds nothing
-  (`No matching distribution found`), as the page has no wheel set of its own
-  ([#477](https://github.com/YurtOS/yurt-playground/issues/477)).
+  needs Network on: with it off, `pip` finds nothing
+  (`No matching distribution found`,
+  [#477](https://github.com/YurtOS/yurt-playground/issues/477)).
 - **Typing while the shell starts can arrive split**
   ([#298](https://github.com/YurtOS/yurt-playground/issues/298)).
 
@@ -114,13 +127,14 @@ it applies to and links its issue when one is public. What does work is in the
   reach your files. The desktop app does not need it.
 - **The macOS app is not notarized.** macOS blocks its first open. Allow it
   under _System Settings → Privacy & Security → Open Anyway_.
-- **The install is large and needs `sudo`.** The `yurt` command line is a 162.5
-  MB download on macOS (198.5 MB `.deb` on x86_64 Linux, 163.6 MB on arm64), and
-  `yurt pull playground` adds 55.9 MB. Most of it is programs compiled ahead of
+- **The install is large and needs `sudo`.** The `yurt` command line is a 158.9
+  MB download on macOS (193.6 MB `.deb` on x86_64 Linux, 160 MB on arm64), and
+  `yurt pull playground` adds 54.8 MB. Most of it is programs compiled ahead of
   time, so that they start fast.
 - **Images and checkpoints belong to a release.** After an upgrade, run
-  `yurt pull playground` again. An image or a checkpoint made with a release
-  before 2026-12-22 does not work with a later one: make it again.
+  `yurt pull playground` again. A checkpoint restores only with the release that
+  made it, and an image from before 2026-12-22 does not work with a later
+  release: make them again.
 - **A checkpoint of a sandbox with the `yurtos-x86` package installed cannot be
   restored.**
 - **BusyBox `wget` does not verify TLS certificates.** Python does.
