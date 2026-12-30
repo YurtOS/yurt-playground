@@ -1473,9 +1473,10 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
         // The old sandbox's shell is gone (sealed, or dropped now): its
         // screen stays, and the new shell starts below it. Not in an
         // install's turn: dropping it is what ends a hung pkg.
-        // A Save goes on with the same machine: the status line says so.
+        // A Save goes on with the same machine, which the status line says:
+        // here the new prompt takes the place of the old one.
         env.term.write(
-          action === "save" ? "\r\n" : "\r\n[restoring the machine]\r\n",
+          action === "save" ? "\r\x1b[K" : "\r\n[restoring the machine]\r\n",
         );
         dropSandbox("the machine was replaced");
         sealBox = box;
@@ -1484,6 +1485,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
           await lifecycle.start(begin);
         } finally {
           sealBox = undefined;
+          sealSaved = false;
         }
         return {
           up: packageSession !== undefined,

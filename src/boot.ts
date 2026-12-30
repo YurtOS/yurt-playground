@@ -1489,13 +1489,16 @@ async function startShell(
     return remark;
   };
   sayRemark();
-  env.term.write(
-    `\x1b[2m${
-      terminalGreeting(releasesIn(mk), relayServes, {
-        mainRs: isFile(mk, `${LOGIN_HOME}/main.rs`),
-      })
-    }\x1b[0m\r\n`,
-  );
+  // A Save goes on with the machine this terminal greeted already.
+  if (!env.sealSaved?.()) {
+    env.term.write(
+      `\x1b[2m${
+        terminalGreeting(releasesIn(mk), relayServes, {
+          mainRs: isFile(mk, `${LOGIN_HOME}/main.rs`),
+        })
+      }\x1b[0m\r\n`,
+    );
+  }
   env.show("starting ash");
   // Not a group leader: attaching the terminal makes the login shell a
   // session leader, which the kernel refuses a group leader (EPERM).
