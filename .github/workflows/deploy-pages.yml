@@ -23,6 +23,12 @@ on:
         required: false
         default: ""
         type: string
+      all_tests:
+        description: >-
+          Run every test, also those CI passed on this commit.
+        required: false
+        default: false
+        type: boolean
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -87,16 +93,25 @@ jobs:
     name: deploy target
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # Reads what CI said about this commit (scripts/deploy-tests-plan.sh).
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       mode: ${{ steps.target.outputs.mode }}
       branch: ${{ steps.target.outputs.branch }}
       ref: ${{ steps.target.outputs.ref }}
       alias: ${{ steps.target.outputs.alias }}
+      tests: ${{ steps.tests.outputs.tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/deploy-target.sh
+          sparse-checkout: |
+            scripts/deploy-target.sh
+            scripts/deploy-tests-plan.sh
+            scripts/ci-push-skip.sh
           sparse-checkout-cone-mode: false
       - name: Decide production or preview
         id: target
@@ -115,11 +130,25 @@ jobs:
           fi
           cat target.txt
           cat target.txt >> "$GITHUB_OUTPUT"
+      # Never fails, and `tests` below runs everything unless this says
+      # `reduced`, so a broken answer costs time, not a check.
+      - name: Did CI pass every test on this commit?
+        id: tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ steps.target.outputs.mode }}
+          REF: ${{ steps.target.outputs.ref }}
+          ALL_TESTS: ${{ inputs.all_tests }}
+        run: bash scripts/deploy-tests-plan.sh || echo "tests=all" >> "$GITHUB_OUTPUT"
 
   # The suite, split as ci.yml splits it (scripts/ci-shards.ts): in one job it
   # grew from 8 to over 12 minutes and hit its limit, and the 2026-12-27 train
   # was not deployed though no test had failed. The deploy waits for every
   # shard; a failed or cancelled one stops it.
+  # When CI passed the suite on this very commit (`target`'s `tests` output is
+  # `reduced`), only `fast` starts, and runs only what CI cannot check: the
+  # tests that read the files installed below (scripts/ci-shards.ts
+  # DEPLOY_TESTS).
   tests:
     name: tests (${{ matrix.shard }})
     needs: [target, secrets-present]
@@ -131,6 +160,7 @@ jobs:
       # Keep in step with scripts/ci-shards.ts; layout_test.ts asserts it.
       matrix:
         shard: [python, notebook, guest, fast]
+        exclude: ${{ fromJSON(needs.target.outputs.tests == 'reduced' && '[{"shard":"python"},{"shard":"notebook"},{"shard":"guest"}]' || '[]') }}
     env:
       # What the deploy job installs: the tests that read a snapshot or a
       # kept chunk set run against the files the site will serve.
@@ -151,6 +181,7 @@ jobs:
         env:
           YURT_KERNEL_ROOT: ../yurtos-kernel
           PLAYGROUND_REQUIRE_ARTIFACTS: "1"
+          TESTS: ${{ needs.target.outputs.tests }}
         run: |
           set -euo pipefail
           # The matrix is this workflow's (main's), the shards the tested
@@ -159,13 +190,21 @@ jobs:
           shards=$(deno eval 'import { SHARDS } from "./scripts/ci-shards.ts"; console.log([...SHARDS].sort().join(" "))')
           [ "$shards" = "fast guest notebook python" ] ||
             { echo "::error::this commit's test shards are '$shards'; merge main into the branch"; exit 1; }
+          list="${{ matrix.shard }}"
+          if [ "$TESTS" = reduced ]; then
+            # "Re-run failed jobs" keeps the first attempt's answer, and a
+            # test that failed here is a doubt about it.
+            [ "$GITHUB_RUN_ATTEMPT" = 1 ] ||
+              { echo "::error::use 'Re-run all jobs', which runs every test"; exit 1; }
+            list=deploy
+          fi
           # An empty list would make `deno test` run the whole suite in every
           # shard, so an empty shard fails here (as in ci.yml).
-          deno run --allow-read scripts/ci-shards.ts "${{ matrix.shard }}" > /tmp/shard-files
+          deno run --allow-read scripts/ci-shards.ts "$list" > /tmp/shard-files
           readarray -t files < <(tr " " "\n" < /tmp/shard-files)
           [ -s /tmp/shard-files ] && [ -n "${files[0]:-}" ] ||
-            { echo "no files for shard ${{ matrix.shard }}" >&2; exit 1; }
-          echo "shard ${{ matrix.shard }}: ${files[*]}"
+            { echo "no files for shard $list" >&2; exit 1; }
+          echo "shard $list: ${files[*]}"
           deno test --no-check --allow-read --allow-write --allow-env --allow-net --allow-run "${files[@]}"
 
   deploy:

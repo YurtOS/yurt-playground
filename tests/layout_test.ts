@@ -2,7 +2,9 @@ import { assertEquals, assertMatch } from "@std/assert";
 import {
   allTestFiles,
   CATCH_ALL_SHARD,
+  DEPLOY_TESTS,
   filesFor,
+  NAMED_SHARDS,
   REPO_ROOT,
   SHARDS,
 } from "../scripts/ci-shards.ts";
@@ -128,6 +130,39 @@ Deno.test("the deploy runs every shard, and waits for them", async () => {
     /\b(always|failure|cancelled)\(\)/.test(deploy),
     false,
     "the deploy must not run after a failed shard",
+  );
+});
+
+Deno.test("a deploy leaves out only tests CI passed, never those only it can run", async () => {
+  const workflow = await workflowSource("deploy-pages.yml");
+  const plan = await Deno.readTextFile(
+    new URL("../scripts/deploy-tests-plan.sh", import.meta.url),
+  );
+  // The script asks CI about every shard, and the workflow leaves out every
+  // one but the catch-all, which then runs DEPLOY_TESTS.
+  assertEquals(
+    plan.match(/^shards='([^']*)'$/m)?.[1].split("\n").sort(),
+    SHARDS.map((s) => `tests (${s})`).sort(),
+  );
+  const exclude = workflow.match(
+    /exclude: \$\{\{ fromJSON\(needs\.target\.outputs\.tests == 'reduced' && '([^']+)' \|\| '\[\]'\) \}\}/,
+  )?.[1];
+  assertEquals(
+    JSON.parse(exclude ?? "[]").map((e: { shard: string }) => e.shard).sort(),
+    Object.keys(NAMED_SHARDS).sort(),
+  );
+  // Every test that builds the site for real is one: the build reads the
+  // snapshots and kept chunks. server_page_test.ts's build is refused first.
+  const builds: string[] = [];
+  for (const name of await allTestFiles()) {
+    const source = await Deno.readTextFile(`${REPO_ROOT}/${name}`);
+    if (/\bbuildStaticSite\(/.test(source)) builds.push(name);
+  }
+  assertEquals(
+    builds.filter((name) =>
+      name !== "tests/server_page_test.ts" && name !== "tests/layout_test.ts"
+    ),
+    DEPLOY_TESTS,
   );
 });
 

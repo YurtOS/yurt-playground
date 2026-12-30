@@ -154,13 +154,15 @@ behind=$(gh api "repos/$repo/compare/$parent...$head" --jq .behind_by) \
 [[ "$behind" == 0 ]] || run "#$number's head was $behind commit(s) behind main"
 
 # 3b. Never retargeted: a run from before a base change tested the head
-# merged with another branch. The REST issue events omit this event.
+# merged with another branch. GitHub changes the base itself, with an event of
+# its own, when that branch is deleted. The REST issue events omit both, and
+# `totalCount` counts every timeline item, whatever itemTypes says.
 # shellcheck disable=SC2016 # GraphQL variables, not shell ones
 retargets=$(gh api graphql -F number="$number" -f owner="${repo%%/*}" -f name="${repo#*/}" \
   -f query='query($owner: String!, $name: String!, $number: Int!) {
     repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-      timelineItems(itemTypes: [BASE_REF_CHANGED_EVENT]) { totalCount } } } }' \
-  --jq '.data.repository.pullRequest.timelineItems.totalCount') \
+      timelineItems(itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) { filteredCount } } } }' \
+  --jq '.data.repository.pullRequest.timelineItems.filteredCount') \
   || run "could not read #$number's timeline"
 [[ "$retargets" == 0 ]] || run "#$number changed its base branch ($retargets)"
 

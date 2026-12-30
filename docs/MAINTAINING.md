@@ -24,8 +24,13 @@ A merge to main deploys nothing. The site deploys only when asked: a dispatch of
 gh workflow run deploy-pages.yml --ref main
 ```
 
-and runs queue one at a time, so the newest dispatch lands last. To try a branch
-on a real device before it merges, publish it as a preview. There are two kinds.
+and runs queue one at a time, so the newest dispatch lands last. When CI passed
+every test on that commit, on main or in the merged pull request, the deploy
+runs only the tests CI cannot (`scripts/deploy-tests-plan.sh`; the run's summary
+says which). Any doubt, a preview and a rerun run them all, and so does
+`-f all_tests=true`. If a test fails in such a short run, use "Re-run all jobs",
+not "Re-run failed jobs". To try a branch on a real device before it merges,
+publish it as a preview. There are two kinds.
 
 - **GitHub Pages, for UI changes:** the page, the terminal, layout, text, the
   notebook pages. Use it by default.
@@ -99,18 +104,18 @@ rewriting `gh-pages` is the owner's call: the release notes live there too.
 gh workflow run deploy-pages.yml --ref main -f ref=<branch>
 ```
 
-It builds and verifies that branch exactly as the production deploy does (the
-snapshot included) and publishes it on Cloudflare. Open the deployment's own
-hash URL (`https://<hash>.yurt-playground.pages.dev`, "This deployment alone" in
-the run's summary), not the branch alias: a branch alias was blocked by name by
-an ISP's filter, and a phone hung on it. The alias is the branch name
-lowercased, every other character a hyphen, cut to 28 characters, with no
-leading or trailing hyphen (`agent/foo_Bar` → `agent-foo-bar`). Production is
-never the target: the preview path refuses `main` and the Pages project's
-production branch. Run it from main (`--ref main`), not from the branch: a
-branch older than this preview mode carries the old workflow, which deploys to
-production. Cloudflare previews carry the production headers (`dist/_headers`:
-the CSP and cross-origin isolation).
+It builds that branch exactly as the production deploy does (the snapshot
+included), always runs every test, and publishes it on Cloudflare. Open the
+deployment's own hash URL (`https://<hash>.yurt-playground.pages.dev`, "This
+deployment alone" in the run's summary), not the branch alias: a branch alias
+was blocked by name by an ISP's filter, and a phone hung on it. The alias is the
+branch name lowercased, every other character a hyphen, cut to 28 characters,
+with no leading or trailing hyphen (`agent/foo_Bar` → `agent-foo-bar`).
+Production is never the target: the preview path refuses `main` and the Pages
+project's production branch. Run it from main (`--ref main`), not from the
+branch: a branch older than this preview mode carries the old workflow, which
+deploys to production. Cloudflare previews carry the production headers
+(`dist/_headers`: the CSP and cross-origin isolation).
 
 ## Rolling back production
 
@@ -138,8 +143,9 @@ There are two ways back.
   deploys.
 - **Through main: a revert.** Open a pull request that reverts the change, let
   its CI pass, merge it, then dispatch production
-  (`gh workflow run deploy-pages.yml --ref main`). That takes about 20 minutes:
-  PR CI and the deploy take about 10 minutes each.
+  (`gh workflow run deploy-pages.yml --ref main`). That takes up to about 20
+  minutes: PR CI takes about 10, and the deploy about 10 when it runs every
+  test, less when CI already passed them.
 
 Then check what production serves. `integrity.json` names the commit the live
 site was built from:
