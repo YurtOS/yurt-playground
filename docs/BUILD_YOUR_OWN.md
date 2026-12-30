@@ -252,6 +252,7 @@ yurt rm go-build
 go-build
 updated official
 install go 1.28.0-rc1-yurt_1
+yurt: compiling a program for this machine; this happens once per program and can take several minutes
 go-build
 ```
 

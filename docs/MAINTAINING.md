@@ -203,8 +203,8 @@ and 4; the others are by hand, and nothing checks them yet:
    `SEAL_VERSION`.
 1. Run `scripts/release-playground.sh` up to its question: the releases, the pin
    PR and the snapshots. Rust's snapshot is captured by hand (see
-   [Snapshots](#snapshots)). Record each snapshot's `restorePeakMiB` with
-   `scripts/measure-boot.ts`.
+   [Snapshots](#snapshots)). `scripts/measure-boot.ts` prints each snapshot's
+   `peakRendererMiB`; copy it to `restorePeakMiB` in the pins.
 2. Write the release notes: a new entry at the top of `index.html` on the
    `gh-pages` branch, plus its Upcoming and Packages parts when they changed.
    Claim only what the train's own releases hold.
@@ -242,8 +242,8 @@ and 4; the others are by hand, and nothing checks them yet:
    Docker Hub can rule out that someone else replaces a tag. `latest` stays
    movable.
 7. When there is a new guest SDK or Yurt Rust release, update `yurtos/yurt-sdk`
-   too: pin it in `docker/yurt-sdk/PINS`, move the playground image that
-   `docker/yurt-sdk/test_image.py` boots to the train's, then run
+   too, in yurt-sandbox: pin it in `docker/yurt-sdk/PINS`, move the playground
+   image that `docker/yurt-sdk/test_image.py` boots to the train's, then run
    `sdk-image.yml` with `push=true`.
 8. When the kernel or the CLI changed, rebuild the PoC image `yurtos/yurt-poc`
    on the train's releases, with the owner's OK for the push. YurtOS/poc's

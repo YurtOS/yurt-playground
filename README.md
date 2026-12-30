@@ -93,7 +93,7 @@ set. By default it restores a snapshot of that image instead of booting it: on a
 desktop with the Python set installed (or, when Go is chosen, with `go` and a
 warm build cache instead), on a tablet or phone with Python alone.
 
-The desktop app and `yurt run playground` boot the **full image** (a 55.9 MB
+The desktop app and `yurt run playground` boot the **full image** (a 54.8 MB
 download): the slim image plus the Python set, Node.js, Datasette and `bash`,
 `zsh`, `make`, `jq`, `sqlite3`, `zstd` and `xz`. Gemini CLI is a package in
 both: `sudo pkg install gemini-cli`.
@@ -456,8 +456,8 @@ download comes with the kernel (13.4 MB as a file).
 The RAM figures above are the higher of two peak renderer RSS measurements
 during a cold and a warm restore, including the page and its workers. Sampling
 continued through the shell probe and, for desktop Python, until Jupyter was
-ready. We ran `scripts/measure-boot.ts` on Linux ARM64 with headless Chromium
-140.0.7339.16 on 2026-12-14.
+ready. We ran `scripts/measure-boot.ts` with headless Chromium on an Apple
+Silicon Mac on 2026-12-30.
 
 The timing table below uses earlier local runs of the same tool. Downloads were
 local. The phone rows are from 2026-11-17, when phones started restoring the

@@ -28,7 +28,7 @@ What you can use today.
 - **A ready sandbox in seconds, on every device.** Since 2026-10-29 the page
   restores a snapshot of a booted sandbox made for its device instead of booting
   and installing: a desktop browser gets the shell, Python and Jupyter (a prompt
-  in about 4 s, Jupyter in about 7 s once the 71.8 MB snapshot is downloaded;
+  in about 2 s, Jupyter in about 4.5 s once the 71.8 MB snapshot is downloaded;
   see [Benchmarks](BENCHMARKS.md)), a tablet or phone the shell and Python. The
   first visit downloads the snapshot once; later visits take it from the
   browser's cache. `?snapshot=0` boots the slim image instead.
@@ -77,7 +77,7 @@ What you can use today.
 - **Upload files** from your device into the browser sandbox
   ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068)).
 - **Desktop app** for macOS (Apple Silicon) and Debian/Ubuntu. The sandbox runs
-  natively, boots in seconds and has real network access. Its image (a 55.9 MB
+  natively, boots in seconds and has real network access. Its image (a 54.8 MB
   download) is the slim image plus the Python set, Node.js, Datasette and the
   command-line tools; the CPython headers and static library are the
   `python-dev` package.
@@ -99,9 +99,10 @@ What you can use today.
   file_ brings them back, in place of the running sandbox, in the browser and on
   the playground release that saved the file
   ([2026.11.24](https://yurtos.github.io/yurt-playground/#playground-2026.11.24-d1b6f29)).
-- **Kernel fixes in most trains**; the latest kernel (0.0.24,
-  [2026.12.10](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a))
-  keeps the sandbox's clocks right across a saved sandbox and a notebook resume.
+- **Kernel fixes in most trains**, such as the one of
+  [2026.12.10](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a)
+  that keeps the sandbox's clocks right across a saved sandbox and a notebook
+  resume.
 
 ## Next
 

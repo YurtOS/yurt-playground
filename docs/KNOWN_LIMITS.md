@@ -29,6 +29,10 @@ it applies to and links its issue when one is public. What does work is in the
   with common signatures work from every thread, up to a number of live ones for
   each signature. Making one past that, or with another signature, gives a
   `RuntimeWarning`; if another thread calls it, Python crashes.
+- **`ctypes` needs a C function's real types.** On Linux a wrong declaration
+  often goes unnoticed; here Python stops with exit code 132. Set
+  `restype = None` for a function that returns nothing (the default is `int`),
+  and `argtypes` for the fixed arguments of one that takes a variable number.
 - **Installing packages needs root.** `sudo pkg install …`; `pkg list`, `search`
   and `info` work without it. The sandbox's default user has a passwordless
   `sudo`.
@@ -87,9 +91,7 @@ it applies to and links its issue when one is public. What does work is in the
     home page a smaller kernel, which leaves room for more programs
     ([#572](https://github.com/YurtOS/yurt-playground/issues/572)).
   - On a tablet or phone, an install whose downloads add up to more than 16 MiB
-    is refused (256 MiB elsewhere). Even a 72 KiB install can fail with "Out of
-    memory" on the tablet snapshot
-    ([#270](https://github.com/YurtOS/yurt-playground/issues/270)).
+    is refused (256 MiB elsewhere).
   - On iPad Safari, the shell-only page runs out of memory after about 28
     commands ([#200](https://github.com/YurtOS/yurt-playground/issues/200)).
   - On an iPad, the Notebook page crashes the tab when Network is on
@@ -121,13 +123,14 @@ it applies to and links its issue when one is public. What does work is in the
   reach your files. The desktop app does not need it.
 - **The macOS app is not notarized.** macOS blocks its first open. Allow it
   under _System Settings → Privacy & Security → Open Anyway_.
-- **The install is large and needs `sudo`.** The `yurt` command line is a 162.5
-  MB download on macOS (198.5 MB `.deb` on x86_64 Linux, 163.6 MB on arm64), and
-  `yurt pull playground` adds 55.9 MB. Most of it is programs compiled ahead of
+- **The install is large and needs `sudo`.** The `yurt` command line is a 158.9
+  MB download on macOS (193.6 MB `.deb` on x86_64 Linux, 160 MB on arm64), and
+  `yurt pull playground` adds 54.8 MB. Most of it is programs compiled ahead of
   time, so that they start fast.
 - **Images and checkpoints belong to a release.** After an upgrade, run
-  `yurt pull playground` again. An image or a checkpoint made with a release
-  before 2026-12-22 does not work with a later one: make it again.
+  `yurt pull playground` again. A checkpoint restores only with the release that
+  made it, and an image from before 2026-12-22 does not work with a later
+  release: make them again.
 - **A checkpoint of a sandbox with the `yurtos-x86` package installed cannot be
   restored.**
 - **BusyBox `wget` does not verify TLS certificates.** Python does.
