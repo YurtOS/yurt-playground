@@ -1,8 +1,8 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
+import { FakeTime } from "@std/testing/time";
 import { InstallsStopped, packageRequests } from "../src/install_request.ts";
 
 const SILENCE_MS = 50;
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 Deno.test("an install the coordinator never answers fails once it has been silent too long", async () => {
   const sent: [number, string][] = [];
@@ -38,12 +38,17 @@ Deno.test("a progress or reply that comes after the deadline is ignored", async 
 });
 
 Deno.test("any coordinator message keeps an install waiting past the deadline", async () => {
+  // A fake clock: on a busy machine a real sleep can outlast the deadline.
+  using time = new FakeTime();
   const installs = packageRequests(() => {}, SILENCE_MS);
   const outcome = installs.install("go", () => {});
+  // One that fails early is reported below, not as an unhandled rejection,
+  // which would end the whole file.
+  outcome.catch(() => {});
   // Queued behind another install: the coordinator talks, about other
   // things, for several silence windows.
   for (let i = 0; i < 8; i++) {
-    await sleep(SILENCE_MS / 2);
+    await time.tickAsync(SILENCE_MS - 1);
     installs.heard();
   }
   installs.answer({ type: "pkg-reply", req: 1, ok: true, value: "go out" });
