@@ -4,9 +4,9 @@
 // relay.ts from here.
 //
 // Workers' connect() cannot reach Cloudflare's own addresses (sites behind
-// Cloudflare): those connects fail as refused. Fastly-hosted PyPI and
-// GitHub are reachable.
+// Cloudflare), so those connects go through a container (container.ts).
 import { connect } from "cloudflare:sockets";
+import { connectVia, opened } from "./container.ts";
 import {
   createRelay,
   hostnamesOf,
@@ -31,15 +31,11 @@ async function resolve(name) {
     .map((record) => record.data);
 }
 
-async function connectTcp(ip, port) {
-  const socket = connect({ hostname: ip, port });
-  await socket.opened;
-  return {
-    readable: socket.readable,
-    writable: socket.writable,
-    close: () => socket.close(),
-  };
-}
+const connectTcp = (ip, port) => opened(connect({ hostname: ip, port }));
+
+/** The containers there can be (container_worker.js), by name: the second
+ * starts when the first is full. Each costs money while it runs. */
+const CONTAINERS = ["egress-1", "egress-2"];
 
 function upgrade() {
   const [client, server] = Object.values(new WebSocketPair());
@@ -64,7 +60,16 @@ export default {
           secret: env.RELAY_SECRET,
           allowedOrigins: originsOf(env.RELAY_ORIGINS),
           resolve,
-          connect: connectTcp,
+          connect: connectVia(
+            connectTcp,
+            CONTAINERS.map((name) => () =>
+              opened(
+                env.EGRESS.getByName(name).connect("container:1", {
+                  allowHalfOpen: true,
+                }),
+              )
+            ),
+          ),
           upgrade,
           // The rate limiting binding counts per Cloudflare location (not
           // globally), across that location's isolates, which the relay's

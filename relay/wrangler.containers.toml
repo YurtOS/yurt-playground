@@ -1,0 +1,29 @@
+# The relay's containers (container_worker.js), which reach sites behind
+# Cloudflare. They need the Workers Paid plan. Deploy from this directory with
+# `wrangler deploy -c wrangler.containers.toml`, before the relay.
+name = "yurt-relay-containers"
+main = "container_worker.js"
+compatibility_date = "2026-12-30"
+# No public address: only the relay reaches it, through its binding.
+workers_dev = false
+preview_urls = false
+
+# egress.cjs is handed to the container as text.
+[[rules]]
+type = "Text"
+globs = ["**/egress.cjs"]
+fallthrough = true
+
+# container_worker.js names the image and the size, and worker.js the two
+# there can be: this scheduling policy takes no max_instances.
+[[containers]]
+class_name = "RelayEgress"
+scheduling_policy = "durable_object"
+
+[[durable_objects.bindings]]
+name = "EGRESS"
+class_name = "RelayEgress"
+
+[exports.RelayEgress]
+type = "durable-object"
+storage = "sqlite"

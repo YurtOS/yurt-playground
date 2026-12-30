@@ -11,6 +11,13 @@ compatibility_date = "2025-09-01"
 workers_dev = true
 preview_urls = false
 
+# The containers that reach sites behind Cloudflare, in a Worker that is
+# deployed first (wrangler.containers.toml).
+[[durable_objects.bindings]]
+name = "EGRESS"
+class_name = "RelayEgress"
+script_name = "yurt-relay-containers"
+
 [vars]
 # The playground's exact origins, comma-separated (https://host, no path):
 # only their pages get tokens.

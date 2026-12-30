@@ -182,8 +182,9 @@ export type RelayPlatform = {
   allowedOrigins: readonly string[];
   /** A name's IPv4 addresses (A records); none when it has none. */
   resolve(name: string): Promise<string[]>;
-  /** Connect to `ip:port`; rejects when the connection fails. */
-  connect(ip: string, port: number): Promise<RelayConnection>;
+  /** Connect to `ip:port` for `caller` ({@link clientKey}); rejects when the
+   * connection fails. */
+  connect(ip: string, port: number, caller: string): Promise<RelayConnection>;
   /** Accept a WebSocket upgrade: the socket and the 101 response. */
   upgrade(request: Request): { socket: RelayWebSocket; response: Response };
   /** A platform's own limit on `/token` per caller ({@link clientKey}),
@@ -954,7 +955,7 @@ export function createRelay(platform: RelayPlatform): Relay {
     });
     tell({ type: "connecting", ...who, address: host, port, names });
     // A throw is a failed connect too.
-    const dial = (async () => await platform.connect(host, port))();
+    const dial = (async () => await platform.connect(host, port, client))();
     const settled = () => {
       connecting = false;
       if (ended) abandon(-1);

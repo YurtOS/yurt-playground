@@ -599,9 +599,7 @@ a page that acknowledges nothing for 5 minutes is cut. A caller past 16 MiB
 unacknowledged loses its largest connection; past 32 MiB in all, the caller
 holding the most is cut, a tie going to the one longest without an
 acknowledgement. All of these are counted per isolate: exact counts across
-isolates would need a Durable Object. Workers' `connect()` cannot reach
-Cloudflare's own addresses, so sites behind Cloudflare are refused through the
-relay; PyPI (Fastly) and GitHub are not.
+isolates would need a Durable Object.
 
 A browser that reaches the relay over IPv4 for one request and IPv6 for the next
 gets a token refused (401): its connects then fail until the next token.
@@ -612,6 +610,77 @@ Locally,
 runs the same relay; `deno run -A tests/network_e2e.ts` runs curl and pip
 through one in Chrome, with Cloudflare's always-pass Turnstile test keys. It
 needs the internet, so it is not a CI scene.
+
+### Sites behind Cloudflare: the container
+
+**Not live until someone deploys the relay with it.** Until then the live relay
+refuses these sites, the npm registry among them.
+
+A Worker's `connect()` cannot reach Cloudflare's own addresses. So the relay
+(`relay/container.ts`) sends connections to those addresses, and only those,
+through a small Cloudflare Container that makes the TCP connection. PyPI
+(Fastly), GitHub and the rest go straight out as before, and neither way stands
+in for the other. Tokens, Turnstile, allowed ports and every limit above are
+checked in the relay first. The containers belong to a Worker of their own,
+`yurt-relay-containers` (`relay/container_worker.js`), which has no public
+address: only the relay can reach it. A container runs one file,
+`relay/egress.cjs`, which connects only to Cloudflare's networks on the relay's
+ports and looks up no names. The relay run with Deno needs no container.
+
+- **Limits:** two containers of 128 connections each, and at most 32 of one
+  caller in each. The second starts when the first is full. Past these a new
+  connection is refused at once ("connection refused" in the sandbox). A server
+  that takes and sends nothing for a minute while bytes wait for it loses its
+  connection. When the page has left, it has a minute for these bytes in any
+  case.
+- **Sleep:** a container starts with the first connection that needs it, which
+  waits for the start, and stops a few minutes after the last one ends.
+- **Cost** (Cloudflare's prices on 2026-12-30): it needs the Workers Paid plan.
+  That includes about 100 hours a month of one running container; after that, at
+  most about $0.007 an hour for each, plus outgoing traffic past the plan's
+  allowance.
+- **Beta:** `scheduling_policy = "durable_object"` in
+  `relay/wrangler.containers.toml` is a public beta at Cloudflare and may
+  change.
+
+Cloudflare's networks are listed in `relay/container.ts` (IPv4 only, like the
+relay). A network missing there is refused, as before. Compare the list with
+Cloudflare's before a deploy; no output means they are the same:
+
+```sh
+diff <(curl -fsS https://www.cloudflare.com/ips-v4 | grep . | sort) \
+  <(grep -oE '"[0-9.]+/[0-9]+"' relay/container.ts | tr -d '"' | sort)
+```
+
+To deploy it:
+
+1. Check that the account is on Workers Paid.
+2. In `relay/`, deploy the containers and then the relay, with the version this
+   was tried with locally (the one in `.github/wrangler` is older):
+
+   ```sh
+   npx wrangler@4.177.0 deploy -c wrangler.containers.toml
+   npx wrangler@4.177.0 deploy
+   ```
+
+   The relay's secrets stay as they are. There is no image to build.
+3. On the site, turn Network on and run `curl -I https://registry.npmjs.org/` in
+   the terminal: it answers 200. `curl -I https://pypi.org/` must still work.
+   Then try `npm install` of a small package.
+4. A few minutes later, check in the Cloudflare dashboard, under Containers,
+   that no instance is still running.
+5. Correct the bullet about the network in [KNOWN_LIMITS.md](./KNOWN_LIMITS.md).
+
+To go back, run `npx wrangler@4.177.0 rollback` in `relay/`. Sites behind
+Cloudflare are then refused again, no container starts, and nothing else
+changes. Do not delete `yurt-relay-containers` while the relay names it. Its own
+versions cannot be rolled back past its first one, which creates a Durable
+Object class.
+
+A container that is in use when `yurt-relay-containers` is deployed keeps its
+old program until it has been idle for a minute. When what the relay and
+`relay/egress.cjs` say to each other changes, or a change must take hold at
+once, also change the names in `CONTAINERS` in `relay/worker.js`.
 
 ## The suspend/resume kernel
 
