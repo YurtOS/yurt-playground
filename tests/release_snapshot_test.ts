@@ -123,7 +123,7 @@ Deno.test("the deploy fetches every snapshot, CI's jupyterlite and sandbox_file 
   assertEquals(
     ci.match(/YURT_INSTALL_SNAPSHOT: .*/g),
     [
-      "YURT_INSTALL_SNAPSHOT: ${{ (matrix.scene == 'jupyterlite' || matrix.scene == 'sandbox_file') && 'snapshot' || (matrix.scene == 'memory_budget' || matrix.scene == 'webkit') && 'tabletSnapshot' || '' }}",
+      "YURT_INSTALL_SNAPSHOT: ${{ (matrix.scene == 'jupyterlite' || matrix.scene == 'sandbox_file') && 'snapshot' || contains(matrix.scene, 'memory_budget') && 'tabletSnapshot' || '' }}",
     ],
   );
   assertEquals(
