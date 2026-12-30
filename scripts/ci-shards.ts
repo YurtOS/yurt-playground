@@ -40,6 +40,15 @@ export const CATCH_ALL_SHARD = "fast";
 
 export const SHARDS = [...Object.keys(NAMED_SHARDS), CATCH_ALL_SHARD];
 
+/** What a deploy runs even when CI passed every shard on its commit
+ * (scripts/deploy-tests-plan.sh): the tests that read the pinned snapshots or
+ * the kept image chunks, which only the deploy installs. In CI they pass
+ * without those files, so CI's pass says nothing about them. */
+export const DEPLOY_TESTS = [
+  // Runs the real build of the site, which copies both when they are there.
+  "tests/build_static_test.ts",
+];
+
 /** The repository root, resolved from this file rather than the process's
  * working directory, so the suite runs from anywhere. Decoded: a checkout
  * path containing a space comes back percent-encoded from `URL.pathname`
@@ -103,11 +112,13 @@ export async function filesFor(
 
 if (import.meta.main) {
   const shard = Deno.args[0];
-  if (shard === undefined || !SHARDS.includes(shard)) {
-    console.error(`usage: ci-shards.ts <${SHARDS.join("|")}>`);
+  if (shard === undefined || ![...SHARDS, "deploy"].includes(shard)) {
+    console.error(`usage: ci-shards.ts <${SHARDS.join("|")}|deploy>`);
     Deno.exit(2);
   }
-  const files = await filesFor(shard);
+  const files = shard === "deploy"
+    ? DEPLOY_TESTS.map((name) => `${REPO_ROOT}/${name}`)
+    : await filesFor(shard);
   // An empty shard would otherwise print a blank line, which the workflow
   // cannot tell from "no files" -- and `deno test ""` runs everything.
   if (files.length === 0) {
