@@ -133,7 +133,7 @@ fetch pythonSeal python3-seal.wasm public/demo/python3-seal.wasm
 # train pins it and the caller asks for it: YURT_INSTALL_SNAPSHOT=1 fetches
 # every kind (the deploy, which publishes them), or a space-separated list of
 # pin keys only those (CI's jupyterlite scene, whose notebook must restore
-# `snapshot`). Up to 132 MB each, so no other test fetches one. A
+# `snapshot`). Up to 181 MB each, so no other test fetches one. A
 # yurt-playground release of its parts, joined here and checked against
 # the whole file's sha256 the pin records. Each is optional: any problem
 # with one -- a malformed entry, a failed download, a wrong sha256 -- is a

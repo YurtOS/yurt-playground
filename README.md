@@ -45,8 +45,9 @@ own.
   `~/main.rs` to start from. The first `rustc main.rs && ./main` takes about 8
   s, a repeated one 4 s, and `cargo new` with its first build 6 s (headless
   Chromium on a Mac, medians of three). The download is 180.6 MB, and the tab
-  needs about 3 GB of memory while it links, 3.6 GB in `cargo build`. No Python
-  or Jupyter, and never on a phone or tablet.
+  needs about 3 GB of memory while it links, 3.6 GB in `cargo build` (its
+  footprint in Activity Monitor). No Python or Jupyter, and never on a phone or
+  tablet.
 
 _Open the full Notebook_, and JupyterLab under _More examples_, open the full
 Jupyter interfaces. What changed in each release is in
