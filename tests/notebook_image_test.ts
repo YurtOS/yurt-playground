@@ -49,7 +49,7 @@ function site(slim: boolean): Pins {
 
 // Only the fields the file itself reads; the host checks the rest.
 const IMAGE = {
-  version: 7,
+  version: 10,
   kernelToken: 1n << 63n,
   kernelBuildDigest: new Uint8Array(32).fill(7),
   kernelMemory: Uint8Array.of(1, 2, 3, 4),

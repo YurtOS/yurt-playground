@@ -10,7 +10,7 @@ import {
 const build = {
   kernelSha256: "k",
   kernelRev: "r",
-  sealVersion: 7,
+  sealVersion: 10,
   bootSetup: 2,
   imageSha256: "i",
   pythonSealSha256: null,

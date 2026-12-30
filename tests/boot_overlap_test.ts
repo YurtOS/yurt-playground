@@ -24,12 +24,18 @@ function image(memoryBytes: number, digest: string): SandboxSealImage {
   const kernelMemory = new Uint8Array(memoryBytes);
   for (let i = 0; i < memoryBytes; i += 4093) kernelMemory[i] = i % 251;
   return {
-    version: 7,
+    version: 10,
     kernelToken: 1n,
     kernelMemory,
     processes: [],
     hostWaits: [],
     sharedBackings: [],
+    tcpReceive: [],
+    hostMounts: [],
+    startupMounts: null,
+    hostFiles: [],
+    hostDirectories: [],
+    hostHandleCounters: { file: 0n, selector: 0n },
     monotonicNs: 1n,
     realtimeOffsetNs: 0n,
     kernelBuildDigest: Uint8Array.from(

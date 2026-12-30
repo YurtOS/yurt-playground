@@ -27,7 +27,7 @@ function image(memoryBytes: number): SandboxSealImage {
   const kernelMemory = new Uint8Array(memoryBytes);
   for (let i = 0; i < memoryBytes; i += 4093) kernelMemory[i] = i % 251;
   return {
-    version: 7,
+    version: 10,
     kernelToken: 0xfedcba9876543210n,
     kernelMemory,
     processes: [],
@@ -41,6 +41,17 @@ function image(memoryBytes: number): SandboxSealImage {
       remainingNs: 123n,
     }],
     sharedBackings: [{ id: 1n << 40n, bytes: new Uint8Array([1, 0, 255]) }],
+    tcpReceive: [{ handle: 4, state: 1 }],
+    hostMounts: [{
+      mountId: 1n << 40n,
+      rights: 3,
+      features: 1,
+      rootIdentity: 1n << 100n,
+    }],
+    startupMounts: new Uint8Array([2, 0, 255]),
+    hostFiles: [{ handle: 5n, identity: 1n << 70n, flags: 0 }],
+    hostDirectories: [{ selector: 6n, identity: 1n << 71n, owners: 2 }],
+    hostHandleCounters: { file: 5n, selector: 6n },
     monotonicNs: 9_000_000_000n,
     realtimeOffsetNs: -5n,
     kernelBuildDigest: new Uint8Array(32).fill(0xab),
@@ -56,20 +67,26 @@ function image(memoryBytes: number): SandboxSealImage {
 const BUILT: BuiltFrom = {
   kernelSha256: "ab".repeat(32),
   kernelRev: "3d32068f59dcbbffd1aa7a9482e6b5e6f75472b1",
-  sealVersion: 7,
+  sealVersion: 10,
   bootSetup: BOOT_SETUP,
   imageSha256: "cd".repeat(32),
   pythonSealSha256: "ef".repeat(32),
   pythonSet: "cd/python@3.14.7-yurt_0:0123456789abcdef",
 };
 
-/** A version 7 seal's own manifest fields, as the encoder writes them:
+/** A version 10 seal's own manifest fields, as the encoder writes them:
  * for raw manifests that test the snapshot's other fields. */
 const SEAL_JSON = {
   version: SEAL_VERSION,
   kernelToken: { $bigint: "1" },
   hostWaits: [],
   sharedBackings: [],
+  tcpReceive: [],
+  hostMounts: [],
+  startupMounts: null,
+  hostFiles: [],
+  hostDirectories: [],
+  hostHandleCounters: { file: { $bigint: "0" }, selector: { $bigint: "0" } },
   monotonicNs: { $bigint: "1" },
   realtimeOffsetNs: { $bigint: "0" },
   kernelBuildDigest: { $bytes: "ab".repeat(32) },
@@ -225,7 +242,7 @@ Deno.test("a manifest without a 32-byte kernelBuildDigest, or with bytes that ar
   }
 });
 
-Deno.test("a version 7 seal of the wrong shape is refused before its memory is read", async () => {
+Deno.test("a version 10 seal of the wrong shape is refused before its memory is read", async () => {
   const bad: [string, unknown, string][] = [
     ["kernelToken", 1, "names no kernelToken"],
     ["monotonicNs", undefined, "names no monotonicNs"],
@@ -248,6 +265,21 @@ Deno.test("a version 7 seal of the wrong shape is refused before its memory is r
       "sharedBackings",
       [{ id: { $bigint: "1" } }],
       "names no sharedBackings list",
+    ],
+    ["tcpReceive", undefined, "names no tcpReceive list"],
+    ["hostMounts", {}, "names no hostMounts list"],
+    ["hostFiles", undefined, "names no hostFiles list"],
+    ["hostDirectories", null, "names no hostDirectories list"],
+    [
+      "startupMounts",
+      undefined,
+      "names startupMounts that are neither bytes nor null",
+    ],
+    ["hostHandleCounters", undefined, "names no hostHandleCounters"],
+    [
+      "hostHandleCounters",
+      { file: { $bigint: "0" }, selector: 0 },
+      "names no hostHandleCounters",
     ],
     // The clock ranges the kernel host's validateSealClocks refuses.
     ["captureWallNs", { $bigint: U64_OVER }, "captureWallNs above u64"],
@@ -315,7 +347,7 @@ Deno.test("a seal whose kernel build or version is not the one its builtFrom nam
   );
   // A builtFrom that names another seal version than the seal's own, under
   // an expectation that asks for it.
-  const other = { ...BUILT, sealVersion: 8 };
+  const other = { ...BUILT, sealVersion: 11 };
   await assertRejects(
     async () =>
       await decodeSandboxSnapshot(
@@ -323,7 +355,7 @@ Deno.test("a seal whose kernel build or version is not the one its builtFrom nam
         other,
       ),
     SnapshotMismatch,
-    "sandbox snapshot's seal is version 7, and its builtFrom names sealVersion 8",
+    "sandbox snapshot's seal is version 10, and its builtFrom names sealVersion 11",
   );
 });
 
@@ -1337,7 +1369,7 @@ Deno.test("the part cache keeps every pinned kind's parts, and a malformed entry
     builtFrom: {
       kernelSha256: "ab".repeat(32),
       kernelRev: "3d32068f59dcbbffd1aa7a9482e6b5e6f75472b1",
-      sealVersion: 7,
+      sealVersion: 10,
       bootSetup: BOOT_SETUP,
       imageSha256: "cd".repeat(32),
       pythonSealSha256: null,
