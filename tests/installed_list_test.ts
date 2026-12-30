@@ -341,7 +341,7 @@ Deno.test("the panel renders marks on its buttons and the note on its line", () 
   const start = page.indexOf("function wirePackages(");
   const wiring = page.slice(start, page.indexOf("\n}\n", start));
   assert(
-    /renderInstalled = \(known\) => \{[^]*?const installed = new Set\(known\);[^]*?groupPackages\(names, installed, inImage, /
+    /renderInstalled = \(known\) => \{[^]*?const installed = new Set\(known\);[^]*?groupPackages\(\s*names,\s*installed,\s*inImage,\s/
       .test(wiring),
   );
   assert(
