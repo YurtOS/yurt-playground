@@ -423,11 +423,11 @@ rust-8083
 Measured on 2026-12-23 (UTC), in a run of this guide's commands: on an Apple
 Silicon Mac (arm64), in Docker (colima, 6 CPUs, 12 GiB), with the released
 images `yurtos/yurt:latest` (yurt 0.1.3+playground.2026.12.22.d0a5a6b.2) and
-`yurtos/yurt-sdk:latest` (SDK 0.0.58, Rust 1.100.1). "First answer" runs from
-`yurt run` to the first HTTP answer, in a new container, and "restore" from
-`yurt restore` to the restored copy's first answer, for each of three copies:
-each time was taken by running the command, then `curl` in a loop until the
-service answered. That answering `curl` is a request like any other, so it
+`yurtos/yurt-sdk:latest` of that day (SDK 0.0.58, Rust 1.100.1). "First answer"
+runs from `yurt run` to the first HTTP answer, in a new container, and "restore"
+from `yurt restore` to the restored copy's first answer, for each of three
+copies: each time was taken by running the command, then `curl` in a loop until
+the service answered. That answering `curl` is a request like any other, so it
 counts toward the service's request counter.
 
 | Service                          | Build                                                                                | First answer | Checkpoint      | Restore (3 copies) |

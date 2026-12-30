@@ -161,9 +161,7 @@ Bigger directions. Each needs design work, and the order is not fixed.
   WebAssembly inside the sandbox is being measured; it is not in the image and
   stays off by default.
 - **More demos**, for example a web server inside the sandbox with an in-page
-  preview ([#168](https://github.com/YurtOS/yurt-playground/issues/168)) and
-  compiling and running a program inside the sandbox
-  ([#172](https://github.com/YurtOS/yurt-playground/issues/172)). The
+  preview ([#168](https://github.com/YurtOS/yurt-playground/issues/168)). The
   [open issues](https://github.com/YurtOS/yurt-playground/issues) list others.
 
 ## Known limits today

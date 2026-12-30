@@ -44,10 +44,11 @@ own.
 - **Rust, on a desktop.** `?env=rust`: `rustc`, `cargo` and the linker, with a
   `~/main.rs` to start from. The first `rustc main.rs && ./main` takes about 8
   s, a repeated one 4 s, and `cargo new` with its first build 6 s (headless
-  Chromium on a Mac, medians of three); in Safari every build takes about 40 s.
-  The download is 180.7 MB, and the tab needs about 3 GB of memory while it
-  links, 3.6 GB in `cargo build` (its footprint in Activity Monitor). No Python
-  or Jupyter, and never on a phone or tablet.
+  Chromium on a Mac, medians of three). In Safari 27.2 every build takes about
+  40 s; in 26.0 `rustc` crashes the tab. The download is 180.7 MB, and the tab
+  needs about 3 GB of memory while it links, 3.6 GB in `cargo build` (its
+  footprint in Activity Monitor). No Python or Jupyter, and never on a phone or
+  tablet.
 - **Plots.** `pip install matplotlib` works with _Network_ on. The
   suspend/resume notebook has NumPy and matplotlib ready, and your variables and
   plots are still there after Suspend and Resume.
