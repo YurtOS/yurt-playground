@@ -10,7 +10,8 @@ land mid-cell, and the resume carries on exactly there.
 Frames in:  {"t": "exec", "code": "..."}
             {"t": "visitor", "tz": "..."}   between cells, for an image several
                 readers start from: new random seeds and this TZ, then `ready`
-Frames out: {"t": "ready"}
+Frames out: {"t": "ready", "starts": true}   `starts`: it says `started`
+            {"t": "started"}   it has the cell: an interrupt from now on ends it
             {"t": "stream", "name": "stdout"|"stderr", "text": "..."}
             {"t": "result", "data": {...}, "metadata": {...}}
             {"t": "display", "type": "display_data"|"update_display_data"|
@@ -57,6 +58,7 @@ try:
     import ipykernel.kernelbase
     from ipykernel.iostream import IOPubThread, OutStream
     from ipykernel.kernelapp import IPKernelApp
+    from IPython.core.events import EventManager
     from IPython.core.interactiveshell import InteractiveShell
     from jupyter_client import BlockingKernelClient
     from jupyter_client.channels import ZMQSocketChannel
@@ -93,7 +95,11 @@ class Kernel(IPKernelApp):
 
 
 stream_write = OutStream.write
+run_code = InteractiveShell.run_code
 interrupted = False
+# The cell's code has started; and an interrupt came before that, while IPython
+# still prepared the cell, which takes a second for one of a few MB.
+begun = early = False
 raised = float("-inf")
 
 
@@ -109,15 +115,18 @@ def on_interrupt(signum, frame):
     and every later output waiting: write() below raises once that is over. Nor
     from a second click, once the cell's code has ended and IPython shows the
     first one's error, which would be lost. A later one may: showing it can run
-    the cell's own code."""
-    global interrupted
-    writing = running = showing = False
+    the cell's own code. One that comes before the cell's code starts is kept
+    for its start: run_cell_code() below. If a hook of the user's runs then
+    (%autoreload, an AST transformer), it is raised there too: IPython goes on
+    to the cell."""
+    global interrupted, early
+    writing = running = showing = executing = hook = False
     called = None
     while frame is not None:
         code = frame.f_code
         if code is stream_write.__code__:
             writing = True
-        elif code is InteractiveShell.run_code.__code__:
+        elif code is run_code.__code__:
             # It calls the cell's code, or IPython's own.
             running = called is not None and called.co_filename != code.co_filename
         elif code is InteractiveShell.showtraceback.__code__:
@@ -125,14 +134,34 @@ def on_interrupt(signum, frame):
             showing = (frame.f_back is not None
                        and frame.f_back.f_code.co_filename == code.co_filename)
         elif code is InteractiveShell.run_cell_async.__code__:
-            if running and not showing or time.monotonic() - raised >= 3:
+            early = not begun
+            if hook if early else running and not showing or time.monotonic() - raised >= 3:
                 if not writing:
                     interrupt()
                 interrupted = True
                 return
             # The one that ran it, if any, is still running.
             showing = False
+        elif code in (EventManager.trigger.__code__, InteractiveShell.transform_ast.__code__):
+            # It calls a hook, or IPython's own.
+            hook = called is not None and called.co_filename != code.co_filename
+        elif code is ipykernel.kernelbase.Kernel.execute_request.__code__:
+            executing = True
         called, frame = code, frame.f_back
+    if executing and not begun:
+        early = True
+
+
+async def run_cell_code(shell, code, *args, **kwargs):
+    """IPython's run_code(), once for each statement of the cell."""
+    global begun, early, raised
+    begun = True
+    if early:
+        early, raised = False, time.monotonic()
+        # Named after this file, which on_output() leaves out of the traceback.
+        code = compile("raise KeyboardInterrupt", __file__, "exec")
+        kwargs["async_"] = False
+    return await run_code(shell, code, *args, **kwargs)
 
 
 # The bytes of output the kernel sent and serve() has read. Each has one writer,
@@ -241,6 +270,8 @@ def on_output(message):
         emit({"t": "result", "data": content["data"], "metadata": content["metadata"]})
     elif kind in ("display_data", "update_display_data", "clear_output"):
         emit({"t": "display", "type": kind, "content": content})
+    elif kind == "execute_input":
+        emit({"t": "started"})
     elif kind == "error":
         emit({"t": "error", "ename": content["ename"], "evalue": content["evalue"],
               # An interrupt is raised here, below the cell's frames.
@@ -275,13 +306,13 @@ def lines(client):
 
 
 def serve():
-    global raised
+    global raised, begun, early
     client = BlockingKernelClient(connection_file=CONNECTION_FILE, iopub_channel_class=Output)
     client.context.setsockopt(zmq.RCVHWM, 0)
     client.load_connection_file()
     client.start_channels()
     client.wait_for_ready(timeout=120)
-    emit({"t": "ready"})
+    emit({"t": "ready", "starts": True})
     for line in lines(client):
         try:
             frame = json.loads(line)
@@ -289,13 +320,14 @@ def serve():
             continue
         if frame.get("t") == "visitor":
             new_visitor(frame["tz"])
-            emit({"t": "ready"})
+            emit({"t": "ready", "starts": True})
         elif frame.get("t") == "exec":
             # No click was for this one yet.
             raised = float("-inf")
             reply = client.execute_interactive(
                 frame.get("code", ""), allow_stdin=False, stop_on_error=False,
                 output_hook=on_output)
+            begun = early = False
             emit({"t": "done", "count": reply["content"].get("execution_count", 0)})
 
 
@@ -321,6 +353,7 @@ kernel.shell.ask_exit = refuse_exit
 # It keeps all that cells ever print, for %notebook.
 kernel.shell._tee = lambda channel: contextlib.nullcontext()
 server = threading.Thread(target=serve_and_exit, daemon=True)
+InteractiveShell.run_code = run_cell_code
 OutStream.write, IOPubThread.send_multipart = write, send_multipart
 server.start()
 kernel.start()

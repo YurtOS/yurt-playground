@@ -80,7 +80,7 @@ Deno.test("an image's large memories are stored as Blobs, and read back as they 
     const large = () => new Uint8Array(20 << 20).fill(7);
     const program = large();
     const image = () => ({
-      version: 7,
+      version: 10,
       kernelToken: 5n,
       kernelBuildDigest: new Uint8Array([1, 2]),
       kernelMemory: large(),

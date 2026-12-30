@@ -92,3 +92,18 @@ Deno.test("the terminal's first line offers only what works in this sandbox", ()
     "Linux shell with Python. Try: ls, python3",
   );
 });
+
+Deno.test("the terminal's first line names Rust and the program to build", () => {
+  assertEquals(
+    terminalGreeting([release("rust", "1.96.0")], true, { mainRs: true }),
+    "Linux shell with Rust. Try: rustc main.rs && ./main, ls, sudo apt install git",
+  );
+  // rust installed by hand: there is no ~/main.rs to compile.
+  assertEquals(
+    terminalGreeting(
+      [release("python", "3.14.7"), release("rust", "1.96.0")],
+      false,
+    ),
+    "Linux shell with Python and Rust. Try: cargo new hello, ls, python3",
+  );
+});

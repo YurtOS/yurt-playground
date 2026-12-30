@@ -1,10 +1,11 @@
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertRejects } from "@std/assert";
 import {
   type CaptureMark,
   capturePrecompiles,
   captureRefusal,
   captureStagesPlaywright,
   captureWarmsGo,
+  cargoCheckLine,
   DOWNLOAD_URL_KEEP_MS,
   finishCapture,
   GO_WARMUP_IMPORTS,
@@ -13,6 +14,8 @@ import {
   NO_SNAPSHOT,
   postCaptured,
   precompileLine,
+  RUST_MAIN_PROGRAM,
+  rustWarmupLine,
   saveDownload,
   zeroFreedLine,
 } from "../src/capture_outcome.ts";
@@ -328,6 +331,7 @@ Deno.test("a capture runs on the desktop page only; a phone or tablet page refus
 
 Deno.test("a capture writes zeros over what its install deleted, and leaves nothing of them", async () => {
   assertEquals(zeroFreedLine("go"), undefined);
+  assertEquals(zeroFreedLine("rust")?.includes("-lt 140 "), true);
   // The line itself in a real shell, with sudo only running its command and
   // rm keeping what it is given.
   const dir = await Deno.makeTempDir();
@@ -351,7 +355,7 @@ Deno.test("a capture writes zeros over what its install deleted, and leaves noth
     );
     assertEquals(await run(), 0);
     const sizes = (await Deno.readTextFile(`${dir}/sizes`)).trim().split(/\s+/);
-    assertEquals(sizes, Array(12).fill("1048576"));
+    assertEquals(sizes, Array(3).fill("4194304"));
     assertEquals([...Deno.readDirSync(dir)].map((e) => e.name).sort(), [
       "bin",
       "sizes",
@@ -359,6 +363,72 @@ Deno.test("a capture writes zeros over what its install deleted, and leaves noth
     // A step that cannot write fails the capture.
     await Deno.mkdir(`${dir}/z`);
     assertEquals(await run() !== 0, true);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("Rust's capture writes main.rs, compiles and runs it, and leaves only it", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const home = `${dir}/home`;
+    await Deno.mkdir(home);
+    await Deno.mkdir(`${dir}/bin`);
+    // A rustc that writes a program recording that it ran.
+    await Deno.writeTextFile(
+      `${dir}/bin/rustc`,
+      `#!/bin/sh\nprintf '#!/bin/sh\\ntouch ${dir}/ran\\n' > "$2"; chmod +x "$2"; echo "$3" > ${dir}/source\n`,
+      { mode: 0o755 },
+    );
+    // A cargo that notes each call, where it ran and where it keeps its files.
+    const cargo = (exit: number) =>
+      Deno.writeTextFile(
+        `${dir}/bin/cargo`,
+        `#!/bin/sh\necho "$* in \${PWD##*/}" >> ${dir}/cargo\n` +
+          `echo "$CARGO_HOME" >> ${dir}/cargo-home\n` +
+          `[ "$1" = new ] && mkdir "$2"\n[ "$1" = new ] || exit ${exit}\n`,
+        { mode: 0o755 },
+      );
+    await cargo(0);
+    const run = (line: string) =>
+      new Deno.Command("/bin/sh", {
+        args: ["-c", line],
+        env: { PATH: `${dir}/bin:${Deno.env.get("PATH")}`, HOME: home },
+      }).output();
+    assertEquals((await run(rustWarmupLine(home))).code, 0);
+    assertEquals(
+      await Deno.readTextFile(`${home}/main.rs`),
+      RUST_MAIN_PROGRAM,
+    );
+    assertEquals(
+      (await Deno.readTextFile(`${dir}/source`)).trim(),
+      `${home}/main.rs`,
+    );
+    await Deno.stat(`${dir}/ran`);
+    // Then a new cargo project, built and run with no network, in the
+    // scratch directory that goes: its CARGO_HOME too.
+    const calls = (await Deno.readTextFile(`${dir}/cargo`)).trim().split("\n");
+    assertEquals(calls.length, 2, calls.join());
+    assertEquals(calls[0].startsWith("new hello in rust-warmup."), true);
+    assertEquals(calls[1], "run --offline in hello");
+    for (
+      const at of (await Deno.readTextFile(`${dir}/cargo-home`)).trim()
+        .split("\n")
+    ) {
+      assertEquals(at.startsWith("/tmp/rust-warmup."), true, at);
+      await assertRejects(() => Deno.stat(at), Deno.errors.NotFound);
+    }
+    assertEquals([...Deno.readDirSync(home)].map((e) => e.name), ["main.rs"]);
+    // The restore check's own cargo run says why it failed.
+    assertEquals((await run(cargoCheckLine())).code, 0);
+    // A cargo that cannot build refuses the capture, and the check.
+    await cargo(101);
+    assertEquals((await run(rustWarmupLine(home))).code, 101);
+    assertEquals((await run(cargoCheckLine())).code, 101);
+    await cargo(0);
+    // A rustc that fails refuses the capture.
+    await Deno.writeTextFile(`${dir}/bin/rustc`, "#!/bin/sh\nexit 1\n");
+    assertEquals((await run(rustWarmupLine(home))).code, 1);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

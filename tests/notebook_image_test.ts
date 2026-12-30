@@ -49,7 +49,7 @@ function site(slim: boolean): Pins {
 
 // Only the fields the file itself reads; the host checks the rest.
 const IMAGE = {
-  version: 7,
+  version: 10,
   kernelToken: 1n << 63n,
   kernelBuildDigest: new Uint8Array(32).fill(7),
   kernelMemory: Uint8Array.of(1, 2, 3, 4),
@@ -138,8 +138,8 @@ Deno.test("NOTEBOOK_SETUP is bumped with what the image holds", async () => {
   assertEquals(
     { setup: NOTEBOOK_SETUP, holds: now },
     {
-      setup: 3,
-      holds: "c0b78b979fe9061a3b381ea13dc61f3466d29007b91bf8a3951cca1126e02e2b",
+      setup: 4,
+      holds: "ee5128724b044053652f962252b4f94f597f863300d469d26dfc73b2801ae9f9",
     },
     "bump NOTEBOOK_SETUP (src/snapshot_pin.ts) and write both here",
   );

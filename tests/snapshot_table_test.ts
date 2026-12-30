@@ -31,7 +31,7 @@ Deno.test("the snapshot table names each kind, and says when one is not pinned",
       builtFrom: {
         kernelSha256: "d".repeat(64),
         kernelRev: "r",
-        sealVersion: 7,
+        sealVersion: 10,
         bootSetup: 2,
         imageSha256: "e".repeat(64),
         pythonSealSha256: null,
@@ -55,6 +55,10 @@ Deno.test("the snapshot table names each kind, and says when one is not pinned",
   );
   assertStringIncludes(
     table,
-    "| go | desktop browser that chose Go: `?platform=desktop&env=go` | not pinned",
+    "| go | desktop browser that chose Go: `?platform=desktop&env=go` | not pinned: sets up Python, with a note |",
+  );
+  assertStringIncludes(
+    table,
+    "| rust | desktop browser that chose Rust: `?platform=desktop&env=rust` | not pinned: sets up Python, with a note |",
   );
 });

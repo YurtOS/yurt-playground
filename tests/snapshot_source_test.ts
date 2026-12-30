@@ -66,12 +66,18 @@ function image(memoryBytes: number): SandboxSealImage {
     crypto.getRandomValues(kernelMemory.subarray(at, at + 65536));
   }
   return {
-    version: 7,
+    version: 10,
     kernelToken: 1n,
     kernelMemory,
     processes: [],
     hostWaits: [],
     sharedBackings: [],
+    tcpReceive: [],
+    hostMounts: [],
+    startupMounts: null,
+    hostFiles: [],
+    hostDirectories: [],
+    hostHandleCounters: { file: 0n, selector: 0n },
     monotonicNs: 1n,
     realtimeOffsetNs: 0n,
     kernelBuildDigest: Uint8Array.from(

@@ -3,7 +3,7 @@
 #
 # keep_snapshot_pin ROOT [KEY KIND]: ROOT/artifacts/pins.json keeps its KEY
 # entry (default `snapshot`, the desktop's; `tabletSnapshot` tablet (a
-# phone's too), `goSnapshot` go, `playwrightSnapshot` playwright,
+# phone's too), `goSnapshot` go, `playwrightSnapshot` playwright, `rustSnapshot` rust,
 # `notebookSnapshot` notebook: src/snapshot_pin.ts RELEASE_KINDS) unless
 # `scripts/release-snapshot.ts --check-pin --kind KIND` refuses it (exit 3,
 # with a "snapshot pin refused: <reason>" line): well formed, this page's
@@ -51,10 +51,25 @@ keep_snapshot_pin() {
   snapshot_dropped=1
 }
 
+# still_dropped WHY KEYS PINS: the lines of WHY (one per dropped pin, as
+# release-playground.sh records them) whose key the capture does not make (not
+# in KEYS) and the pins (PINS, their JSON) still lack.
+still_dropped() {
+  local line key
+  while IFS= read -r line; do
+    # The desktop's line has no key, and a retired kind has none to pin.
+    [[ "$line" =~ ^([a-z]+Snapshot):\  ]] || continue
+    key=${BASH_REMATCH[1]}
+    [ "$key" != phoneSnapshot ] || continue
+    case " $2 " in *" $key "*) continue ;; esac
+    jq -e --arg k "$key" '.[$k] != null' <<< "$3" >/dev/null || printf '%s\n' "$line"
+  done <<< "$1"
+}
+
 # remind_dropped_snapshot WHY: the closing reminder for a train that
 # dropped its snapshot pin (WHY empty: none).
 remind_dropped_snapshot() {
   [ -n "$1" ] || return 0
   # One line per dropped pin (release-playground.sh), shown on one.
-  say "the snapshot pin was dropped (${1//$'\n'/ | }): run scripts/release-snapshot.ts (deno run -A; --kind tablet, go, playwright or notebook for those pins), then commit artifacts/pins.json"
+  say "the snapshot pin was dropped (${1//$'\n'/ | }): run scripts/release-snapshot.ts (deno run -A; --kind tablet, go, playwright, rust or notebook for those pins), then commit artifacts/pins.json"
 }

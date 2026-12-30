@@ -13,8 +13,8 @@ actually shipped is in the
 progress right now is in their
 [Upcoming](https://yurtos.github.io/yurt-playground/#upcoming) section.
 
-_Last updated 2026-12-10, after train
-[playground-2026.12.10-e7aee5a](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a)._
+_Last updated 2026-12-30, after train
+[playground-2026.12.29-7753e7c](https://yurtos.github.io/yurt-playground/#playground-2026.12.29-7753e7c)._
 
 ## Now
 
@@ -28,12 +28,12 @@ What you can use today.
 - **A ready sandbox in seconds, on every device.** Since 2026-10-29 the page
   restores a snapshot of a booted sandbox made for its device instead of booting
   and installing: a desktop browser gets the shell, Python and Jupyter (a prompt
-  in about 4 s, Jupyter in about 7 s once the 70.3 MB snapshot is downloaded;
+  in about 4 s, Jupyter in about 7 s once the 71.8 MB snapshot is downloaded;
   see [Benchmarks](BENCHMARKS.md)), a tablet or phone the shell and Python. The
   first visit downloads the snapshot once; later visits take it from the
   browser's cache. `?snapshot=0` boots the slim image instead.
 - **Rust in a desktop browser.** `?env=rust` opens a sandbox with `rustc`, Cargo
-  and a small project already built; `rust` is a package too.
+  and a `main.rs` to start from; `rust` is a package too.
 - **pandas and matplotlib.** `pip install` gets wheels built for Yurt from
   Yurt's own package site, in the browser with _Network_ on, on phones too. The
   suspend/resume notebook has matplotlib ready.
@@ -194,8 +194,8 @@ Bigger directions. Each needs design work, and the order is not fixed.
   `go build` takes about 17 minutes.
 - **Gemini CLI is slow to start the first time in the browser**, after it is
   installed; it starts faster in the desktop app.
-- **The first visit downloads a lot**: a 70.3 MB snapshot with Python and
-  Jupyter on a desktop, and a 52.1 MB snapshot with Python on a tablet or
+- **The first visit downloads a lot**: a 71.8 MB snapshot with Python and
+  Jupyter on a desktop, and a 53.5 MB snapshot with Python on a tablet or
   phone's home page, each plus the kernel (13.4 MB as a file). A later visit
   takes them from the browser's cache.
 

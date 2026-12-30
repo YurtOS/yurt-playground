@@ -1169,7 +1169,7 @@ rerun_blocker() {
     local prefix found=0
     # The tags release-snapshot.ts publishes: RELEASE_KINDS' tagPrefix, then
     # the train (tests/release_playground_test.ts keeps this list equal to it).
-    for prefix in snapshot- snapshot-tablet- snapshot-go- snapshot-playwright- snapshot-notebook-; do
+    for prefix in snapshot- snapshot-tablet- snapshot-go- snapshot-playwright- snapshot-rust- snapshot-notebook-; do
       grep -qxF "$prefix$train" <<<"$tags" && found=1
     done
     if [ "$found" = 1 ]; then
@@ -1739,7 +1739,7 @@ desktop_train=$(jq -r '.desktopHost.train // "an unlabelled train"' <<< "$deskto
 # live index offers); otherwise it is dropped (scripts/lib/snapshot-pin.sh).
 # Each device's and the ready notebook's (src/snapshot_pin.ts
 # RELEASE_KINDS), checked by kind.
-snapshots_json=$(jq -c '{snapshot, tabletSnapshot, goSnapshot, playwrightSnapshot, notebookSnapshot}
+snapshots_json=$(jq -c '{snapshot, tabletSnapshot, goSnapshot, playwrightSnapshot, rustSnapshot, notebookSnapshot}
   | with_entries(select(.value != null))' "$root/artifacts/pins.json")
 # Whether the pinned kernel's root is a YurtFS store (src/pins.ts
 # kernelWasm.rootStore), carried over: the snapshot tools read the rule
@@ -1773,7 +1773,7 @@ jq -n --arg train "$train" --arg kernel_sha "$kernel_sha" \
 # that pin is still absent: a resumed train rebuilds its pins from this
 # run's, which no longer have it, so nothing else would say so again.
 dropped_parts=() dropped_keys=" "
-for kind_entry in snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright notebookSnapshot:notebook; do
+for kind_entry in snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright rustSnapshot:rust notebookSnapshot:notebook; do
   snapshot_dropped=0 snapshot_kept=0 snapshot_why=
   keep_snapshot_pin "$root" "${kind_entry%%:*}" "${kind_entry#*:}" ||
     die "$snapshot_error; fix that and $(resume_command)"
@@ -1795,6 +1795,7 @@ if [ "$pins_only" = 0 ]; then
       tabletSnapshot:*) key=tabletSnapshot ;;
       goSnapshot:*) key=goSnapshot ;;
       playwrightSnapshot:*) key=playwrightSnapshot ;;
+      rustSnapshot:*) key=rustSnapshot ;;
       notebookSnapshot:*) key=notebookSnapshot ;;
       # The phone's own kind is gone (it restores the tablet's): a train
       # resumed across that change has nothing to recapture for it.
@@ -1841,6 +1842,9 @@ fi
 # commit is made in a worktree beside the checkout (the kernel sibling
 # ../yurtos-kernel resolves the same), so the caller's checkout and its
 # regenerated pins.json stay as they are.
+# Not Rust's, which is captured by hand for now. Its pin is carried and checked
+# above when present; a dropped one keeps its reminder
+# (keep_uncaptured_reminder).
 snapshot_pin_keys="snapshot tabletSnapshot goSnapshot playwrightSnapshot notebookSnapshot"
 snapshot_pin_kinds="snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright notebookSnapshot:notebook"
 snapshot_wt="" snapshot_dl=""
@@ -1870,6 +1874,14 @@ add_snapshot_worktree() {
     [ ! -e "$root/$installed" ] || ln -s "$root/$installed" "$wt/$installed"
   done
 }
+# keep_uncaptured_reminder PINS: the five are on the branch, so the reminder
+# to capture by hand is left only for a dropped kind this step does not capture
+# and the branch's pins (PINS, their JSON) still lack.
+keep_uncaptured_reminder() {
+  local left
+  left=$(still_dropped "$(step_get snapshot dropped)" "$snapshot_pin_keys" "$1")
+  step_set snapshot dropped "$(jq -n --arg why "$left" 'if $why == "" then null else $why end')"
+}
 capture_snapshots_in_ci() {
   local branch=$1 head pins key missing="" run_id dl wt kind_of
   git -C "$root" fetch -q origin "$branch" || die "cannot fetch $branch from origin"
@@ -1890,8 +1902,7 @@ capture_snapshots_in_ci() {
     trap - EXIT
     snapshot_step_cleanup
     say "the pins on $branch keep all five snapshots: no snapshot capture dispatched"
-    # The reminder to capture by hand no longer applies.
-    step_set snapshot dropped null
+    keep_uncaptured_reminder "$pins"
     return 0
   fi
   say "the pins on $branch lack$missing: capture the snapshots in CI"
@@ -1963,8 +1974,7 @@ README.md's snapshot table regenerated from them."
   fi
   trap - EXIT
   snapshot_step_cleanup
-  # The reminder to capture by hand no longer applies.
-  step_set snapshot dropped null
+  keep_uncaptured_reminder "$pins"
 }
 
 # [4] the pin PR, merged on a yes -- on a checkout with nothing else in it.

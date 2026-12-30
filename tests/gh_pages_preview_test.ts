@@ -383,5 +383,5 @@ Deno.test("a preview publishes the snapshot a desktop Notebook page requires", a
   assertEquals(publishedSnapshotKinds({ ghPagesPreview: true }), ["desktop"]);
   // Production publishes every kind it has.
   assertEquals([...publishedSnapshotKinds({})], Object.keys(RELEASE_KINDS));
-  assertEquals(publishedSnapshotKinds({}).length, 5);
+  assertEquals(publishedSnapshotKinds({}).length, 6);
 });

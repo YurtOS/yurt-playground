@@ -21,9 +21,9 @@ own.
   prompt in about 2 s and Jupyter ready in about 4.5 s on a desktop (measured in
   Chromium; WebKit, Safari's engine, takes about 7 s to Jupyter; see
   [Benchmarks](docs/BENCHMARKS.md)).
-- **First visit.** A desktop browser downloads a 70.3 MB snapshot with Python
+- **First visit.** A desktop browser downloads a 71.8 MB snapshot with Python
   and Jupyter once, plus the kernel (3 MB compressed). A tablet or phone
-  downloads a 52.1 MB snapshot with Python on the home page, plus the kernel. A
+  downloads a 53.5 MB snapshot with Python on the home page, plus the kernel. A
   repeat visit takes them from the browser's cache.
 - **Memory.** A desktop browser's sandbox has almost 2 GiB for its files and the
   kernel, 1 GiB in Safari and in the Suspend notebook. Every file is in the
@@ -41,9 +41,13 @@ own.
   takes about 4 s instead of about 10 minutes, and a repeated one about 2 s
   (measured in headless Chromium). It holds no Python or Jupyter, downloads a
   102.3 MB snapshot once, and is never offered on a phone or tablet.
-- **Rust, on a desktop.** Open `?env=rust`: the sandbox comes with `rustc`,
-  Cargo and a small project that is already built. Like Go's, it downloads its
-  own snapshot once and is not offered on a phone or tablet.
+- **Rust, on a desktop.** `?env=rust`: `rustc`, `cargo` and the linker, with a
+  `~/main.rs` to start from. The first `rustc main.rs && ./main` takes about 8
+  s, a repeated one 4 s, and `cargo new` with its first build 6 s (headless
+  Chromium on a Mac, medians of three). The download is 180.6 MB, and the tab
+  needs about 3 GB of memory while it links, 3.6 GB in `cargo build` (its
+  footprint in Activity Monitor). No Python or Jupyter, and never on a phone or
+  tablet.
 - **Plots.** `pip install matplotlib` works with _Network_ on. The
   suspend/resume notebook has NumPy and matplotlib ready, and a cell that is
   drawing carries on after Suspend and Resume.
@@ -377,8 +381,9 @@ A second kernelspec, _Python 3 (Yurt, suspend/resume)_, runs `ipykernel` on a
 CPython built so the sandbox can be sealed, with NumPy and matplotlib linked in:
 its notebook has Suspend and Resume buttons, and a cell that is printing when
 you suspend carries on at the same line when you resume, from the image in the
-browser's IndexedDB. Like any Jupyter kernel it is inside an event loop: in a
-cell, `await` a coroutine rather than calling `asyncio.run()`.
+browser's IndexedDB. Suspend saves the notebook with its outputs too. Like any
+Jupyter kernel it is inside an event loop: in a cell, `await` a coroutine rather
+than calling `asyncio.run()`.
 
 ## Installing more
 
@@ -425,16 +430,17 @@ playground from your own machine, for yourself or for others, see
 <!-- snapshot-table:start (scripts/snapshot-table.ts) -->
 <!-- deno-fmt-ignore-start -->
 
-Train `playground-2026.12.28-59b754b.2`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
+Train `playground-2026.12.29-7753e7c`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
 
 The desktop's holds the Python set and starts the Notebook, the tablet's, which a phone's home page restores too (the Notebook and JupyterLab there restore the desktop's), the interpreter alone; Go's, which a desktop browser restores when Go is chosen, holds the go package and its standard library already compiled, and no Python. A snapshot is sealed with no process in it, so nothing runs or is imported until a restore starts the shell (and, on a desktop, Jupyter). `deno run -A scripts/verify-snapshots.ts [--files] [--live]` checks each against its kind.
 
 | Kind | Restored by | Release | Download | Kernel memory | RAM to restore (peak) | This Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone | `snapshot-playground-2026.12.28-59b754b.2` | 70.3 MB in 4 parts | 412.1 MiB | ? | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 10 more packages (pkg list); also curl |
-| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.28-59b754b.2` | 52.1 MB in 3 parts | 248.3 MiB | ? | BusyBox shell, Python 3.14.7, 10 more packages (pkg list); also curl; no Jupyter |
-| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.28-59b754b.2-2` | 102.3 MB in 5 parts | 461.8 MiB | ? | BusyBox shell, Go 1.28.0-rc1, 8 more packages (pkg list); also curl; no Python, no Jupyter |
-| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.28-59b754b.2` | 46.0 MB in 3 parts | 194.3 MiB | ? | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone | `snapshot-playground-2026.12.29-7753e7c` | 71.8 MB in 4 parts | 413.8 MiB | 2152 MiB | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 10 more packages (pkg list); also curl |
+| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.29-7753e7c` | 53.5 MB in 3 parts | 250.1 MiB | 1028 MiB | BusyBox shell, Python 3.14.7, 10 more packages (pkg list); also curl; no Jupyter |
+| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.29-7753e7c` | 102.3 MB in 5 parts | 460.6 MiB | 1609 MiB | BusyBox shell, Go 1.28.0-rc1, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.29-7753e7c` | 46.0 MB in 3 parts | 194.4 MiB | 926 MiB | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| rust | desktop browser that chose Rust: `?platform=desktop&env=rust` | `snapshot-rust-playground-2026.12.29-7753e7c` | 180.6 MB in 9 parts | 785.3 MiB | 2316 MiB | BusyBox shell, Rust 1.100.1, 11 more packages (pkg list); also curl; no Python, no Jupyter |
 
 <!-- deno-fmt-ignore-end -->
 <!-- snapshot-table:end -->
@@ -442,10 +448,10 @@ The desktop's holds the Python set and starts the Notebook, the tablet's, which 
 The page picks its platform from the device; `?platform=phone`, `tablet` or
 `desktop` overrides it as far as the device can run it, `?memory=512m` gives a
 phone's home page a smaller kernel than the usual 1 GiB, which leaves room for
-more programs, `?env=go` restores Go's snapshot on a desktop browser (and is
-ignored, with a note, anywhere else), and `?snapshot=0` boots the slim image
-instead of restoring a snapshot. Each download comes with the kernel (13.4 MB as
-a file).
+more programs, `?env=go` restores Go's snapshot on a desktop browser, and
+`?env=rust` Rust's (each is ignored, with a note, anywhere else), and
+`?snapshot=0` boots the slim image instead of restoring a snapshot. Each
+download comes with the kernel (13.4 MB as a file).
 
 The RAM figures above are the higher of two peak renderer RSS measurements
 during a cold and a warm restore, including the page and its workers. Sampling
@@ -479,8 +485,8 @@ Maintainers: releasing, previews and snapshot tooling are in
 
 Yurt's own code (this repository, the kernel, runtime and tooling) is licensed
 under Apache-2.0; see [LICENSE](LICENSE). Most of those repositories are not
-public yet, and this site and the releases ship them as binaries. The guest SDK
-and its runtime libraries, which are linked into programs built for Yurt, are
+public, and this site and the releases ship them as binaries. The guest SDK and
+its runtime libraries, which are linked into programs built for Yurt, are
 MIT-licensed. Third-party software in the images keeps its own license; the
 [third-party licenses and source](https://github.com/YurtOS/yurt-playground/releases?q=gpl-sources-playground&expanded=true)
 releases, one per train, list each component and carry the source of the GPL,

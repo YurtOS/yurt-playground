@@ -211,15 +211,29 @@ Deno.test("CI fetches the pinned kernel wasm and playground image for integratio
   // pin runs scripts/pin-artifacts.ts).
   assertEquals(workflow.includes("deno task pin"), true);
   // One job per scene since #123, so the scene is the matrix value and the
-  // run line is templated; every `tests/<scene>_e2e.ts` must exist.
-  const scenes = workflow.match(/scene: \[([^\]]+)\]/)?.[1]
+  // run line is templated; every `tests/<scene>_e2e.ts` must exist. A scene
+  // `<file>-<part>` is one part of a file, which gets the part as argument.
+  const legs = workflow.match(/scene: \[([^\]]+)\]/)?.[1]
     .split(",").map((s) => s.trim()).filter((s) => s !== "") ?? [];
+  const scenes = legs.map((leg) => leg.split("-")[0]);
   assertEquals(scenes.includes("playground"), true, `scenes: ${scenes}`);
   assertEquals(workflow.includes("SCENE: ${{ matrix.scene }}"), true);
   assertEquals(
-    workflow.includes('deno run --allow-all "tests/${SCENE}_e2e.ts"'),
+    workflow.includes(
+      'IFS=- read -r file part <<< "$SCENE"\n' +
+        '            exec deno run --allow-all "tests/${file}_e2e.ts" ${part:+"$part"}',
+    ),
     true,
   );
+  // A part that no leg names would never run.
+  const parts = (await Deno.readTextFile(
+    new URL("../tests/notebook_snapshot_e2e.ts", import.meta.url),
+  )).match(/^const PARTS = (\[.+\]);$/m)?.[1];
+  assertEquals(
+    legs.filter((leg) => leg.includes("-")),
+    JSON.parse(parts ?? "[]").map((p: string) => `notebook_snapshot-${p}`),
+  );
+  assertEquals(legs.includes("notebook_snapshot"), parts === undefined);
   const testsDir = new URL("../tests", import.meta.url);
   for (const scene of scenes) {
     assertEquals(
@@ -267,11 +281,11 @@ Deno.test("CI fetches the pinned kernel wasm and playground image for integratio
       [];
   assertEquals(mergeTier.length > 0, true, "no MERGE_TIER in ci.yml");
   assertEquals(
-    mergeTier.filter((s) => !scenes.includes(s)),
+    mergeTier.filter((s) => !legs.includes(s)),
     [],
     `MERGE_TIER names scenes the matrix lacks: ${mergeTier}`,
   );
-  assertEquals(scenes.some((s) => !mergeTier.includes(s)), true);
+  assertEquals(legs.some((s) => !mergeTier.includes(s)), true);
   assertEquals(
     workflow.includes(
       "exclude: ${{ fromJSON(needs.checks.outputs.exclude) }}",
@@ -600,6 +614,7 @@ Deno.test("the start screen starts or continues, and the examples have the rest"
       "notebook-simulation-demo",
       "snapshot-demo",
       "env-go",
+      "env-rust",
       "env-playwright",
       "bridge-zip",
       "view-agent",
@@ -610,8 +625,8 @@ Deno.test("the start screen starts or continues, and the examples have the rest"
   // Lab has no terminal, and the suspend notebook is not "this tab, later".
   assertEquals(examples.includes("files and a terminal"), false);
   assertEquals(html.includes("Close the tab and come back"), false);
-  // Go shows once the pins name its snapshot, Playwright in Chromium.
-  for (const id of ["env-go", "env-playwright"]) {
+  // Go and Rust show once the pins name their snapshot, Playwright in Chromium.
+  for (const id of ["env-go", "env-rust", "env-playwright"]) {
     assertEquals(
       new RegExp(`<article[^>]*id="${id}"[^>]*\\bhidden\\b`).test(examples),
       true,
@@ -622,6 +637,7 @@ Deno.test("the start screen starts or continues, and the examples have the rest"
     new URL("../src/page.ts", import.meta.url),
   );
   assertEquals(page.includes("pins?.goSnapshot === undefined"), true);
+  assertEquals(page.includes("pins?.rustSnapshot === undefined"), true);
 });
 
 Deno.test("About opens with privacy, and Install with the command", async () => {

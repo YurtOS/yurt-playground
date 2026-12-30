@@ -8,9 +8,9 @@ was: the request counter it keeps in memory goes on from the checkpoint.
 Everything here uses public downloads only: the `yurtos/yurt` and
 `yurtos/yurt-sdk` images on Docker Hub, and the playground image that
 `yurt pull` fetches from this repository's releases. Every command of the Docker
-path below, up to _Clean up_, was run as written, in this order, on 2026-12-20
+path below, up to _Clean up_, was run as written, in this order, on 2026-12-30
 (UTC), on an Apple Silicon Mac with Docker in colima, and the output shown is
-what it printed (container IDs and the progress of `docker build` and
+what such a run printed (container IDs and the progress of `docker build` and
 `cargo-yurt` left out). The Linux install lines, the Go step without the
 container and `yurt pull` by URL were run as a user with `sudo` in a clean
 Ubuntu 24.04 container, after `apt-get install -y curl sudo`. Your digests,
@@ -44,13 +44,13 @@ yurt pull playground
 ```
 
 ```text
-using the playground image from desktop-playground-2026.12.22-d0a5a6b.2 (this CLI's train), pinned to sha256 b2acf115bcc95844de45e1f51266fde4733ccf61c3c00076a9827a027eb15ee8
-pulling https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.22-d0a5a6b.2/playground.yurtimg
+using the playground image from desktop-playground-2026.12.29-7753e7c (this CLI's train), pinned to sha256 da24451c9fb304b19e021689f94c2c51ef4278484911b9a0b49628961b4fa38c
+pulling https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.29-7753e7c/playground.yurtimg
 /var/lib/yurt/.yurt/images/playground.yurtimg
 compiling node and python3 in the background (log: /var/lib/yurt/.yurt/state/warm.log)
 ```
 
-That is the output of `yurt` `0.1.3+playground.2026.12.22.d0a5a6b.2` (what
+That is the output of `yurt` `0.1.3+playground.2026.12.29.7753e7c` (what
 `yurt --version` prints; the `docker pull` lines make sure your cached `latest`
 is not an older one). `yurt pull playground` takes the playground image of the
 CLI's own train.
