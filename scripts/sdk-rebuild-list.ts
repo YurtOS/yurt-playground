@@ -119,11 +119,11 @@ export async function sdkRebuildList(
   if (before.pieces.size === 0 || after.pieces.size === 0) {
     throw new Error("an SDK directory has no files");
   }
-  const changed = builds(after);
+  const changed = new Map<string, Set<string>>();
+  const next = builds(after);
   for (const [name, old] of builds(before)) {
-    if (changed.get(name)?.symmetricDifference(old).size === 0) {
-      changed.delete(name);
-    }
+    const now = next.get(name);
+    if (now?.symmetricDifference(old).size) changed.set(name, now);
   }
   const names = [];
   for await (const entry of Deno.readDir(packages)) {

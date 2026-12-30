@@ -49,6 +49,7 @@ Deno.test("only packages with a copy of a changed SDK file are named", async () 
     tree({
       "lib/crt1.o": text("crt after"),
       "lib/libc.a": archive({ "kept.o": kept, "changed.o": after }),
+      "lib/libown.a": archive({ "new.o": text("new") }),
       "VERSION": new TextEncoder().encode("66"),
     }),
     tree({
@@ -68,7 +69,7 @@ Deno.test("only packages with a copy of a changed SDK file are named", async () 
       // A changed library without the member that changed.
       "part/usr/lib/libc.a": archive({ "kept.o": kept }),
       "empty/usr/lib/libc.a": archive({}),
-      // Its own build of a library the SDK does not have.
+      // Its own build of a library that only the new SDK has.
       "own/usr/lib/libown.a": archive({ "changed.o": text("older") }),
       // Rebuilt already.
       "done/usr/lib/crt1.o": text("crt after"),
