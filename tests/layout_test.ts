@@ -232,11 +232,11 @@ Deno.test("CI fetches the pinned kernel wasm and playground image for integratio
   const control = /^ {8}(?:id|continue-on-error|if): .*$/gm;
   assertEquals(installs[0].match(control), [
     "        id: install",
-    "        if: contains(matrix.scene, 'webkit')",
+    "        if: matrix.scene == 'webkit'",
     "        continue-on-error: true",
   ]);
   assertEquals(installs[1].match(control), [
-    "        if: contains(matrix.scene, 'webkit') && steps.install.outcome == 'failure'",
+    "        if: matrix.scene == 'webkit' && steps.install.outcome == 'failure'",
   ]);
   const body = (step: string) =>
     step.split("\n").slice(1).filter((line) =>

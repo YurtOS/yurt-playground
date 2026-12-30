@@ -307,7 +307,8 @@ jobs:
   # 2026-09-15). Every leg first spends over a minute on its inputs, so the
   # short scenes share a leg, one after another (scripts/ci-scenes.sh). Keep a
   # shared leg well under the longest single scene (about 9 min in all), so it
-  # never sets the run's time.
+  # never sets the run's time. webkit runs alone: it once ran out of memory
+  # after memory_budget.
   acceptance:
     name: acceptance (${{ matrix.scene }})
     needs: checks
@@ -319,7 +320,7 @@ jobs:
     # cap (5 + 5). The other legs install nothing: they use the runner's
     # Chrome. A cap costs nothing unless something hangs; the slowest scene
     # took 10.0 min in all, and is two legs since.
-    timeout-minutes: ${{ contains(matrix.scene, 'webkit') && 25 || 18 }}
+    timeout-minutes: ${{ matrix.scene == 'webkit' && 25 || 18 }}
     strategy:
       fail-fast: false
       matrix:
@@ -333,7 +334,8 @@ jobs:
           notebook_simulation,
           storage_blocked+snapshot+agent+two_notebooks,
           server_page+terminal_tabs,
-          memory_budget+webkit,
+          memory_budget,
+          webkit,
           slim,
           browser_bridge,
           sandbox_file,
@@ -347,9 +349,9 @@ jobs:
       # does Save/Load's, which saves and loads a sandbox with Jupyter in it
       # (from the image, its Python install alone is minutes). The memory
       # budget scene restores the tablet's, as an iPad does, and the WebKit
-      # scene, in the same leg, restores it in Safari's engine. The other scenes
-      # boot the image and fetch none.
-      YURT_INSTALL_SNAPSHOT: ${{ (matrix.scene == 'jupyterlite' || matrix.scene == 'sandbox_file') && 'snapshot' || contains(matrix.scene, 'memory_budget') && 'tabletSnapshot' || '' }}
+      # scene restores it in Safari's engine. The other scenes boot the image
+      # and fetch none.
+      YURT_INSTALL_SNAPSHOT: ${{ (matrix.scene == 'jupyterlite' || matrix.scene == 'sandbox_file') && 'snapshot' || (matrix.scene == 'memory_budget' || matrix.scene == 'webkit') && 'tabletSnapshot' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -364,6 +366,7 @@ jobs:
       # weekly, so a scene that turns red with no change here may be a new
       # Chrome.
       - name: Google Chrome version
+        if: matrix.scene != 'webkit'
         run: google-chrome --version
       # The `webkit` scene runs JavaScriptCore (#2996's engine) in Playwright's
       # own image, which has WebKit and its system libraries for the pinned
@@ -375,7 +378,7 @@ jobs:
       # at this step's 5 min and is tried once more.
       - name: Install the browser for browser acceptance
         id: install
-        if: contains(matrix.scene, 'webkit')
+        if: matrix.scene == 'webkit'
         continue-on-error: true
         timeout-minutes: 5
         working-directory: playground
@@ -384,7 +387,7 @@ jobs:
           version=$(jq -r .imports.playwright deno.json)
           docker pull -q "mcr.microsoft.com/playwright:v${version#npm:playwright@}-noble"
       - name: Install the browser for browser acceptance (retry)
-        if: contains(matrix.scene, 'webkit') && steps.install.outcome == 'failure'
+        if: matrix.scene == 'webkit' && steps.install.outcome == 'failure'
         timeout-minutes: 5
         working-directory: playground
         # The same script as the step above.
