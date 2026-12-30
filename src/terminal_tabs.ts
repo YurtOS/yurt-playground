@@ -206,22 +206,26 @@ export function mountTerminalTabs(options: {
     drop(tab);
   };
 
+  /** A tab for the shell `id`, shown so that it is measured as it will be. */
+  const openTab = (id: number): Tab => {
+    nextId = Math.max(nextId, id + 1);
+    const panel = document.createElement("div");
+    panel.id = `term-${id}`;
+    panel.className = "term-panel";
+    shown.panel.hidden = true;
+    wrap.append(panel);
+    return add(id, panel);
+  };
+
   plus.addEventListener("click", () => {
     const refusal = newTerminalRefusal({ ready, open: tabs.length, max });
     if (refusal !== undefined) {
       note.textContent = refusal;
       return;
     }
-    const id = nextId++;
-    const panel = document.createElement("div");
-    panel.id = `term-${id}`;
-    panel.className = "term-panel";
-    // Out of the way first, so the new one is measured as it will show.
-    shown.panel.hidden = true;
-    wrap.append(panel);
-    const tab = add(id, panel);
+    const tab = openTab(nextId);
     const { rows, cols } = tab.term;
-    post({ type: "terminal-open", term: id, rows, cols });
+    post({ type: "terminal-open", term: tab.id, rows, cols });
     show(tab);
     tab.term.focus();
   });
@@ -248,6 +252,13 @@ export function mountTerminalTabs(options: {
     first,
     /** The worker's word on its terminals; true when it was one. */
     handle(msg: TerminalFromWorker): void {
+      if (msg.type === "terminal-restored") {
+        const tab = openTab(msg.term);
+        const { rows, cols } = tab.term;
+        post({ type: "resize", term: tab.id, rows, cols });
+        show(msg.active ? tab : shown);
+        return;
+      }
       const tab = tabs.find(({ id }) => id === (msg.term ?? FIRST_TERMINAL));
       if (tab === undefined) return;
       if (msg.type === "out") {

@@ -1,8 +1,8 @@
 /**
  * Save sandbox and Load sandbox (yurt-playground#8), end to end: a file
  * made in the shell is saved with the sandbox, deleted, and back after
- * the downloaded zip is loaded -- in a new shell on the terminal and in a
- * Jupyter cell; a cell still running when Save seals ends at once. Only a
+ * the downloaded zip is loaded -- with the shell, its variables and Jupyter's
+ * as they were; a cell running at the Save runs on, there and here. Only a
  * file this browser saved loads (yurtos-kernel#5021): an unsigned one, one
  * edited after it was saved (its manifest or its memory), and the same
  * file in another browser profile are each refused, as are a stale, a
@@ -30,6 +30,7 @@ import {
   sandboxFileOk,
 } from "../src/sandbox_file.ts";
 import { manifestSigningBytes } from "../src/sandbox_snapshot.ts";
+import { FORMAT } from "../src/snapshot_pin.ts";
 import { sha256Hex } from "../src/integrity.ts";
 import { SAVE_KEY_DB, SAVE_KEY_ID, SAVE_KEY_STORE } from "../src/save_key.ts";
 
@@ -203,63 +204,32 @@ if (import.meta.main) {
     // A file in the shell, and a variable only this shell has.
     await shell(page, "echo kept-8 > ~/kept.txt; X=old-shell");
 
-    // A cell that would run for minutes: Save stops its kernel, and the
-    // cell must end then, not at its own timeout.
+    // A cell that runs through Save, and ends as it would have.
     await page.getByTestId("notebook-input").fill(
-      "import time; time.sleep(600)",
+      "import time\nfor n in range(60): time.sleep(0.5)\nprint(f'ended at {n}')",
     );
     await page.getByTestId("notebook-execute").click();
 
-    // Save: the download, and the session back with the file.
+    // Save: the download, with the machine running all along.
     const downloaded = page.waitForEvent("download", { timeout: BOOT_MS });
-    const saveStarted = Date.now();
-    // Every status and control change while Save runs, with its time.
     await page.evaluate(() => {
-      type Seen = { at: number; status: string; off: boolean[] };
-      const seen: Seen[] = [];
-      (globalThis as { __saveSeen?: Seen[] }).__saveSeen = seen;
-      const buttons = ["export-home", "upload-files"].map((id) =>
-        document.getElementById(id) as HTMLButtonElement
-      );
-      const look = () =>
-        seen.push({
-          at: Date.now(),
-          status: document.documentElement.dataset.yurtStatus ?? "",
-          off: buttons.map((button) => button.disabled),
-        });
-      // When the page had the file, in the page's own clock. Both hooks
-      // come off once read (__saveUnhook).
-      const log = console.log;
-      console.log = (...args: unknown[]) => {
-        if (String(args[0]).startsWith("[sandbox] saved ")) {
-          seen.push({ at: Date.now(), status: "<file>", off: [] });
-        }
-        log(...args);
-      };
-      const watch = new MutationObserver(look);
-      watch.observe(document.documentElement, {
+      const seen: string[] = [];
+      (globalThis as { __saveSeen?: string[] }).__saveSeen = seen;
+      new MutationObserver(() =>
+        seen.push(document.documentElement.dataset.yurtStatus ?? "")
+      ).observe(document.documentElement, {
         attributes: true,
         attributeFilter: ["data-yurt-status"],
       });
-      (globalThis as { __saveUnhook?: () => void }).__saveUnhook = () => {
-        watch.disconnect();
-        console.log = log;
-      };
-      for (const button of buttons) {
-        watch.observe(button, {
-          attributes: true,
-          attributeFilter: ["disabled"],
-        });
-      }
     });
     const cellEnded = page.waitForFunction(
       () =>
-        /the machine was replaced/.test(
+        /ended at 59/.test(
           document.querySelector("[data-testid=notebook-output]")
             ?.textContent ?? "",
         ),
       undefined,
-      { timeout: 60_000 },
+      { timeout: 90_000 },
     );
     const saved = await sandboxFile(
       page,
@@ -268,46 +238,19 @@ if (import.meta.main) {
     if (!sandboxFileOk(saved)) {
       throw new Error(`save failed: ${JSON.stringify(saved)}`);
     }
-    await cellEnded;
-    // The sandbox is said to be going from the seal on, before its file;
-    // nothing that needs it can be used until it runs again.
-    const saveSeen = await page.evaluate(() => {
-      (globalThis as { __saveUnhook?: () => void }).__saveUnhook?.();
-      return (globalThis as {
-        __saveSeen?: { at: number; status: string; off: boolean[] }[];
-      }).__saveSeen ?? [];
-    });
-    const left = saveSeen.findIndex((entry) =>
-      entry.status !== "running" && entry.status !== "<file>"
+    const statuses = await page.evaluate(() =>
+      (globalThis as { __saveSeen?: string[] }).__saveSeen!
     );
-    const file = saveSeen.findIndex((entry) => entry.status === "<file>");
-    if (left < 0 || file < 0 || left > file) {
-      throw new Error(
-        `Save: the status left "running" only after the file: ${
-          JSON.stringify(saveSeen)
-        }`,
-      );
-    }
-    const usable = saveSeen.filter((entry) =>
-      entry.status !== "running" && entry.status !== "<file>" &&
-      entry.off.includes(false)
-    );
-    if (usable.length !== 0) {
-      throw new Error(
-        `Save: Download home or Upload usable while not running: ${
-          JSON.stringify(usable)
-        }`,
-      );
+    if (statuses.some((status) => status !== "running")) {
+      throw new Error(`the machine was not running all along: ${statuses}`);
     }
     const download = await downloaded;
     const zip = join(dir, download.suggestedFilename());
     await download.saveAs(zip);
-    await notebookReady(page, "after save");
-    const saveMs = Date.now() - saveStarted;
+    await cellEnded;
     const size = (await Deno.stat(zip)).size;
     console.log(
-      `${engine}: save ${saved.ms} ms in the worker, ${saveMs} ms to Jupyter ready again; ` +
-        `${download.suggestedFilename()} ${size} bytes`,
+      `${engine}: save ${saved.ms} ms; ${download.suggestedFilename()} ${size} bytes`,
     );
     if (!(await shell(page, "cat ~/kept.txt")).includes("kept-8")) {
       throw new Error("the file is gone after Save");
@@ -319,11 +262,15 @@ if (import.meta.main) {
     // Refused, each before anything changes.
     const manifest = await manifestOf(zip);
     const built = manifest.builtFrom as Record<string, unknown>;
-    const { executor: _executor, ...noExecutor } = manifest;
+    const { executor: _executor, live: _live, ...noPrograms } = manifest;
     /** The memory a crafted file carries: zeros, the size the kernel
      * starts with (no executor scratch then lies outside it). */
     const zeros = new Uint8Array(84 * 65536);
-    const base = { ...noExecutor, memoryBytes: zeros.byteLength };
+    const base = {
+      ...noPrograms,
+      format: FORMAT,
+      memoryBytes: zeros.byteLength,
+    };
     const signedZeros = await signInPage(page, base, zeros);
     const editedMemory = zeros.slice();
     editedMemory[65536] = 1;
@@ -462,12 +409,13 @@ if (import.meta.main) {
     if (!screen.includes("kept-8")) {
       throw new Error(`the file is not back after Load:\n${screen}`);
     }
-    // A new shell on the terminal: neither variable survives.
-    if (!screen.includes("[][]")) {
-      throw new Error(`Load did not start a new shell:\n${screen}`);
+    // The shell of the save: what it was told afterwards is gone.
+    if (!screen.includes("[old-shell][]")) {
+      throw new Error(`Load did not bring the shell back:\n${screen}`);
     }
+    // And its Python: the cell goes on from the save, then this one runs.
     await page.getByTestId("notebook-input").fill(
-      "print(open('/home/user/kept.txt').read().strip())",
+      "print(open('/home/user/kept.txt').read().strip(), n)",
     );
     await page.getByTestId("notebook-execute").click();
     await page.waitForFunction(
@@ -475,7 +423,7 @@ if (import.meta.main) {
         const text = document.querySelector("[data-testid=notebook-output]")
           ?.textContent ?? "";
         if (/Error|Traceback/.test(text)) throw new Error(text);
-        return text.includes("kept-8");
+        return text.includes("kept-8 59");
       },
       undefined,
       { timeout: 120_000 },
@@ -567,7 +515,7 @@ if (import.meta.main) {
       }
     }
     console.log(
-      `${engine}: PASS (save ${saveMs} ms, load ${loadMs} ms, total ${
+      `${engine}: PASS (save ${saved.ms} ms, load ${loadMs} ms, total ${
         Date.now() - started
       } ms)`,
     );

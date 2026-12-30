@@ -17,7 +17,9 @@
  * - with a store, `store`, deflated: the store's export, as the log of
  *   the kernel barrier's sink calls (src/store_log.ts: each content
  *   file, the active journal, `meta` last; holes stay holes);
- * - `kernel-memory`, deflated.
+ * - `kernel-memory`, deflated;
+ * - in a saved machine with running programs, their parts
+ *   (src/sandbox_live.ts).
  * Without a root store the kernel's memory holds the whole filesystem
  * (its ramfs) and the zip holds no store; with one, the memory is only a
  * cache, and a restore writes the store into a fresh one first.
@@ -45,6 +47,19 @@ import {
   type PageSeal,
   type StoreRestoreTarget,
 } from "./root_store.ts";
+import {
+  decodeLive,
+  encodeLive,
+  LIVE_FORMAT,
+  type LiveManifest,
+  liveManifest,
+  type LiveState,
+  partName,
+  partsBytes,
+  processesRefusal,
+  runningRefusal,
+  type SavedTerminals,
+} from "./sandbox_live.ts";
 import {
   buildMismatch,
   FORMAT,
@@ -91,7 +106,13 @@ type Manifest = Omit<SandboxSealImage, "kernelMemory" | "processes"> & {
   /** A saved sandbox's: this browser's HMAC-SHA-256 of
    * {@link manifestSigningBytes} (src/save_key.ts), as hex. */
   signature?: string;
+  /** A saved sandbox's running programs, in one of format
+   * {@link LIVE_FORMAT}. */
+  live?: LiveManifest;
 };
+
+/** A decoded seal, with the terminals its file names. */
+export type LoadedSeal = SandboxSealImage & { terminals?: SavedTerminals };
 
 /** The manifest's JSON: a bigint as `{"$bigint": decimal}`, bytes (the
  * seal's `kernelBuildDigest`) as `{"$bytes": lowercase hex}`. */
@@ -260,24 +281,35 @@ export function manifestSigningBytes(
   );
 }
 
-/** The snapshot zip for `image`, a seal with no process in it: with its
+/** The snapshot zip for `image`, a seal with no process unless signed: with its
  * root store's files when it was taken with them. With `sign` (a saved
  * sandbox, src/sandbox_file.ts), the manifest also holds the memory's
- * sha256 and `sign`'s signature of {@link manifestSigningBytes}. */
+ * sha256 and `sign`'s signature of {@link manifestSigningBytes}, and the
+ * seal may hold processes, whose terminals the file then names too. */
 export async function encodeSandboxSnapshot(
   image: PageSeal,
   builtFrom: BuiltFrom,
   contents?: SnapshotContents,
   sign?: (bytes: Uint8Array<ArrayBuffer>) => Promise<string>,
+  /** Its programs must load on a phone or tablet. */
+  smallDevice = false,
 ): Promise<Blob> {
-  if (image.processes.length !== 0) {
+  const { terminals } = image as LoadedSeal;
+  const running = image.processes.length !== 0;
+  if (running && sign === undefined) {
     throw new Error(
       `a sandbox snapshot holds no process; this seal has ${image.processes.length}`,
     );
   }
+  if (running || terminals !== undefined) {
+    const why = runningRefusal(image, terminals);
+    if (why !== undefined) {
+      throw new Error(`this machine cannot be saved: ${why}`);
+    }
+  }
   // Before anything is encoded: as text, shared memory takes many times its
   // size, enough to end the tab.
-  const shared = image.sharedBackings.reduce(
+  const shared = running ? 0 : image.sharedBackings.reduce(
     (sum, { bytes }) => sum + bytes.byteLength,
     0,
   );
@@ -290,10 +322,32 @@ export async function encodeSandboxSnapshot(
       } KiB a sandbox snapshot takes`,
     );
   }
-  const { kernelMemory, processes: _processes, rootStore, ...rest } = image;
+  const {
+    kernelMemory,
+    processes,
+    rootStore,
+    terminals: _loadedWith,
+    ...rest
+  } = image as PageSeal & LoadedSeal;
+  const { hostWaits, sharedBackings, tcpReceive } = rest;
+  const live = running
+    ? await encodeLive(
+      { processes, hostWaits, sharedBackings, tcpReceive } satisfies LiveState,
+      sha256Sliced,
+    )
+    : undefined;
+  const tooBig = live &&
+    processesRefusal(partsBytes(live.parts), smallDevice);
+  if (tooBig !== undefined) {
+    throw new Error(`this machine cannot be saved: ${tooBig}`);
+  }
   const manifest: Manifest = {
     ...rest,
-    format: FORMAT,
+    // The fields `live` holds instead.
+    ...(live === undefined
+      ? {}
+      : { hostWaits: [], sharedBackings: [], tcpReceive: [] }),
+    format: live === undefined ? FORMAT : LIVE_FORMAT,
     builtFrom,
     memoryBytes: kernelMemory.byteLength,
     ...(contents === undefined ? {} : { contents }),
@@ -304,6 +358,13 @@ export async function encodeSandboxSnapshot(
         bytes: rootStore.bytes,
         pieceBytes: rootStore.pieceBytes,
         lower: rootStore.lower,
+      },
+    }),
+    ...(live === undefined ? {} : {
+      live: {
+        state: live.state,
+        parts: live.parts.map(({ bytes, sha256 }) => ({ bytes, sha256 })),
+        ...(terminals === undefined ? {} : { terminals }),
       },
     }),
   };
@@ -329,6 +390,11 @@ export async function encodeSandboxSnapshot(
       ? []
       : [{ name: STORE, bytes: rootStore.log, deflate: true }]),
     { name: MEMORY, bytes: kernelMemory, deflate: true },
+    ...(live?.parts ?? []).map(({ data }, at) => ({
+      name: partName(at),
+      bytes: data,
+      deflate: true,
+    })),
   ]);
 }
 
@@ -363,15 +429,23 @@ function manifestStore(raw: unknown): ManifestStore {
 }
 
 /** Why a manifest is not one this page restores under `expected`:
- * another format, a store where the kernel has none or none where it has
+ * another format (running programs, unless `live` takes them), a store where the kernel has none or none where it has
  * one (`rootStore`; undefined takes either), a malformed store, or
  * another build. */
 function manifestMismatch(
   manifest: Partial<Manifest>,
   expected: SnapshotIdentity | BuiltFrom,
   rootStore: boolean | undefined,
+  live = false,
 ): string | undefined {
-  const refused = formatRefusal(manifest.format) ??
+  const running = live && manifest.format === LIVE_FORMAT;
+  if (!running && manifest.live !== undefined) {
+    return `sandbox snapshot ${
+      formatRefusal(manifest.format) ??
+        `is format ${FORMAT} and holds running programs`
+    }`;
+  }
+  const refused = (running ? undefined : formatRefusal(manifest.format)) ??
     sealVersionRefusal(manifest as Record<string, unknown>) ??
     storeRefusal(manifest.store !== undefined, rootStore);
   if (refused !== undefined) return `sandbox snapshot ${refused}`;
@@ -379,6 +453,13 @@ function manifestMismatch(
     !Number.isInteger(manifest.memoryBytes) || manifest.memoryBytes! < 0
   ) {
     return "sandbox snapshot manifest names no memoryBytes";
+  }
+  if (running) {
+    try {
+      manifest.live = liveManifest(manifest.live);
+    } catch (error) {
+      return (error as Error).message;
+    }
   }
   if (manifest.store !== undefined) {
     try {
@@ -543,20 +624,22 @@ export async function decodeSandboxSnapshot(
   onHeader?: (builtFrom: BuiltFrom) => void,
   /** Awaited after the manifest is accepted and before the store or the
    * memory is written: a check that may still refuse the snapshot (the
-   * live index's) refuses it before the ~250-545 MiB exist. */
-  beforeAllocate?: (memoryBytes: number) => Promise<void>,
+   * live index's) refuses it before the ~250-545 MiB exist.
+   * `processBytes`: what its running programs take besides. */
+  beforeAllocate?: (memoryBytes: number, processBytes: number) => Promise<void>,
   root: StoreRestore | boolean | "either" = false,
   /** Check every entry's CRC-32 too: the release tools' full check, whose
    * file no pinned hash covers yet. */
   checkCrc = false,
   /** Awaited with the manifest as read, before any other check of it: a
    * saved sandbox's signature (src/sandbox_file.ts), which refuses the
-   * file before anything in it is believed. */
+   * file before anything in it is believed. Only with it is a file with
+   * running programs taken. */
   verifyManifest?: (manifest: Record<string, unknown>) => Promise<void>,
   /** Given each piece of the kernel memory as it is read, in order: a
    * saved sandbox's digest, made without a second pass or a copy. */
   onMemory?: (chunk: Uint8Array) => void,
-): Promise<SandboxSealImage> {
+): Promise<LoadedSeal> {
   const store = typeof root === "object" ? root : undefined;
   // A reader, not `for await`: WebKit's ReadableStream is not async-iterable.
   const reader = body.getReader();
@@ -568,6 +651,7 @@ export async function decodeSandboxSnapshot(
       manifest,
       expected,
       root === "either" ? undefined : root !== false,
+      verifyManifest !== undefined,
     );
     if (why !== undefined) throw new SnapshotMismatch(why);
     if (store !== undefined) {
@@ -588,7 +672,10 @@ export async function decodeSandboxSnapshot(
       }
     }
     onHeader?.(manifest.builtFrom!);
-    await beforeAllocate?.(manifest.memoryBytes!);
+    await beforeAllocate?.(
+      manifest.memoryBytes!,
+      partsBytes(manifest.live?.parts ?? []),
+    );
     let log: StoreLogReader | undefined;
     if (manifest.store !== undefined) {
       if (store !== undefined) {
@@ -610,6 +697,7 @@ export async function decodeSandboxSnapshot(
       store: _store,
       memorySha256: _memorySha256,
       signature: _signature,
+      live,
       ...seal
     } = manifest as Manifest;
     const entry = await expectEntry(zip, MEMORY, memoryBytes);
@@ -618,8 +706,32 @@ export async function decodeSandboxSnapshot(
       memory.set(chunk, offset);
       onMemory?.(chunk);
     });
+    const parts: Uint8Array<ArrayBuffer>[] = [];
+    if (live !== undefined) {
+      const hash = await memoryHasher();
+      for (const [at, { bytes, sha256 }] of live.parts.entries()) {
+        const name = partName(at);
+        const entry = await expectEntry(zip, name, bytes);
+        const part = new Uint8Array(bytes);
+        hash.init();
+        await zip.read(entry, (chunk, offset) => {
+          part.set(chunk, offset);
+          hash.update(chunk);
+        });
+        if (hash.digest("hex") !== sha256) {
+          throw new Error(
+            `sandbox snapshot's ${name} is not the one its manifest names`,
+          );
+        }
+        parts.push(part);
+      }
+    }
     if (await zip.next() !== undefined) {
-      throw new Error("sandbox snapshot holds an entry after the memory");
+      throw new Error(
+        `sandbox snapshot holds an entry after ${
+          parts.length === 0 ? "the memory" : "its last part"
+        }`,
+      );
     }
     await zip.finish();
     if (store !== undefined) {
@@ -633,7 +745,22 @@ export async function decodeSandboxSnapshot(
         throw new SnapshotMismatch(`restoring the snapshot's store: ${why}`);
       }
     }
-    return { ...seal, kernelMemory: memory, processes: [] };
+    if (live === undefined) {
+      return { ...seal, kernelMemory: memory, processes: [] };
+    }
+    const image = {
+      ...seal,
+      ...decodeLive(live.state, (at) => parts[at]) as LiveState,
+      kernelMemory: memory,
+    };
+    // The fields `live` held, as the manifest's own were checked.
+    const malformed = sealVersionRefusal(image);
+    if (malformed !== undefined) {
+      throw new SnapshotMismatch(`sandbox snapshot ${malformed}`);
+    }
+    return live.terminals === undefined
+      ? image
+      : { ...image, terminals: live.terminals };
   } catch (error) {
     // Whatever is still downloading stops: the source is cancelled.
     await reader.cancel(error).catch(() => {});

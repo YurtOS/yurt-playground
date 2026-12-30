@@ -93,11 +93,11 @@ What you can use today.
   ([2026.10.20](https://yurtos.github.io/yurt-playground/#playground-2026.10.20-22366ef)).
 - **"Download home"** saves your home directory from the browser sandbox to your
   device.
-- **Save, and continue next time.** _Save_ keeps the machine in the browser, and
-  the start screen offers _Continue_. Under _More_, _Save to a file_ writes the
-  sandbox's files and installed packages to a file on your device; _Open a saved
-  file_ brings them back, in place of the running sandbox, in the browser and on
-  the playground release that saved the file
+- **Save, and continue next time.** _Save_ keeps the machine in the browser,
+  running programs included, and the start screen offers _Continue_. Under
+  _More_, _Save to a file_ writes the same machine to a file on your device;
+  _Open a saved file_ brings it back, in place of the running sandbox, in the
+  browser and on the playground release that saved the file
   ([2026.11.24](https://yurtos.github.io/yurt-playground/#playground-2026.11.24-d1b6f29)).
 - **Kernel fixes in most trains**, such as the one of
   [2026.12.10](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a)

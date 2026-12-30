@@ -79,6 +79,7 @@ import {
   checkPythonSet,
   decodeSandboxSnapshot,
   fetchVerifiedSnapshot,
+  type LoadedSeal,
   pinnedPartDigests,
   pinnedSnapshot,
   type SnapshotKind,
@@ -93,6 +94,7 @@ import {
   type StoreIdentity,
   type StoreRestoreTarget,
 } from "./root_store.ts";
+import { type SavedTerminals, SCREEN_MAX } from "./sandbox_live.ts";
 import { FIRST_TERMINAL } from "./terminals.ts";
 import { KILL_GRACE_MS, type Spawner, type WaitStatus } from "./executions.ts";
 import {
@@ -130,9 +132,13 @@ export type PlaygroundEnv = {
    * src/sandbox_file.ts), checked already: restored instead of anything
    * else, and a restore that fails fails the boot rather than booting
    * anything in its place. */
-  sealImage?: () => SandboxSealImage | undefined;
-  /** Whether that seal is a Save's: the same machine goes on. */
-  sealSaved?: () => boolean;
+  sealImage?: () => LoadedSeal | undefined;
+  /** The page's terminal for one that a restored machine had open beside the
+   * first; `closed` is told when it ends. */
+  restoredTerminal?: (
+    id: number,
+    active: boolean,
+  ) => { term: PlaygroundTerm; closed: () => void };
   /** Fail rather than boot the image when the snapshot cannot be restored. */
   snapshotRequired?: boolean;
   /** What the page runs as (src/device.ts): a phone's kernel takes the
@@ -242,6 +248,9 @@ export type PlaygroundSession = {
    * sandbox: what `?snapshot=capture` ships (src/sandbox_snapshot.ts). The
    * session is over afterwards. */
   seal?: () => Promise<PageSeal>;
+  /** Seal the sandbox with its programs and terminals. It runs on, also when
+   * this throws because one of them cannot be sealed. */
+  save?: () => Promise<LoadedSeal>;
   /** The shells on the page's terminals: the first one is the boot's, and
    * more can run beside it. Absent on the desktop app's page. */
   terminals?: {
@@ -663,13 +672,23 @@ export async function bootPlayground(
    * again, as a fresh sandbox after a stalled install). */
   /** `restored`: the kernel already holds the image (a restore, or a
    * boot over the image's chunks), so nothing is staged. */
-  const start = async (mk: KernelHostInterface, restored: boolean) => {
+  const start = async (
+    mk: KernelHostInterface,
+    restored: boolean,
+    programs?: RestoredPrograms,
+  ) => {
     const stopWatchingRefusals = watchGuestMemoryRefusals(
       mk,
       () => env.memoryRefused?.(),
     );
     try {
-      return await startPlayground(env, mk, stopWatchingRefusals, restored);
+      return await startPlayground(
+        env,
+        mk,
+        stopWatchingRefusals,
+        restored,
+        programs,
+      );
     } catch (error) {
       stopWatchingRefusals();
       try {
@@ -681,7 +700,9 @@ export async function bootPlayground(
     }
   };
   const fromSeal = await restoreSealImage(env, loaded);
-  if (fromSeal !== undefined) return await start(fromSeal, true);
+  if (fromSeal !== undefined) {
+    return await start(fromSeal.host, true, fromSeal.programs);
+  }
   const saved = await env.savedSession?.().catch(() => undefined);
   if (saved !== undefined) {
     // A kernel that does not load fails the boot, not the saved session.
@@ -857,6 +878,45 @@ export async function snapshotOrBoot<K>(
   }
 }
 
+type RestoredProcess = Awaited<
+  ReturnType<typeof KernelHostInterface.restore>
+>["processes"][number];
+
+/** The programs of a restored machine: not running yet, and the terminals
+ * their shells are on. */
+type RestoredPrograms = {
+  processes: RestoredProcess[];
+  terminals?: SavedTerminals;
+};
+
+/** The one refusal of a seal that waiting does not end
+ * (yurtos-kernel#2225), and what to do about it. */
+const LOADED_LIBRARY = /dlopen'ed module/;
+const LOADED_LIBRARY_WHY =
+  "a program has loaded compiled packages, such as pandas or matplotlib, " +
+  "and cannot be saved while it runs; restart Python, or end that program";
+
+/** How long a save waits for a moment when the kernel can seal: a program
+ * that is starting, or a call that must finish first. */
+const SAVE_WAIT_MS = 5_000;
+
+/** The kernel waited that long for a program to make a call; the others stood
+ * still meanwhile. */
+const SEAL_TIMED_OUT = /seal timed out/;
+const BUSY_WHY =
+  "a program did not pause, probably because it is busy computing; try again when it is done";
+
+/** Close what the page itself had open in the saved machine's network: its
+ * relay's and DNS server's sockets, which nothing serves in this one. Before
+ * they are started again, on the same ports. */
+function closePageSockets(mk: KernelHostInterface): void {
+  for (let fd = 0; fd < 1024; fd++) {
+    const request = new Uint8Array(4);
+    new DataView(request.buffer).setUint32(0, fd, true);
+    mk.kernelSyscall(METHOD.SYS_SOCKET_CLOSE, KERNEL_PID, request, 0);
+  }
+}
+
 /** The kernel over Save's or Load's seal (`env.sealImage`), or undefined
  * when there is none. Apart from {@link bootPlayground} so that nothing
  * holds the image once the kernel has its copy, while the shell and
@@ -864,13 +924,14 @@ export async function snapshotOrBoot<K>(
 async function restoreSealImage(
   env: PlaygroundEnv,
   loaded: Promise<{ kernel: Uint8Array }>,
-): Promise<KernelHostInterface | undefined> {
+): Promise<
+  { host: KernelHostInterface; programs: RestoredPrograms } | undefined
+> {
   const image = env.sealImage?.();
   if (image === undefined) return undefined;
+  const { terminals } = image;
   const { kernel } = await loaded;
-  env.show(
-    env.sealSaved?.() ? "resuming the machine" : "restoring the machine",
-  );
+  env.show("restoring the machine");
   const started = performance.now();
   // The same host state as every other restore: the tab's platform and
   // memory plan, and the network's TCP backend (else a loaded sandbox
@@ -883,14 +944,13 @@ async function restoreSealImage(
     env.fullKernelMemory,
     env.network,
   );
-  if (restored.processes.length !== 0) {
-    restored.host.dispose();
-    throw new Error("a saved sandbox must hold no process");
-  }
   console.log(
     `[sandbox] restored in ${Math.round(performance.now() - started)} ms`,
   );
-  return restored.host;
+  return {
+    host: restored.host,
+    programs: { processes: restored.processes, terminals },
+  };
 }
 
 /** A kernel over a sealed sandbox with no process in it: its filesystem is
@@ -1163,6 +1223,47 @@ export async function prepareSeal(deps: {
  * not sealed, as a restore of one cannot reach its lower again yet
  * (yurtos-kernel#5615). */
 const overChunks = new WeakSet<KernelHostInterface>();
+const OVER_CHUNKS_WHY =
+  "cannot seal a sandbox booted over the image's chunks (?snapshot=0) yet";
+
+/** A terminal the session is on: its shell, and the session's hold on it. */
+type AttachedTerminal = OpenTerminal & {
+  end(): void;
+  /** The end of what it has shown. */
+  screen(): Uint8Array;
+  /** Stop reading its pty, and read on. */
+  pause(): void;
+  resume(): void;
+};
+
+/** The last `max` bytes pushed. */
+export function lastBytes(max: number) {
+  let kept = new Uint8Array();
+  return {
+    push(bytes: Uint8Array) {
+      const both = new Uint8Array(kept.length + bytes.length);
+      both.set(kept);
+      both.set(bytes, kept.length);
+      kept = both.slice(-max);
+    },
+    read: () => kept,
+  };
+}
+
+/** `screen` without the questions a program asked its terminal (its cursor,
+ * its kind, a mode, a colour): shown again, the terminal would answer them again, as typing. */
+export function withoutQueries(screen: Uint8Array): Uint8Array {
+  const queries =
+    // deno-lint-ignore no-control-regex
+    /\x1b(?:\[[?>=]?[\d;]*(?:[cn]|\$p)|\][\d;]*\?(?:\x07|\x1b\\))/g;
+  return bytesOf(textOf(screen).replace(queries, ""));
+}
+
+/** Bytes as text of one character each, as btoa and atob take them. */
+const textOf = (bytes: Uint8Array) =>
+  Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
+const bytesOf = (text: string) =>
+  Uint8Array.from(text, (char) => char.charCodeAt(0));
 
 /** The rest of {@link bootPlayground}, on its loaded (or restored) kernel. */
 async function startPlayground(
@@ -1170,10 +1271,12 @@ async function startPlayground(
   mk: Awaited<ReturnType<typeof loadPlaygroundKernel>>,
   stopWatchingRefusals: () => void,
   restored: boolean,
+  programs?: RestoredPrograms,
 ): Promise<PlaygroundSession> {
   // The page writes into the guest as the kernel's process: root, whichever
   // way this kernel got its image.
   setPidCredentials(mk, KERNEL_PID, 0, 0);
+  if (programs !== undefined) closePageSockets(mk);
   let sh: Uint8Array | undefined;
   if (restored) {
     sh = readGuestFile(mk, "/bin/sh", 64 * 1024 * 1024);
@@ -1236,6 +1339,7 @@ async function startPlayground(
       sh,
       relay,
       reached === true,
+      programs,
     );
   } catch (error) {
     relay?.stop();
@@ -1364,6 +1468,7 @@ async function startShell(
   shell: Uint8Array,
   relay: PkgRelay | undefined,
   relayed: boolean,
+  programs?: RestoredPrograms,
 ): Promise<PlaygroundSession> {
   /** The relay serves the image's pkg: it listens, and the configuration
    * points there. Not once a seal or dispose has stopped it. */
@@ -1385,6 +1490,8 @@ async function startShell(
   /** Spawns that have begun and not yet returned: a seal waits for them,
    * so no process it has not seen can start under it. */
   let spawning = 0;
+  /** A save is under way: what the page would start waits for its end. */
+  let saving: Promise<void> | undefined;
   /** Per group leader the page SIGKILLed, the wait for the rest of its
    * group to die (`signal` below): the leader's reap waits for it. */
   const groupKills = new Map<number, Promise<void>>();
@@ -1395,6 +1502,7 @@ async function startShell(
     argv: string[],
     { ownGroup = true, vars = DEFAULT_ENV } = {},
   ) => {
+    while (saving !== undefined) await saving;
     if (disposed) throw new Error("the sandbox is disposed");
     spawning++;
     try {
@@ -1437,6 +1545,9 @@ async function startShell(
     if (Number(chdirRc) !== 0) {
       throw new Error(`chdir ${LOGIN_HOME} failed: rc=${chdirRc}`);
     }
+    return reapedAtExit(process);
+  };
+  const reapedAtExit = <P extends RestoredProcess>(process: P) => {
     // Reap it at its exit: the host is its parent, so nothing in the guest
     // waits for it, and until the host does it stays in the process table
     // as a zombie (yurt-playground#148, yurtos-kernel#2813). Its output is
@@ -1507,8 +1618,11 @@ async function startShell(
     return remark;
   };
   sayRemark();
-  // A Save goes on with the machine this terminal greeted already.
-  if (!env.sealSaved?.()) {
+  // Its shell runs already, and was greeted when it started.
+  const firstShell = programs?.terminals?.open.find(({ id }) =>
+    id === FIRST_TERMINAL
+  );
+  if (firstShell === undefined) {
     env.term.write(
       `\x1b[2m${
         terminalGreeting(releasesIn(mk), relayServes, {
@@ -1519,7 +1633,7 @@ async function startShell(
   }
   env.show("starting ash");
   /** The open terminals, in the order of their tabs, and the one shown. */
-  const terminals = new Map<number, OpenTerminal & { end(): void }>();
+  const terminals = new Map<number, AttachedTerminal>();
   let activeTerminal = FIRST_TERMINAL;
   const listTerminals = () => ({
     open: [...terminals.values()].map(({ id, pid, pty }) => ({ id, pid, pty })),
@@ -1531,16 +1645,24 @@ async function startShell(
   const encoder = new TextEncoder();
 
   /** Put `term` on a shell that runs already, on its pty, until `exited`
-   * settles or `end` hangs up; `closed` is told then. */
+   * settles or `end` hangs up; `closed` is told then. `shown` is what the
+   * terminal showed before. */
   const attachTerminal = (
     { id, pid, pty }: OpenTerminal,
     term: PlaygroundTerm,
     exited: Promise<unknown>,
     closed: () => void = () => {},
+    shown?: Uint8Array,
   ) => {
     mk.ptySetWinsize(pty, term.rows, term.cols);
     const output = outputFanout(term);
-    const stopPump = pumpPtyMaster(mk, pty, output.push);
+    const screen = lastBytes(SCREEN_MAX);
+    const show = (bytes: Uint8Array) => {
+      screen.push(bytes);
+      output.push(bytes);
+    };
+    if (shown !== undefined) show(shown);
+    let stopPump = pumpPtyMaster(mk, pty, show);
     const terminal: PtyTransport = {
       write(bytes) {
         mk.ptyMasterWrite(pty, bytes);
@@ -1575,7 +1697,17 @@ async function startShell(
       terminals.delete(id);
       closed();
     };
-    terminals.set(id, { id, pid, pty, end });
+    terminals.set(id, {
+      id,
+      pid,
+      pty,
+      end,
+      screen: screen.read,
+      pause: () => stopPump(),
+      resume() {
+        if (!ended) stopPump = pumpPtyMaster(mk, pty, show);
+      },
+    });
     const seen: Promise<void> = exited.then(() => {}, () => {}).then(() => {
       shellExits.delete(seen);
       end();
@@ -1605,8 +1737,37 @@ async function startShell(
     };
   };
 
+  /** Runs what a restored machine was running, each shell on its terminal
+   * again with what that showed; the exit of each by its pid. */
+  const runRestored = ({ processes, terminals: saved }: RestoredPrograms) => {
+    const exits = new Map(
+      processes.map((process) => {
+        const exited = reapedAtExit(process).runStartAsync();
+        exited.catch(() => {});
+        return [process.pid, exited] as const;
+      }),
+    );
+    const attached = new Map(
+      saved?.open.map(({ id, pid, pty, screen }) => {
+        const { term, closed } = id === FIRST_TERMINAL
+          ? { term: env.term, closed: undefined }
+          : env.restoredTerminal!(id, id === saved.active);
+        const exited = exits.get(pid)!;
+        const shown = withoutQueries(bytesOf(atob(screen ?? "")));
+        return [id, {
+          ...attachTerminal({ id, pid, pty }, term, exited, closed, shown),
+          exited,
+        }] as const;
+      }),
+    );
+    activeTerminal = saved?.active ?? FIRST_TERMINAL;
+    return attached;
+  };
+
   let stopped = false;
-  const first = await openTerminal(FIRST_TERMINAL, env.term);
+  const restoredShells = programs && runRestored(programs);
+  const first = restoredShells?.get(FIRST_TERMINAL) ??
+    await openTerminal(FIRST_TERMINAL, env.term);
   first.exited.then(() => {
     // `exit` at the prompt: the shell is done, the sandbox is still there
     // (the notebook's kernel keeps answering). Say so where the prompt
@@ -1766,6 +1927,48 @@ async function startShell(
         }),
       };
     },
+    async save() {
+      if (disposed) throw new Error("the sandbox is disposed");
+      if (sealing) throw new Error("the sandbox is being sealed");
+      if (overChunks.has(mk)) throw new Error(OVER_CHUNKS_WHY);
+      let saved = () => {};
+      saving = new Promise((resolve) => saved = resolve);
+      try {
+        const deadline = performance.now() + SAVE_WAIT_MS;
+        for (;;) {
+          // What a program prints from here on stays in its pty, so in the
+          // file, and is shown after the restore too.
+          for (const terminal of terminals.values()) terminal.pause();
+          try {
+            if (spawning !== 0) throw new Error("a program is starting");
+            const image = await mk.sealSandbox({
+              deadlineMs: Math.max(1, deadline - performance.now()),
+            });
+            return {
+              ...image,
+              terminals: {
+                open: [...terminals.values()].map((
+                  { id, pid, pty, screen },
+                ) => ({ id, pid, pty, screen: btoa(textOf(screen())) })),
+                active: listTerminals().active,
+              },
+            };
+          } catch (error) {
+            if (LOADED_LIBRARY.test(String(error))) {
+              throw new Error(LOADED_LIBRARY_WHY);
+            }
+            if (SEAL_TIMED_OUT.test(String(error))) throw new Error(BUSY_WHY);
+            if (performance.now() > deadline) throw error;
+          } finally {
+            for (const terminal of terminals.values()) terminal.resume();
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      } finally {
+        saving = undefined;
+        saved();
+      }
+    },
     async seal() {
       // From here the page starts nothing (an exec, a process and a sweep
       // are refused): see prepareSeal.
@@ -1773,9 +1976,7 @@ async function startShell(
       if (overChunks.has(mk)) {
         // Its memory names the lower's host capability, which a restore
         // does not bring back yet: refused rather than saved unrestorable.
-        throw new Error(
-          "cannot seal a sandbox booted over the image's chunks (?snapshot=0) yet",
-        );
+        throw new Error(OVER_CHUNKS_WHY);
       }
       sealing = true;
       clearSweeps();

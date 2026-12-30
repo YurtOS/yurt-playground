@@ -763,7 +763,10 @@ function boot(
     if (msg.type === "out") {
       terminalEmpty = false;
     }
-    if (msg.type === "out" || msg.type === "terminal-closed") {
+    if (
+      msg.type === "out" || msg.type === "terminal-closed" ||
+      msg.type === "terminal-restored"
+    ) {
       terminals.handle(msg);
     }
     // A capture ends sealed: one shell is all it has.
@@ -798,7 +801,7 @@ function boot(
     // A capture ends in the sealed sandbox, with no Jupyter to wait for.
     // What this Linux holds, above the terminal (src/linux_remark.ts).
     if (msg.type === "suspended") suspendAnswer?.(msg.why);
-    // Save or Load replaces the sandbox: a boot's reports follow, and the
+    // Load replaces the sandbox: a boot's reports follow, and the
     // cell waits for its Jupyter as at the first boot.
     if (msg.type === "sandbox-replacing") {
       // Not running until the new one says so (its empty status): a
@@ -812,11 +815,7 @@ function boot(
       pythonMissing = false;
       installingPython = false;
       if (!noPython) {
-        notebook.installing(
-          msg.action === "save"
-            ? "saving the machine"
-            : "restoring the machine",
-        );
+        notebook.installing("restoring the machine");
       }
       // A Load after one that left no sandbox: this tab runs one again.
       if (!announced) {
@@ -1155,13 +1154,7 @@ function wireSandboxFile(status: StatusLine): void {
   };
   /** How that went: why it did not, or undefined. */
   let kept: Promise<string | undefined> | undefined;
-  /** The sandbox's worker failed meanwhile: a store that still ends well
-   * does not replace what the page says of that. */
-  let lost = false;
-  saveLost = () => {
-    showSaving(false);
-    lost = true;
-  };
+  saveLost = () => showSaving(false);
   const load = byId("load-sandbox") as HTMLButtonElement;
   const input = byId("load-input") as HTMLInputElement;
   const mark = document.documentElement.dataset;
@@ -1203,7 +1196,6 @@ function wireSandboxFile(status: StatusLine): void {
       return;
     }
     keeping = true;
-    lost = false;
     showSaving(true);
     status.notice("saving this machine: keep this tab open", {
       waiting: true,
@@ -1258,16 +1250,7 @@ function wireSandboxFile(status: StatusLine): void {
       if (keeping && message.keyScope === "session") {
         kept = Promise.resolve("this browser keeps no data for this site");
       } else if (keeping) {
-        const storing = kept = keepFile(message.blob);
-        // Safe from here on: Jupyter alone takes seconds more to come back.
-        void storing.then((unkept) => {
-          if (unkept !== undefined || lost || kept !== storing) return;
-          showSaving(false);
-          status.notice(
-            "saved in this browser. Resuming the machine",
-            { waiting: true },
-          );
-        });
+        kept = keepFile(message.blob);
       } else downloadBlob(message.blob, message.name);
       return;
     }
@@ -1278,8 +1261,6 @@ function wireSandboxFile(status: StatusLine): void {
       kept = undefined;
       void (async () => {
         const unkept = await stored;
-        // It was kept, but what runs now is a fresh one.
-        if (message.outcome === "fresh") ownMachine = undefined;
         const failed = message.saved === true && unkept !== undefined;
         const ok = sandboxFileOk(message) && !failed;
         showSaving(false);
@@ -1293,9 +1274,7 @@ function wireSandboxFile(status: StatusLine): void {
             ? `not saved: ${unkept}. More has Save to a file`
             : ok
             ? "saved in this browser: Continue opens it next time"
-            : `${message.saved === true ? "save" : "not saved"}: ${
-              message.why ?? "failed"
-            }`,
+            : `not saved: ${message.why ?? "failed"}`,
           { error: !ok },
         );
       })();

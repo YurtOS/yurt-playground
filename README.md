@@ -32,9 +32,12 @@ own.
   and JupyterLab run there too, each restoring the desktop's snapshot in a
   sandbox of its own. The kernel gets 1 GiB; `?memory=512m` gives a phone's home
   page a smaller one, which leaves room for more programs.
-- **Save and continue.** _Save_ keeps the machine's files and installed packages
-  in this browser, and the next visit offers _Continue_ beside _New machine_.
-  Only the release that saved a machine opens it.
+- **Save and continue.** _Save_ keeps the machine in this browser, running
+  programs and Python variables included, without stopping it. The next visit
+  offers _Continue_ beside _New machine_, and every terminal goes on where it
+  was. A program that has loaded compiled packages (pandas or matplotlib from
+  pip) cannot be saved while it runs: Save says so and changes nothing. Only the
+  release that saved a machine opens it.
 - **Go, on a desktop.** Under _More examples_, or open `?env=go`: the sandbox
   comes with `go` and its standard library already compiled, so the first
   `go run` of a small program (one that imports `fmt`, `bufio`, `os`, `strings`)

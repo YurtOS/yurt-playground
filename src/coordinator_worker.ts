@@ -96,6 +96,7 @@ import {
 } from "./go_fallback.ts";
 import {
   encodeSandboxSnapshot,
+  type LoadedSeal,
   SNAPSHOT_KINDS,
   snapshotIdentity,
   type SnapshotKind,
@@ -122,7 +123,7 @@ import {
   type SealBox,
 } from "./sandbox_file.ts";
 import { KernelHostInterface } from "@yurt/kernel-host-interface-js";
-import { type PageSeal, rootStoreOf } from "./root_store.ts";
+import { rootStoreOf } from "./root_store.ts";
 import { indexedDbKeyStore, saveKeys } from "./save_key.ts";
 import { type NetworkStatus, TabNetwork } from "./network.ts";
 import { SESSION_CHANGED, tellSessionDoubts } from "./server_session.ts";
@@ -745,7 +746,7 @@ let startFresh: (() => Promise<boolean>) | undefined;
 let sandboxScope = new AbortController();
 
 /** Drop the in-tab sandbox and start the shell and Jupyter on `image` (a
- * seal with no process) the way the page's start did: whether its shell
+ * saved machine) the way the page's start did: whether its shell
  * came up. Set by `start`; not for a capture or the desktop app. */
 let replaceSandbox: SandboxFileDeps["replace"] | undefined;
 /** This origin's save key: what Save signs with and Load checks
@@ -770,16 +771,15 @@ function sandboxFileDeps(): SandboxFileDeps {
     // store, which this restore does not put back (src/root_store.ts).
     canReplace: replaceSandbox !== undefined &&
       rootStoreOf(KernelHostInterface) === undefined,
-    seal: packageSession?.seal === undefined ? undefined : async (sealing) => {
-      let image: PageSeal | undefined;
+    seal: packageSession?.save === undefined ? undefined : async () => {
+      let image: LoadedSeal | undefined;
       // The turn resolves to nothing: the install queue keeps its last
       // turn's value, which must not be the (up to 2 GiB) seal.
       await installs(async () => {
-        const seal = packageSession?.seal;
-        if (seal === undefined) throw new Error("no machine runs to save");
-        sealing();
+        const save = packageSession?.save;
+        if (save === undefined) throw new Error("no machine runs to save");
         post({ type: "status", text: "saving the machine" });
-        image = await seal();
+        image = await save();
       });
       return image!;
     },
@@ -787,7 +787,7 @@ function sandboxFileDeps(): SandboxFileDeps {
     key: () => sandboxKeys.key(),
     held: () => sandboxKeys.held(),
     smallDevice,
-    replace: (box, action) => replaceSandbox!(box, action),
+    replace: (box) => replaceSandbox!(box),
     startFresh: async (why) => {
       sandboxTerm?.write(`\r\n[${why}]\r\n`);
       return await startFresh!();
@@ -1047,7 +1047,6 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
   let live: ReturnType<typeof liveAnswers>;
   /** The seal `replaceSandbox` restores, until its boot takes it. */
   let sealBox: SealBox | undefined;
-  let sealSaved = false;
   /** What became of Jupyter in the boot `begin` runs now. */
   let bootJupyter: ReplaceOutcome["jupyter"];
   const terminals = createWorkerTerminals(
@@ -1103,8 +1102,8 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       ? () => loadAgentSession(restoreKind)
       : undefined,
     dropSavedSession: dropAgentSession,
-    sealSaved: () => sealSaved,
-    // Save's or Load's seal, taken out of its box by the boot it starts.
+    restoredTerminal: terminals.restored,
+    // Load's seal, taken out of its box by the boot it starts.
     sealImage: () => {
       const image = sealBox?.image;
       if (sealBox !== undefined) sealBox.image = undefined;
@@ -1441,25 +1440,18 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       return packageSession !== undefined;
     };
     if (!capturing) {
-      replaceSandbox = async (box, action) => {
+      replaceSandbox = async (box) => {
         bootError = undefined;
         bootJupyter = undefined;
-        // The old sandbox's shell is gone (sealed, or dropped now): its
-        // screen stays, and the new shell starts below it. Not in an
-        // install's turn: dropping it is what ends a hung pkg.
-        // A Save goes on with the same machine, which the status line says:
-        // here the new prompt takes the place of the old one.
-        env.term.write(
-          action === "save" ? "\r\x1b[K" : "\r\n[restoring the machine]\r\n",
-        );
+        // The old sandbox's screen stays, and the loaded one's goes below
+        // it. Not in an install's turn: dropping it is what ends a hung pkg.
+        env.term.write("\r\n[restoring the machine]\r\n");
         dropSandbox("the machine was replaced");
         sealBox = box;
-        sealSaved = action === "save";
         try {
           await lifecycle.start(begin);
         } finally {
           sealBox = undefined;
-          sealSaved = false;
         }
         return {
           up: packageSession !== undefined,
