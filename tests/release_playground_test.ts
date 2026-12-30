@@ -5813,6 +5813,54 @@ Deno.test("the train dispatches no snapshot capture when the pins keep all five 
   }
 });
 
+Deno.test("a dropped Rust pin, which no train captures, keeps its reminder past the other five", async () => {
+  const five = {
+    snapshot: heldPin,
+    tabletSnapshot: heldPin,
+    goSnapshot: heldPin,
+    playwrightSnapshot: heldPin,
+    notebookSnapshot: heldPin,
+  };
+  const rust = "rustSnapshot: built from kernelRev k0, not k";
+  const state = {
+    steps: {
+      snapshot: {
+        dropped: `built from k0\ngoSnapshot: old\nphoneSnapshot: old\n${rust}`,
+      },
+    },
+  };
+  for (
+    const [pins, left] of [
+      // The five are kept; the five are captured.
+      [five, rust],
+      [{ snapshot: heldPin }, rust],
+      // Rust's was pinned again on the branch.
+      [{ ...five, rustSnapshot: heldPin }, null],
+    ] as const
+  ) {
+    const f = await snapshotStep(pins, { state });
+    try {
+      assertEquals(f.code, 0, f.output);
+      assertEquals((await f.state()).steps.snapshot.dropped, left);
+    } finally {
+      await f.cleanup();
+    }
+  }
+});
+
+Deno.test("the reminder to recapture names every kind", async () => {
+  const result = await command("bash", [
+    "-c",
+    'say() { echo "$*"; }; source "$1"; remind_dropped_snapshot "rustSnapshot: old"',
+    "bash",
+    join(repoRoot, "scripts/lib/snapshot-pin.sh"),
+  ]);
+  const said = new TextDecoder().decode(result.stdout);
+  for (const kind of ["tablet", "go", "playwright", "rust", "notebook"]) {
+    assertStringIncludes(said.split("--kind")[1], kind);
+  }
+});
+
 Deno.test("the train stops, pushing nothing, when a captured snapshot pin is refused by --check-pin", async () => {
   const f = await snapshotStep({}, { checkExit: 3 });
   try {

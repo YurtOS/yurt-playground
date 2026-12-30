@@ -614,6 +614,7 @@ Deno.test("the start screen starts or continues, and the examples have the rest"
       "notebook-simulation-demo",
       "snapshot-demo",
       "env-go",
+      "env-rust",
       "env-playwright",
       "bridge-zip",
       "view-agent",
@@ -624,8 +625,8 @@ Deno.test("the start screen starts or continues, and the examples have the rest"
   // Lab has no terminal, and the suspend notebook is not "this tab, later".
   assertEquals(examples.includes("files and a terminal"), false);
   assertEquals(html.includes("Close the tab and come back"), false);
-  // Go shows once the pins name its snapshot, Playwright in Chromium.
-  for (const id of ["env-go", "env-playwright"]) {
+  // Go and Rust show once the pins name their snapshot, Playwright in Chromium.
+  for (const id of ["env-go", "env-rust", "env-playwright"]) {
     assertEquals(
       new RegExp(`<article[^>]*id="${id}"[^>]*\\bhidden\\b`).test(examples),
       true,
@@ -636,6 +637,7 @@ Deno.test("the start screen starts or continues, and the examples have the rest"
     new URL("../src/page.ts", import.meta.url),
   );
   assertEquals(page.includes("pins?.goSnapshot === undefined"), true);
+  assertEquals(page.includes("pins?.rustSnapshot === undefined"), true);
 });
 
 Deno.test("About opens with privacy, and Install with the command", async () => {

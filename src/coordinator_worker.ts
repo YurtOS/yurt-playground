@@ -77,14 +77,21 @@ import { liveAnswers, useBrowserPython } from "./python_install.ts";
 import {
   capturePrecompiles,
   captureStagesPlaywright,
+  captureStagesRust,
   captureWarmsGo,
   goWarmupLine,
   postCaptured,
   precompileLine,
+  rustWarmupLine,
   zeroFreedLine,
 } from "./capture_outcome.ts";
 import { playgroundGuestPortIsDirect } from "./guest_port_policy.ts";
-import { ensureGo, GO_PROBE_LINE, goFallbackRequest } from "./go_fallback.ts";
+import {
+  ensureGo,
+  GO_TOOL,
+  goFallbackRequest,
+  RUST_TOOL,
+} from "./go_fallback.ts";
 import {
   encodeSandboxSnapshot,
   SNAPSHOT_KINDS,
@@ -184,7 +191,7 @@ type ToWorker =
     snapshotPython?: PythonRequest;
     // Go's page (src/go_fallback.ts): the go package to install when the
     // sandbox has no go -- Go's snapshot could not be restored and the
-    // slim image was booted instead.
+    // slim image was booted instead. Rust's page: the rust package.
     goFallback?: PythonRequest;
     // The page found the Yurt browser bridge extension: serve the guest a
     // DevTools endpoint at 127.0.0.1:9222 (src/cdp_bridge.ts) whose
@@ -605,6 +612,17 @@ async function captureSnapshot(
       "compiling Go's standard library into the build cache (minutes)",
       "warming Go's build cache",
       "warmed Go's build cache",
+    );
+  }
+  // Rust's: ~/main.rs, once this rustc has compiled and run it, and cargo a
+  // new project.
+  if (captureStagesRust(kind)) {
+    await captureStep(
+      session.process,
+      rustWarmupLine(),
+      "compiling and running main.rs and a cargo project",
+      "compiling and running main.rs and a cargo project",
+      "compiled and ran main.rs and a cargo project",
     );
   }
   // Playwright's: what the demo's setup does on a page, done once here
@@ -1290,6 +1308,8 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
                   ? "Go"
                   : captureKind === "playwright"
                   ? "node"
+                  : captureKind === "rust"
+                  ? "Rust"
                   : "Python"
               }`,
             );
@@ -1333,10 +1353,11 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
     ) {
       const goSet = msg.goFallback;
       const spawn = goSession.process;
+      const tool = captureKind === "rust" ? RUST_TOOL : GO_TOOL;
       await ensureGo({
         probe: async () => {
           try {
-            const probe = await spawn(GO_PROBE_LINE, { maxOutputBytes: 1024 });
+            const probe = await spawn(tool.probeLine, { maxOutputBytes: 1024 });
             const status = await probe.exited;
             return (typeof status === "number" ? status : status.code) === 0;
           } catch {
@@ -1357,13 +1378,16 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
             });
           });
           await installed.read();
+          if (tool.after !== undefined) {
+            await (await spawn(tool.after, { maxOutputBytes: 1024 })).exited;
+          }
           post({ type: "status", text: "" });
         },
         say: (text) => {
           term.write(`\r\n${text}\r\n`);
           post({ type: "status", text });
         },
-      });
+      }, tool);
     }
     if (started !== undefined) {
       jupyter = started;

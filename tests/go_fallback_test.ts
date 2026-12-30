@@ -3,6 +3,7 @@ import {
   ensureGo,
   GO_FALLBACK_NOTE,
   goFallbackRequest,
+  RUST_TOOL,
 } from "../src/go_fallback.ts";
 
 function fake(
@@ -67,4 +68,21 @@ Deno.test("the fallback's install is pinned by what pkg already has in the sandb
     ...goSet,
     installed: [],
   });
+});
+
+Deno.test("Rust's page without its snapshot installs rust and says what to type", async () => {
+  const run = fake({ has: false });
+  assertEquals(await ensureGo(run.deps, RUST_TOOL), "installed");
+  assertEquals(run.installs(), 1);
+  assertStringIncludes(run.said[0], "installing rust with pkg");
+  assertEquals(
+    run.said[1],
+    "[rust is installed; try rustc main.rs && ./main]",
+  );
+  assertStringIncludes(RUST_TOOL.probeLine, "command -v rustc");
+  assertStringIncludes(RUST_TOOL.after!, "/home/user/main.rs");
+
+  const failed = fake({ has: false, installFails: true });
+  assertEquals(await ensureGo(failed.deps, RUST_TOOL), "failed");
+  assertStringIncludes(failed.said[1], "sudo pkg install rust tries again");
 });

@@ -247,7 +247,8 @@ if (import.meta.main) {
       const params = new URL(page.url()).searchParams;
       if (
         params.get("platform") === "desktop" &&
-        params.get("env") !== "go" && params.get("env") !== "playwright"
+        params.get("env") !== "go" && params.get("env") !== "rust" &&
+        params.get("env") !== "playwright"
       ) {
         await page.waitForFunction(
           () =>

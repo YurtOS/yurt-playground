@@ -57,6 +57,13 @@ const cases: [string, unknown, string[]][] = [
     ["network connection", "Close it", "clears the variables"],
   ],
   [
+    "an open connection, in the kernel's words",
+    new Error(
+      "cannot capture pid 2 fd 7 (socket): its peer lives outside the sandbox",
+    ),
+    ["network connection", "Close it"],
+  ],
+  [
     "a wait on a connection",
     new Error(
       "cannot seal: a thread waits on socket readiness (ticket 9), which no image can carry",

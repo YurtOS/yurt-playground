@@ -41,6 +41,13 @@ own.
   takes about 4 s instead of about 10 minutes, and a repeated one about 2 s
   (measured in headless Chromium). It holds no Python or Jupyter, downloads a
   102.3 MB snapshot once, and is never offered on a phone or tablet.
+- **Rust, on a desktop.** `?env=rust`: `rustc`, `cargo` and the linker, with a
+  `~/main.rs` to start from. The first `rustc main.rs && ./main` takes about 8
+  s, a repeated one 4 s, and `cargo new` with its first build 6 s (headless
+  Chromium on a Mac, medians of three). The download is 180.6 MB, and the tab
+  needs about 3 GB of memory while it links, 3.6 GB in `cargo build` (its
+  footprint in Activity Monitor). No Python or Jupyter, and never on a phone or
+  tablet.
 
 _Open the full Notebook_, and JupyterLab under _More examples_, open the full
 Jupyter interfaces. What changed in each release is in
@@ -427,10 +434,11 @@ The desktop's holds the Python set and starts the Notebook, the tablet's, which 
 
 | Kind | Restored by | Release | Download | Kernel memory | RAM to restore (peak) | This Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone | `snapshot-playground-2026.12.29-7753e7c` | 71.8 MB in 4 parts | 413.8 MiB | ? | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 10 more packages (pkg list); also curl |
-| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.29-7753e7c` | 53.5 MB in 3 parts | 250.1 MiB | ? | BusyBox shell, Python 3.14.7, 10 more packages (pkg list); also curl; no Jupyter |
-| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.29-7753e7c` | 102.3 MB in 5 parts | 460.6 MiB | ? | BusyBox shell, Go 1.28.0-rc1, 8 more packages (pkg list); also curl; no Python, no Jupyter |
-| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.29-7753e7c` | 46.0 MB in 3 parts | 194.4 MiB | ? | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone | `snapshot-playground-2026.12.29-7753e7c` | 71.8 MB in 4 parts | 413.8 MiB | 2152 MiB | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 10 more packages (pkg list); also curl |
+| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.29-7753e7c` | 53.5 MB in 3 parts | 250.1 MiB | 1028 MiB | BusyBox shell, Python 3.14.7, 10 more packages (pkg list); also curl; no Jupyter |
+| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.29-7753e7c` | 102.3 MB in 5 parts | 460.6 MiB | 1609 MiB | BusyBox shell, Go 1.28.0-rc1, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.29-7753e7c` | 46.0 MB in 3 parts | 194.4 MiB | 926 MiB | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| rust | desktop browser that chose Rust: `?platform=desktop&env=rust` | `snapshot-rust-playground-2026.12.29-7753e7c` | 180.6 MB in 9 parts | 785.3 MiB | 2316 MiB | BusyBox shell, Rust 1.100.1, 11 more packages (pkg list); also curl; no Python, no Jupyter |
 
 <!-- deno-fmt-ignore-end -->
 <!-- snapshot-table:end -->
@@ -438,10 +446,10 @@ The desktop's holds the Python set and starts the Notebook, the tablet's, which 
 The page picks its platform from the device; `?platform=phone`, `tablet` or
 `desktop` overrides it as far as the device can run it, `?memory=512m` gives a
 phone's home page a smaller kernel than the usual 1 GiB, which leaves room for
-more programs, `?env=go` restores Go's snapshot on a desktop browser (and is
-ignored, with a note, anywhere else), and `?snapshot=0` boots the slim image
-instead of restoring a snapshot. Each download comes with the kernel (13.4 MB as
-a file).
+more programs, `?env=go` restores Go's snapshot on a desktop browser, and
+`?env=rust` Rust's (each is ignored, with a note, anywhere else), and
+`?snapshot=0` boots the slim image instead of restoring a snapshot. Each
+download comes with the kernel (13.4 MB as a file).
 
 The RAM figures above are the higher of two peak renderer RSS measurements
 during a cold and a warm restore, including the page and its workers. Sampling

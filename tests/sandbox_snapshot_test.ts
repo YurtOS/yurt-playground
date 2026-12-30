@@ -1353,9 +1353,10 @@ Deno.test("the part cache keeps every pinned kind's parts, and a malformed entry
     "tabletSnapshot",
     "goSnapshot",
     "playwrightSnapshot",
+    "rustSnapshot",
     "notebookSnapshot",
   ];
-  const digits = "123456789a";
+  const digits = "123456789abc";
   const entry = (n: number) => ({
     releaseRepo: "YurtOS/yurt-playground",
     release: `snapshot-${n}`,
@@ -1364,7 +1365,7 @@ Deno.test("the part cache keeps every pinned kind's parts, and a malformed entry
     size: 2,
     parts: {
       bytes: 1,
-      sha256: [digits[n].repeat(64), digits[n + 5].repeat(64)],
+      sha256: [digits[n].repeat(64), digits[n + 6].repeat(64)],
     },
     builtFrom: {
       kernelSha256: "ab".repeat(32),
@@ -1383,7 +1384,7 @@ Deno.test("the part cache keeps every pinned kind's parts, and a malformed entry
   };
   const pins = parsePins(raw);
   const all = pinnedPartDigests(pins);
-  assertEquals(all.length, 10);
+  assertEquals(all.length, 12);
   for (const key of keys) {
     for (const digest of raw[key].parts.sha256) {
       assert(all.includes(digest), `${key} ${digest}`);
@@ -1397,6 +1398,7 @@ Deno.test("the part cache keeps every pinned kind's parts, and a malformed entry
         tabletSnapshot: undefined,
         goSnapshot: undefined,
         playwrightSnapshot: undefined,
+        rustSnapshot: undefined,
         notebookSnapshot: undefined,
       }),
     ),

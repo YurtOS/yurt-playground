@@ -1486,7 +1486,11 @@ async function startShell(
   };
   sayRemark();
   env.term.write(
-    `\x1b[2m${terminalGreeting(releasesIn(mk), relayServes)}\x1b[0m\r\n`,
+    `\x1b[2m${
+      terminalGreeting(releasesIn(mk), relayServes, {
+        mainRs: isFile(mk, `${LOGIN_HOME}/main.rs`),
+      })
+    }\x1b[0m\r\n`,
   );
   env.show("starting ash");
   // Not a group leader: attaching the terminal makes the login shell a

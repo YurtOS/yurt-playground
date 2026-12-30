@@ -106,6 +106,7 @@ import {
   playwrightSetRequest,
   RELEASE_KINDS,
   type ReleaseKind,
+  rustSetRequest,
   SANDBOX_SNAPSHOT_NAME,
   SNAPSHOT_KINDS,
   snapshotHeaderFacts,
@@ -278,6 +279,8 @@ export const liveSetOf = (pins: Pins, kind: ReleaseKind = "desktop") => () =>
       ? goSetRequest(pins)
       : kind === "playwright"
       ? playwrightSetRequest(pins)
+      : kind === "rust"
+      ? rustSetRequest(pins)
       : pythonInstallRequest(pins),
   );
 
@@ -292,6 +295,8 @@ export function captureSetProblem(
     ? "go package"
     : kind === "playwright"
     ? "node package"
+    : kind === "rust"
+    ? "rust package"
     : kind === "notebook"
     ? "python-seal package"
     : "Python set";
@@ -345,6 +350,7 @@ export async function capture(
   delete pins.tabletSnapshot;
   delete pins.goSnapshot;
   delete pins.playwrightSnapshot;
+  delete pins.rustSnapshot;
   const server = servePageWithPins(pins);
   const url = `http://127.0.0.1:${server.addr.port}/?${query}`;
   // Playwright's pinned Chromium, not real Chrome (scripts/browser.ts): a
@@ -477,6 +483,8 @@ export function releaseNotes(
     ? "the go package was installed and its standard library compiled into the build cache"
     : kind === "playwright"
     ? "node was installed and playwright-core and the yurt-chrome module staged in the login home"
+    : kind === "rust"
+    ? "the rust package was installed and main.rs compiled, run and left in the login home"
     : "nothing was installed";
   const notebook = kind === "notebook";
   return [
@@ -492,6 +500,8 @@ export function releaseNotes(
           ? `The sealed sandbox a desktop page restores for Go (\`?env=go\`) for ${train}: the`
           : kind === "playwright"
           ? `The sealed sandbox a desktop page restores for Playwright (\`?env=playwright\`) for ${train}: the`
+          : kind === "rust"
+          ? `The sealed sandbox a desktop page restores for Rust (\`?env=rust\`) for ${train}: the`
           : `The sealed sandbox a ${kind} page restores by default for ${train}: the`,
         `in-tab Yurt kernel's memory after the slim image booted and ${what},`,
         "with no process left in it.",
@@ -628,7 +638,7 @@ export function mismatchOutcome(
   };
 }
 
-/** `--kind desktop|tablet|go|playwright|notebook` (default desktop), taken out of
+/** `--kind desktop|tablet|go|playwright|rust|notebook` (default desktop), taken out of
  * `args`. */
 function kindOption(args: string[]): ReleaseKind {
   const at = args.indexOf("--kind");

@@ -28,6 +28,7 @@ const DEVICE = {
   tablet:
     "home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone`",
   go: "desktop browser that chose Go: `?platform=desktop&env=go`",
+  rust: "desktop browser that chose Rust: `?platform=desktop&env=rust`",
   playwright:
     "desktop browser that chose Playwright: `?platform=desktop&env=playwright`",
 };
@@ -50,6 +51,9 @@ export function snapshotTable(pins: Record<string, unknown>): string {
       // installs node and playwright-core live (src/playwright_demo.ts).
       const without = kind === "playwright"
         ? "not pinned: the desktop's, with a live install"
+        : kind === "go" || kind === "rust"
+        // src/device.ts chooseEnv: the page runs as Python's.
+        ? "not pinned: sets up Python, with a note"
         : "not pinned: boots the image";
       return `| ${kind} | ${DEVICE[kind]} | ${without} | | | | |`;
     }

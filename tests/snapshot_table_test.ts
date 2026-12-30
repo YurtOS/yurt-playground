@@ -55,6 +55,10 @@ Deno.test("the snapshot table names each kind, and says when one is not pinned",
   );
   assertStringIncludes(
     table,
-    "| go | desktop browser that chose Go: `?platform=desktop&env=go` | not pinned",
+    "| go | desktop browser that chose Go: `?platform=desktop&env=go` | not pinned: sets up Python, with a note |",
+  );
+  assertStringIncludes(
+    table,
+    "| rust | desktop browser that chose Rust: `?platform=desktop&env=rust` | not pinned: sets up Python, with a note |",
   );
 });

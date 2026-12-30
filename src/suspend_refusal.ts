@@ -50,7 +50,7 @@ export function suspendRefusal(refusal: unknown, pythonPid: number): string {
       "in a moment.";
   }
   if (
-    /the sandbox (holds|is opening) a host|pending accept|socket readiness/
+    /\(socket\)|the sandbox (holds|is opening) a host|pending accept|socket readiness/
       .test(detail)
   ) {
     return "a network connection is open, which cannot be stored. Close it " +
@@ -65,8 +65,8 @@ export function suspendRefusal(refusal: unknown, pythonPid: number): string {
   if (/grew its table|runtime-linked module|dlopen'ed module/.test(detail)) {
     // The kernel host gives no table slot back, so a load that failed counts
     // too, until the process is a new one.
-    return "this Python has used a compiled module (a .so file, or ctypes), " +
-      "and then it cannot be stored, even if the import failed. Restart the " +
+    return "this Python, or a program it started, has used a compiled module " +
+      "(a .so file, or ctypes), and then it cannot be stored, even if the import failed. Restart the " +
       "kernel, which clears all variables; Suspend works again until the " +
       "next such import.";
   }

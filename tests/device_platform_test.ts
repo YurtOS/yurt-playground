@@ -71,11 +71,11 @@ Deno.test("?env=go is a desktop browser's only", () => {
   }
   // The desktop app's native sandbox installs what it likes.
   assertEquals(chooseEnv("desktop", "go", { nativeApp: true }).env, "python");
-  const unknown = chooseEnv("desktop", "rust");
+  const unknown = chooseEnv("desktop", "zig");
   assertEquals(unknown.env, "python");
   assertStringIncludes(
     unknown.note!,
-    "?env=rust is not python, go or playwright",
+    "?env=zig is not python, go, rust or playwright",
   );
 });
 
@@ -198,4 +198,28 @@ Deno.test("the pages ask for what notebookStart and fullKernelMemory say", async
     await read("page.ts"),
     "fullKernelMemory: fullKernelMemory(platform, memoryParam())",
   );
+});
+
+Deno.test("?env=rust is a desktop browser's only, once the site pins its snapshot", () => {
+  assertEquals(chooseEnv("desktop", "Rust"), { env: "rust" });
+  for (
+    const chosen of [
+      chooseEnv("tablet", "rust"),
+      chooseEnv("phone", "rust"),
+      chooseEnv("desktop", "rust", { nativeApp: true }),
+      chooseEnv("desktop", "rust", { rustPinned: false }),
+    ]
+  ) {
+    assertEquals(chosen.env, "python");
+    assertEquals(chosen.note?.includes("Rust"), true);
+  }
+});
+
+Deno.test("the desktop app is told how to install go and rust", () => {
+  for (const env of ["go", "rust"]) {
+    assertStringIncludes(
+      chooseEnv("desktop", env, { nativeApp: true }).note!,
+      `sudo pkg install ${env}`,
+    );
+  }
 });
