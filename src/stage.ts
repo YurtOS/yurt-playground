@@ -441,6 +441,18 @@ const KERNEL_VFS_READ = 29;
 const KERNEL_VFS_READLINK = 30;
 const KERNEL_VFS_UNLINK_TREE = 32;
 
+/** `unlink(2)`'s method id, not in the shared `METHOD` table either. */
+const SYS_UNLINK = 0x1_0025;
+
+/** `unlink(2)` as the kernel, with no guest process; a file that is not
+ * there is not an error. */
+export function vfsUnlink(mk: KernelHostInterface, path: string): void {
+  const code = Number(mk.syscall(SYS_UNLINK, s(path), 0).rc);
+  if (code !== 0 && !missing(code)) {
+    throw new Error(`unlink ${path}: ${errnoText(code)}`);
+  }
+}
+
 /** One entry of a filesystem layer: what a tar entry holds. `mtime` in
  * seconds. */
 export type LayerEntry =
