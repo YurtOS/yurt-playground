@@ -311,8 +311,9 @@ export type SandboxFileDeps = {
   /** A phone or tablet page. */
   smallDevice: boolean;
   /** Drop the running sandbox and start the shell (and Jupyter) on the
-   * box's seal as a boot would, taking it out of the box. */
-  replace(box: SealBox): Promise<ReplaceOutcome>;
+   * box's seal as a boot would, taking it out of the box: after a Save the
+   * same machine goes on, a Load brings another. */
+  replace(box: SealBox, action: "save" | "load"): Promise<ReplaceOutcome>;
   /** After a sandbox that did not come up: a fresh one, said so; whether
    * its shell came up. */
   startFresh(why: string): Promise<boolean>;
@@ -373,15 +374,16 @@ async function freshOrNone(
 async function replaceWith(
   deps: SandboxFileDeps,
   box: SealBox,
-  what: string,
+  action: "save" | "load",
 ): Promise<{
   outcome: SandboxOutcome;
   jupyter?: ReplaceOutcome["jupyter"];
   why?: string;
 }> {
+  const what = action === "save" ? "the saved machine" : "the loaded machine";
   let result: ReplaceOutcome;
   try {
-    result = await deps.replace(box);
+    result = await deps.replace(box, action);
   } catch (error) {
     result = { up: false, error: errorText(error) };
   } finally {
@@ -462,7 +464,7 @@ export function saveSandbox(deps: SandboxFileDeps): Promise<void> {
       // Sealed, but no file: the session still comes back on the seal.
       failed = `saving failed: ${errorText(error)}`;
     }
-    const back = await replaceWith(deps, box, "the saved machine");
+    const back = await replaceWith(deps, box, "save");
     return { ...back, saved, keyScope, why: failed ?? back.why };
   });
 }
@@ -506,6 +508,6 @@ export function loadSandbox(deps: SandboxFileDeps, file: Blob): Promise<void> {
       };
     }
     deps.post({ type: "sandbox-replacing", action: "load" });
-    return await replaceWith(deps, box, "the loaded machine");
+    return await replaceWith(deps, box, "load");
   });
 }

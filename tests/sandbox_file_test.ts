@@ -159,6 +159,7 @@ function harness(
 ) {
   const posted: SandboxFileMessage[] = [];
   const replaced: SandboxSealImage[] = [];
+  const actions: ("save" | "load")[] = [];
   const fresh: string[] = [];
   const deps: SandboxFileDeps = {
     canReplace,
@@ -167,7 +168,8 @@ function harness(
     key: () => Promise.resolve({ key: TEST_KEY, scope }),
     held: () => Promise.resolve({ keys: [TEST_KEY], scope }),
     smallDevice: small,
-    replace: (box) => {
+    replace: (box, action) => {
+      actions.push(action);
       // The restore takes the seal out of the box.
       replaced.push(box.image!);
       box.image = undefined;
@@ -190,7 +192,7 @@ function harness(
     assert(last?.type === "sandbox-done", JSON.stringify(last?.type));
     return last;
   };
-  return { deps, posted, replaced, fresh, done };
+  return { deps, posted, replaced, actions, fresh, done };
 }
 
 /** A worker's seal: it begins (`sealing`), then gives `image` or throws. */
@@ -224,6 +226,7 @@ Deno.test("Save seals, hands over a file Load takes, and restores the same seal 
     "sandbox-done",
   ]);
   assertEquals(h.replaced, [sealed]);
+  assertEquals(h.actions, ["save"]);
   assertEquals(h.fresh, []);
   const done = h.done();
   assertEquals(
@@ -294,6 +297,7 @@ Deno.test("Load needs no running sandbox, only a page that can replace one", asy
   const h = harness();
   await loadSandbox(h.deps, file);
   assertEquals(h.replaced, [sealed]);
+  assertEquals(h.actions, ["load"]);
   assertEquals(h.posted.map((m) => m.type), [
     "sandbox-replacing",
     "sandbox-done",

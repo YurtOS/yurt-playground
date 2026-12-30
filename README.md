@@ -66,7 +66,7 @@ going, in [the roadmap](docs/ROADMAP.md).
 | git                               | as a package                                                                   | as a package: `sudo pkg install git`               |
 | Python 3.14                       | ✓                                                                              | ✓                                                  |
 | NumPy                             | ✓ (`pip install numpy` in a phone's or tablet's terminal)                      | ✓                                                  |
-| pandas, matplotlib                | `pip install`, with _Network_ on                                               | `pip install`                                      |
+| pandas, matplotlib                | `pip install`, with _Network_ on; pandas on a computer only                    | `pip install`                                      |
 | Jupyter Notebook and JupyterLab   | ✓                                                                              | ✓                                                  |
 | Node.js 22                        | as a package                                                                   | ✓ in the image                                     |
 | Gemini CLI                        | as a package (it needs the desktop app's network for its API)                  | as a package: `sudo pkg install gemini-cli`        |

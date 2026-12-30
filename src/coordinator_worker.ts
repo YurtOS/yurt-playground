@@ -743,7 +743,7 @@ let sandboxScope = new AbortController();
 /** Drop the in-tab sandbox and start the shell and Jupyter on `image` (a
  * seal with no process) the way the page's start did: whether its shell
  * came up. Set by `start`; not for a capture or the desktop app. */
-let replaceSandbox: ((box: SealBox) => Promise<ReplaceOutcome>) | undefined;
+let replaceSandbox: SandboxFileDeps["replace"] | undefined;
 /** This origin's save key: what Save signs with and Load checks
  * (src/save_key.ts). */
 const sandboxKeys = saveKeys(() => indexedDbKeyStore());
@@ -781,7 +781,7 @@ function sandboxFileDeps(): SandboxFileDeps {
     key: () => sandboxKeys.key(),
     held: () => sandboxKeys.held(),
     smallDevice,
-    replace: (box) => replaceSandbox!(box),
+    replace: (box, action) => replaceSandbox!(box, action),
     startFresh: async (why) => {
       sandboxTerm?.write(`\r\n[${why}]\r\n`);
       return await startFresh!();
@@ -1465,13 +1465,18 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       return packageSession !== undefined;
     };
     if (!capturing) {
-      replaceSandbox = async (box) => {
+      replaceSandbox = async (box, action) => {
         bootError = undefined;
         bootJupyter = undefined;
         // The old sandbox's shell is gone (sealed, or dropped now): its
         // screen stays, and the new shell starts below it. Not in an
         // install's turn: dropping it is what ends a hung pkg.
-        env.term.write("\r\n[restoring the machine]\r\n");
+        // After a Save, "restoring" would read as if something had been lost.
+        env.term.write(
+          action === "save"
+            ? "\r\n[Save ends this shell and starts a new one]\r\n"
+            : "\r\n[restoring the machine]\r\n",
+        );
         dropSandbox("the machine was replaced");
         sealBox = box;
         try {
