@@ -32,6 +32,7 @@ import {
   sealId,
 } from "../../src/python_install.ts";
 import { kernelRoot, servePageWithPins } from "../serve.ts";
+import { cpuFeatures, featureProblem } from "./portable_wasm.ts";
 
 const root = join(import.meta.dirname!, "../..");
 
@@ -114,6 +115,8 @@ type Started = {
 
 /** Prints 6. NumPy comes with python-seal: the full image has none for it. */
 const NUMPY_CELL = "import numpy; print(numpy.arange(4).sum())";
+/** Then the CPU features the sandbox shows. */
+const CPUINFO_CELL = "print(open('/proc/cpuinfo').read())";
 
 /** Start the notebook's kernel on a page whose site has `pins`, and run a cell
  * in it. Throws the kernel's own reason when it does not start. */
@@ -134,6 +137,7 @@ async function startNotebook(pins: Record<string, unknown>): Promise<Started> {
     });
     // Any page of the site that starts nothing itself.
     await page.goto(`http://127.0.0.1:${server.addr.port}/unsupported.html`);
+    const cell = pins.browserImage === undefined ? "print(6)" : NUMPY_CELL;
     const started = page.evaluate(async (code) => {
       const bridge = "/snapshot-bridge.js";
       const { startSnapshotKernel } = await import(bridge);
@@ -184,7 +188,7 @@ async function startNotebook(pins: Record<string, unknown>): Promise<Started> {
         get.onerror = () => reject(get.error);
       });
       return { printed, verified };
-    }, pins.browserImage === undefined ? "print(6)" : NUMPY_CELL);
+    }, `${cell}\n${CPUINFO_CELL}`);
     let timer: number | undefined;
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(
@@ -275,9 +279,9 @@ export async function verifyNotebook(
     // A page that pins none, or that starts cold, says nothing.
     : verified !== undefined
     ? "the page installed Python instead of starting from it"
-    : printed.trim() !== "6"
+    : printed.split("\n")[0].trim() !== "6"
     ? `a cell printed ${JSON.stringify(printed)}, not 6`
-    : undefined;
+    : featureProblem(cpuFeatures(printed));
   if (problem !== undefined) {
     throw new Error(
       `the notebook image failed its checks; this run did not publish or pin it (if ${pin.release} is already published, every run reuses it: delete that release and its tag by hand if it is bad): ${problem}`,

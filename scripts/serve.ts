@@ -112,16 +112,32 @@ export async function packageRepoImports(
 }
 
 /** This checkout's page on a free local port, with `pins` as its
- * `/pins.json` instead of artifacts/pins.json. */
+ * `/pins.json` instead of artifacts/pins.json. `workerPrelude` is script that
+ * its kernel worker runs before its own. */
 export function servePageWithPins(
   pins: Record<string, unknown>,
+  { workerPrelude }: { workerPrelude?: string } = {},
 ): Deno.HttpServer<Deno.NetAddr> {
   return Deno.serve(
     { port: 0, hostname: "127.0.0.1", onListen: () => {} },
-    (request) =>
-      new URL(request.url).pathname === "/pins.json"
-        ? Response.json(pins, { headers: ISOLATION_HEADERS })
-        : handlePlaygroundRequest(request),
+    async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/pins.json") {
+        return Response.json(pins, { headers: ISOLATION_HEADERS });
+      }
+      const response = await handlePlaygroundRequest(request);
+      if (
+        workerPrelude === undefined || pathname !== "/coordinator.bundle.js"
+      ) {
+        return response;
+      }
+      const headers = new Headers(response.headers);
+      headers.delete("content-length");
+      return new Response(`${workerPrelude}${await response.text()}`, {
+        status: response.status,
+        headers,
+      });
+    },
   );
 }
 

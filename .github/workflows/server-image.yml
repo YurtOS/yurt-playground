@@ -8,9 +8,10 @@ name: Server image
 # Dispatch only. `build` makes one archive with both platforms' images, `test`
 # runs that on a machine of each (tests/server_image_e2e.ts), and with `push`,
 # from main only, `push` copies the same archive to Docker Hub, tagged with the
-# train's name and `latest`. A train's tag is never replaced, and only main's
-# train is pushed. Only `push` can
-# read the Docker Hub token, and it runs nothing that the other jobs installed.
+# train's name and `latest`. A train's tag is never replaced: a second image of
+# one train, for a page fixed after the first, takes `revision` 2 and the tag
+# `<train>-2`. Only main's train is pushed. Only `push` can read the Docker Hub
+# token, and it runs nothing that the other jobs installed.
 #
 #   gh workflow run server-image.yml -f push=false
 on:
@@ -20,6 +21,10 @@ on:
         description: "Push yurtos/yurt-server to Docker Hub (main only)"
         type: boolean
         default: false
+      revision:
+        description: "2 or more for another image of a train already pushed; empty for its first"
+        type: string
+        default: ""
 
 concurrency:
   group: server-image-${{ inputs.push && 'push' || github.ref }}
@@ -152,31 +157,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHA256: ${{ needs.build.outputs.sha256 }}
           TRAIN: ${{ needs.build.outputs.train }}
+          REVISION: ${{ inputs.revision }}
         run: |
           set -euo pipefail
+          [[ -z "$REVISION" || "$REVISION" =~ ^([2-9]|[1-9][0-9])$ ]] || { echo "::error::revision is empty or 2 to 99, not $REVISION"; exit 1; }
+          tag=$TRAIN${REVISION:+-$REVISION}
+          echo "TAG=$tag" >> "$GITHUB_ENV"
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::push is for a run of main only, not $GITHUB_REF"; exit 1; }
           echo "$SHA256  $RUNNER_TEMP/image.tar" | sha256sum -c
           newest=$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/artifacts/pins.json?ref=main" | jq -er .train)
           [ "$TRAIN" = "$newest" ] || { echo "::error::main is at $newest, not $TRAIN"; exit 1; }
-          code=$(curl -sS -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/$IMAGE/tags/$TRAIN/")
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/$IMAGE/tags/$tag/")
           case $code in
             404) ;;
-            200) echo "::error::$IMAGE:$TRAIN is on Docker Hub already: the next one comes with the next train"; exit 1 ;;
-            *) echo "::error::Docker Hub answered HTTP $code about $IMAGE:$TRAIN"; exit 1 ;;
+            200) echo "::error::$IMAGE:$tag is on Docker Hub already: the next one takes the next revision"; exit 1 ;;
+            *) echo "::error::Docker Hub answered HTTP $code about $IMAGE:$tag"; exit 1 ;;
           esac
       - name: Push the image
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-          TRAIN: ${{ needs.build.outputs.train }}
         run: |
           set -euo pipefail
           [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ] || { echo "::error::the environment dockerhub has no DOCKERHUB_USERNAME and DOCKERHUB_TOKEN"; exit 1; }
           trap 'skopeo logout docker.io >/dev/null 2>&1 || true' EXIT
           printf '%s' "$DOCKERHUB_TOKEN" | skopeo login -u "$DOCKERHUB_USERNAME" --password-stdin docker.io
-          # The train's tag last: without it another run may try again.
-          for tag in latest "$TRAIN"; do
+          # The image's own tag last: without it another run may try again.
+          for tag in latest "$TAG"; do
             skopeo copy --all --preserve-digests "oci-archive:$RUNNER_TEMP/image.tar" "docker://docker.io/$IMAGE:$tag"
           done
-          digest=$(skopeo inspect --format '{{.Digest}}' "docker://docker.io/$IMAGE:$TRAIN")
-          echo "pushed $IMAGE:$TRAIN, $digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          digest=$(skopeo inspect --format '{{.Digest}}' "docker://docker.io/$IMAGE:$TAG")
+          echo "pushed $IMAGE:$TAG, $digest" | tee -a "$GITHUB_STEP_SUMMARY"
