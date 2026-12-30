@@ -220,9 +220,10 @@ and 4; the others are by hand, and nothing checks them yet:
    `gh workflow run server-image.yml --ref main -f push=true` after the merge of
    step 4: it builds main's page with the train's pins, runs the image in a
    browser on both architectures and tags it `<train>` and `latest`. A tag is
-   never replaced, so a fix waits for the next train. If a push fails, run it
-   again; refused because the tag is there, check by hand that `latest` has the
-   same digest. A `--browser-only` train publishes it too.
+   never replaced: after a fix to the page, add `-f revision=2` for the tag
+   `<train>-2` (then 3, and so on) and `latest`. If a push fails, run it again;
+   refused because the tag is there, check by hand that `latest` has the same
+   digest. A `--browser-only` train publishes it too.
 
    Two settings are the owner's, once. The environment `dockerhub` of this
    repository, limited to main, holds `DOCKERHUB_USERNAME` and
@@ -671,8 +672,18 @@ run the script again; so does a change to the page's boot setup (`BOOT_SETUP` in
 (`YURT_INSTALL_SNAPSHOT=1`), and a problem with one never fails the deploy. CI's
 jupyterlite and sandbox_file scenes fetch the desktop's
 (`YURT_INSTALL_SNAPSHOT=snapshot`; the notebook cannot start without it), and
-its memory_budget scene the tablet's (`tabletSnapshot`); no PR scene fetches the
-go, playwright or notebook one.
+its memory_budget and webkit scenes the tablet's (`tabletSnapshot`); no PR scene
+fetches the go, playwright, rust or notebook one.
+
+A snapshot keeps the CPU features of the browser it was made in
+(`/proc/cpuinfo`'s `flags`), and the kernel refuses it in a browser that lacks
+one. Every capture therefore runs with relaxed SIMD hidden
+(`scripts/lib/portable_wasm.ts`): Chromium and Deno have it, WebKit 26 and
+Firefox 141 do not. The check after a capture refuses a snapshot that records a
+feature outside that file's list, and CI's webkit scene restores the tablet's in
+Safari's engine. When a newer Chromium adds a feature, the check names it: hide
+it in the capture too. The first snapshots of playground-2026.12.29-7753e7c were
+made without this, and Safari refused all six.
 
 The page restores a pinned snapshot while the live index still offers the
 releases it was sealed with. They are the snapshot's `builtFrom.pythonSet`: the

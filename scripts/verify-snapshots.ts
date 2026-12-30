@@ -67,6 +67,7 @@ import {
 import { BROWSER_PYTHON_PATH, PYTHON_SET } from "../src/python_install.ts";
 import { cargoCheckLine } from "../src/capture_outcome.ts";
 import { keySpecs } from "../src/python_layer.ts";
+import { cpuFeatures, featureProblem } from "./lib/portable_wasm.ts";
 
 /** A Python set, less python-browser: a snapshot made before that package
  * has none, and is not restored while the live index can be read (it no
@@ -365,6 +366,8 @@ export type SnapshotProbe = {
   notebook: boolean;
   memTotalKiB: number | null;
   df: string;
+  /** The CPU features the restored sandbox shows; null when it shows none. */
+  cpuFeatures: string[] | null;
 };
 
 /** The modules a live probe tries, on every kind. */
@@ -393,6 +396,8 @@ export function verifySnapshotProbe(
       `${kind}: restored ${probe.restoredBytes} bytes of kernel memory, the pin says ${pin.memoryBytes}`,
     );
   }
+  const features = featureProblem(probe.cpuFeatures);
+  if (features !== undefined) problems.push(`${kind}: ${features}`);
   if (probe.python !== expected.python) {
     problems.push(
       `${kind}: python3 is ${probe.python ? "" : "not "}on the PATH`,
@@ -633,6 +638,7 @@ async function probeKind(
     const ps = await exec("ps -o pid,user,args");
     const meminfo = (await exec("cat /proc/meminfo")).stdout;
     const df = (await exec("df -k")).stdout.trim();
+    const cpuinfo = (await exec("cat /proc/cpuinfo")).stdout;
     const line = logs.find((text) => /bytes of kernel memory/.test(text));
     const refusal = logs.find((text) => /booting the image instead/.test(text));
     if (refusal !== undefined) console.error(`${kind}: ${refusal}`);
@@ -659,6 +665,7 @@ async function probeKind(
       notebook,
       memTotalKiB: memTotal === undefined ? null : Number(memTotal),
       df,
+      cpuFeatures: cpuFeatures(cpuinfo),
     };
   } finally {
     await browser.close();

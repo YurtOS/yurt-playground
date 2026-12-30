@@ -134,6 +134,13 @@ async function touchKeysReachable(page: Page): Promise<void> {
   }
 }
 
+/** The pinned tablet snapshot is in public/snapshot/. */
+const hasTabletSnapshot = () =>
+  Deno.stat(join(repoRoot, "public/snapshot/tablet.seal.zip")).then(
+    () => true,
+    () => false,
+  );
+
 /** The slice of `window.yurt` (src/agent_api.ts) this scene drives. */
 type PageYurt = {
   ready: Promise<unknown>;
@@ -244,6 +251,12 @@ if (import.meta.main) {
     const ipad = await browser.newContext(devices["iPad Pro 11"]);
     const tablet = await showAllSections(await ipad.newPage());
     tablet.on("pageerror", (error) => console.error("pageerror:", error));
+    const snapshotLines: string[] = [];
+    tablet.on("console", (message) => {
+      if (message.text().startsWith("[snapshot]")) {
+        snapshotLines.push(message.text());
+      }
+    });
     await tablet.goto(`${server.url}/?start`, {
       waitUntil: "domcontentloaded",
     });
@@ -252,6 +265,22 @@ if (import.meta.main) {
       undefined,
       { timeout: 180_000 },
     );
+    // The snapshot is made in Chromium: it must open here too, not only the
+    // image the page falls back to, which has no Python.
+    if (await hasTabletSnapshot()) {
+      console.log("tablet snapshot:", JSON.stringify(snapshotLines));
+      if (
+        !snapshotLines.some((line) => line.includes("bytes of kernel memory"))
+      ) {
+        throw new Error(
+          `the tablet did not restore its snapshot: ${snapshotLines}`,
+        );
+      }
+    } else if (Deno.env.get("PLAYGROUND_REQUIRE_ARTIFACTS") === "1") {
+      throw new Error("no tablet snapshot in public/snapshot/ to restore");
+    } else {
+      console.log("tablet snapshot: not installed, not checked");
+    }
     await touchKeysWork(tablet);
     await ipad.close();
     // An iPhone in portrait (393 px): every control in the terminal's bar
