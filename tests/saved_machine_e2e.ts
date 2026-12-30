@@ -70,6 +70,10 @@ function recordStatus(): void {
   });
 }
 
+/** What the terminal shows, without the empty rows under it. */
+const terminalText = async (page: Page): Promise<string> =>
+  (await page.locator("#term .xterm-rows").innerText()).trimEnd();
+
 /** Press Save, and what the page says of it. */
 async function save(page: Page): Promise<string> {
   await jupyterReady(page);
@@ -340,6 +344,8 @@ if (import.meta.main) {
     await first.evaluate(() =>
       (globalThis as unknown as { said: string[] }).said.length = 0
     );
+    const before = await terminalText(first);
+    expect("the terminal has a prompt", /\$$/.test(before), before);
     const said = await pressSave(first);
     expect(
       "Save ends once the machine is stored",
@@ -356,12 +362,16 @@ if (import.meta.main) {
         !words.some((word) => /restoring/i.test(word)),
       words,
     );
-    const shown = await first.locator("#term .xterm-rows").innerText();
-    expect(
-      "Save adds no line of its own to the terminal",
-      !/\[|restoring|Save/.test(shown),
-      shown,
-    );
+    // The new shell's prompt can still be on its way.
+    let after = await terminalText(first);
+    for (let i = 0; i < 50 && after !== before; i++) {
+      await first.waitForTimeout(100);
+      after = await terminalText(first);
+    }
+    expect("Save leaves the terminal as it was", after === before, {
+      before,
+      after,
+    });
     expect("Save says it is kept", /saved in this browser/.test(said), said);
     await running(first);
     expect(
