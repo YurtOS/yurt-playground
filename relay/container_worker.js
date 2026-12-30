@@ -23,7 +23,8 @@ const EGRESS = {
 };
 /** Within the relay's connect timeout. */
 const START_MS = 12_000;
-/** How long a container outlives its last connection. */
+/** How long a container outlives this object, which Cloudflare ends a minute or
+ * two after the last connection. */
 const LINGER_MS = 60_000;
 
 /** One container: starts it when it is needed, and passes connections on. */
@@ -57,14 +58,14 @@ export class RelayEgress extends DurableObject {
         entrypoint: ["node", "-e", EGRESS_PROGRAM],
         env: { EGRESS: JSON.stringify(EGRESS) },
       });
-      container.monitor().catch((error) =>
-        console.error(`egress container: ${error}`)
-      );
+      // No `container.monitor()`: while it waits, it keeps this object, and
+      // with it the container, for up to 15 minutes.
       this.#listening = undefined;
     }
     this.#listening ??= container.setInactivityTimeout(LINGER_MS)
       .then(() => untilListening(this.#dial, START_MS))
       .catch((error) => {
+        console.error(`egress container: ${error}`);
         this.#listening = undefined;
         throw error;
       });

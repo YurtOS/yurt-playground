@@ -613,9 +613,6 @@ needs the internet, so it is not a CI scene.
 
 ### Sites behind Cloudflare: the container
 
-**Not live until someone deploys the relay with it.** Until then the live relay
-refuses these sites, the npm registry among them.
-
 A Worker's `connect()` cannot reach Cloudflare's own addresses. So the relay
 (`relay/container.ts`) sends connections to those addresses, and only those,
 through a small Cloudflare Container that makes the TCP connection. PyPI
@@ -678,9 +675,9 @@ versions cannot be rolled back past its first one, which creates a Durable
 Object class.
 
 A container that is in use when `yurt-relay-containers` is deployed keeps its
-old program until it has been idle for a minute. When what the relay and
-`relay/egress.cjs` say to each other changes, or a change must take hold at
-once, also change the names in `CONTAINERS` in `relay/worker.js`.
+old program until it has stopped. When what the relay and `relay/egress.cjs` say
+to each other changes, or a change must take hold at once, also change the names
+in `CONTAINERS` in `relay/worker.js`.
 
 ## The suspend/resume kernel
 

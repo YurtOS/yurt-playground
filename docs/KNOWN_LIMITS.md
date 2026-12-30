@@ -111,14 +111,9 @@ it applies to and links its issue when one is public. What does work is in the
   Programs in the sandbox have no network until you press Network above the
   terminal (or Install for pandas, which turns it on). Their connections then go
   out through Yurt's relay, only to ports 80, 443 and 9418 at public addresses,
-  never to your local network. Sites served by Cloudflare cannot be reached
-  through the live relay. The npm registry is one, so `npm install` does not
-  work in the tab; it does in the desktop app and with `yurt`. The relay's code
-  has a way to these sites, which is not deployed yet
-  ([#505](https://github.com/YurtOS/yurt-playground/issues/505)).
-  `sudo pkg install` works either way, because the page fetches signed packages
-  for it. `pip install` needs Network on: with it off, `pip` finds nothing
-  (`No matching distribution found`,
+  never to your local network. `sudo pkg install` works either way, because the
+  page fetches signed packages for it. `pip install` needs Network on: with it
+  off, `pip` finds nothing (`No matching distribution found`,
   [#477](https://github.com/YurtOS/yurt-playground/issues/477)).
 - **Typing while the shell starts can arrive split**
   ([#298](https://github.com/YurtOS/yurt-playground/issues/298)).
