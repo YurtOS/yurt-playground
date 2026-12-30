@@ -1842,9 +1842,9 @@ fi
 # commit is made in a worktree beside the checkout (the kernel sibling
 # ../yurtos-kernel resolves the same), so the caller's checkout and its
 # regenerated pins.json stay as they are.
-# Not Rust's: the live index has no rust package yet, so capturing it would
-# fail every train. Its pin is carried and checked above when present; a
-# dropped one keeps its reminder (keep_uncaptured_reminder).
+# Not Rust's, which is captured by hand for now. Its pin is carried and checked
+# above when present; a dropped one keeps its reminder
+# (keep_uncaptured_reminder).
 snapshot_pin_keys="snapshot tabletSnapshot goSnapshot playwrightSnapshot notebookSnapshot"
 snapshot_pin_kinds="snapshot:desktop tabletSnapshot:tablet goSnapshot:go playwrightSnapshot:playwright notebookSnapshot:notebook"
 snapshot_wt="" snapshot_dl=""

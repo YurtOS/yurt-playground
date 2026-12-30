@@ -649,22 +649,22 @@ login user, compiles it and runs it, makes, builds and runs a Cargo project
 offline, removes both builds, and writes zeros over what the install deleted.
 The check of its restore repeats both builds. They make no first build faster
 (the standard library ships compiled); what they add to the size is not
-measured. No train captures it, so one that drops its pin ends with the reminder
-to capture it by hand, until the live index has a `rust` package; then add it to
-the matrix of `.github/workflows/release-snapshots.yml` and to
-`snapshot_pin_keys` in `scripts/release-playground.sh`. A local capture with the
-compiler staged by hand (2026-12-28) made 177.8 MB, with 704 MiB of kernel
-memory. `rustc` itself takes about 1 s of a build; the rest is the link, where
-`clang-23` (107 MB) only starts `wasm-ld` and the post-link step. The first run
-of each program also costs its load: 1.3 s for `rustc`, 2.8 s for `clang-23`,
-1.6 s for `wasm-ld`. Playwright's capture installs `node` with pkg, then stages
-playwright-core (the site's own `playwright-core.tgz`), the `yurt-chrome` module
-and the example in the login home with the same code the `?env=playwright` page
-runs (`src/playwright_setup.ts`), so a restored page only checks them; the check
-of its restore is that node loads both. Like Go's, it is optional: a train
-without it is whole, and the page then installs live. `--dry-run` stops before
-the release and the pin; `--tag` names a second snapshot of one train (a
-published one is never replaced). A train keeps the pin only while
+measured. No train captures it yet, so one that drops its pin ends with the
+reminder to capture it by hand; to have the train do it, add it to the matrix of
+`.github/workflows/release-snapshots.yml` and to `snapshot_pin_keys` in
+`scripts/release-playground.sh`. The capture of 2026-12-30, of the published
+package, took about 2 minutes on a Mac and made 180.6 MB, with 785 MiB of kernel
+memory. `rustc` itself takes about 1 s of a build; the rest is the link, which
+starts `wasm-ld` and the post-link step without `clang-23`. The first run of
+each program also costs its load: 1.3 s for `rustc`, 1.6 s for `wasm-ld`.
+Playwright's capture installs `node` with pkg, then stages playwright-core (the
+site's own `playwright-core.tgz`), the `yurt-chrome` module and the example in
+the login home with the same code the `?env=playwright` page runs
+(`src/playwright_setup.ts`), so a restored page only checks them; the check of
+its restore is that node loads both. Like Go's, it is optional: a train without
+it is whole, and the page then installs live. `--dry-run` stops before the
+release and the pin; `--tag` names a second snapshot of one train (a published
+one is never replaced). A train keeps the pin only while
 `release-snapshot.ts --check-pin` accepts it, and otherwise drops it and says to
 run the script again; so does a change to the page's boot setup (`BOOT_SETUP` in
 `src/snapshot_pin.ts`). The deploy fetches every snapshot
