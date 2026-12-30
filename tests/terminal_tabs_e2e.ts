@@ -33,6 +33,13 @@ async function see(page: Page, what: RegExp): Promise<string> {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
+/** Until the page has been drawn as it is now. */
+const drawn = (page: Page): Promise<void> =>
+  page.evaluate(async () => {
+    for (let frame = 0; frame < 2; frame++) {
+      await new Promise(requestAnimationFrame);
+    }
+  });
 /** Keys typed before the prompt are garbled (#298). */
 const PROMPT = /[$#]$/;
 
@@ -94,13 +101,32 @@ if (import.meta.main) {
     check(/first-42/.test(await text(page)), "the first kept its text");
     await page.keyboard.press("Control+c");
     await see(page, PROMPT);
-    await run("echo to-one-$((1+1))");
+    await run("printf '\\033]10;#00ff00\\007'; echo to-one-$((1+1))");
     await see(page, /to-one-2/);
     await press("term-tab-2");
     check(!/to-one/.test(await text(page)), "typing goes to the one shown");
 
+    // A zoom, or a move to another display, while the first is hidden.
+    await drawn(page);
+    await page.evaluate(() => {
+      Object.defineProperty(globalThis, "devicePixelRatio", {
+        value: devicePixelRatio + 1,
+        configurable: true,
+      });
+      dispatchEvent(new Event("resize"));
+    });
     await page.keyboard.press("Control+Shift+ArrowLeft");
     check(/to-one-2/.test(await text(page)), "Ctrl+Shift+arrow switches");
+    await drawn(page);
+    const first = await page.locator("#term .xterm-rows").evaluate((rows) => ({
+      spacing: parseFloat((rows as HTMLElement).style.letterSpacing),
+      color: getComputedStyle(rows).color,
+    }));
+    check(
+      Math.abs(first.spacing) < 1,
+      `a zoom leaves its letters: ${first.spacing}px`,
+    );
+    check(first.color === "rgb(0, 255, 0)", `and its color: ${first.color}`);
     await page.keyboard.press("Control+Shift+ArrowRight");
 
     await tabs.nth(1).focus();
