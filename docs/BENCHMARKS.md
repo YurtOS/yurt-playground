@@ -730,6 +730,7 @@ NODE_PATH=$PWD/node_modules OLD=https://11bb791c.yurt-playground.pages.dev \
 mkdir old-new && cd old-new && tar xzf ../pyperformance-1.14.0.tar.gz
 O=https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.26-7f31fe0
 curl -fLO $O/playground.yurtimg && curl -fLO $O/yurt-x86_64-unknown-linux-gnu.deb
+sudo -H yurt daemon stop   # or root's running daemon stays the newer one
 sudo apt-get install -y --allow-downgrades ./yurt-x86_64-unknown-linux-gnu.deb
 sudo bash $B/scripts/old-new.sh && python3 $B/scripts/summarize-pairs.py old-new.jsonl
 ```
