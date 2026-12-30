@@ -50,6 +50,26 @@ const jupyterReady = (page: Page) =>
     { timeout: BOOT_MS },
   );
 
+/** Record what the status line says, and what the worker sends it: a notice
+ * can hide the worker's. For `addInitScript`, so it holds no reference. */
+function recordStatus(): void {
+  const said: string[] = [];
+  (globalThis as unknown as { said: string[] }).said = said;
+  globalThis.Worker = class extends Worker {
+    constructor(url: string | URL, options?: WorkerOptions) {
+      super(url, options);
+      this.addEventListener("message", ({ data }) => {
+        if (data?.type === "status") said.push(`worker: ${data.text}`);
+      });
+    }
+  };
+  addEventListener("DOMContentLoaded", () => {
+    const line = document.querySelector("#status")!;
+    new MutationObserver(() => said.push(`page: ${line.textContent}`))
+      .observe(line, { childList: true, characterData: true, subtree: true });
+  });
+}
+
 /** Press Save, and what the page says of it. */
 async function save(page: Page): Promise<string> {
   await jupyterReady(page);
@@ -289,7 +309,10 @@ if (import.meta.main) {
     await eager.getByTestId("continue-saved").waitFor();
     await eager.context().close();
 
-    const first = await visit((page) => withFakeRelay(page, server.url));
+    const first = await visit(async (page) => {
+      await page.addInitScript(recordStatus);
+      await withFakeRelay(page, server.url);
+    });
     expect(
       "a first visit has one way in",
       await first.getByTestId("continue-saved").isHidden() &&
@@ -314,11 +337,30 @@ if (import.meta.main) {
         { timeout: BOOT_MS },
       )
     ).then((seen) => seen.jsonValue());
+    await first.evaluate(() =>
+      (globalThis as unknown as { said: string[] }).said.length = 0
+    );
     const said = await pressSave(first);
     expect(
       "Save ends once the machine is stored",
       await buttonBack === "not yet",
       await buttonBack,
+    );
+    const words = await first.evaluate(() =>
+      (globalThis as unknown as { said: string[] }).said
+    );
+    expect(
+      "Save resumes, in the page's words and its worker's",
+      words.some((word) => /^page: .*Resuming the machine/.test(word)) &&
+        words.includes("worker: resuming the machine") &&
+        !words.some((word) => /restoring/i.test(word)),
+      words,
+    );
+    const shown = await first.locator("#term .xterm-rows").innerText();
+    expect(
+      "Save adds no line of its own to the terminal",
+      !/\[|restoring|Save/.test(shown),
+      shown,
     );
     expect("Save says it is kept", /saved in this browser/.test(said), said);
     await running(first);

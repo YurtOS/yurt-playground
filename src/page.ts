@@ -1252,7 +1252,7 @@ function wireSandboxFile(status: StatusLine): void {
           if (unkept !== undefined || lost || kept !== storing) return;
           showSaving(false);
           status.notice(
-            "saved in this browser. The machine is starting again",
+            "saved in this browser. Resuming the machine",
             { waiting: true },
           );
         });
