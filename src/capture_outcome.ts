@@ -156,18 +156,19 @@ export function capturePrecompiles(
  * downloaded, and the interpreter python-browser replaces, were a third of
  * the tablet's. MiB of zeros a capture writes over them and deletes; below
  * what that kind's install frees, as more would only grow the sandbox's
- * memory. Go's is not measured, so not cleared. Rust's was tried on a compiler
- * staged by hand, not on the package's install: to be checked on the first
- * capture that installs it. */
+ * memory. Go's is not measured, so not cleared. Rust's install downloads 141.5 MiB of
+ * packages: its snapshot is 260 MB with 64, 181 MB with 140 (2026-12-30). */
 const ZERO_FREED_MIB = {
   desktop: 40,
   tablet: 48,
   playwright: 12,
   go: 0,
-  rust: 64,
+  rust: 140,
 };
 
-/** The shell line that does it, as root (`undefined`: nothing to clear). */
+/** The shell line that does it, as root (`undefined`: nothing to clear).
+ * Files of 4 MiB, not of 1: every `dd` is a process with a memory of its own,
+ * and Rust's 140 of them in a row ended in "dd: Out of memory". */
 export function zeroFreedLine(
   kind: keyof typeof ZERO_FREED_MIB,
 ): string | undefined {
@@ -176,8 +177,8 @@ export function zeroFreedLine(
   return shLine(
     `sudo sh -c 'set -e; d=/tmp/zero-freed; mkdir $d; i=0; ` +
       `while [ $i -lt ${mib} ]; do ` +
-      `dd if=/dev/zero of=$d/$i bs=65536 count=16; ` +
-      `i=$((i+1)); done; rm -r $d'`,
+      `dd if=/dev/zero of=$d/$i bs=65536 count=64; ` +
+      `i=$((i+4)); done; rm -r $d'`,
   );
 }
 
