@@ -271,9 +271,9 @@
         <p class="summary">matplotlib draws, Rust opens ready to use, Firefox works, and notebooks run on phones.</p>
         <h2>Highlights</h2>
         <ul>
-          <li><strong>Plots.</strong> <code>pip install matplotlib</code> works, in the browser with Network on. The Suspend/Resume notebook has matplotlib ready, and a cell that is drawing carries on after you close the tab and come back.</li>
-          <li><strong><code>pip install pandas</code> on a phone.</strong> NumPy has a wheel of its own now, so <code>pip</code> no longer tries to build it.</li>
-          <li><strong>Rust.</strong> <code>?env=rust</code> opens a sandbox with <code>rustc</code>, Cargo and a <code>main.rs</code> to start from, in a desktop browser; the first program compiles in about 8 seconds, and the tab needs about 3 GB of memory. It is also a package: <code>sudo pkg install rust</code>.</li>
+          <li><strong>Plots.</strong> <code>pip install matplotlib</code> works, in the browser with Network on. The Suspend/Resume notebook has matplotlib ready, and a cell that is running when you press Suspend carries on after you close the tab, come back and press Resume.</li>
+          <li><strong><code>pip install pandas</code> on a phone,</strong> with Network on. NumPy has a wheel of its own now, so <code>pip</code> no longer tries to build it.</li>
+          <li><strong>Rust.</strong> <code>?env=rust</code> opens a sandbox with <code>rustc</code>, Cargo and a <code>main.rs</code> to start from, in a desktop browser; the first program compiles in about 8 seconds, and the tab needs about 3 GB of memory, 3.6 GB with Cargo. It is also a package: <code>sudo pkg install rust</code>.</li>
           <li><strong>Firefox</strong> 150 and newer, on a computer and on Android.</li>
           <li><strong>Notebook and JupyterLab on phones and tablets.</strong></li>
           <li><strong>A simpler start.</strong> The Packages panel has a search, the terminal's first line says what to type, and a missing command says how to install it. <code>apt install</code> knows Yurt's own names, such as <code>node</code> and <code>go</code>.</li>
@@ -287,7 +287,9 @@
         </ul>
         <h2>Known problems</h2>
         <ul>
-          <li>Pillow and matplotlib do not write JPEG, WebP or AVIF; the error names the format. PNG, SVG and PDF work.</li>
+          <li>Pillow does not open or save JPEG, WebP or AVIF, and matplotlib does not save them; the error names the format. PNG works in both, and matplotlib saves SVG and PDF too.</li>
+          <li>Notebooks on phones were tried on iPhones with 6 GB of memory or more, not on smaller ones.</li>
+          <li>On an iPad, the full Notebook page with Network on can run out of memory and reload (<a href="https://github.com/YurtOS/yurt-playground/issues/392">#392</a>).</li>
           <li>A sandbox saved in the browser by an earlier release does not open in this one.</li>
           <li>In the browser, Ctrl-C does not stop a Python program that is busy computing; reload the page to get the terminal back.</li>
         </ul>
