@@ -405,9 +405,37 @@ stops with an error naming any other Latest.
 
 ### A train with a new guest SDK
 
-The kernel pins a guest SDK, and may refuse programs built with an old one. So a
-new SDK is more than a kernel lock bump: everything built with it follows, in
-this order. The 2026-12-27 train (SDK 0.0.65) is the example.
+The kernel pins a guest SDK, so a new SDK is more than a kernel lock bump. It is
+not a rebuild of everything: a program built with an older SDK keeps running
+until the kernel drops something it uses. The kernel's CI looks for that: it
+checks the imports of every published package, and runs the slim image that
+`test-fixtures/slim-image.lock` pins. Rebuild three kinds of package, and no
+others:
+
+- those that hold a copy, or a build of their own, of an SDK file the new SDK
+  changed;
+- those the fix is for;
+- those with an import the new kernel no longer has. The kernel's CI names them
+  and stays red until they are published, so rebuild and publish them before the
+  train, as steps 6 and 7 do.
+
+The first list comes from the two SDK releases, unpacked, and the published
+packages, in a new directory outside this checkout (about a minute, 5 GB of
+disk). The fetch script is on yurtos-kernel's main:
+
+```sh
+packages=$(mktemp -d)
+deno run -A ../yurtos-kernel/scripts/fetch-published-packages.ts "$packages"
+deno run --allow-read scripts/sdk-rebuild-list.ts <old-sdk> <new-sdk> "$packages"
+```
+
+For the packages built with SDK 0.0.65, the change to 0.0.66 named `clang` and
+`flang`. A library marked `own build` cannot be compared with the new SDK's:
+rebuild its package once, for it stays on the list. After a new `flang`, run it
+again with the old and the new `flang` package in place of the SDKs:
+`reference-lapack` holds a copy of the Fortran runtime.
+
+The order, with the 2026-12-27 train (SDK 0.0.65) as the example:
 
 Before the train:
 
@@ -418,8 +446,9 @@ Before the train:
 2. Bump the kernel's `toolchain/sdk.lock` and `toolchain/yurt-rust.lock`, and
    the SDK pins in yurt-ports.
 3. Publish the packages the image's smoke test installs from the live index and
-   that this train needs in a new version (`pkg`, `gemini-cli`). The image build
-   fails at its end without them.
+   that this train needs in a new version (`pkg`, `gemini-cli`), and those with
+   an import the new kernel dropped. The image build fails at its end without
+   the first, the kernel's CI without the second.
 4. Run the ports' own guest tests, `libffi`'s above all, on the kernel the train
    will pin. On 2026-12-27 they ran after the deploy, and found that `fork()`
    inside a libffi or `ctypes` callback, which the train before could do, traps
@@ -431,9 +460,10 @@ Then the train, as above. After its deploy:
    move its `.github/ci-pins.env` (kernel, CLI and image) to the train. Do that
    before step 7: LAPACK is built inside that CLI and image, and yurt-packages
    refuses its pin if those lines change afterwards.
-6. Rebuild the packages with the new SDK, and test each archive in a sandbox of
-   the train's CLI before it is published. Give a rebuild the next `yurt_N`;
-   `pkg` does not rank a bare number (`3`) above a `yurt_N`.
+6. Rebuild the packages on the lists above with the new SDK, and test each
+   archive in a sandbox of the train's CLI (before the train, of the pinned one)
+   before it is published. Give a rebuild the next `yurt_N`; `pkg` does not rank
+   a bare number (`3`) above a `yurt_N`.
 7. Publish them with yurt-packages' `publish-package.yml`, one run at a time,
    from a commit on yurt-ports main (`ports_sha`), with `allow_new_build=true`
    for a rebuild of a published version. Most take 8 to 13 minutes, the Python
