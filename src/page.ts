@@ -57,6 +57,8 @@ import {
   packageRequests,
 } from "./install_request.ts";
 import { createPlaygroundTerminal } from "./terminal.ts";
+import { MAX_TERMINALS, mountTerminalTabs } from "./terminal_tabs.ts";
+import type { TerminalFromWorker } from "./terminals.ts";
 import {
   appleMobile,
   chooseEnv,
@@ -121,7 +123,8 @@ import type { NetworkStatus } from "./network.ts";
 
 type FromWorker =
   | { type: "status"; text: string }
-  | { type: "out"; bytes: number[] }
+  | TerminalFromWorker
+  | { type: "terminals-ready"; on: boolean }
   // `endsBoot`: the start's own outcome, not a later error (a cell's).
   | { type: "error"; message: string; endsBoot?: true }
   | { type: "notebook-ready" }
@@ -545,10 +548,17 @@ function boot(
   const kernelPorts = desktop?.kernelPorts;
   // A refusal belongs to the session that had it.
   hideMemoryRefused(byId);
-  const term = createPlaygroundTerminal(byId("term"));
   // Classic worker: Chrome will not start a nested *module* Worker.
   // A classic coordinator can spawn the module guest bootstrap.
   const worker = new Worker(siteUrl("./coordinator.bundle.js"));
+  const terminals = mountTerminalTabs({
+    host: byId("term"),
+    bar: document.querySelector<HTMLElement>("#terminal > .bar")!,
+    create: createPlaygroundTerminal,
+    post: (message) => worker.postMessage(message),
+    max: smallDevice ? MAX_TERMINALS.small : MAX_TERMINALS.desktop,
+  });
+  const term = terminals.first;
   watchServerSession(worker, forgetRelayToken);
   attachGuestWorkerFactory(worker);
   let suspendAnswer: ((why?: string) => void) | undefined;
@@ -752,8 +762,12 @@ function boot(
     showMemoryRefused(msg, byId);
     if (msg.type === "out") {
       terminalEmpty = false;
-      term.write(new Uint8Array(msg.bytes));
     }
+    if (msg.type === "out" || msg.type === "terminal-closed") {
+      terminals.handle(msg);
+    }
+    // A capture ends sealed: one shell is all it has.
+    if (msg.type === "terminals-ready" && !capturing) terminals.ready(msg.on);
     if (msg.type === "notebook-ready") {
       notebookReady = true;
       notebook.ready();
@@ -881,7 +895,6 @@ function boot(
     suspendAnswer?.(message);
     saveLost();
   };
-  term.onData((text) => worker.postMessage({ type: "in", text }));
   for (
     const [id, command] of [
       ["try-python", TRY_PYTHON],
@@ -897,8 +910,7 @@ function boot(
         command === TRY_PANDAS &&
         network.getAttribute("aria-pressed") !== "true"
       ) network.click();
-      worker.postMessage({ type: "in", text: `${command}\r` });
-      document.querySelector<HTMLElement>("#term textarea")?.focus();
+      terminals.type(`${command}\r`);
     };
   }
   // pip needs the sandbox's own network, which not every page has, and
@@ -906,9 +918,6 @@ function boot(
   void relayPromise.then((relay) =>
     byId("try-pandas").hidden = !PANDAS_PUBLISHED || relay === undefined ||
       smallDevice
-  );
-  term.onResize((size) =>
-    worker.postMessage({ type: "resize", rows: size.rows, cols: size.cols })
   );
   status.progress("booting");
   rememberBooting("booting");

@@ -1,9 +1,9 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import type { PlaygroundTerm } from "./boot.ts";
+import type { PageTerm } from "./terminal_tabs.ts";
 import { touchDevice } from "./device.ts";
 
-export function createPlaygroundTerminal(host: unknown): PlaygroundTerm {
+export function createPlaygroundTerminal(host: unknown): PageTerm {
   const term = new Terminal({
     cursorBlink: true,
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
@@ -30,7 +30,10 @@ export function createPlaygroundTerminal(host: unknown): PlaygroundTerm {
     for (const handler of handlers) handler(sent);
   });
   fit.fit();
-  new ResizeObserver(() => fit.fit()).observe(pane);
+  // A hidden tab has no size, which fit() leaves alone; shown again, it is
+  // fitted here.
+  const resized = new ResizeObserver(() => fit.fit());
+  resized.observe(pane);
   term.focus();
   return {
     get cols() {
@@ -47,6 +50,11 @@ export function createPlaygroundTerminal(host: unknown): PlaygroundTerm {
     },
     onResize(handler: (size: { rows: number; cols: number }) => void) {
       term.onResize(handler);
+    },
+    focus: () => term.focus(),
+    dispose() {
+      resized.disconnect();
+      term.dispose();
     },
   };
 }

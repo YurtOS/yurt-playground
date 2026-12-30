@@ -93,6 +93,7 @@ import {
   type StoreIdentity,
   type StoreRestoreTarget,
 } from "./root_store.ts";
+import { FIRST_TERMINAL } from "./terminals.ts";
 import { KILL_GRACE_MS, type Spawner, type WaitStatus } from "./executions.ts";
 import {
   decodeWaitRecord,
@@ -113,6 +114,10 @@ export type PlaygroundTerm = {
     handler: (size: { rows: number; cols: number }) => void,
   ) => void;
 };
+
+/** A shell on one of the page's terminals: what names it in the page
+ * (src/terminals.ts), its process and its pty in the kernel. */
+export type OpenTerminal = { id: number; pid: number; pty: number };
 
 export type PlaygroundEnv = {
   isolated: boolean;
@@ -237,6 +242,18 @@ export type PlaygroundSession = {
    * sandbox: what `?snapshot=capture` ships (src/sandbox_snapshot.ts). The
    * session is over afterwards. */
   seal?: () => Promise<PageSeal>;
+  /** The shells on the page's terminals: the first one is the boot's, and
+   * more can run beside it. Absent on the desktop app's page. */
+  terminals?: {
+    /** The open ones in the order they were opened, and the one shown. */
+    list(): { open: OpenTerminal[]; active: number };
+    /** Start a login shell on `term`; `closed` is told once it has ended,
+     * whichever way. */
+    open(id: number, term: PlaygroundTerm, closed: () => void): Promise<void>;
+    /** Hang up on one: its shell and what runs in front of it end. */
+    close(id: number): void;
+    show(id: number): void;
+  };
   /** Deliver a signal to a process this page started. */
   signal?: (pid: number, signal: number) => Promise<void>;
   dialSandboxPort: (
@@ -1501,55 +1518,96 @@ async function startShell(
     );
   }
   env.show("starting ash");
-  // Not a group leader: attaching the terminal makes the login shell a
-  // session leader, which the kernel refuses a group leader (EPERM).
-  const user = await spawnShell(["/bin/sh"], {
-    ownGroup: false,
-    vars: TERMINAL_ENV,
+  /** The open terminals, in the order of their tabs, and the one shown. */
+  const terminals = new Map<number, OpenTerminal & { end(): void }>();
+  let activeTerminal = FIRST_TERMINAL;
+  const listTerminals = () => ({
+    open: [...terminals.values()].map(({ id, pid, pty }) => ({ id, pid, pty })),
+    // Shown before its shell has started, or after that has gone.
+    active: terminals.has(activeTerminal) ? activeTerminal : FIRST_TERMINAL,
   });
-  const pty = mk.attachHostPty(user.pid);
-  mk.ptySetWinsize(pty, env.term.rows, env.term.cols);
+  /** The exits of their shells not seen yet: a seal waits for them. */
+  const shellExits = new Set<Promise<void>>();
   const encoder = new TextEncoder();
-  const output = outputFanout(env.term);
-  const stopPump = pumpPtyMaster(mk, pty, output.push);
-  const terminal: PtyTransport = {
-    write(bytes) {
-      mk.ptyMasterWrite(pty, bytes);
-      return Promise.resolve();
-    },
-    close() {
-      mk.ptyMasterClose(pty);
-    },
+
+  /** Put `term` on a shell that runs already, on its pty, until `exited`
+   * settles or `end` hangs up; `closed` is told then. */
+  const attachTerminal = (
+    { id, pid, pty }: OpenTerminal,
+    term: PlaygroundTerm,
+    exited: Promise<unknown>,
+    closed: () => void = () => {},
+  ) => {
+    mk.ptySetWinsize(pty, term.rows, term.cols);
+    const output = outputFanout(term);
+    const stopPump = pumpPtyMaster(mk, pty, output.push);
+    const terminal: PtyTransport = {
+      write(bytes) {
+        mk.ptyMasterWrite(pty, bytes);
+        return Promise.resolve();
+      },
+      close() {
+        mk.ptyMasterClose(pty);
+      },
+    };
+    const controller = createSessionController({ pty: terminal });
+    let ended = false;
+    term.onData((data) => {
+      // Keys after the shell has gone have nowhere to go; the pty is closed
+      // and a write to it is an error, not a keystroke.
+      if (ended || controller.state !== "ready") return;
+      void controller.current.pty.write(encoder.encode(data));
+    });
+    term.onResize(({ rows, cols }) => {
+      // A stopped session's kernel may be freed: a fresh sandbox after a
+      // stalled install shares the page's terminal with it.
+      if (!ended) mk.ptySetWinsize(pty, rows, cols);
+    });
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      stopPump();
+      try {
+        controller.current.pty.close();
+      } catch {
+        // guest may already have hung up
+      }
+      terminals.delete(id);
+      closed();
+    };
+    terminals.set(id, { id, pid, pty, end });
+    const seen: Promise<void> = exited.then(() => {}, () => {}).then(() => {
+      shellExits.delete(seen);
+      end();
+    });
+    shellExits.add(seen);
+    return { output, terminal, controller };
   };
-  const controller = createSessionController({ pty: terminal });
+
+  /** A new login shell on `term`. */
+  const openTerminal = async (
+    id: number,
+    term: PlaygroundTerm,
+    closed?: () => void,
+  ) => {
+    // Not a group leader: attaching the terminal makes the login shell a
+    // session leader, which the kernel refuses a group leader (EPERM).
+    const process = await spawnShell(["/bin/sh"], {
+      ownGroup: false,
+      vars: TERMINAL_ENV,
+    });
+    const { pid } = process;
+    const pty = mk.attachHostPty(pid);
+    const exited = process.runStartAsync();
+    return {
+      ...attachTerminal({ id, pid, pty }, term, exited, closed),
+      exited,
+    };
+  };
+
   let stopped = false;
-  env.term.onData((data) => {
-    // Keys after the shell has gone have nowhere to go; the pty is closed
-    // and a write to it is an error, not a keystroke.
-    if (stopped || controller.state !== "ready") return;
-    void controller.current.pty.write(encoder.encode(data));
-  });
-  env.term.onResize(({ rows, cols }) => {
-    // A stopped session's kernel may be freed: a fresh sandbox after a
-    // stalled install shares the page's terminal with it.
-    if (!stopped) mk.ptySetWinsize(pty, rows, cols);
-  });
-
-  const stop = () => {
-    if (stopped) return;
-    stopped = true;
-    // A stopped session's kernel must not raise the banner for whatever
-    // session the page runs next.
-    stopWatchingRefusals();
-    stopPump();
-    try {
-      controller.current.pty.close();
-    } catch {
-      // guest may already have hung up
-    }
-  };
-
-  const userExited = user.runStartAsync().then(() => {
+  const first = await openTerminal(FIRST_TERMINAL, env.term);
+  first.exited.then(() => {
     // `exit` at the prompt: the shell is done, the sandbox is still there
     // (the notebook's kernel keeps answering). Say so where the prompt
     // was, and in the status, instead of failing the next keystroke.
@@ -1560,12 +1618,20 @@ async function startShell(
       );
       env.show("shell exited");
     }
-  }).catch((error) => {
+  }, (error) => {
     if (!stopped && !sealing) {
-      const message = error instanceof Error ? error.message : String(error);
-      env.show(message);
+      env.show(error instanceof Error ? error.message : String(error));
     }
-  }).finally(stop);
+  });
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    // A stopped session's kernel must not raise the banner for whatever
+    // session the page runs next.
+    stopWatchingRefusals();
+    for (const terminal of [...terminals.values()]) terminal.end();
+  };
 
   env.show("");
   return {
@@ -1585,8 +1651,21 @@ async function startShell(
         mk.dispose();
       }
     },
-    controller,
-    terminal,
+    controller: first.controller,
+    terminal: first.terminal,
+    terminals: {
+      list: listTerminals,
+      async open(id, term, closed) {
+        if (sealing) throw new Error("the machine is being saved");
+        await openTerminal(id, term, closed);
+      },
+      close(id) {
+        if (id !== FIRST_TERMINAL) terminals.get(id)?.end();
+      },
+      show(id) {
+        activeTerminal = id;
+      },
+    },
     async spawn(line) {
       if (sealing) throw new Error("the sandbox is being sealed");
       if (disposed) throw new Error("the sandbox is disposed");
@@ -1714,7 +1793,7 @@ async function startShell(
           const rc = await clean.runStartAsync();
           return clean.waitStatus()?.code ?? Number(rc);
         },
-        afterSettled: () => userExited,
+        afterSettled: () => Promise.all(shellExits),
       });
       // No host-owned socket in the snapshot: its restore listens anew. A
       // seal that fails after this leaves the relay stopped, which ends the
@@ -1801,7 +1880,7 @@ async function startShell(
         new Promise((resolve) => resolve(vfsStat(mk, path)?.type === "file")),
     },
     dialSandboxPort: (port) => mk.dialSandboxPort(port),
-    onOutput: output.onOutput,
-    hushOutput: output.hushOutput,
+    onOutput: first.output.onOutput,
+    hushOutput: first.output.hushOutput,
   };
 }

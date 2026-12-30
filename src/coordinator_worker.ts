@@ -6,6 +6,8 @@
 import type { Platform } from "./device.ts";
 import { shLine, stagePlaywright } from "./playwright_setup.ts";
 import type { CdpBridge } from "./cdp_bridge.ts";
+import { createWorkerTerminals } from "./terminals.ts";
+import type { TerminalFromWorker, TerminalToWorker } from "./terminals.ts";
 import {
   dropAgentSession,
   loadAgentSession,
@@ -219,8 +221,7 @@ type ToWorker =
   // start the kernel. Answered like a boot: status, then notebook-ready or
   // python-missing.
   | { type: "python-install" }
-  | { type: "in"; text: string }
-  | { type: "resize"; rows: number; cols: number }
+  | TerminalToWorker
   | { type: "cell"; id: string; code: string }
   // Stop whatever the kernel is running: KeyboardInterrupt in the cell,
   // which then answers with its traceback like any other error (#130).
@@ -347,7 +348,9 @@ type FromWorker =
   | StartReport
   // The browser refused a new process its memory (src/memory_refused.ts).
   | MemoryRefusedMessage
-  | { type: "out"; bytes: number[] }
+  | TerminalFromWorker
+  /** Whether the machine can open another terminal now. */
+  | { type: "terminals-ready"; on: boolean }
   | {
     type: "cell-result";
     id: string;
@@ -847,50 +850,6 @@ function post(msg: FromWorker): void {
   self.postMessage(msg);
 }
 
-/** The worker's terminal; `dropHandlers` forgets every session's handlers,
- * so a disposed session's (which hold its kernel) can be let go. */
-function workerTerm(
-  init: { cols: number; rows: number },
-): PlaygroundTerm & { dropHandlers(): void } {
-  const dataHandlers: Array<(data: string) => void> = [];
-  const resizeHandlers: Array<
-    (size: { rows: number; cols: number }) => void
-  > = [];
-  const term: PlaygroundTerm & { dropHandlers(): void } = {
-    cols: init.cols,
-    rows: init.rows,
-    dropHandlers() {
-      dataHandlers.length = 0;
-      resizeHandlers.length = 0;
-    },
-    write(data) {
-      const bytes = typeof data === "string"
-        ? [...new TextEncoder().encode(data)]
-        : [...data];
-      post({ type: "out", bytes });
-    },
-    onData(handler) {
-      dataHandlers.push(handler);
-    },
-    onResize(handler) {
-      resizeHandlers.push(handler);
-    },
-  };
-  self.addEventListener("message", (event: MessageEvent<ToWorker>) => {
-    const msg = event.data;
-    if (msg.type === "in") {
-      for (const handler of dataHandlers) handler(msg.text);
-    } else if (msg.type === "resize") {
-      term.cols = msg.cols;
-      term.rows = msg.rows;
-      for (const handler of resizeHandlers) {
-        handler({ rows: msg.rows, cols: msg.cols });
-      }
-    }
-  });
-  return term;
-}
-
 self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
   const msg = event.data;
   // The DevTools relay's hot path: before the other handlers' awaits.
@@ -1091,7 +1050,16 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
   let sealSaved = false;
   /** What became of Jupyter in the boot `begin` runs now. */
   let bootJupyter: ReplaceOutcome["jupyter"];
-  const term = workerTerm({ cols: msg.cols, rows: msg.rows });
+  const terminals = createWorkerTerminals(
+    { cols: msg.cols, rows: msg.rows },
+    post,
+    () => packageSession?.terminals,
+  );
+  self.addEventListener(
+    "message",
+    (event: MessageEvent<ToWorker>) => terminals.handle(event.data),
+  );
+  const term = terminals.first;
   sandboxTerm = term;
   smallDevice = msg.tablet === true;
   appleMobile = msg.appleMobile === true;
@@ -1293,6 +1261,9 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
         if (sealBox !== undefined) pkgTouched.add(session);
         packageSession = session;
         void installed.read();
+        if (session.terminals !== undefined) {
+          post({ type: "terminals-ready", on: true });
+        }
       },
       // A restart relaunches on it, whether or not the first launch worked.
       launching: (session) => launchSession = session,
@@ -1436,7 +1407,8 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
     } catch {
       // Already gone.
     }
-    term.dropHandlers();
+    post({ type: "terminals-ready", on: false });
+    terminals.reset();
   };
   if (kernelPorts === undefined) {
     startFresh = async () => {

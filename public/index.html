@@ -386,8 +386,17 @@
         select,
         textarea,
         #packages-search,
-        #term .xterm-helper-textarea {
+        #term-wrap .xterm-helper-textarea {
           font-size: 16px !important;
+        }
+        /* A finger's size. */
+        #term-tabs [role="tab"],
+        #term-tabs .bar-action {
+          min-width: 44px;
+          min-height: 40px;
+        }
+        #term-new {
+          min-width: 44px;
         }
       }
       /* Scrolls by itself, so the search and the terminal stay near. */
@@ -432,10 +441,67 @@
         height: 50vh;
         min-height: 300px;
       }
-      #term {
+      #term,
+      .term-panel {
         position: absolute;
         inset: 0;
         padding: 8px 0 0 10px;
+      }
+      /* The touch keys set `display` on the element itself. */
+      #term[hidden],
+      .term-panel[hidden] {
+        display: none !important;
+      }
+      /* The terminals, from two on (src/terminal_tabs.ts). */
+      #term-tabs {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 12px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+      #term-tabs[hidden] {
+        display: none;
+      }
+      #term-tabs .bar-action {
+        margin-bottom: 4px;
+      }
+      #term-tabs [role="tablist"] {
+        display: flex;
+        min-width: 0;
+        overflow-x: auto;
+      }
+      #term-tabs [role="tab"] {
+        flex: none;
+        font: inherit;
+        color: var(--muted);
+        background: none;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        padding: 5px 10px;
+        cursor: pointer;
+      }
+      #term-tabs [role="tab"][aria-selected="true"] {
+        color: var(--text);
+        border-bottom-color: var(--ochre);
+      }
+      #term-close {
+        margin-left: auto;
+      }
+      #term-new[aria-disabled="true"] {
+        opacity: 0.5;
+        cursor: default;
+      }
+      #term-tabs-note {
+        margin: 0;
+        padding: 6px 12px;
+        border-bottom: 1px solid var(--rule);
+        color: var(--text);
+      }
+      /* Not `display: none`: a screen reader would miss what is said next. */
+      #term-tabs-note:empty {
+        padding: 0;
+        border: 0;
       }
       /* Before the boot: a prompt and the one action. */
       #start {
@@ -893,6 +959,14 @@
         }
         .content {
           padding-top: 0;
+        }
+        /* Last in the bar, where it takes no line of its own. */
+        .bar > #term-new {
+          order: 1;
+        }
+        /* The number says which; a screen reader hears the word too. */
+        #term-tabs [role="tab"] > span {
+          display: none;
         }
         #term-wrap {
           height: 40vh;
