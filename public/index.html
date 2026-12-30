@@ -346,6 +346,11 @@
       .bar-action[disabled] {
         cursor: progress;
       }
+      .bar-action[aria-busy="true"] {
+        color: var(--ground);
+        background: var(--ochre);
+        border-color: var(--ochre);
+      }
       /* Packages: install from YurtOS/yurt-packages into this tab. */
       #packages {
         border-bottom: 1px solid var(--rule);

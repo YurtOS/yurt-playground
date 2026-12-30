@@ -257,7 +257,29 @@ if (import.meta.main) {
     await eager.getByTestId("save-machine").and(eager.locator(":enabled"))
       .waitFor();
     const early = await eager.getByTestId("notebook-status").textContent();
-    const waited = await pressSave(eager);
+    const closing = eager.waitForEvent("dialog").then(async (dialog) => {
+      const type = dialog.type();
+      await dialog.dismiss();
+      return type;
+    });
+    const pressed = pressSave(eager);
+    await eager.locator("#status", { hasText: "keep this tab open" })
+      .waitFor();
+    const button = eager.getByTestId("save-machine");
+    expect(
+      "the button says so while it saves",
+      (await button.textContent())?.trim() === "Saving…",
+    );
+    await eager.close({ runBeforeUnload: true });
+    expect(
+      "closing the tab before a Save is over asks first",
+      await closing === "beforeunload",
+    );
+    const waited = await pressed;
+    expect(
+      "and is Save again after it",
+      (await button.textContent())?.trim() === "Save",
+    );
     expect(
       `Save pressed while Jupyter is at "${early}" is kept`,
       early !== "ready" && /saved in this browser/.test(waited),

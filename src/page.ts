@@ -233,6 +233,8 @@ let sandboxFile:
   | undefined;
 /** What the coordinator says about a save or a load; set once wired. */
 let sandboxFileHeard: (message: SandboxFileMessage) => void = () => {};
+/** The worker is gone: a Save on its way gets no answer. */
+let saveLost: () => void = () => {};
 /** The saved machine this page started on (Continue), or last saved. Another
  * one in the browser's storage is not this page's to replace unasked. */
 let ownMachine: number | undefined;
@@ -875,6 +877,7 @@ function boot(
     installs?.failAll(message);
     // A seal in progress ends with it, so the agent's run can finish.
     suspendAnswer?.(message);
+    saveLost();
   };
   term.onData((text) => worker.postMessage({ type: "in", text }));
   for (
@@ -1124,6 +1127,21 @@ function wireSandboxFile(status: StatusLine): void {
   const keep = byId("save-machine") as HTMLButtonElement;
   /** The Save in flight keeps its file in the browser, not in a download. */
   let keeping = false;
+  /** Asked before the tab closes or reloads while a Save is on its way: the
+   * browser still holds the machine saved before, and Continue would open
+   * that one. (iOS never asks; the notice says it there.) */
+  const holdTab = (event: BeforeUnloadEvent) => {
+    // The page's own reload was asked about already.
+    if (!reloading) event.preventDefault();
+  };
+  /** A Save on its way, on the button too: the status line is easy to miss. */
+  const showSaving = (on: boolean) => {
+    keep.textContent = on ? "Saving…" : "Save";
+    keep.setAttribute("aria-busy", String(on));
+    if (on) addEventListener("beforeunload", holdTab);
+    else removeEventListener("beforeunload", holdTab);
+  };
+  saveLost = () => showSaving(false);
   /** How that went: why it did not, or undefined. */
   let kept: Promise<string | undefined> | undefined;
   const load = byId("load-sandbox") as HTMLButtonElement;
@@ -1167,7 +1185,10 @@ function wireSandboxFile(status: StatusLine): void {
       return;
     }
     keeping = true;
-    status.notice("saving this machine");
+    showSaving(true);
+    status.notice("saving this machine: keep this tab open", {
+      waiting: true,
+    });
     sandboxFile({ type: "sandbox-save" });
   });
   /** Keep a Save's file in the browser; why it could not, or undefined. */
@@ -1232,6 +1253,7 @@ function wireSandboxFile(status: StatusLine): void {
         if (message.outcome === "fresh") ownMachine = undefined;
         const failed = message.saved === true && unkept !== undefined;
         const ok = sandboxFileOk(message) && !failed;
+        showSaving(false);
         mark.sandboxFileDone = JSON.stringify({
           ...message,
           kept: message.saved === true && !failed,
