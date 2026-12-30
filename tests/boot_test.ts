@@ -793,6 +793,63 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name: "what the page does on its own leaves the waiting shell sealable",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    // The page's own reads and signals must not pass for calls of the login
+    // shell: one drops the kernel's record of the shell's wait for a key, and
+    // every seal is then refused until a key is typed.
+    const attach = KernelHostInterface.prototype.attachHostPty;
+    let host: KernelHostInterface | undefined;
+    KernelHostInterface.prototype.attachHostPty = function (
+      this: KernelHostInterface,
+      pid: number,
+    ) {
+      host = this;
+      return attach.call(this, pid);
+    };
+    try {
+      const session = await bootAshSession();
+      if (!session) return;
+      try {
+        await typeCommand(session.term, "echo ready");
+        // The shell waits at its prompt, also again after a seal resumed it.
+        const parked = () => new Promise((resolve) => setTimeout(resolve, 300));
+        const sealed = async (after: string) => {
+          await parked();
+          await host!.sealSandbox({ deadlineMs: 3_000 }).catch((error) => {
+            throw new Error(`no seal after ${after}: ${error.message}`);
+          });
+          await parked();
+        };
+        await sealed("a typed command");
+        assertEquals(
+          new TextDecoder().decode(await session.readFile("/etc/passwd"))
+            .length > 0,
+          true,
+        );
+        await sealed("the page read a file");
+        assertEquals(await session.readFile("/no/such/file"), undefined);
+        await sealed("the page looked for a missing file");
+        const registry = new ExecutionRegistry(session.process, session.signal);
+        const result = await registry.wait(await registry.spawn("echo out"));
+        assertEquals(result.stdout, "out\n");
+        await sealed("an exec's output was read");
+        const id = await registry.spawn("exec sleep 120");
+        await registry.kill(id, "SIGKILL");
+        await registry.wait(id);
+        await sealed("an exec was killed");
+      } finally {
+        session.stop();
+      }
+    } finally {
+      KernelHostInterface.prototype.attachHostPty = attach;
+    }
+  },
+});
+
 /** A kernel host for prepareSeal: `pids` are alive until killed. */
 function sealHost(pids: number[]) {
   const alive = new Set(pids);
