@@ -377,12 +377,13 @@ export async function fetchPlaygroundBytes(
 }
 
 /** Up to `cap` bytes of a guest file, read through the kernel host
- * interface on behalf of `pid` (its credentials apply): the same
- * open/read/close the worker host uses for guest modules. No guest
- * process is involved, so what a command wrote is read back exactly. */
+ * interface as the kernel: the same open/read/close the worker host uses
+ * for guest modules. No guest process is involved, so what a command wrote
+ * is read back exactly. Never as the login shell: a call in its name drops
+ * the kernel's record of what the shell waits for, and every seal is then
+ * refused until a key is typed. */
 function readGuestFile(
   mk: KernelHostInterface,
-  pid: number,
   path: string,
   cap: number,
 ): Uint8Array {
@@ -393,7 +394,7 @@ function readGuestFile(
   view.setUint32(4, 0, true);
   view.setUint32(8, pathBytes.length, true);
   open.set(pathBytes, 12);
-  const opened = mk.kernelSyscall(METHOD.KERNEL_FS_OPEN, pid, open, 0);
+  const opened = mk.kernelSyscall(METHOD.KERNEL_FS_OPEN, KERNEL_PID, open, 0);
   const fd = Number(opened.rc);
   if (fd < 0) return new Uint8Array();
   const fdRequest = new Uint8Array(4);
@@ -405,7 +406,7 @@ function readGuestFile(
     while (total < cap) {
       const read = mk.kernelSyscall(
         METHOD.KERNEL_FS_READ,
-        pid,
+        KERNEL_PID,
         fdRequest,
         chunkCap,
       );
@@ -417,7 +418,7 @@ function readGuestFile(
       total += count;
     }
   } finally {
-    mk.kernelSyscall(METHOD.KERNEL_FS_CLOSE, pid, fdRequest, 0);
+    mk.kernelSyscall(METHOD.KERNEL_FS_CLOSE, KERNEL_PID, fdRequest, 0);
   }
   const out = new Uint8Array(Math.min(total, cap));
   let at = 0;
@@ -799,7 +800,7 @@ function releasesIn(
 ): ReturnType<typeof parseInstalledList> {
   try {
     return parseInstalledList(
-      readGuestFile(mk, KERNEL_PID, INSTALLED_LIST_PATH, 1024 * 1024),
+      readGuestFile(mk, INSTALLED_LIST_PATH, 1024 * 1024),
     );
   } catch {
     return [];
@@ -1158,7 +1159,7 @@ async function startPlayground(
   setPidCredentials(mk, KERNEL_PID, 0, 0);
   let sh: Uint8Array | undefined;
   if (restored) {
-    sh = readGuestFile(mk, KERNEL_PID, "/bin/sh", 64 * 1024 * 1024);
+    sh = readGuestFile(mk, "/bin/sh", 64 * 1024 * 1024);
     if (sh.byteLength === 0) sh = undefined;
   } else {
     env.show("loading image");
@@ -1671,7 +1672,7 @@ async function startShell(
       const take = (stream: "out" | "err") => {
         if (!done || taken[stream]) return new Uint8Array();
         taken[stream] = true;
-        return readGuestFile(mk, user.pid, path(stream), cap);
+        return readGuestFile(mk, path(stream), cap);
       };
       return {
         pid: process.pid,
@@ -1681,8 +1682,8 @@ async function startShell(
         // The files are readable while the command runs: what a stuck
         // process has written so far.
         peek: () => ({
-          stdout: readGuestFile(mk, user.pid, path("out"), cap),
-          stderr: readGuestFile(mk, user.pid, path("err"), cap),
+          stdout: readGuestFile(mk, path("out"), cap),
+          stderr: readGuestFile(mk, path("err"), cap),
         }),
       };
     },
@@ -1743,14 +1744,14 @@ async function startShell(
     signal(pid, signal) {
       // Every process `spawnShell` starts leads its own group, which its
       // children (a pipeline, a background job) share: killpg(pid, signal)
-      // as the login shell, whose user may signal its own processes.
+      // as the kernel, never as the login shell (see readGuestFile).
       const request = new Uint8Array(8);
       const view = new DataView(request.buffer);
       view.setUint32(0, pid, true);
       const killpg = (signal: number) => {
         view.setUint32(4, signal, true);
         return Number(
-          mk.kernelSyscall(METHOD.SYS_KILLPG, user.pid, request, 0).rc,
+          mk.kernelSyscall(METHOD.SYS_KILLPG, KERNEL_PID, request, 0).rc,
         );
       };
       const rc = killpg(signal);
@@ -1782,11 +1783,11 @@ async function startShell(
       return gone;
     },
     // The Jupyter connection file, looked for by the page itself: nothing is
-    // typed into the user's shell for it (yurtos-kernel#2824). Read as the
-    // login shell, whose credentials apply; a missing file is `undefined`.
+    // typed into the user's shell for it (yurtos-kernel#2824). A missing file
+    // is `undefined`.
     readFile(path) {
       // Enough for the kernel log the failure message tails.
-      const bytes = readGuestFile(mk, user.pid, path, 4 * 1024 * 1024);
+      const bytes = readGuestFile(mk, path, 4 * 1024 * 1024);
       return Promise.resolve(bytes.byteLength > 0 ? bytes : undefined);
     },
     refreshRemark: () => void sayRemark(),
