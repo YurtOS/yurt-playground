@@ -1100,3 +1100,202 @@ Deno.test("a release that holds another snapshot: --dry-run warns and goes on, p
   );
   assertStringIncludes(live.message, "--resume");
 });
+
+/** Runs the shell of `step` in release-snapshots.yml, in `cwd`. */
+async function runWorkflowStep(
+  step: string,
+  cwd: string,
+  env: Record<string, string>,
+): Promise<{ code: number; text: string; output: string }> {
+  const workflow = await Deno.readTextFile(
+    new URL("../.github/workflows/release-snapshots.yml", import.meta.url),
+  );
+  const body = workflow.split(`- name: ${step}\n`)[1]
+    ?.match(/ run: \|\n((?: {10}.*\n|\n)+)/)?.[1];
+  if (body === undefined) throw new Error(`no step "${step}"`);
+  assertEquals(body.includes("${{"), false, `${step}: input only through env`);
+  await Deno.writeTextFile(`${cwd}/output`, "");
+  const { code, stdout, stderr } = await new Deno.Command("bash", {
+    args: ["-c", body.replaceAll(/^ {10}/gm, "")],
+    cwd,
+    env: {
+      GITHUB_OUTPUT: `${cwd}/output`,
+      GITHUB_STEP_SUMMARY: `${cwd}/summary`,
+      RUNNER_TEMP: cwd,
+      ...env,
+    },
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+  return {
+    code,
+    text: decode(stdout) + decode(stderr),
+    output: await Deno.readTextFile(`${cwd}/output`),
+  };
+}
+
+Deno.test("release-snapshots.yml captures the kinds asked for, the train's five by default", async () => {
+  const { RELEASE_KINDS } = await import("../src/snapshot_pin.ts");
+  const workflow = await Deno.readTextFile(
+    new URL("../.github/workflows/release-snapshots.yml", import.meta.url),
+  );
+  const five = workflow.match(/\n {6}kinds:\n(?: {8}.*\n)*? {8}default: "(.*)"/)
+    ?.[1];
+  assertEquals(five, "desktop tablet go playwright notebook");
+  assertStringIncludes(
+    workflow,
+    "kind: ${{ fromJSON(needs.inputs.outputs.kinds) }}",
+  );
+  // The merge reads the inputs job's output, so it must need that job.
+  assertStringIncludes(workflow, "needs: [inputs, capture]");
+
+  const cwd = await Deno.makeTempDir();
+  try {
+    const validate = (env: Record<string, string>) =>
+      runWorkflowStep("Inputs are well-formed", cwd, {
+        SHA: "",
+        TRAIN: "",
+        KINDS: five!,
+        NUMBER: "",
+        ...env,
+      });
+    for (
+      const kinds of [
+        five!,
+        "go",
+        "tablet desktop",
+        ...Object.keys(
+          RELEASE_KINDS,
+        ),
+      ]
+    ) {
+      const { code, text, output } = await validate({ KINDS: kinds });
+      assertEquals(code, 0, text);
+      assertEquals(output, `kinds=${JSON.stringify(kinds.split(" "))}\n`);
+    }
+    for (
+      const kinds of [
+        "",
+        " ",
+        "phone",
+        "go go",
+        "go,tablet",
+        "go\ntablet",
+        '$(touch hit) "',
+      ]
+    ) {
+      const { code, text, output } = await validate({ KINDS: kinds });
+      assertEquals(code, 1, kinds);
+      assertStringIncludes(text, "::error::kinds must be");
+      assertEquals(output, "");
+    }
+    for (const number of ["2", "3", "10"]) {
+      assertEquals((await validate({ NUMBER: number })).code, 0, number);
+    }
+    for (const number of ["0", "1", "02", "-2", "2 --resume", "x"]) {
+      const { code, text } = await validate({ NUMBER: number });
+      assertEquals(code, 1, number);
+      assertStringIncludes(text, "::error::number must be");
+    }
+    assertEquals((await validate({ SHA: "main" })).code, 1);
+    assertEquals((await validate({ TRAIN: "a b" })).code, 1);
+  } finally {
+    await Deno.remove(cwd, { recursive: true });
+  }
+});
+
+Deno.test("release-snapshots.yml names a second release of a train's snapshot by its number", async () => {
+  const { RELEASE_KINDS } = await import("../src/snapshot_pin.ts");
+  const cwd = await Deno.makeTempDir();
+  try {
+    // Stands in for scripts/release-snapshot.ts.
+    await Deno.writeTextFile(`${cwd}/deno`, '#!/bin/sh\necho "$*" > args\n');
+    await Deno.chmod(`${cwd}/deno`, 0o755);
+    const args = async (kind: string, number: string, publish: string) => {
+      const { code, text } = await runWorkflowStep(
+        "Capture the ${{ matrix.kind }} snapshot",
+        cwd,
+        {
+          PATH: `${cwd}:${Deno.env.get("PATH")}`,
+          KIND: kind,
+          NUMBER: number,
+          PUBLISH: publish,
+          TRAIN: "t",
+        },
+      );
+      assertEquals(code, 0, text);
+      return (await Deno.readTextFile(`${cwd}/args`)).trim();
+    };
+    for (const [kind, { tagPrefix }] of Object.entries(RELEASE_KINDS)) {
+      const base = `run -A scripts/release-snapshot.ts --kind ${kind} ` +
+        `--pins-out ${cwd}/pins/${kind}.json`;
+      assertEquals(await args(kind, "", "true"), base);
+      assertEquals(
+        await args(kind, "3", "true"),
+        `${base} --tag ${tagPrefix}t-3`,
+      );
+      assertEquals(
+        await args(kind, "3", "false"),
+        `${base} --tag ${tagPrefix}t-3 --dry-run`,
+      );
+    }
+  } finally {
+    await Deno.remove(cwd, { recursive: true });
+  }
+});
+
+Deno.test("release-snapshots.yml merges exactly the entries of the kinds asked for", async () => {
+  const merge = async (kinds: string[], entries: Record<string, string>) => {
+    const cwd = await Deno.makeTempDir();
+    try {
+      await Deno.mkdir(`${cwd}/entries`);
+      for (const [kind, key] of Object.entries(entries)) {
+        await Deno.writeTextFile(
+          `${cwd}/entries/${kind}.json`,
+          JSON.stringify({ [key]: { release: kind, sha256: "a", size: 1 } }),
+        );
+      }
+      const { code, text } = await runWorkflowStep("Merge", cwd, {
+        KINDS: JSON.stringify(kinds),
+      });
+      return code === 0
+        ? Object.keys(
+          JSON.parse(await Deno.readTextFile(`${cwd}/out/snapshot-pins.json`)),
+        ).sort()
+        : text;
+    } finally {
+      await Deno.remove(cwd, { recursive: true });
+    }
+  };
+  const five = {
+    desktop: "snapshot",
+    tablet: "tabletSnapshot",
+    go: "goSnapshot",
+    playwright: "playwrightSnapshot",
+    notebook: "notebookSnapshot",
+  };
+  assertEquals(
+    await merge(Object.keys(five), five),
+    Object.values(five).sort(),
+  );
+  assertEquals(await merge(["go"], { go: "goSnapshot" }), ["goSnapshot"]);
+  for (
+    const entries of [{ go: "goSnapshot" }, {
+      go: "goSnapshot",
+      desktop: "snapshot",
+    }] as Record<string, string>[]
+  ) {
+    assertStringIncludes(
+      await merge(["go", "tablet"], entries) as string,
+      "::error::expected one entry for each of",
+    );
+  }
+  assertStringIncludes(
+    await merge(["go", "tablet"], {
+      go: "snapshot",
+      tablet: "snapshot",
+    }) as string,
+    "::error::the merge lost an entry",
+  );
+});

@@ -6,6 +6,32 @@ checkout of the Yurt kernel, which is not public, next to this one
 Everyone else should use the hosted page or the releases: they are the supported
 way to run the playground.
 
+## What to release
+
+Build and publish only what the fix needs.
+
+| What was fixed                  | What is built and published                                                                           |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Page or docs                    | nothing; deploy                                                                                       |
+| An ordinary package             | that package                                                                                          |
+| A package that a snapshot holds | that package, and only [the snapshots that hold it](#after-a-package-only-the-snapshots-that-hold-it) |
+| A package that the image holds  | that package, the image, and the snapshots made from it                                               |
+| Python                          | its packages together (`python-set`: they share one interpreter), and the snapshots that hold them    |
+| Kernel                          | the kernel, the CLI packed again, the snapshots; no package                                           |
+| The SDK's libraries             | the SDK, the packages with a copy of them, and the programs that need the fix                         |
+| The SDK's tools or scripts only | the SDK                                                                                               |
+
+There are three ways to release:
+
+- **Page or docs:** merge, then [deploy](#previews).
+- **Packages:** yurt-packages' `publish-package.yml`, one run for each package
+  (`python-set` is one run). Then, if a snapshot holds the package,
+  [capture that snapshot again](#after-a-package-only-the-snapshots-that-hold-it).
+- **Kernel, runtime, image or SDK:** [a train](#releasing-a-train).
+  `--kernel-only` takes kernel fixes alone, and `--browser-only` leaves out the
+  desktop app and the CLI. A new SDK has
+  [its own steps](#a-train-with-a-new-guest-sdk).
+
 ## Local development
 
 `deno task` lists the tasks. `scripts/serve.ts` serves the page with the
@@ -634,8 +660,8 @@ A train captures its snapshots in CI. After it pushes the pins branch, if the
 pins lack any of the five entries, the ready notebook's included (`--check-pin`
 dropped it, see below), `scripts/release-playground.sh` dispatches
 `release-snapshots.yml` (`publish=true`, at the branch head, with the one
-automatic rerun; it captures all five on hosted runners, checks each one and
-publishes the `snapshot-<train>` prereleases), downloads the run's
+automatic rerun; by default it captures these five on hosted runners, checks
+each one and publishes the `snapshot-<train>` prereleases), downloads the run's
 `snapshot-pins` artifact, merges its entries into `artifacts/pins.json`, checks
 each with `--check-pin` and pushes the commit to the pin PR's branch, before the
 merge prompt. When `--check-pin` keeps all five pins nothing is dispatched. To
@@ -661,9 +687,10 @@ publishes or pins it, and runs the `--live` checks of
 `scripts/verify-snapshots.ts` on it (what it holds, the Notebook's start, Go's
 complete build cache, an up-to-date `go build` within
 `GO_REBUILD_LIMIT_SECONDS`). A kind that fails is not released and has no pin
-entry, its job fails, and without all five entries there is no `snapshot-pins`
-artifact, so the train stops. The kinds that passed keep their prereleases, and
-a rerun reuses them. The error in the job's log says which check failed.
+entry, its job fails, and without an entry for every kind asked for there is no
+`snapshot-pins` artifact, so the train stops. The kinds that passed keep their
+prereleases, and a rerun reuses them. The error in the job's log says which
+check failed.
 
 What a person still does, once the snapshots are pinned: measure each one's
 `restorePeakMiB` with `scripts/measure-boot.ts` and add it to its pin. It feeds
@@ -700,9 +727,9 @@ offline, removes both builds, and writes zeros over what the install deleted.
 The check of its restore repeats both builds. They make no first build faster
 (the standard library ships compiled); what they add to the size is not
 measured. No train captures it yet, so one that drops its pin ends with the
-reminder to capture it by hand; to have the train do it, add it to the matrix of
-`.github/workflows/release-snapshots.yml` and to `snapshot_pin_keys` in
-`scripts/release-playground.sh`. The capture of 2026-12-30, of the published
+reminder to capture it by hand; to have the train do it, add it to the default
+`kinds` of `.github/workflows/release-snapshots.yml` and to `snapshot_pin_keys`
+in `scripts/release-playground.sh`. The capture of 2026-12-30, of the published
 package, took about 2 minutes on a Mac and made 180.7 MB, with 784 MiB of kernel
 memory. `rustc` itself takes about 1 s of a build; the rest is the link, which
 starts `wasm-ld` and the post-link step without `clang-23`. The first run of
@@ -776,6 +803,8 @@ To re-pin, capture each refused kind again with a new `--tag`
 (`snapshot-<train>-2`, `snapshot-tablet-<train>-2`, `snapshot-go-<train>-2`,
 `snapshot-playwright-<train>-2`, `snapshot-rust-<train>-2`,
 `snapshot-notebook-<train>-2`; `-3` when `-2` is taken), pin them, and deploy.
+The workflow does it too, see
+[After a package](#after-a-package-only-the-snapshots-that-hold-it).
 
 `release-snapshot.ts --check-pin --kind K` asks a different question, the
 train's: whether the pin is built from the current pins and holds the newest set
@@ -838,3 +867,43 @@ page: only the pins are compared, and the site then boots the image (keep the
 page checkout at the pushed main). Second, `--packages` extras whose install
 moves a member of the Python set: the snapshot keeps the set's label, which no
 longer describes its memory.
+
+### After a package: only the snapshots that hold it
+
+This needs no train: the snapshots are captured on the pinned one.
+
+1. Publish the package, and wait for yurt-packages' `mirror.yml` to copy the new
+   index. A capture takes the newest set that the live index offers.
+2. See which snapshots hold it (here `go`). This prints their pin keys:
+   `goSnapshot` is the kind `go`, and `snapshot` is the kind `desktop`. After
+   `python-set` it is always `desktop tablet notebook`: the notebook holds the
+   set's `python-seal`.
+
+   ```sh
+   jq -r --arg p go 'to_entries[] | select(.key | endswith("napshot")) | select([.value.contents.packages[]?.name, (.value.builtFrom.pythonSet | split("@")[0])] | index($p)) | .key' artifacts/pins.json
+   ```
+
+3. Capture those kinds from main. `number` is the first that no release of these
+   kinds has for this train (`gh release list`): a published snapshot is never
+   replaced. Here it is 3, and `<train>` is `train` in `artifacts/pins.json`.
+
+   ```sh
+   gh workflow run release-snapshots.yml --ref main -f train=<train> -f kinds="go" -f number=3 -f publish=true
+   ```
+
+4. On a new branch from main, put the run's entries into the pins and write the
+   README's table from them:
+
+   ```sh
+   gh run download <run id> -n snapshot-pins -D /tmp/snapshot-pins
+   jq -s '.[0] + .[1]' artifacts/pins.json /tmp/snapshot-pins/snapshot-pins.json > /tmp/pins.json
+   mv /tmp/pins.json artifacts/pins.json
+   deno run -A scripts/snapshot-table.ts
+   ```
+
+5. Measure each new snapshot's `restorePeakMiB` (see above; the notebook's pin
+   has none): its new pin lacks it. Then run `snapshot-table.ts` again: the
+   table shows it.
+6. Open a pull request with both files, merge it, and [deploy](#previews).
+7. A package under a copyleft license also needs its sources published, in a
+   `gpl-sources-packages-<date>` release in yurt-packages.
