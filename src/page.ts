@@ -1435,6 +1435,10 @@ function wirePackages(): void {
     }
   >();
   let busy = false;
+  /** What this panel is installing, and what it installed: these rows stay
+   * where they were pressed. */
+  let installing: string | undefined;
+  const pressed = new Set<string>();
   // pip's, so not in pkg's list.
   let hasPandas = false;
   // The sandbox stopped answering (src/install_request.ts): the panel
@@ -1458,7 +1462,13 @@ function wirePackages(): void {
       name !== PANDAS || hasPandas ||
       (!network.hidden && (known.has("pip") || inImage.has("pip")))
     );
-    const groups = groupPackages(names, installed, inImage, search.value);
+    const groups = groupPackages(
+      names,
+      installed,
+      inImage,
+      search.value,
+      pressed,
+    );
     fill(byId("packages-programs"), groups.programs);
     fill(libraries.querySelector("ul")!, groups.libraries);
     libraries.hidden = groups.libraries.length === 0;
@@ -1473,6 +1483,8 @@ function wirePackages(): void {
         ? "Installed"
         : `Too big for a ${deviceClass()}`;
       button.disabled = busy || stopped;
+      button.textContent = name === installing ? "Installing" : "Install";
+      button.setAttribute("aria-label", `${button.textContent} ${name}`);
     }
     const note = rows.get(PANDAS)?.row.querySelector<HTMLElement>(".needs");
     if (note) note.hidden = hasPandas || !networkOff();
@@ -1489,6 +1501,8 @@ function wirePackages(): void {
     if (packageInstall === undefined || busy || stopped) return;
     if (name === PANDAS && networkOff()) network.click();
     busy = true;
+    installing = name;
+    pressed.add(name);
     panel.dataset.install = "running";
     // The button goes once it is installed; the outcome is told here.
     status.textContent = `Installing ${name}`;
@@ -1523,6 +1537,7 @@ function wirePackages(): void {
       stopped = error instanceof InstallsStopped;
     } finally {
       busy = false;
+      installing = undefined;
       installedPanel.render();
     }
   };

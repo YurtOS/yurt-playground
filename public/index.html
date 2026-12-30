@@ -374,10 +374,15 @@
         border: 1px solid var(--rule);
         border-radius: 4px;
       }
-      /* An iPhone zooms the page into a smaller field, and stays there. */
+      /* An iPhone zooms the page into a field with smaller text, and stays
+      there: the terminal's unseen one too. */
       @media (pointer: coarse) {
-        #packages-search {
-          font-size: 16px;
+        input,
+        select,
+        textarea,
+        #packages-search,
+        #term .xterm-helper-textarea {
+          font-size: 16px !important;
         }
       }
       /* Scrolls by itself, so the search and the terminal stay near. */

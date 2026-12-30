@@ -37,6 +37,19 @@ Deno.test("an installed package is only under Installed", () => {
   for (const why of NOT_LISTED.values()) assert(why.length > 0);
 });
 
+Deno.test("a package installed from its row keeps its place", () => {
+  assertEquals(
+    groupPackages(
+      ["git", "zlib", "rtk"],
+      new Set(["git", "rtk"]),
+      none,
+      "",
+      new Set(["git"]),
+    ),
+    { programs: ["git"], libraries: ["zlib"], installed: ["rtk"] },
+  );
+});
+
 Deno.test("a search looks in the name, the description and the command", () => {
   const names = ["git", "gh", "sqlite", "libpq", "brand-new"];
   const search = (query: string) => {
