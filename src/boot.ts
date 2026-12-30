@@ -126,6 +126,8 @@ export type PlaygroundEnv = {
    * else, and a restore that fails fails the boot rather than booting
    * anything in its place. */
   sealImage?: () => SandboxSealImage | undefined;
+  /** Whether that seal is a Save's: the same machine goes on. */
+  sealSaved?: () => boolean;
   /** Fail rather than boot the image when the snapshot cannot be restored. */
   snapshotRequired?: boolean;
   /** What the page runs as (src/device.ts): a phone's kernel takes the
@@ -848,7 +850,9 @@ async function restoreSealImage(
   const image = env.sealImage?.();
   if (image === undefined) return undefined;
   const { kernel } = await loaded;
-  env.show("restoring the machine");
+  env.show(
+    env.sealSaved?.() ? "resuming the machine" : "restoring the machine",
+  );
   const started = performance.now();
   // The same host state as every other restore: the tab's platform and
   // memory plan, and the network's TCP backend (else a loaded sandbox

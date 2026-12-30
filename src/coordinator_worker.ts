@@ -1085,6 +1085,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
   let live: ReturnType<typeof liveAnswers>;
   /** The seal `replaceSandbox` restores, until its boot takes it. */
   let sealBox: SealBox | undefined;
+  let sealSaved = false;
   /** What became of Jupyter in the boot `begin` runs now. */
   let bootJupyter: ReplaceOutcome["jupyter"];
   const term = workerTerm({ cols: msg.cols, rows: msg.rows });
@@ -1130,6 +1131,7 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
       ? () => loadAgentSession(restoreKind)
       : undefined,
     dropSavedSession: dropAgentSession,
+    sealSaved: () => sealSaved,
     // Save's or Load's seal, taken out of its box by the boot it starts.
     sealImage: () => {
       const image = sealBox?.image;
@@ -1471,14 +1473,13 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
         // The old sandbox's shell is gone (sealed, or dropped now): its
         // screen stays, and the new shell starts below it. Not in an
         // install's turn: dropping it is what ends a hung pkg.
-        // After a Save, "restoring" would read as if something had been lost.
+        // A Save goes on with the same machine: the status line says so.
         env.term.write(
-          action === "save"
-            ? "\r\n[Save ends this shell and starts a new one]\r\n"
-            : "\r\n[restoring the machine]\r\n",
+          action === "save" ? "\r\n" : "\r\n[restoring the machine]\r\n",
         );
         dropSandbox("the machine was replaced");
         sealBox = box;
+        sealSaved = action === "save";
         try {
           await lifecycle.start(begin);
         } finally {
