@@ -11,7 +11,7 @@ name: Release snapshots
 # release and no entry for that kind, and no `snapshot-pins` for the train.
 # The notebook leg has scripts/notebook-image.ts make its file, and checks that
 # a page starts from it and runs a cell (scripts/lib/notebook_release.ts).
-# The last job merges the five entries into one `snapshot-pins` artifact
+# The last job merges the entries into one `snapshot-pins` artifact
 # (`{"snapshot": ..., "tabletSnapshot": ..., ...}`: `jq -s add` of the legs'
 # files, ready to merge into artifacts/pins.json).
 #
@@ -22,6 +22,12 @@ name: Release snapshots
 #   true   also create the `snapshot-<train>` prereleases (the script's own
 #          step: parts + .sha256, a no-op when the tag already holds the
 #          same file).
+#
+# `kinds` (default: the five a train captures) names the snapshots to capture:
+# after a package is published, only those that hold it. The train has their
+# releases already, and a published one is never replaced, so `number` names the
+# next: 2 makes `snapshot-<train>-2`, `snapshot-go-<train>-2`, ...
+# docs/MAINTAINING.md ("Snapshots") has the steps.
 #
 # Dispatch only. Memory use: a capture holds 1 GiB+ of kernel memory, so the
 # runner is the public repository's 4 vCPU / 16 GB; the legs take about 2 min
@@ -38,6 +44,14 @@ on:
         default: ""
       train:
         description: "release train label; must equal artifacts/pins.json's train at that commit (empty: not checked)"
+        type: string
+        default: ""
+      kinds:
+        description: "snapshots to capture, separated by one space: desktop tablet go playwright notebook rust"
+        type: string
+        default: "desktop tablet go playwright notebook"
+      number:
+        description: "2 or more: publish as snapshot-<train>-<number>, when the train's own snapshot release exists (empty: snapshot-<train>)"
         type: string
         default: ""
       publish:
@@ -62,7 +76,33 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  inputs:
+    name: check the inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      kinds: ${{ steps.inputs.outputs.kinds }}
+    steps:
+      - name: Inputs are well-formed
+        id: inputs
+        env:
+          SHA: ${{ inputs.playground_sha }}
+          TRAIN: ${{ inputs.train }}
+          KINDS: ${{ inputs.kinds }}
+          NUMBER: ${{ inputs.number }}
+        run: |
+          set -euo pipefail
+          [[ -z "$SHA" || "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::playground_sha must be a full 40-hex commit SHA"; exit 1; }
+          [[ -z "$TRAIN" || "$TRAIN" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::train must be a release label"; exit 1; }
+          [[ -z "$NUMBER" || "$NUMBER" =~ ^([2-9]|[1-9][0-9]+)$ ]] || { echo "::error::number must be 2 or more"; exit 1; }
+          kinds=$(jq -cne --arg kinds "$KINDS" '$kinds | split(" ")
+            | select(length > 0 and length == (unique | length)
+              and . - ["desktop", "tablet", "go", "playwright", "notebook", "rust"] == [])') \
+            || { echo "::error::kinds must be one or more of desktop tablet go playwright notebook rust, each once, separated by one space"; exit 1; }
+          echo "kinds=$kinds" >> "$GITHUB_OUTPUT"
+
   capture:
+    needs: inputs
     name: capture ${{ matrix.kind }}
     runs-on: ubuntu-24.04
     # Go's capture compiles its standard library into the build cache and
@@ -76,16 +116,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [desktop, tablet, go, playwright, notebook]
+        kind: ${{ fromJSON(needs.inputs.outputs.kinds) }}
     steps:
-      - name: Inputs are well-formed
-        env:
-          SHA: ${{ inputs.playground_sha }}
-          TRAIN: ${{ inputs.train }}
-        run: |
-          set -euo pipefail
-          [[ -z "$SHA" || "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::playground_sha must be a full 40-hex commit SHA"; exit 1; }
-          [[ -z "$TRAIN" || "$TRAIN" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::train must be a release label"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -140,11 +172,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           YURT_KERNEL_ROOT: ../yurtos-kernel
           KIND: ${{ matrix.kind }}
+          TRAIN: ${{ steps.pins.outputs.train }}
+          NUMBER: ${{ inputs.number }}
           PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/pins"
           args=(--kind "$KIND" --pins-out "$RUNNER_TEMP/pins/$KIND.json")
+          if [ -n "$NUMBER" ]; then
+            # The kind's tagPrefix (src/snapshot_pin.ts).
+            case "$KIND" in
+              desktop) prefix=snapshot- ;;
+              *) prefix=snapshot-$KIND- ;;
+            esac
+            args+=(--tag "$prefix$TRAIN-$NUMBER")
+          fi
           # Without publish nothing is created: the script still captures,
           # decodes and checks the file against the pins, and restores it.
           [ "$PUBLISH" = true ] || args+=(--dry-run)
@@ -202,7 +244,7 @@ jobs:
 
   pins:
     name: merge the pin entries
-    needs: capture
+    needs: [inputs, capture]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -212,14 +254,16 @@ jobs:
           path: entries
           merge-multiple: true
       - name: Merge
+        env:
+          KINDS: ${{ needs.inputs.outputs.kinds }}
         run: |
           set -euo pipefail
           ls entries
-          [ "$(ls entries | wc -l)" = 5 ] || { echo "::error::expected the five kinds' entries"; exit 1; }
+          [ "$(ls entries)" = "$(jq -r 'sort[] + ".json"' <<<"$KINDS")" ] || { echo "::error::expected one entry for each of $KINDS"; exit 1; }
           mkdir -p out
           jq -s 'add' entries/*.json > out/snapshot-pins.json
-          # Five distinct keys, none lost to the merge.
-          [ "$(jq 'length' out/snapshot-pins.json)" = 5 ] || { echo "::error::the merge lost an entry"; exit 1; }
+          # As many distinct keys, none lost to the merge.
+          [ "$(jq 'length' out/snapshot-pins.json)" = "$(jq 'length' <<<"$KINDS")" ] || { echo "::error::the merge lost an entry"; exit 1; }
           {
             echo "### snapshot-pins"
             echo
