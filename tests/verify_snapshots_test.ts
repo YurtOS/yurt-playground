@@ -307,6 +307,7 @@ Deno.test("the Playwright snapshot is optional, holds node and loads playwright-
     imports: { numpy: false, zmq: false },
     notebook: false,
     memTotalKiB: null,
+    cpuFeatures: ["atomics", "simd128"],
     df: "",
   };
   assertEquals(verifySnapshotProbe(probe), [
@@ -343,6 +344,7 @@ Deno.test("a live probe is held to its kind", () => {
     imports: { numpy: false, zmq: false },
     notebook: false,
     memTotalKiB: null,
+    cpuFeatures: ["atomics", "simd128"],
     df: "",
   };
   assertEquals(verifySnapshotProbe(probe), []);
@@ -385,6 +387,7 @@ Deno.test("a live probe of Go's snapshot needs go and a warm build cache", () =>
     imports: { numpy: false, zmq: false },
     notebook: false,
     memTotalKiB: null,
+    cpuFeatures: ["atomics", "simd128"],
     df: "",
   };
   assertEquals(verifySnapshotProbe(probe), []);
@@ -427,6 +430,7 @@ Deno.test("a live probe of Go's snapshot refuses a slow up-to-date build", () =>
     imports: { numpy: false, zmq: false },
     notebook: false,
     memTotalKiB: null,
+    cpuFeatures: ["atomics", "simd128"],
     df: "",
   };
   assertEquals(verifySnapshotProbe(probe), []);
@@ -487,6 +491,7 @@ const GO_PROBE: SnapshotProbe = {
   imports: { numpy: false, zmq: false },
   notebook: false,
   memTotalKiB: null,
+  cpuFeatures: ["atomics", "simd128"],
   df: "",
 };
 

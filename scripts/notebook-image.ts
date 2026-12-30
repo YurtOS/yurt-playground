@@ -14,6 +14,7 @@
  * its signatures. Without one: the full image and public/demo/python3-seal.wasm, for a site that pins no
  * slim image.
  */
+import "./lib/hide_relaxed_simd.ts";
 import { dirname, join } from "node:path";
 import {
   defaultHostState,

@@ -68,6 +68,8 @@ async function inDir(test: (dir: string) => Promise<void>) {
   }
 }
 
+const CPUINFO = "processor\t: 0\nflags\t\t: atomics simd128\n";
+
 Deno.test("a notebook image is released only whole and made from these pins and this Python", () =>
   inDir(async (dir) => {
     const { path, pin } = await made(dir);
@@ -157,17 +159,22 @@ Deno.test("a notebook image a page does not start from is not released", () =>
         assertEquals(served.notebookSnapshot, pin);
         return Promise.resolve(started);
       });
-    await verify({ printed: "6\n" });
+    await verify({ printed: `6\n${CPUINFO}` });
     await assertRejects(() => verify({ printed: "7\n" }), Error, "not 6");
     await assertRejects(
-      () => verify({ printed: "6\n", refused: "damaged" }),
+      () => verify({ printed: "6\nflags\t\t: simd128 relaxed-simd\n" }),
+      Error,
+      "not every browser has: relaxed-simd",
+    );
+    await assertRejects(
+      () => verify({ printed: `6\n${CPUINFO}`, refused: "damaged" }),
       Error,
       "damaged",
     );
     await assertRejects(
       () =>
         verify({
-          printed: "6\n",
+          printed: `6\n${CPUINFO}`,
           verified: { key: "k", indexVersion: 7 } as never,
         }),
       Error,

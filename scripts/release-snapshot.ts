@@ -74,6 +74,7 @@
  */
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { HIDE_RELAXED_SIMD } from "./lib/portable_wasm.ts";
 import { ensureBundle, kernelRoot, servePageWithPins } from "./serve.ts";
 import { checkSnapshotFile, kernelRootIsStore } from "./lib/snapshot_file.ts";
 import {
@@ -351,7 +352,9 @@ export async function capture(
   delete pins.goSnapshot;
   delete pins.playwrightSnapshot;
   delete pins.rustSnapshot;
-  const server = servePageWithPins(pins);
+  const server = servePageWithPins(pins, {
+    workerPrelude: HIDE_RELAXED_SIMD,
+  });
   const url = `http://127.0.0.1:${server.addr.port}/?${query}`;
   // Playwright's pinned Chromium, not real Chrome (scripts/browser.ts): a
   // browser that updates itself could change what a snapshot contains

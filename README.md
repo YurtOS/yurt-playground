@@ -21,9 +21,9 @@ own.
   prompt in about 2 s and Jupyter ready in about 4.5 s on a desktop (measured in
   Chromium; WebKit, Safari's engine, takes about 7 s to Jupyter; see
   [Benchmarks](docs/BENCHMARKS.md)).
-- **First visit.** A desktop browser downloads a 71.8 MB snapshot with Python
+- **First visit.** A desktop browser downloads a 71.6 MB snapshot with Python
   and Jupyter once, plus the kernel (3 MB compressed). A tablet or phone
-  downloads a 53.5 MB snapshot with Python on the home page, plus the kernel. A
+  downloads a 53.3 MB snapshot with Python on the home page, plus the kernel. A
   repeat visit takes them from the browser's cache.
 - **Memory.** A desktop browser's sandbox has almost 2 GiB for its files and the
   kernel, 1 GiB in Safari and in the Suspend notebook. Every file is in the
@@ -44,10 +44,10 @@ own.
 - **Rust, on a desktop.** `?env=rust`: `rustc`, `cargo` and the linker, with a
   `~/main.rs` to start from. The first `rustc main.rs && ./main` takes about 8
   s, a repeated one 4 s, and `cargo new` with its first build 6 s (headless
-  Chromium on a Mac, medians of three). The download is 180.6 MB, and the tab
-  needs about 3 GB of memory while it links, 3.6 GB in `cargo build` (its
-  footprint in Activity Monitor). No Python or Jupyter, and never on a phone or
-  tablet.
+  Chromium on a Mac, medians of three); in Safari every build takes about 40 s.
+  The download is 180.7 MB, and the tab needs about 3 GB of memory while it
+  links, 3.6 GB in `cargo build` (its footprint in Activity Monitor). No Python
+  or Jupyter, and never on a phone or tablet.
 - **Plots.** `pip install matplotlib` works with _Network_ on. The
   suspend/resume notebook has NumPy and matplotlib ready, and your variables and
   plots are still there after Suspend and Resume.
@@ -436,11 +436,11 @@ The desktop's holds the Python set and starts the Notebook, the tablet's, which 
 
 | Kind | Restored by | Release | Download | Kernel memory | RAM to restore (peak) | This Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone | `snapshot-playground-2026.12.29-7753e7c` | 71.8 MB in 4 parts | 413.8 MiB | 2152 MiB | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 10 more packages (pkg list); also curl |
-| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.29-7753e7c` | 53.5 MB in 3 parts | 250.1 MiB | 1028 MiB | BusyBox shell, Python 3.14.7, 10 more packages (pkg list); also curl; no Jupyter |
-| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.29-7753e7c` | 102.3 MB in 5 parts | 460.6 MiB | 1609 MiB | BusyBox shell, Go 1.28.0-rc1, 8 more packages (pkg list); also curl; no Python, no Jupyter |
-| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.29-7753e7c` | 46.0 MB in 3 parts | 194.4 MiB | 926 MiB | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
-| rust | desktop browser that chose Rust: `?platform=desktop&env=rust` | `snapshot-rust-playground-2026.12.29-7753e7c` | 180.6 MB in 9 parts | 785.3 MiB | 2316 MiB | BusyBox shell, Rust 1.100.1, 11 more packages (pkg list); also curl; no Python, no Jupyter |
+| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone | `snapshot-playground-2026.12.29-7753e7c-2` | 71.6 MB in 4 parts | 413.8 MiB | 2200 MiB | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 10 more packages (pkg list); also curl |
+| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.29-7753e7c-2` | 53.3 MB in 3 parts | 250.1 MiB | 1038 MiB | BusyBox shell, Python 3.14.7, 10 more packages (pkg list); also curl; no Jupyter |
+| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.29-7753e7c-2` | 102.3 MB in 5 parts | 460.6 MiB | 1574 MiB | BusyBox shell, Go 1.28.0-rc1, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.29-7753e7c-2` | 45.9 MB in 3 parts | 194.6 MiB | 902 MiB | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
+| rust | desktop browser that chose Rust: `?platform=desktop&env=rust` | `snapshot-rust-playground-2026.12.29-7753e7c-2` | 180.7 MB in 9 parts | 784.1 MiB | 2388 MiB | BusyBox shell, Rust 1.100.1, 11 more packages (pkg list); also curl; no Python, no Jupyter |
 
 <!-- deno-fmt-ignore-end -->
 <!-- snapshot-table:end -->

@@ -229,10 +229,11 @@ and 4; the others are by hand, and nothing checks them yet:
    `gh workflow run server-image.yml --ref main -f push=true` after the merge of
    step 4: it builds main's page with the train's pins, runs the image in a
    browser on both architectures and tags it `<train>` and `latest`. A tag is
-   never replaced, so a fix waits for the next train: run it once every change
-   to the page that this release should have is on main. If a push fails, run it
-   again; refused because the tag is there, check by hand that `latest` has the
-   same digest. A `--browser-only` train publishes it too.
+   never replaced: after a fix to the page, add `-f revision=2` for the tag
+   `<train>-2` (then 3, and so on) and `latest`. Run it once every change to the
+   page that this release should have is on main. If a push fails, run it again;
+   refused because the tag is there, check by hand that `latest` has the same
+   digest. A `--browser-only` train publishes it too.
 
    Two settings are the owner's, once. The environment `dockerhub` of this
    repository, limited to main, holds `DOCKERHUB_USERNAME` and
@@ -666,7 +667,7 @@ measured. No train captures it yet, so one that drops its pin ends with the
 reminder to capture it by hand; to have the train do it, add it to the matrix of
 `.github/workflows/release-snapshots.yml` and to `snapshot_pin_keys` in
 `scripts/release-playground.sh`. The capture of 2026-12-30, of the published
-package, took about 2 minutes on a Mac and made 180.6 MB, with 785 MiB of kernel
+package, took about 2 minutes on a Mac and made 180.7 MB, with 784 MiB of kernel
 memory. `rustc` itself takes about 1 s of a build; the rest is the link, which
 starts `wasm-ld` and the post-link step without `clang-23`. The first run of
 each program also costs its load: 1.3 s for `rustc`, 1.6 s for `wasm-ld`.
@@ -684,8 +685,18 @@ run the script again; so does a change to the page's boot setup (`BOOT_SETUP` in
 (`YURT_INSTALL_SNAPSHOT=1`), and a problem with one never fails the deploy. CI's
 jupyterlite and sandbox_file scenes fetch the desktop's
 (`YURT_INSTALL_SNAPSHOT=snapshot`; the notebook cannot start without it), and
-its memory_budget scene the tablet's (`tabletSnapshot`); no PR scene fetches the
-go, playwright or notebook one.
+its memory_budget and webkit scenes the tablet's (`tabletSnapshot`); no PR scene
+fetches the go, playwright, rust or notebook one.
+
+A snapshot keeps the CPU features of the browser it was made in
+(`/proc/cpuinfo`'s `flags`), and the kernel refuses it in a browser that lacks
+one. Every capture therefore runs with relaxed SIMD hidden
+(`scripts/lib/portable_wasm.ts`): Chromium and Deno have it, WebKit 26 and
+Firefox 141 do not. The check after a capture refuses a snapshot that records a
+feature outside that file's list, and CI's webkit scene restores the tablet's in
+Safari's engine. When a newer Chromium adds a feature, the check names it: hide
+it in the capture too. The first snapshots of playground-2026.12.29-7753e7c were
+made without this, and Safari refused all six.
 
 The page restores a pinned snapshot while the live index still offers the
 releases it was sealed with. They are the snapshot's `builtFrom.pythonSet`: the
@@ -722,7 +733,7 @@ it. When the index cannot be read, the page restores the snapshot too. So:
 | Home page, desktop: Playwright            | boots the image; installs only node, once the user allows the browser bridge     |
 | Home page, tablet or phone; the Agent tab | a shell without Python                                                           |
 | Notebook, JupyterLab                      | do not start                                                                     |
-| CI, the tablet's                          | `memory_budget` fails on every PR that is not docs-only                          |
+| CI, the tablet's                          | `memory_budget` and `webkit` fail on every PR that is not docs-only              |
 | CI, the desktop's                         | `jupyterlite` fails (PRs leave it out); `sandbox_file` installs and may time out |
 
 To re-pin, capture each refused kind again with a new `--tag`
