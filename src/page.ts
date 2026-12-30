@@ -233,6 +233,8 @@ let sandboxFile:
   | undefined;
 /** What the coordinator says about a save or a load; set once wired. */
 let sandboxFileHeard: (message: SandboxFileMessage) => void = () => {};
+/** The worker is gone: a Save on its way gets no answer. */
+let saveLost: () => void = () => {};
 /** The saved machine this page started on (Continue), or last saved. Another
  * one in the browser's storage is not this page's to replace unasked. */
 let ownMachine: number | undefined;
@@ -808,7 +810,10 @@ function boot(
     }
     // New files: not the saved machine, which a Save would replace unasked.
     if (msg.type === "sandbox-fresh") ownMachine = continuing = undefined;
-    if (msg.type === "sandbox-saved" || msg.type === "sandbox-done") {
+    if (
+      msg.type === "sandbox-waiting" || msg.type === "sandbox-saved" ||
+      msg.type === "sandbox-done"
+    ) {
       sandboxFileHeard(msg);
     }
     // Neither the seal nor a fresh sandbox came up: the boot is over, and
@@ -872,6 +877,7 @@ function boot(
     installs?.failAll(message);
     // A seal in progress ends with it, so the agent's run can finish.
     suspendAnswer?.(message);
+    saveLost();
   };
   term.onData((text) => worker.postMessage({ type: "in", text }));
   for (
@@ -1121,6 +1127,21 @@ function wireSandboxFile(status: StatusLine): void {
   const keep = byId("save-machine") as HTMLButtonElement;
   /** The Save in flight keeps its file in the browser, not in a download. */
   let keeping = false;
+  /** Asked before the tab closes or reloads while a Save is on its way: the
+   * browser still holds the machine saved before, and Continue would open
+   * that one. (iOS never asks; the notice says it there.) */
+  const holdTab = (event: BeforeUnloadEvent) => {
+    // The page's own reload was asked about already.
+    if (!reloading) event.preventDefault();
+  };
+  /** A Save on its way, on the button too: the status line is easy to miss. */
+  const showSaving = (on: boolean) => {
+    keep.textContent = on ? "Saving…" : "Save";
+    keep.setAttribute("aria-busy", String(on));
+    if (on) addEventListener("beforeunload", holdTab);
+    else removeEventListener("beforeunload", holdTab);
+  };
+  saveLost = () => showSaving(false);
   /** How that went: why it did not, or undefined. */
   let kept: Promise<string | undefined> | undefined;
   const load = byId("load-sandbox") as HTMLButtonElement;
@@ -1164,7 +1185,10 @@ function wireSandboxFile(status: StatusLine): void {
       return;
     }
     keeping = true;
-    status.notice("saving this machine");
+    showSaving(true);
+    status.notice("saving this machine: keep this tab open", {
+      waiting: true,
+    });
     sandboxFile({ type: "sandbox-save" });
   });
   /** Keep a Save's file in the browser; why it could not, or undefined. */
@@ -1200,6 +1224,13 @@ function wireSandboxFile(status: StatusLine): void {
     sandboxFile({ type: "sandbox-load", file });
   });
   sandboxFileHeard = (message) => {
+    if (message.type === "sandbox-waiting") {
+      status.notice(
+        "will save once the machine has started: keep this tab open",
+        { waiting: true },
+      );
+      return;
+    }
     if (message.type === "sandbox-saved") {
       console.log(
         `[sandbox] saved ${message.name}: ${message.blob.size} bytes`,
@@ -1222,6 +1253,7 @@ function wireSandboxFile(status: StatusLine): void {
         if (message.outcome === "fresh") ownMachine = undefined;
         const failed = message.saved === true && unkept !== undefined;
         const ok = sandboxFileOk(message) && !failed;
+        showSaving(false);
         mark.sandboxFileDone = JSON.stringify({
           ...message,
           kept: message.saved === true && !failed,
@@ -1232,8 +1264,8 @@ function wireSandboxFile(status: StatusLine): void {
             ? `not saved: ${unkept}. More has Save to a file`
             : ok
             ? "saved in this browser: Continue opens it next time"
-            : `save: ${message.why ?? "failed"}${
-              message.outcome === "refused" ? " (nothing changed)" : ""
+            : `${message.saved === true ? "save" : "not saved"}: ${
+              message.why ?? "failed"
             }`,
           { error: !ok },
         );
@@ -1243,7 +1275,9 @@ function wireSandboxFile(status: StatusLine): void {
     if (message.action === "load" && message.outcome !== "refused") {
       ownMachine = message.outcome === "restored" ? continuing : undefined;
     }
-    continuing = undefined;
+    // A refused Load says nothing of a Continue that still runs; one that
+    // was itself refused is over at `sandbox-fresh`.
+    if (message.outcome !== "refused") continuing = undefined;
     const ok = sandboxFileOk(message);
     console.log(
       `[sandbox] ${message.action} ${message.outcome} in ${message.ms} ms${
@@ -1263,7 +1297,9 @@ function wireSandboxFile(status: StatusLine): void {
           ? "machine saved; this browser keeps no data for this site, so the file opens only in this tab, until it is reloaded or closed"
           : "machine saved; the file opens only in this browser, until this site gets a new version of Yurt"
         : `${what}: ${message.why ?? "failed"}${
-          message.outcome === "refused" ? " (nothing changed)" : ""
+          message.outcome === "refused" && message.action === "load"
+            ? " (nothing changed)"
+            : ""
         }`,
       { error: !ok },
     );

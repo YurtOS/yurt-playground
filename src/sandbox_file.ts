@@ -263,6 +263,8 @@ export type SandboxFileMessage =
     /** As in `sandbox-done`: a `session` file opens in this tab alone. */
     keyScope: SaveKeyScope;
   }
+  // A Save while the machine starts: it goes ahead once that is over.
+  | { type: "sandbox-waiting" }
   // The old sandbox goes now; a boot's reports follow for the new one.
   | { type: "sandbox-replacing"; action: "save" | "load" }
   | {

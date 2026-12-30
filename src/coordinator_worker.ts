@@ -753,9 +753,9 @@ let smallDevice = false;
 let sandboxTerm: PlaygroundTerm | undefined;
 
 /** Save sandbox and Load sandbox: in the kernel lifecycle's queue (after
- * a Jupyter restart or a Python install, refused while a start runs) and
- * the install queue's turn for the seal, so nothing is installed into a
- * sandbox being sealed or dropped. */
+ * a Jupyter restart or a Python install; while a start runs a Save waits
+ * for it and a Load is refused) and the install queue's turn for the seal,
+ * so nothing is installed into a sandbox being sealed or dropped. */
 function sandboxFileDeps(): SandboxFileDeps {
   // Nothing here holds the running session: it is looked up when used, so
   // once dropped, its kernel can go before the next one is restored.
@@ -954,16 +954,19 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
     }
   }
   if (msg.type === "sandbox-save" || msg.type === "sandbox-load") {
-    const action = msg.type === "sandbox-save" ? "save" : "load";
+    if (msg.type === "sandbox-save") {
+      await lifecycle.afterStart(
+        () => saveSandbox(sandboxFileDeps()),
+        () => post({ type: "sandbox-waiting" }),
+      );
+      return;
+    }
     await lifecycle.restart(
-      () =>
-        msg.type === "sandbox-save"
-          ? saveSandbox(sandboxFileDeps())
-          : loadSandbox(sandboxFileDeps(), msg.file),
+      () => loadSandbox(sandboxFileDeps(), msg.file),
       () =>
         post({
           type: "sandbox-done",
-          action,
+          action: "load",
           outcome: "refused",
           why: "the machine is still starting",
           ms: 0,

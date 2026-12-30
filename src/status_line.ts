@@ -15,8 +15,9 @@ export type StatusLine = {
   /** The boot's progress. `settled`: the boot is over ("running"), which
    * also releases an action's error held from during the boot. */
   progress(text: string, options?: { settled?: boolean }): void;
-  /** The outcome of a reader's action. */
-  notice(text: string, options?: { error?: boolean }): void;
+  /** The outcome of a reader's action. `waiting`: it has none yet, and holds
+   * the line until the boot settles or there is one. */
+  notice(text: string, options?: { error?: boolean; waiting?: boolean }): void;
   /** The sandbox (or its Jupyter) failed: shown at once, over anything. */
   failure(text: string): void;
 };
@@ -56,10 +57,11 @@ export function createStatusLine(
       if (settled) release();
       if (held === undefined) element.textContent = text;
     },
-    notice(text, { error = false } = {}) {
+    notice(text, { error = false, waiting = false } = {}) {
       release();
       element.textContent = text;
       held = error ? "error" : "timed";
+      if (waiting) return;
       timer = setTimer(() => {
         timer = undefined;
         held = undefined;

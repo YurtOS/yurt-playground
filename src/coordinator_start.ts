@@ -286,13 +286,16 @@ export function kernelFailureDropsLayer(report: StartReport): boolean {
 /** The worker's kernel lifecycle: the boot's start, and the restarts and
  * Python installs that run one at a time. A restart that comes in while a
  * start runs is refused at once, as before the relaunch: queued, it waited
- * out minutes of ipykernel import and then restarted the fresh kernel. */
+ * out minutes of ipykernel import and then restarted the fresh kernel.
+ * A Save waits for the start instead (`afterStart`). */
 export function kernelLifecycle() {
   // A count, not a flag: the boot's start and a fresh sandbox's start
   // (retryPython → startFresh) may overlap, and the first to end must not
   // let a restart in beside the other.
   let starting = 0;
   let queue: Promise<void> = Promise.resolve();
+  /** Those who wait for the last start to end. */
+  const waiters: (() => void)[] = [];
   /** Runs `run` after everything queued before it; a rejection is the
    * caller's, and does not stop what is queued next. */
   const enqueue = (run: () => Promise<void>): Promise<void> => {
@@ -307,9 +310,26 @@ export function kernelLifecycle() {
         await run();
       } finally {
         starting--;
+        if (starting === 0) {
+          for (const wake of waiters.splice(0)) wake();
+        }
       }
     },
     enqueue,
+    /** Runs `run` in the queue once no start runs; `waiting` is called when
+     * one does. */
+    async afterStart(
+      run: () => Promise<void>,
+      waiting: () => void,
+    ): Promise<void> {
+      if (starting > 0) waiting();
+      while (starting > 0) {
+        await new Promise<void>((resolve) => waiters.push(resolve));
+        // A start may follow another at once: that one is waited for too.
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+      await enqueue(run);
+    },
     restart(run: () => Promise<void>, refuse: () => void): Promise<void> {
       if (starting > 0) {
         refuse();
