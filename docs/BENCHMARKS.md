@@ -562,10 +562,11 @@ and highest round:
 | **geometric mean of the first seven**    | 1x             | **4.05x**                     | **3.00x**                     | **2.62x**                     |
 
 Not everything gained. In the page, nbody took about 3% longer than on
-2026-12-26 (494 ms against 479 ms). In `yurt run`, the `int64` product went from
-2.24x to 2.64x, about where it was before the PGO builds. Neither was
-investigated. This train does not have the cheaper checks for interrupting a
-program, a change to Wasmtime that no release has yet.
+2026-12-26 (494 ms against 479 ms); the rounds of the two runs overlap, so that
+may be noise. In `yurt run`, the `int64` product went from 2.24x to 2.64x, about
+where it was before the PGO builds. Neither was investigated. This train does
+not have the cheaper checks for interrupting a program, a change to Wasmtime
+that no release has yet.
 
 The same benchmark, run by run (geometric means of the seven, native CPython =
 1; the two rows of 2026-12-23 on train `05b5f56.2` are one run):
@@ -602,7 +603,7 @@ Pyodide's `loadPyodide()` alone took 2.3-2.4 s, its files served locally.
 
 ### Starting a program in the page
 
-Each command a shell runs in the page starts a process. Milliseconds per command
+Each program a shell runs in the page starts a process. Milliseconds per command
 in a shell loop of 40 (5 for `python3`), median of five rounds' medians, with
 the lowest and highest round, the two trains alternating on the same machine:
 
@@ -615,8 +616,8 @@ the lowest and highest round, the two trains alternating on the same machine:
 
 The larger step came with `playground-2026.12.26-7f31fe0`: in the run of
 2026-12-26, `/bin/true` went from 51.2 ms on `playground-2026.12.23-05b5f56.2`
-to 23.1 ms, because the page now starts a new program on what an ended one left
-instead of from nothing.
+to 23.1 ms. The expected main cause is that the page now starts a new program on
+what an ended one left instead of from nothing; that was not isolated.
 
 Both pages ran in headless Chromium 153 and were served from the machine itself,
 so the network to the site is not in the numbers. Safari does not reuse programs
@@ -647,9 +648,9 @@ separate measurements on ten other workloads, not from this run:
 What is left of Asyncify is thus one remaining cost. Another in `yurt run` is
 the **checks for interrupting a program**, which made the published Python take
 about 1.15x as long as without them on x86-64 (measured separately, in a
-repository that is not public). The rest is WebAssembly itself, the engines'
-code generation, and **the build**: the native CPython has link-time and
-post-link optimisation on top of PGO, and Yurt's has PGO alone. The changes
+repository that is not public). The rest includes WebAssembly itself, the
+engines' code generation, and **the build**: the native CPython has link-time
+and post-link optimisation on top of PGO, and Yurt's has PGO alone. The changes
 between the trains were not separated from each other in this run. Why the page
 is faster than `yurt run` was not investigated.
 
@@ -723,9 +724,11 @@ NODE_PATH=$PWD/node_modules BENCH=$PWD/pyperformance-1.14.0/pyperformance/data-f
   bash $B/scripts/run.sh && python3 $B/scripts/summarize.py python.jsonl
 # Program starts, the train of 2026-12-26 against this one:
 NODE_PATH=$PWD/node_modules OLD=https://11bb791c.yurt-playground.pages.dev \
-  NEW=https://yurt-playground.pages.dev OUT=$PWD/process-start.jsonl \
+  NEW=https://32a82b23.yurt-playground.pages.dev OUT=$PWD/process-start.jsonl \
   bash $B/scripts/process-start.sh && python3 $B/scripts/summarize-pairs.py process-start.jsonl
-# The CLIs of 2026-12-23 and 2026-12-26, with the .deb of 2026-12-26 installed:
+# The CLIs of 2026-12-23 and 2026-12-26: in an empty directory, install the .deb
+# and download the playground.yurtimg of desktop-playground-2026.12.26-7f31fe0,
+# unpack pyperformance there as above, then:
 sudo bash $B/scripts/old-new.sh && python3 $B/scripts/summarize-pairs.py old-new.jsonl
 ```
 
