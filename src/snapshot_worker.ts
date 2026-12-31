@@ -189,6 +189,8 @@ async function restoreStored(
       })),
     ),
   );
+  // Before the restore, which empties the image's kernel memory.
+  const bytes = sealBytes(stored.image);
   const restored = await restorePlaygroundKernel(kernel, stored.image).catch(
     (error) => {
       // Refused before there was a host to watch: say so here.
@@ -205,7 +207,7 @@ async function restoreStored(
     post({
       type: "restored",
       sealedAt: stored.sealedAt,
-      bytes: sealBytes(stored.image),
+      bytes,
     });
     // The pty survived inside the kernel's memory; only the pump is new.
     const stopPump = attachTerminal(restored.host, stored.pty, size);
