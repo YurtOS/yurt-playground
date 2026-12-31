@@ -126,39 +126,36 @@ if (import.meta.main) {
 
     // Closed once a seal has landed after two levels, and another level has
     // finished since: one that is not saved.
-    const { sealedAt, saved } = await page.evaluate(async () => {
+    // The panel's time, as the notebook's lines give it. A line can show up
+    // after the seal that holds it, so it is the line's own time that counts.
+    const sealedAt = await page.evaluate(async () => {
       const panel = document.querySelector<HTMLElement>(
         ".yurt-snapshot-panel",
       )!;
-      const levels = () =>
+      const times = () =>
         document.querySelectorAll(".jp-CodeCell")[1].querySelector(
           ".jp-OutputArea",
-        )!.textContent!.match(/ level /g)?.length ?? 0;
+        )!.textContent!.match(/\d\d:\d\d:\d\d(?= +level )/g) ?? [];
       const until = async (done: () => boolean) => {
         while (!done()) await new Promise((r) => setTimeout(r, 20));
       };
       const last = () => Number(panel.dataset.sealedAt ?? 0);
-      await until(() => levels() >= 2);
+      const clock = () => new Date(last()).toLocaleTimeString("en-GB");
+      await until(() => times().length >= 2);
       const earlier = last();
-      await until(() => last() > earlier);
-      const saved = levels();
-      const sealedAt = Number(panel.dataset.sealedAt);
-      await until(() => levels() > saved);
-      return { sealedAt, saved };
+      await until(() => last() > earlier && times().at(-1)! > clock());
+      return clock();
     });
     const before = await lines(page);
     if (before.length >= LEVELS) fail("the simulation ended before the close");
     await page.close();
+    const kept = before.filter((line) => line.slice(0, 8) < sealedAt);
     console.log(
-      `notebook simulation e2e: closed after ${before.length} levels, ${saved} when last sealed`,
+      `notebook simulation e2e: closed after ${before.length} levels, ${kept.length} when last sealed`,
     );
-    // The panel's time, as the notebook's lines give it.
-    const clock = (at: number) =>
-      new Date(at).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata" });
-    const kept = before.filter((line) => line.slice(0, 8) < clock(sealedAt));
     if (kept.length === 0 || kept.length === before.length) {
       fail(
-        `the lines do not tell what was saved at ${clock(sealedAt)}:\n${
+        `the lines do not tell what was saved at ${sealedAt}:\n${
           before.join("\n")
         }`,
       );
