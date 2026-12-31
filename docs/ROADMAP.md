@@ -154,8 +154,6 @@ Bigger directions. Each needs design work, and the order is not fixed.
   phones now run the Notebook and JupyterLab from the desktop's snapshot, in a
   sandbox of their own beside a 1 GiB kernel, but not Jupyter on the home page
   next to the shell. The goal is both.
-- **Saved machines that outlive an update.** Today a machine opens only with the
-  version of Yurt that saved it.
 - **A faster JavaScript engine (experimental).** Node on Yurt runs
   SpiderMonkey's interpreter today. A JIT that compiles hot JavaScript to
   WebAssembly inside the sandbox is being measured; it is not in the image and

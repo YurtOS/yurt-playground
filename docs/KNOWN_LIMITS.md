@@ -46,9 +46,6 @@ it applies to and links its issue when one is public. What does work is in the
   machine's files and installed packages in this browser, for _Continue_ on the
   next visit; under _More_, _Download home_ or _Save to a file_ keeps them on
   your device.
-- **A new version of Yurt on the site ends a saved machine.** A machine opens
-  only with the version of Yurt that saved it, from _Continue_ or from a file.
-  _Download home_ keeps your home folder, but not installed packages.
 - **In Safari 26, commands can fail with "Out of memory".** It happens after
   many commands in a short time, although memory is free: a bug in Safari, which
   Safari 27 fixes. Save, then reload the page

@@ -1273,7 +1273,7 @@ function wireSandboxFile(status: StatusLine): void {
           failed
             ? `not saved: ${unkept}. More has Save to a file`
             : ok
-            ? "saved in this browser, until a new version of Yurt"
+            ? "saved in this browser: Continue opens it next time"
             : `not saved: ${message.why ?? "failed"}`,
           { error: !ok },
         );
@@ -1303,7 +1303,7 @@ function wireSandboxFile(status: StatusLine): void {
           ? "saved file opened"
           : message.keyScope === "session"
           ? "machine saved; this browser keeps no data for this site, so the file opens only in this tab, until it is reloaded or closed"
-          : "machine saved; the file opens only in this browser, until this site gets a new version of Yurt"
+          : "machine saved; the file opens only in this browser"
         : `${what}: ${message.why ?? "failed"}${
           message.outcome === "refused" && message.action === "load"
             ? " (nothing changed)"
@@ -1336,9 +1336,7 @@ function offerSaved(
       "Yurt, which this page can't open.";
     return;
   }
-  note.textContent = `Your files and packages, as saved on ${when}. This ` +
-    "machine opens until this site gets a new version of Yurt. To keep your " +
-    "home folder: Continue, then More, Download home.";
+  note.textContent = `Your files and packages, as saved on ${when}.`;
   // Not a first visit, and the machine has what it was saved with.
   byId("start-ready").hidden = true;
   byId("first-visit-note").hidden = true;
