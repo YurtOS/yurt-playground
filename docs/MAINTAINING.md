@@ -582,9 +582,10 @@ a minute per caller. A token the page cannot get within 30 s fails the connect
 that asked for it. A caller is an IPv4 address or an IPv6 /64 (an IPv6 address
 that carries an IPv4 one counts as that); the relay counts per isolate,
 `TOKEN_LIMITER` per Cloudflare location. A token works only from the exact
-address it was issued to, for 20 minutes, and its connections end with it (the
-page takes a new token once a quarter of one's life has passed, so a connection
-gets 15 minutes at least).
+address it was issued to, for 20 minutes, and its connections end with it. The
+page asks for a new token at the first use after a quarter of one's life, and
+uses the old one meanwhile up to half its life: a connection gets 10 minutes at
+least, and the first one after a few idle minutes does not wait for the check.
 
 Limits: 16 connections and 1 GiB per token; 32 connections and 2 GiB an hour per
 caller; 120 `/dns` questions a minute per token and 600 per caller; 5 minutes

@@ -320,9 +320,50 @@ Deno.test("relay client: a token is reused for a quarter of its life, by the pag
   assertEquals(await client.token(), "t1");
   now += 140_000; // three quarters of its life still ahead
   assertEquals(await client.token(), "t1");
-  now += 20_000; // a connection opened now would get less than that
+  now += 20_000; // less than that: this use has another fetched behind it
+  assertEquals(await client.token(), "t1");
+  await settle();
+  assertEquals(issued, 2);
   assertEquals(await client.token(), "t2");
   assertEquals(await client.resolve("pypi.org"), ["151.101.0.223"]);
+});
+
+Deno.test("relay client: the first connect after a few idle minutes does not wait for the human check", async () => {
+  let now = 0;
+  const checks: PromiseWithResolvers<{ token: string; ttl: number }>[] = [];
+  const client = new RelayClient(
+    "https://relay.example",
+    () => {
+      checks.push(Promise.withResolvers());
+      return checks.at(-1)!.promise;
+    },
+    undefined,
+    () => now,
+    20,
+  );
+  const first = client.token();
+  checks[0].resolve({ token: "t1", ttl: 1200 });
+  assertEquals(await first, "t1");
+
+  // Half its life ahead: used at once, with one check under way behind it.
+  now = 599_000;
+  assertEquals(await client.token(), "t1");
+  assertEquals(await client.token(), "t1");
+  assertEquals(checks.length, 2);
+
+  // A check that fails leaves the token in hand, and the next use asks again.
+  checks[1].reject(new Error("no answer"));
+  await settle();
+  assertEquals(await client.token(), "t1");
+  assertEquals(checks.length, 3);
+
+  // Less than half: a connect waits for the new token, and gets no other.
+  now = 600_000;
+  await assertRejects(() => client.token(), Error, "no relay token in time");
+  const waiting = client.token();
+  checks[2].resolve({ token: "t2", ttl: 1200 });
+  assertEquals(await waiting, "t2");
+  assertEquals(checks.length, 3);
 });
 
 Deno.test("network config: the deployed relay, and Turnstile, are admitted", () => {
