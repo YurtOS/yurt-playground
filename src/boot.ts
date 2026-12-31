@@ -38,6 +38,7 @@ import {
   vfsReadlink,
   vfsReadWhole,
   vfsStat,
+  vfsUnlink,
   writeRamfsFile,
   writeRamfsTree,
 } from "./stage.ts";
@@ -1855,13 +1856,20 @@ async function startShell(
       const tag = crypto.randomUUID();
       const path = (name: string) => `/tmp/.yurt-exec-${tag}.${name}`;
       const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
-      // A sweep after a seal began is the seal's to do (it removes every
-      // exec's files itself, once nothing runs).
-      const single = async (command: string) => {
+      // By the page itself: an `rm` per command doubled the programs the tab
+      // starts, and each costs WebKit memories (#468). A save's files stay
+      // as they are until it ends; after a seal began they are the seal's to
+      // remove, once nothing runs.
+      const sweep = async () => {
+        while (saving !== undefined) await saving;
         if (sealing || disposed) return;
-        const p = await spawnShell(["/bin/sh", "-c", command]);
-        p.closeStdin();
-        await p.runStartAsync();
+        for (const name of ["out", "err", "in"]) {
+          try {
+            vfsUnlink(mk, path(name));
+          } catch (error) {
+            console.warn("an exec's file is left:", error);
+          }
+        }
       };
       let stdinRedirect = "< /dev/null";
       if (io.stdin !== undefined) {
@@ -1869,8 +1877,7 @@ async function startShell(
         // console line discipline (ICRNL, VEOF, VERASE, ISIG) and a 64 KiB
         // buffer, so bytes would be altered or dropped; a file written by
         // the kernel is exact at any size.
-        // The login user's, so its sweep below can remove it from the
-        // sticky /tmp.
+        // The login user's, as the command's own files are.
         writeRamfsFile(mk, path("in"), io.stdin, {
           uid: LOGIN_UID,
           gid: LOGIN_GID,
@@ -1881,15 +1888,15 @@ async function startShell(
         "/bin/sh",
         "-c",
         `${line} > ${q(path("out"))} 2> ${q(path("err"))} ${stdinRedirect}`,
-      ]);
+      ]).catch(async (error) => {
+        // Nothing started, so no exit will arm the sweep.
+        await sweep();
+        throw error;
+      });
       process.closeStdin();
       // Read back once the command has exited, one byte past the bound
       // so the registry sees the cut and says so; the files go afterwards.
       let done = false;
-      const sweep = () =>
-        single(
-          `exec rm -f ${q(path("out"))} ${q(path("err"))} ${q(path("in"))}`,
-        );
       const exited = exitOf(process).then((status) => {
         done = true;
         return status;
@@ -1903,7 +1910,7 @@ async function startShell(
         if (disposed) return;
         const timer = setTimeout(() => {
           sweepTimers.delete(timer);
-          void sweep().catch(() => {});
+          void sweep();
         }, 5000);
         sweepTimers.add(timer);
       }).catch(() => {});

@@ -421,7 +421,7 @@ Deno.test({
     const exec = async (cmd: string, stdin?: string) =>
       await registry.wait(await registry.spawn(cmd, { stdin }));
     // BusyBox ps: PID USER VSZ STAT COMMAND. A process is seen as Z for a
-    // moment between its exit and its reaping -- a poll's own sweep among
+    // moment between its exit and its reaping -- a poll's own among
     // them -- so only a zombie still listed on the next poll is one.
     let lastZombies = new Set<string>();
     const zombies = (ps: string) => {
@@ -444,21 +444,15 @@ Deno.test({
         const result = await exec(cmd, stdin);
         assertEquals("code" in result && result.code, 0, cmd);
       }
-      // Each exec's /tmp staging files are swept by a process of its own,
-      // started 5 s after the command exits. Poll until the sweeps of the
-      // execs above are gone -- their files removed and no process left
-      // that names them -- and fail on the first zombie seen on the way.
+      // Each exec's /tmp staging files are swept 5 s after the command
+      // exits. Poll until those of the execs above are gone and no process
+      // is left that names them, and fail on the first zombie seen on the
+      // way.
       // Each poll stages files of its own, so the wait is for these tags,
       // not for an empty /tmp.
       const staged = async () =>
         (await exec("ls -a /tmp")).stdout.split("\n")
-          .filter((name) =>
-            name.startsWith(".yurt-exec-") &&
-            // A stdin file is root's, and the login user's sweep cannot
-            // remove it from the sticky /tmp until #142 is fixed; its
-            // sweep still runs, and exits, all the same.
-            !name.endsWith(".in")
-          )
+          .filter((name) => name.startsWith(".yurt-exec-"))
           .map((name) => name.slice(".yurt-exec-".length).split(".")[0]);
       // A prefix: BusyBox ps cuts the command at the line width.
       const tags = new Set((await staged()).map((tag) => tag.slice(0, 8)));
@@ -484,6 +478,59 @@ Deno.test({
       assertEquals(zombies(ps), [], ps);
     } finally {
       session.stop();
+    }
+  },
+});
+
+Deno.test({
+  name: "a command starts one program, and its staging files still go (#468)",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const session = await bootAshSession();
+    if (!session) return;
+    try {
+      // Every program the page starts is a new pid, so the distance between
+      // two commands' pids counts what was started from the first on.
+      const run = async (line: string, stdin?: Uint8Array) => {
+        const process = await session.process(line, {
+          maxOutputBytes: 4096,
+          stdin,
+        });
+        const status = await process.exited;
+        const stdout = new TextDecoder().decode(process.takeStdout());
+        return { pid: process.pid, status, stdout };
+      };
+      const first = await run("exec true");
+      // At once: each command's output is its own.
+      const outputs = await Promise.all(
+        Array.from({ length: 4 }, (_, i) => run(`exec echo lane-${i}`)),
+      );
+      assertEquals(
+        outputs.map(({ stdout }) => stdout),
+        ["lane-0\n", "lane-1\n", "lane-2\n", "lane-3\n"],
+      );
+      const fed = await run("exec cat", new TextEncoder().encode("fed\n"));
+      assertEquals(fed.stdout, "fed\n");
+      await run("exec head -c 1048576 /dev/zero");
+      const failed = await run("exec false");
+      assertEquals(failed.status, { code: 1, coreDumped: false, signal: null });
+      const killed = await session.process("exec sleep 1000", {
+        maxOutputBytes: 64,
+      });
+      await session.signal(killed.pid, 9);
+      await killed.exited.catch(() => {});
+
+      // The sweeps come 5 s after each exit.
+      await new Promise((resolve) => setTimeout(resolve, 7000));
+      const last = await run("exec ls -a /tmp");
+      const staged = last.stdout.split("\n")
+        .filter((name) => name.startsWith(".yurt-exec-"))
+        .map((name) => name.split(".").at(-1));
+      assertEquals(staged, ["err", "out"], "only the listing's own files");
+      assertEquals(last.pid - first.pid, 9, "nine commands, nine programs");
+    } finally {
+      session.dispose!();
     }
   },
 });
