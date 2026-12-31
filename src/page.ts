@@ -1273,7 +1273,7 @@ function wireSandboxFile(status: StatusLine): void {
           failed
             ? `not saved: ${unkept}. More has Save to a file`
             : ok
-            ? "saved in this browser: Continue opens it next time"
+            ? "saved in this browser, until the next update of this site"
             : `not saved: ${message.why ?? "failed"}`,
           { error: !ok },
         );
@@ -1336,7 +1336,9 @@ function offerSaved(
       "page, which this one can't open.";
     return;
   }
-  note.textContent = `Your files and packages, as saved on ${when}.`;
+  note.textContent = `Your files and packages, as saved on ${when}. An ` +
+    "update of this site ends this machine: Download home, under More, keeps " +
+    "your files.";
   // Not a first visit, and the machine has what it was saved with.
   byId("start-ready").hidden = true;
   byId("first-visit-note").hidden = true;

@@ -47,11 +47,16 @@ it applies to and links its issue when one is public. What does work is in the
   machine's files and installed packages in this browser, for _Continue_ on the
   next visit; under _More_, _Download home_ or _Save to a file_ keeps them on
   your device.
+- **An update of the site ends a saved machine.** A machine opens only in the
+  version of the page that saved it, from _Continue_ or from a file. _Download
+  home_ keeps your files.
 - **Python you install yourself is slower.** The page installs a build of Python
   made for browsers with the Python set. A `python` from the Packages panel or
   `pkg install` works, but runs up to about twice as long.
-- **Ctrl-C does not stop a Python program that is busy computing.** The terminal
-  stays with it until you reload.
+- **Ctrl-C can miss a busy C or shell program that handles it itself.** One that
+  only computes and has its own Ctrl-C handler goes on until you close its
+  terminal. Python stops
+  ([yurtos-kernel#7866](https://github.com/YurtOS/yurtos-kernel/issues/7866)).
 - **Python's process pools are unreliable.** `multiprocessing.Pool` and
   `ProcessPoolExecutor` with two or more workers can hang or fail: processes in
   the tab do not share memory live, so their locks do not hold. Use

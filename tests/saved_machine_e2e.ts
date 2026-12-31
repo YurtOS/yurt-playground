@@ -354,6 +354,11 @@ if (import.meta.main) {
       after,
     });
     expect("Save says it is kept", /saved in this browser/.test(said), said);
+    expect(
+      "and for how long",
+      /until the next update of this site/.test(said),
+      said,
+    );
     await running(first);
     expect(
       "the machine goes on after Save",
@@ -369,6 +374,12 @@ if (import.meta.main) {
       await second.getByTestId("continue-saved").isVisible() &&
         (await second.getByTestId("start-sandbox").textContent())?.trim() ===
           "New machine",
+    );
+    const offer = await second.getByTestId("saved-note").textContent() ?? "";
+    expect(
+      "and says what ends the saved one",
+      /update of this site.*Download home/.test(offer),
+      offer,
     );
     const started = Date.now();
     await second.getByTestId("continue-saved").click();
