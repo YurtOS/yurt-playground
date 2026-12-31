@@ -17,7 +17,8 @@
  * scripts/install-pinned-artifacts.sh), like playground_e2e.ts.
  */
 import { showAllSections } from "./show_all_sections.ts";
-import { type Page, webkit } from "playwright";
+import type { Page } from "playwright";
+import { webkit } from "./webkit_browser.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchBrowser, launchWithStorageBlocked } from "../scripts/browser.ts";

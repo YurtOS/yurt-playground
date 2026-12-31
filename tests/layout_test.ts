@@ -205,7 +205,7 @@ Deno.test("CI fetches the pinned kernel wasm and playground image for integratio
   assertEquals(workflow.includes("--with-deps"), false);
   assertEquals(
     workflow.includes(
-      "mcr.microsoft.com/playwright:v${version#npm:playwright@}-noble",
+      "mcr.microsoft.com/playwright:v${version#npm:playwright-webkit@}-noble",
     ),
     true,
   );
@@ -221,6 +221,10 @@ Deno.test("CI fetches the pinned kernel wasm and playground image for integratio
     await Deno.readTextFile(new URL("../deno.json", import.meta.url)),
   );
   assertMatch(denoJson.imports.playwright, /^npm:playwright@\d+\.\d+\.\d+$/);
+  assertMatch(
+    denoJson.imports["playwright-webkit"],
+    /^npm:playwright-webkit@\d+\.\d+\.\d+$/,
+  );
   // The retry is the install it retries: same env, cap and script (blank
   // lines included), and it runs only when that install failed.
   const installs = workflow.split(/\n(?= {6}- )/).filter((step) =>

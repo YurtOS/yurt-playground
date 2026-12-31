@@ -873,7 +873,7 @@ async function checkHtmlOutputIsolation(page: Page): Promise<void> {
 /** The isolation scenes in Playwright's WebKit (JUPYTERLITE_E2E_WEBKIT=1):
  * the CI scene runs Chrome only. */
 export async function webkitScenes(url: string): Promise<void> {
-  const { webkit } = await import("playwright");
+  const { webkit } = await import("./webkit_browser.ts");
   const browser = await webkit.launch();
   console.log(`jupyterlite e2e: webkit ${browser.version()}`);
   try {

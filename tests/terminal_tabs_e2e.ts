@@ -8,7 +8,8 @@
  *
  * runs it on an iPhone. E2E_SHOTS=dir keeps screenshots.
  */
-import { devices, type Page, webkit } from "playwright";
+import { devices, type Page } from "playwright";
+import { webkit } from "./webkit_browser.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchBrowser } from "../scripts/browser.ts";

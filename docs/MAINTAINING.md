@@ -821,12 +821,13 @@ fetches the go, playwright, rust or notebook one.
 A snapshot keeps the CPU features of the browser it was made in
 (`/proc/cpuinfo`'s `flags`), and the kernel refuses it in a browser that lacks
 one. Every capture therefore runs with relaxed SIMD hidden
-(`scripts/lib/portable_wasm.ts`): Chromium and Deno have it, WebKit 26 and
-Firefox 141 do not. The check after a capture refuses a snapshot that records a
-feature outside that file's list, and CI's webkit scene restores the tablet's in
-Safari's engine. When a newer Chromium adds a feature, the check names it: hide
-it in the capture too. The first snapshots of playground-2026.12.29-7753e7c were
-made without this, and Safari refused all six.
+(`scripts/lib/portable_wasm.ts`): Chromium, Deno and WebKit 27 have it, WebKit
+26 and Firefox 141 do not. The check after a capture refuses a snapshot that
+records a feature outside that file's list, and CI's webkit scene restores the
+tablet's in Safari's engine, with relaxed SIMD hidden as in Safari 26. When a
+newer Chromium adds a feature, the check names it: hide it in the capture too.
+The first snapshots of playground-2026.12.29-7753e7c were made without this, and
+Safari refused all six.
 
 The page restores a pinned snapshot while the live index still offers the
 releases it was sealed with. They are the snapshot's `builtFrom.pythonSet`: the
