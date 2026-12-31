@@ -76,9 +76,7 @@ it applies to and links its issue when one is public. What does work is in the
   notebook opens with its outputs, but Python starts afresh.
 - **A saved machine opens only where it was saved.** _Continue_ opens the last
   one this browser saved, and _Open a saved file_ a file saved in the same
-  browser by the same playground release; after a playground update, machines
-  saved before it are refused, by name, and nothing changes. Clearing the site's
-  data removes a machine kept in the browser.
+  browser. Clearing the site's data removes a machine kept in the browser.
 - **The first visit is a large download.** A desktop browser downloads a 71.6 MB
   snapshot with Python and Jupyter, plus the kernel (3 MB compressed), and a
   tablet or phone a 53.3 MB snapshot on the home page, plus the kernel; their

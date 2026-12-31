@@ -97,7 +97,7 @@ What you can use today.
   running programs included, and the start screen offers _Continue_. Under
   _More_, _Save to a file_ writes the same machine to a file on your device;
   _Open a saved file_ brings it back, in place of the running sandbox, in the
-  browser and on the playground release that saved the file
+  browser that saved the file
   ([2026.11.24](https://yurtos.github.io/yurt-playground/#playground-2026.11.24-d1b6f29)).
 - **Kernel fixes in most trains**, such as the one of
   [2026.12.10](https://yurtos.github.io/yurt-playground/#playground-2026.12.10-e7aee5a)
@@ -112,7 +112,7 @@ it says so.
 - **Files that survive a reload.** Durable storage for the browser sandbox, so a
   reload does not lose your work
   ([#81](https://github.com/YurtOS/yurt-playground/issues/81)). Until then,
-  _Save_ keeps the machine for the next visit, on the same playground release.
+  _Save_ keeps the machine for the next visit.
 - **Network on the iPad's Notebook page.** With _Network_ on, the Notebook page
   crashes the tab on an iPad
   ([#392](https://github.com/YurtOS/yurt-playground/issues/392)).
