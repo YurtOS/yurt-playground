@@ -22,6 +22,10 @@ it applies to and links its issue when one is public. What does work is in the
   and `watchfiles`. For any other, install `clang` and `python-dev` and let
   `pip` build it (see the [README](../README.md#installing-more)). A build from
   source in the browser tab is untested.
+- **NumPy 2.4 is the oldest that builds.** `pip install numpy` gets a ready
+  wheel. A project that pins an older version, such as `numpy==2.3.2`, stops
+  with `Unknown CPU`: raise the pin to 2.4 or later. 2.4.0 was built from source
+  on the desktop, in about 4 minutes.
 - **Pillow reads and writes PNG, GIF, BMP and uncompressed TIFF, not JPEG, WebP
   or AVIF.** Saving a matplotlib figure as one of those is an error that names
   the format; PNG, SVG and PDF work.
