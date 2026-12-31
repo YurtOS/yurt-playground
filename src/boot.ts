@@ -317,10 +317,12 @@ const MIB = 1024 * 1024;
 
 export const DEFAULT_ENV: Record<string, string> = {
   HOME: LOGIN_HOME,
-  // The user's own programs last (`pip install --user` puts its scripts
+  // Docker's default, in its order (yurt-ports#505), then the user's own
+  // programs (`pip install --user` puts its scripts
   // in ~/.local/bin), as the image's /etc/profile has it, which only
   // the terminal's shell reads (TERMINAL_ENV).
-  PATH: `/bin:/usr/bin:/usr/local/bin:${LOGIN_HOME}/.local/bin`,
+  PATH:
+    `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${LOGIN_HOME}/.local/bin`,
   PYTHONHOME: "/usr/local",
   PWD: LOGIN_HOME,
   USER: LOGIN_USER,
