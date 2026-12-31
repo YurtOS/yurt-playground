@@ -20,6 +20,7 @@ Frames out: {"t": "ready", "starts": true}   `starts`: it says `started`
             {"t": "done", "count": N}                 after every cell
 """
 import contextlib
+import functools
 import json
 import os
 import random
@@ -55,11 +56,13 @@ sys.modules["debugpy"] = sys.modules["jedi"] = None
 
 try:
     import zmq
+    import ipykernel.ipkernel
     import ipykernel.kernelbase
     from ipykernel.iostream import IOPubThread, OutStream
     from ipykernel.kernelapp import IPKernelApp
+    from ipykernel.zmqshell import ZMQInteractiveShell
     from IPython.core.events import EventManager
-    from IPython.core.interactiveshell import InteractiveShell
+    from IPython.core.interactiveshell import ExecutionResult, InteractiveShell
     from jupyter_client import BlockingKernelClient
     from jupyter_client.channels import ZMQSocketChannel
     from tornado.ioloop import IOLoop
@@ -96,16 +99,26 @@ class Kernel(IPKernelApp):
 
 stream_write = OutStream.write
 run_code = InteractiveShell.run_code
+run_cell_async = InteractiveShell.run_cell_async
+showtraceback = InteractiveShell.showtraceback
+send_error = ZMQInteractiveShell._showtraceback
+cancel_on_sigint = ipykernel.ipkernel.IPythonKernel._cancel_on_sigint
 interrupted = False
 # The cell's code has started; and an interrupt came before that, while IPython
 # still prepared the cell, which takes a second for one of a few MB.
 begun = early = False
+# An interrupt came while IPython showed the cell's error, whose __str__ may never
+# end.
+unshown = False
 raised = float("-inf")
 
 
 def interrupt():
     global interrupted, raised
     interrupted, raised = False, time.monotonic()
+    if unshown:
+        # Else showing this one calls the cell's error's __str__ again.
+        raise KeyboardInterrupt from None
     raise KeyboardInterrupt
 
 
@@ -118,8 +131,8 @@ def on_interrupt(signum, frame):
     the cell's own code. One that comes before the cell's code starts is kept
     for its start: run_cell_code() below. If a hook of the user's runs then
     (%autoreload, an AST transformer), it is raised there too: IPython goes on
-    to the cell."""
-    global interrupted, early
+    to the cell. True if it is dealt with."""
+    global interrupted, early, unshown
     writing = running = showing = executing = hook = False
     called = None
     while frame is not None:
@@ -129,17 +142,18 @@ def on_interrupt(signum, frame):
         elif code is run_code.__code__:
             # It calls the cell's code, or IPython's own.
             running = called is not None and called.co_filename != code.co_filename
-        elif code is InteractiveShell.showtraceback.__code__:
+        elif code is show_cell_error.__code__:
             # Called by IPython, for %run's script too, not by the cell.
             showing = (frame.f_back is not None
-                       and frame.f_back.f_code.co_filename == code.co_filename)
-        elif code is InteractiveShell.run_cell_async.__code__:
+                       and frame.f_back.f_code.co_filename == run_code.__code__.co_filename)
+        elif code is run_cell_async.__code__:
             early = not begun
             if hook if early else running and not showing or time.monotonic() - raised >= 3:
+                unshown = showing
                 if not writing:
                     interrupt()
                 interrupted = True
-                return
+                return True
             # The one that ran it, if any, is still running.
             showing = False
         elif code in (EventManager.trigger.__code__, InteractiveShell.transform_ast.__code__):
@@ -150,6 +164,55 @@ def on_interrupt(signum, frame):
         called, frame = code, frame.f_back
     if executing and not begun:
         early = True
+    return early
+
+
+@contextlib.contextmanager
+def cancel_on_interrupt(kernel, cell):
+    """Around a cell with a top-level await. ipykernel's own handler cancels the
+    await, which a loop that awaits nothing never notices: on_interrupt() first."""
+    with cancel_on_sigint(kernel, cell):
+        cancel = signal.getsignal(signal.SIGINT)
+
+        def handler(signum, frame):
+            global early
+            if on_interrupt(signum, frame):
+                return
+            if begun:
+                cancel()
+            else:
+                early = True
+
+        signal.signal(signal.SIGINT, handler)
+        yield
+
+
+@functools.wraps(run_cell_async)
+async def run_whole_cell(shell, *args, **kwargs):
+    """An interrupt raised in IPython's own code, around the cell's, is the cell's
+    too: the event loop, and the kernel with it, would end."""
+    try:
+        return await run_cell_async(shell, *args, **kwargs)
+    except KeyboardInterrupt as error:
+        shell.showtraceback()
+        result = ExecutionResult(None)
+        result.error_in_exec = error
+        return result
+
+
+def show_cell_error(shell, *args, **kwargs):
+    showtraceback(shell, *args, **kwargs)
+    if unshown:
+        # IPython only printed that it was interrupted: the cell failed, too.
+        shell._showtraceback(KeyboardInterrupt, KeyboardInterrupt(), ["KeyboardInterrupt"])
+
+
+def send_cell_error(shell, etype, evalue, stb):
+    """It calls the error's __str__, as IPython did for `stb`."""
+    global unshown
+    if unshown:
+        unshown, etype, evalue = False, KeyboardInterrupt, KeyboardInterrupt()
+    send_error(shell, etype, evalue, stb)
 
 
 async def run_cell_code(shell, code, *args, **kwargs):
@@ -306,7 +369,7 @@ def lines(client):
 
 
 def serve():
-    global raised, begun, early
+    global raised, begun, early, unshown
     client = BlockingKernelClient(connection_file=CONNECTION_FILE, iopub_channel_class=Output)
     client.context.setsockopt(zmq.RCVHWM, 0)
     client.load_connection_file()
@@ -327,7 +390,7 @@ def serve():
             reply = client.execute_interactive(
                 frame.get("code", ""), allow_stdin=False, stop_on_error=False,
                 output_hook=on_output)
-            begun = early = False
+            begun = early = unshown = False
             emit({"t": "done", "count": reply["content"].get("execution_count", 0)})
 
 
@@ -347,13 +410,21 @@ os.dup2(null, 2)
 ipykernel.kernelbase.default_int_handler = on_interrupt
 signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGINT])
 IOPubThread._really_send = send
+# Before initialize(), which keeps the shell's own copy of it.
+ZMQInteractiveShell._showtraceback = send_cell_error
 kernel = Kernel.instance(ip="127.0.0.1", connection_file=CONNECTION_FILE)
 kernel.initialize(["--HistoryManager.enabled=False"])
 kernel.shell.ask_exit = refuse_exit
 # It keeps all that cells ever print, for %notebook.
 kernel.shell._tee = lambda channel: contextlib.nullcontext()
+kernel.shell._format_exception_for_storage = lambda error: {
+    "ename": type(error).__name__, "evalue": "", "traceback": []}
+# For its reply, which nobody reads, it calls an error's __str__ after the cell.
+ipykernel.ipkernel.str = lambda value: "" if isinstance(value, BaseException) else str(value)
 server = threading.Thread(target=serve_and_exit, daemon=True)
-InteractiveShell.run_code = run_cell_code
+InteractiveShell.run_code, InteractiveShell.run_cell_async = run_cell_code, run_whole_cell
+InteractiveShell.showtraceback = show_cell_error
+ipykernel.ipkernel.IPythonKernel._cancel_on_sigint = cancel_on_interrupt
 OutStream.write, IOPubThread.send_multipart = write, send_multipart
 server.start()
 kernel.start()
