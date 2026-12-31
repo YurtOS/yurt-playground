@@ -7,7 +7,8 @@
  *
  *   E2E_ENGINE=webkit deno run --allow-all tests/saved_machine_e2e.ts
  */
-import { type Page, webkit } from "playwright";
+import type { Page } from "playwright";
+import { webkit } from "./webkit_browser.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchBrowser } from "../scripts/browser.ts";

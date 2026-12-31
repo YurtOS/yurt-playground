@@ -16,14 +16,14 @@ for scene in ${1//+/ }; do
     # In Playwright's image, with the same deno, workspace and deno cache, as
     # this runner's user so nothing in the workspace ends up owned by root.
     # --init: deno is not PID 1, so a signal stops it and WebKit.
-    version=$(jq -r .imports.playwright deno.json)
+    version=$(jq -r '.imports["playwright-webkit"]' deno.json)
     deno_dir=$(deno info --json | jq -r .denoDir)
     cmd=(docker run --rm --init --ipc=host --user "$(id -u):$(id -g)"
       -e HOME=/tmp -e DENO_DIR="$deno_dir"
       -e YURT_KERNEL_ROOT -e PLAYGROUND_REQUIRE_ARTIFACTS
       -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$deno_dir:$deno_dir"
       -v "$(command -v deno):/usr/local/bin/deno:ro" -w "$PWD"
-      "mcr.microsoft.com/playwright:v${version#npm:playwright@}-noble"
+      "mcr.microsoft.com/playwright:v${version#npm:playwright-webkit@}-noble"
       "${cmd[@]}")
   fi
   echo "=== scene $scene"

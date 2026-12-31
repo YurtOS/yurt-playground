@@ -14,7 +14,8 @@
  * the terminal's bar can be reached, and so can every touch key. Run: `deno run --allow-all tests/webkit_e2e.ts` (needs the
  * kernel checkout and pinned artifacts like playground_e2e.ts).
  */
-import { devices, type Page, webkit } from "playwright";
+import { devices, type Page } from "playwright";
+import { webkit } from "./webkit_browser.ts";
 import { showAllSections } from "./show_all_sections.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

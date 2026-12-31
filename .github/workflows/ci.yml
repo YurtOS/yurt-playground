@@ -370,7 +370,7 @@ jobs:
         run: google-chrome --version
       # The `webkit` scene runs JavaScriptCore (#2996's engine) in Playwright's
       # own image, which has WebKit and its system libraries for the pinned
-      # playwright version. Installing them here meant ~117 MB of Ubuntu
+      # playwright-webkit version. Installing them here meant ~117 MB of Ubuntu
       # packages through apt, at ~60 kB/s on bad days (32 min on #246), and
       # a cache saved here could not help: CI runs on pull requests (and by
       # hand), and a pull request's cache is not visible to the next one. The
@@ -384,8 +384,8 @@ jobs:
         working-directory: playground
         run: |
           set -euo pipefail
-          version=$(jq -r .imports.playwright deno.json)
-          docker pull -q "mcr.microsoft.com/playwright:v${version#npm:playwright@}-noble"
+          version=$(jq -r '.imports["playwright-webkit"]' deno.json)
+          docker pull -q "mcr.microsoft.com/playwright:v${version#npm:playwright-webkit@}-noble"
       - name: Install the browser for browser acceptance (retry)
         if: matrix.scene == 'webkit' && steps.install.outcome == 'failure'
         timeout-minutes: 5
@@ -393,8 +393,8 @@ jobs:
         # The same script as the step above.
         run: |
           set -euo pipefail
-          version=$(jq -r .imports.playwright deno.json)
-          docker pull -q "mcr.microsoft.com/playwright:v${version#npm:playwright@}-noble"
+          version=$(jq -r '.imports["playwright-webkit"]' deno.json)
+          docker pull -q "mcr.microsoft.com/playwright:v${version#npm:playwright-webkit@}-noble"
       # The deployable site, built from the inputs above: what the
       # acceptance below boots.
       - name: Build static site
