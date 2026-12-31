@@ -72,16 +72,17 @@ export class RelayClient {
     private readonly deadlineMs = TOKEN_DEADLINE_MS,
   ) {}
 
-  /** A token with three quarters of its life ahead at least (a connection
-   * lives no longer than the token it was opened with), or a throw after
-   * {@link TOKEN_DEADLINE_MS}. A fetch that outlives the deadline still
+  /** A token with half its life ahead at least (a connection lives no
+   * longer than the token it was opened with), or a throw after
+   * {@link TOKEN_DEADLINE_MS}. Past a quarter of its life the next one is
+   * fetched behind it: the first connect after a few idle minutes does not
+   * wait for a Turnstile check. A fetch that outlives the deadline still
    * lands: the next connect takes its token instead of starting another
    * Turnstile check. */
   async token(): Promise<string> {
     const held = this.#token;
-    if (held !== undefined && this.now() - held.fetched < held.lifeMs / 4) {
-      return held.token;
-    }
+    const age = held === undefined ? 0 : this.now() - held.fetched;
+    if (held !== undefined && age < held.lifeMs / 4) return held.token;
     if (this.#fetching === undefined) {
       const session = this.#names;
       this.#fetching = (async () => {
@@ -98,6 +99,7 @@ export class RelayClient {
       // A failure past every waiter's deadline is no one's to handle.
       this.#fetching.catch(() => {});
     }
+    if (held !== undefined && age < held.lifeMs / 2) return held.token;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
