@@ -176,7 +176,11 @@ export async function bootAshSession(
       return { term, closed: () => restoredTerms.delete(id) };
     },
     savedSession: options.saved === undefined ? undefined : async () => ({
-      image: options.saved!,
+      // A copy, as a read of the stored session is: the restore empties it.
+      image: {
+        ...options.saved!,
+        kernelMemory: options.saved!.kernelMemory.slice(),
+      },
       pty: 0,
       sealedAt: 0,
       kernelSha256: (await loadPins(join(repoRoot, "artifacts/pins.json")))

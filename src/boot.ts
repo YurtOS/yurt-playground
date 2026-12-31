@@ -593,7 +593,9 @@ export async function loadPlaygroundKernel(
   });
 }
 
-/** Restore a sealed in-browser sandbox; see {@link loadPlaygroundKernel}. */
+/** Restore a sealed in-browser sandbox; see {@link loadPlaygroundKernel}.
+ *  Takes `image`'s kernel memory: it is empty afterwards, restored or not,
+ *  and another restore reads or downloads its image again. */
 export async function restorePlaygroundKernel(
   kernel: Uint8Array,
   image: Parameters<typeof KernelHostInterface.restore>[1],
@@ -625,10 +627,15 @@ export async function restorePlaygroundKernel(
     },
     image.kernelMemory.byteLength,
   );
-  if (store !== undefined) {
-    return store.api.restore(kernel, image, store, state);
+  try {
+    return await (store === undefined
+      ? KernelHostInterface.restore(kernel, image, state)
+      : store.api.restore(kernel, image, store, state));
+  } finally {
+    // The kernel has its own copy. Safari kept this one (414 MiB) for
+    // minutes after its last use, so it is freed here, not by the collector.
+    (image.kernelMemory.buffer as ArrayBuffer).transfer(0);
   }
-  return KernelHostInterface.restore(kernel, image, state);
 }
 
 /** `state` for restoring `imageBytes` of sealed kernel memory: without its
