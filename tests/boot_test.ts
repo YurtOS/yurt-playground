@@ -27,14 +27,17 @@ import { ExecutionRegistry } from "../src/executions.ts";
 import { buildExportLine, EXPORT_MAX_BYTES } from "../src/agent_api.ts";
 import { probePython } from "../src/coordinator_start.ts";
 
-Deno.test("the terminal's PATH ends with the user's ~/.local/bin, as /etc/profile has it", () => {
-  // `pip install --user` puts its scripts there; only the terminal's
-  // shell reads the profile, through ENV (yurt-ports#319).
+Deno.test("the default PATH is Docker's, then the user's ~/.local/bin", () => {
+  // With /usr/sbin, `useradd` is found (yurt-ports#505). `pip install --user`
+  // puts its scripts in ~/.local/bin; only the terminal's shell reads the
+  // profile that adds it, through ENV (yurt-ports#319).
   assertEquals(TERMINAL_ENV.ENV, "/etc/profile");
   assertEquals(DEFAULT_ENV.ENV, undefined);
+  assertEquals(TERMINAL_ENV.PATH, DEFAULT_ENV.PATH);
   assertEquals(
-    DEFAULT_ENV.PATH.split(":"),
-    ["/bin", "/usr/bin", "/usr/local/bin", "/home/user/.local/bin"],
+    DEFAULT_ENV.PATH,
+    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" +
+      ":/home/user/.local/bin",
   );
 });
 
