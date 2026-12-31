@@ -40,8 +40,7 @@ it applies to and links its issue when one is public. What does work is in the
 ## In the browser
 
 - **Files do not survive a reload unless you save them.** Every file lives in
-  the tab's memory, so a reload starts a fresh sandbox, and a reload is also the
-  only way out when the first terminal is stuck
+  the tab's memory, so a reload starts a fresh sandbox
   ([#81](https://github.com/YurtOS/yurt-playground/issues/81)). The exception is
   the Python set, which comes back with the snapshot. Use _Save_ to keep the
   machine's files and installed packages in this browser, for _Continue_ on the
@@ -50,12 +49,16 @@ it applies to and links its issue when one is public. What does work is in the
 - **A new version of Yurt on the site ends a saved machine.** A machine opens
   only with the version of Yurt that saved it, from _Continue_ or from a file.
   _Download home_ keeps your home folder, but not installed packages.
+- **In Safari 26, commands can fail with "Out of memory".** It happens after
+  many commands in a short time, although memory is free: a bug in Safari, which
+  Safari 27 fixes. Save, then reload the page
+  ([#468](https://github.com/YurtOS/yurt-playground/issues/468)).
 - **Python you install yourself is slower.** The page installs a build of Python
   made for browsers with the Python set. A `python` from the Packages panel or
   `pkg install` works, but runs up to about twice as long.
 - **Ctrl-C can miss a busy C, Rust or shell program that handles it itself.**
-  One that only computes and has its own Ctrl-C handler goes on until you close
-  its terminal, or reload the page if it runs in the first one. Python stops
+  One that only computes and has its own Ctrl-C handler goes on until you end it
+  with `kill -9` from another terminal (the _+_ button). Python stops
   ([yurtos-kernel#7866](https://github.com/YurtOS/yurtos-kernel/issues/7866)).
 - **Python's process pools are unreliable.** `multiprocessing.Pool` and
   `ProcessPoolExecutor` with two or more workers can hang or fail: processes in
