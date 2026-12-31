@@ -356,7 +356,7 @@ if (import.meta.main) {
     expect("Save says it is kept", /saved in this browser/.test(said), said);
     expect(
       "and for how long",
-      /until the next update of this site/.test(said),
+      /until a new version of Yurt/.test(said),
       said,
     );
     await running(first);
@@ -378,7 +378,7 @@ if (import.meta.main) {
     const offer = await second.getByTestId("saved-note").textContent() ?? "";
     expect(
       "and says what ends the saved one",
-      /update of this site.*Download home/.test(offer),
+      /new version of Yurt.*Download home/.test(offer),
       offer,
     );
     const started = Date.now();

@@ -1273,7 +1273,7 @@ function wireSandboxFile(status: StatusLine): void {
           failed
             ? `not saved: ${unkept}. More has Save to a file`
             : ok
-            ? "saved in this browser, until the next update of this site"
+            ? "saved in this browser, until a new version of Yurt"
             : `not saved: ${message.why ?? "failed"}`,
           { error: !ok },
         );
@@ -1336,9 +1336,9 @@ function offerSaved(
       "page, which this one can't open.";
     return;
   }
-  note.textContent = `Your files and packages, as saved on ${when}. An ` +
-    "update of this site ends this machine: Download home, under More, keeps " +
-    "your files.";
+  note.textContent = `Your files and packages, as saved on ${when}. They ` +
+    "open until this site gets a new version of Yurt. To keep your home " +
+    "folder: Continue, then More, Download home.";
   // Not a first visit, and the machine has what it was saved with.
   byId("start-ready").hidden = true;
   byId("first-visit-note").hidden = true;

@@ -41,21 +41,21 @@ it applies to and links its issue when one is public. What does work is in the
 
 - **Files do not survive a reload unless you save them.** Every file lives in
   the tab's memory, so a reload starts a fresh sandbox, and a reload is also the
-  only way out of a stuck terminal
+  only way out when the first terminal is stuck
   ([#81](https://github.com/YurtOS/yurt-playground/issues/81)). The exception is
   the Python set, which comes back with the snapshot. Use _Save_ to keep the
   machine's files and installed packages in this browser, for _Continue_ on the
   next visit; under _More_, _Download home_ or _Save to a file_ keeps them on
   your device.
-- **An update of the site ends a saved machine.** A machine opens only in the
-  version of the page that saved it, from _Continue_ or from a file. _Download
-  home_ keeps your files.
+- **A new version of Yurt on the site ends a saved machine.** A machine opens
+  only with the version of Yurt that saved it, from _Continue_ or from a file.
+  _Download home_ keeps your home folder, but not installed packages.
 - **Python you install yourself is slower.** The page installs a build of Python
   made for browsers with the Python set. A `python` from the Packages panel or
   `pkg install` works, but runs up to about twice as long.
-- **Ctrl-C can miss a busy C or shell program that handles it itself.** One that
-  only computes and has its own Ctrl-C handler goes on until you close its
-  terminal. Python stops
+- **Ctrl-C can miss a busy C, Rust or shell program that handles it itself.**
+  One that only computes and has its own Ctrl-C handler goes on until you close
+  its terminal, or reload the page if it runs in the first one. Python stops
   ([yurtos-kernel#7866](https://github.com/YurtOS/yurtos-kernel/issues/7866)).
 - **Python's process pools are unreliable.** `multiprocessing.Pool` and
   `ProcessPoolExecutor` with two or more workers can hang or fail: processes in
