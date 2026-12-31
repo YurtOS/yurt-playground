@@ -522,6 +522,70 @@ Deno.test({
 });
 
 Deno.test({
+  name:
+    "one interrupt ends an error that never prints, and a loop after an await",
+  sanitizeOps: false, // as above
+  sanitizeResources: false,
+  async fn() {
+    const booted = await bootCellServer();
+    if (booted === undefined) return;
+    const endless = "print('tick', flush=True)\n    while True: pass\n";
+    try {
+      await runCell(
+        booted,
+        `import asyncio
+kept = "kept"
+class Endless(Exception):
+    def __init__(self, calls=1):
+        self.calls = calls
+    def __str__(self):
+        self.calls -= 1
+        if self.calls > 0: return ""
+        ${endless.replace("\n", "\n    ")}
+async def awaited():
+    await asyncio.sleep(0)
+    ${endless}
+def hook(info):
+    ip.events.unregister("pre_run_cell", hook)
+    ${endless}
+class Transformer:
+    def visit(self, tree):
+        ip.ast_transformers.clear()
+        ${endless.replace("\n", "\n    ")}
+ip = get_ipython()`,
+      );
+      for (
+        const code of [
+          "raise Endless",
+          "raise Endless(2)",
+          "await asyncio.sleep(0)\nraise Endless",
+          "await asyncio.sleep(0)\nprint('tick', flush=True)\nwhile True: pass",
+          "await awaited()",
+          // Code of the user's that IPython runs before a cell with an await.
+          "ip.events.register('pre_run_cell', hook)",
+          "ip.ast_transformers.append(Transformer())",
+        ]
+      ) {
+        let cell = code;
+        if (code.startsWith("ip.")) {
+          await runCell(booted, code);
+          cell = "await asyncio.sleep(0)\nprint('the cell' + ' ran')";
+        }
+        const out = await runCell(booted, cell, true);
+        assertEquals(errorFrames(out).at(-1)?.ename, "KeyboardInterrupt", code);
+        assert(!out.includes("the cell ran"), out);
+        // One between cells is for none, and what the cells made is kept.
+        interruptGroup(booted.host, booted.process.pid);
+        const next = "await asyncio.sleep(0.2)\nprint(kept)";
+        assertEquals(streamed(await runCell(booted, next)), "kept\n", code);
+      }
+    } finally {
+      end(booted);
+    }
+  },
+});
+
+Deno.test({
   name: "what a cell printed and finished while no page read it is not lost",
   sanitizeOps: false, // as above
   sanitizeResources: false,
