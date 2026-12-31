@@ -19,8 +19,8 @@ import { webkit } from "./webkit_browser.ts";
 import { showAllSections } from "./show_all_sections.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ensureBundle } from "../scripts/serve.ts";
-import { startPlaygroundServer } from "../src/serve.ts";
+import { HIDE_RELAXED_SIMD } from "../scripts/lib/portable_wasm.ts";
+import { ensureBundle, servePageWithPins } from "../scripts/serve.ts";
 import { GUEST_PORT_COUNTS } from "../src/page_worker_bridge.ts";
 import { touchKeysWork } from "./playground_e2e.ts";
 
@@ -154,7 +154,13 @@ if (import.meta.main) {
   await ensureBundle(
     Deno.env.get("YURT_KERNEL_ROOT") ?? join(repoRoot, "../yurtos-kernel"),
   );
-  const server = startPlaygroundServer(0);
+  // Safari 26 has no relaxed SIMD and this WebKit does: without it, a snapshot
+  // that Safari 26 would refuse is refused here too.
+  const server = servePageWithPins(
+    JSON.parse(await Deno.readTextFile(join(repoRoot, "artifacts/pins.json"))),
+    { workerPrelude: HIDE_RELAXED_SIMD },
+  );
+  const url = `http://127.0.0.1:${server.addr.port}`;
   const browser = await webkit.launch();
   try {
     const page = await showAllSections(await browser.newPage());
@@ -167,7 +173,7 @@ if (import.meta.main) {
         memoryPlans.push(message.text());
       }
     });
-    await page.goto(`${server.url}/?start`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${url}/?start`, { waitUntil: "domcontentloaded" });
     const engine = await page.evaluate(() => ({
       userAgent: navigator.userAgent,
       isolated: globalThis.crossOriginIsolated,
@@ -258,7 +264,7 @@ if (import.meta.main) {
         snapshotLines.push(message.text());
       }
     });
-    await tablet.goto(`${server.url}/?start`, {
+    await tablet.goto(`${url}/?start`, {
       waitUntil: "domcontentloaded",
     });
     await tablet.waitForFunction(
@@ -289,7 +295,7 @@ if (import.meta.main) {
     const iphone = await browser.newContext(devices["iPhone 15"]);
     const phone = await showAllSections(await iphone.newPage());
     phone.on("pageerror", (error) => console.error("pageerror:", error));
-    await phone.goto(`${server.url}/?start`, {
+    await phone.goto(`${url}/?start`, {
       waitUntil: "domcontentloaded",
     });
     await phone.waitForFunction(
@@ -301,7 +307,7 @@ if (import.meta.main) {
     await touchKeysReachable(phone);
     await phoneHasNoPythonCell(phone);
     // `?memory=512m` gives the kernel less memory, and changes no cell.
-    await phone.goto(`${server.url}/?memory=512m`, {
+    await phone.goto(`${url}/?memory=512m`, {
       waitUntil: "domcontentloaded",
     });
     await phone.waitForFunction(() =>

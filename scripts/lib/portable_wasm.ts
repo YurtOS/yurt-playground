@@ -41,7 +41,7 @@ export function featureProblem(features: string[] | null): string | undefined {
 }
 
 /** Makes this realm's `WebAssembly.validate` refuse a small module that uses
- * relaxed SIMD, the one feature Chromium has and WebKit lacks: the kernel's
+ * relaxed SIMD, the one feature Chromium has and Safari 26 lacks: the kernel's
  * JS host asks it with a small module for each feature. Self-contained: its
  * source runs in the page's workers too ({@link HIDE_RELAXED_SIMD}). */
 export function hideRelaxedSimd(): void {
