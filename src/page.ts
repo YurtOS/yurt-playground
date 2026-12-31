@@ -1332,13 +1332,13 @@ function offerSaved(
   const when = savedWhen(machine.savedAt);
   if (!sameBuild(machine.build, snapshotIdentity(pins))) {
     note.textContent =
-      `The machine you saved on ${when} was made by another version of this ` +
-      "page, which this one can't open.";
+      `The machine you saved on ${when} was made by another version of ` +
+      "Yurt, which this page can't open.";
     return;
   }
-  note.textContent = `Your files and packages, as saved on ${when}. They ` +
-    "open until this site gets a new version of Yurt. To keep your home " +
-    "folder: Continue, then More, Download home.";
+  note.textContent = `Your files and packages, as saved on ${when}. This ` +
+    "machine opens until this site gets a new version of Yurt. To keep your " +
+    "home folder: Continue, then More, Download home.";
   // Not a first visit, and the machine has what it was saved with.
   byId("start-ready").hidden = true;
   byId("first-visit-note").hidden = true;
