@@ -36,8 +36,7 @@ own.
   programs and Python variables included, without stopping it. The next visit
   offers _Continue_ beside _New machine_, and every terminal goes on where it
   was. A program that has loaded compiled packages (pandas or matplotlib from
-  pip) cannot be saved while it runs: Save says so and changes nothing. Only the
-  release that saved a machine opens it.
+  pip) cannot be saved while it runs: Save says so and changes nothing.
 - **Go, on a desktop.** Under _More examples_, or open `?env=go`: the sandbox
   comes with `go` and its standard library already compiled, so the first
   `go run` of a small program (one that imports `fmt`, `bufio`, `os`, `strings`)
