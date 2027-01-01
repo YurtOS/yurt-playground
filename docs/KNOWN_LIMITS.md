@@ -8,7 +8,8 @@ it applies to and links its issue when one is public. What does work is in the
 ## Everywhere
 
 - **Yurt is not yet a security boundary.** Yurt is not yet a supported security
-  boundary for running untrusted or hostile guest programs.
+  boundary for running untrusted or hostile guest programs. The
+  [threat model](THREAT_MODEL.md) says what is protected and what is not.
 - **Programs must be compiled for Yurt.** Yurt implements the Linux system-call
   interface, but it runs WebAssembly. A program runs only when it has been built
   from source for Yurt, as BusyBox, CPython, git and the packages in
@@ -129,12 +130,13 @@ it applies to and links its issue when one is public. What does work is in the
 
 - **macOS on Apple Silicon, or Debian and Ubuntu on x86_64 or arm64.** There is
   no build for Windows or for Intel Macs.
-- **On Linux, `yurt` and its Docker image need Linux 6.2 or newer**, with
-  Landlock (`uname -r` shows the version). Ubuntu 24.04 and Debian 13 have it.
-  On an older one, such as Ubuntu 22.04's standard kernel or Debian 12's, `yurt`
-  does not start and says why. `YURT_UNCONFINED_RUNTIMES=1 yurt daemon start`
-  runs it without that protection: code that breaks out of a sandbox could then
-  reach your files. The desktop app does not need it.
+- **On Linux, `yurt`, its Docker image and the desktop app need Linux 6.2 or
+  newer**, with Landlock (`uname -r` shows the version). Ubuntu 24.04 and Debian
+  13 have it. On an older one, such as Ubuntu 22.04's standard kernel or Debian
+  12's, `yurt` does not start and says why.
+  `YURT_UNCONFINED_RUNTIMES=1 yurt daemon start` runs it without that
+  protection: code that breaks out of a sandbox can then do whatever your user
+  can. The desktop app reads the same variable when it starts.
 - **The macOS app is not notarized.** macOS blocks its first open. Allow it
   under _System Settings → Privacy & Security → Open Anyway_.
 - **The install is large and needs `sudo`.** The `yurt` command line is a 158.9

@@ -6,7 +6,9 @@ a browser tab or — in the desktop app and the `yurt` CLI — on your machine. 
 holds that in place is the boundary between the guest and its host, so reports
 about that boundary are the ones we most want to hear about. Yurt is not yet a
 hardened boundary against a deliberately hostile guest; hardening is in
-progress, and reports that show where it fails are exactly what we want.
+progress, and reports that show where it fails are exactly what we want. The
+[threat model](docs/THREAT_MODEL.md) says what is protected, what was tested,
+and which gaps we know.
 
 ## Who we are
 
