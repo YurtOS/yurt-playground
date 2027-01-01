@@ -566,7 +566,7 @@ Not everything gained. In the page, nbody took about 3% longer than on
 the same type. In `yurt run`, the `int64` product went from 2.24x to 2.64x,
 about where it was before the PGO builds. Neither was investigated. This train
 does not have the cheaper checks for interrupting a program: they came out in a
-Wasmtime release (2027-01-01) after it.
+later release of Yurt's patched Wasmtime (2027-01-01).
 
 The same benchmark, run by run (geometric means of the seven, native CPython =
 1; the two rows of 2026-12-23 on train `05b5f56.2` are one run):
