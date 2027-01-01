@@ -1,6 +1,6 @@
 # Benchmarks
 
-_Measured between 2026-10-29 and 2026-12-26. Every number has its own date,
+_Measured between 2026-10-29 and 2026-12-30. Every number has its own date,
 train, hardware and command; nothing here is an average over time. Where a
 number is older than the train `playground-2026.12.10-e7aee5a`, the row says
 so._
@@ -10,7 +10,7 @@ compares Yurt with another system, Unkernel, on the same machine and workloads
 ([2026-12-12](#yurt-and-unkernel-the-same-workloads-2026-12-12), and the first
 run, [2026-12-06](#yurt-and-unkernel-the-same-workloads-2026-12-06)), and one
 compares Python in Yurt with native Linux and Pyodide
-([2026-12-26](#python-yurt-native-linux-and-pyodide-2026-12-26)); nothing here
+([2026-12-30](#python-yurt-native-linux-and-pyodide-2026-12-30)); nothing here
 was measured against Unikraft, Firecracker or a container runtime. What does not
 work yet is in [Known limits](KNOWN_LIMITS.md).
 
@@ -532,16 +532,16 @@ For the phases, start the daemon with `RUST_LOG=debug` and
 `YURT_RUNTIME_BIN=runtime-debug-wrapper.sh` (and `REAL_RUNTIME`), run
 `bench.py timed`, then `phases.py` and `phase-table.py`.
 
-## Python: Yurt, native Linux and Pyodide (2026-12-26)
+## Python: Yurt, native Linux and Pyodide (2026-12-30)
 
 How much slower is ordinary CPU-bound Python in Yurt than the same Python run
 natively on the same machine? On seven pure Python workloads, taking native
-CPython's time as 1, the released `yurt run` takes about **5.6x** as long, the
-released playground page in Chromium **4.0x**, and Pyodide in the same Chromium
-**2.6x** (geometric means). Three days earlier the released ones took 6.5x and
-4.3x; most of the gain is expected to come from profile-guided optimisation
-(PGO) of the Python build, which train `playground-2026.12.26-7f31fe0` is the
-first to ship.
+CPython's time as 1, the released `yurt run` takes about **4.1x** as long, the
+released playground page in Chromium **3.0x**, and Pyodide in the same Chromium
+**2.6x** (geometric means). Four days earlier the released ones took 5.6x and
+4.0x: train `playground-2026.12.29-7753e7c` takes 28% less time in `yurt run`
+and 25% less in the page. Most of that is expected to come from two changes to
+how Yurt suspends a program ([below](#what-the-ratio-is-made-of)).
 
 Measured on a Google Cloud `n2-standard-8` rented for this run alone, all four
 configurations in the same run. Each cell is the median of five rounds' ratios,
@@ -550,44 +550,44 @@ and highest round:
 
 | Workload                                 | Native CPython | `yurt run`                    | Yurt page                     | Pyodide                       |
 | ---------------------------------------- | -------------- | ----------------------------- | ----------------------------- | ----------------------------- |
-| nbody                                    | 104 ms         | 6.01x (623 ms, 5.85-6.10)     | 4.63x (479 ms, 4.49-4.67)     | 3.30x (343 ms, 2.05-3.39)     |
-| richards                                 | 46.5 ms        | 6.26x (292 ms, 6.16-6.28)     | 3.86x (181 ms, 3.85-3.93)     | 2.03x (94.5 ms, 2.00-2.12)    |
-| fannkuch                                 | 458 ms         | 5.51x (2510 ms, 5.33-5.57)    | 3.91x (1790 ms, 3.84-4.02)    | 2.86x (1310 ms, 1.94-2.92)    |
-| spectral_norm                            | 113 ms         | 6.47x (735 ms, 6.39-6.60)     | 4.47x (506 ms, 4.36-4.55)     | 3.05x (346 ms, 1.99-3.34)     |
-| float                                    | 87.1 ms        | 5.42x (472 ms, 5.41-5.59)     | 4.08x (354 ms, 3.98-4.41)     | 2.57x (223 ms, 1.78-2.63)     |
-| json_loads                               | 0.67 ms        | 4.10x (2.74 ms, 4.01-4.16)    | 2.98x (2.01 ms, 2.96-3.24)    | 1.83x (1.23 ms, 1.79-1.84)    |
-| regex_compile                            | 116 ms         | 5.91x (693 ms, 5.87-6.03)     | 4.14x (482 ms, 4.06-4.60)     | 2.99x (349 ms, 2.11-3.05)     |
-| NumPy `float64` matrix multiply, 256x256 | 0.666 ms       | 51.67x (34.3 ms, 51.33-52.29) | 31.34x (20.9 ms, 31.21-34.48) | 29.05x (19.3 ms, 28.94-29.67) |
-| NumPy `int64` matrix multiply, 128x128   | 1.48 ms        | 2.24x (3.32 ms, 2.21-2.27)    | 1.60x (2.38 ms, 1.51-2.30)    | 1.18x (1.75 ms, 1.17-1.23)    |
-| **geometric mean of the first seven**    | 1x             | **5.62x**                     | **3.98x**                     | **2.61x**                     |
+| nbody                                    | 105 ms         | 5.10x (534 ms, 4.96-5.24)     | 4.73x (494 ms, 4.52-4.83)     | 3.28x (346 ms, 3.23-3.35)     |
+| richards                                 | 47 ms          | 2.87x (134 ms, 2.84-2.94)     | 2.24x (106 ms, 2.18-2.29)     | 2.06x (96.2 ms, 2.01-2.19)    |
+| fannkuch                                 | 457 ms         | 4.48x (2050 ms, 4.44-4.56)    | 3.01x (1390 ms, 3.00-3.08)    | 2.85x (1300 ms, 2.81-2.90)    |
+| spectral_norm                            | 113 ms         | 5.06x (574 ms, 5.03-5.11)     | 3.40x (386 ms, 3.38-3.54)     | 3.08x (349 ms, 3.06-3.13)     |
+| float                                    | 85.6 ms        | 4.28x (366 ms, 4.20-4.39)     | 3.12x (267 ms, 3.04-3.24)     | 2.64x (226 ms, 2.53-2.73)     |
+| json_loads                               | 0.674 ms       | 2.81x (1.9 ms, 2.80-2.85)     | 2.01x (1.36 ms, 1.98-2.07)    | 1.83x (1.24 ms, 1.80-1.90)    |
+| regex_compile                            | 117 ms         | 4.49x (524 ms, 4.44-4.51)     | 3.21x (374 ms, 3.15-3.34)     | 2.97x (347 ms, 2.96-3.02)     |
+| NumPy `float64` matrix multiply, 256x256 | 0.645 ms       | 51.42x (33.1 ms, 49.81-51.54) | 31.78x (20.4 ms, 30.67-32.02) | 29.96x (19.4 ms, 29.15-30.18) |
+| NumPy `int64` matrix multiply, 128x128   | 1.47 ms        | 2.64x (3.89 ms, 2.64-2.67)    | 1.51x (2.2 ms, 1.49-1.53)     | 1.19x (1.75 ms, 1.19-1.21)    |
+| **geometric mean of the first seven**    | 1x             | **4.05x**                     | **3.00x**                     | **2.62x**                     |
 
-In one of its five rounds Pyodide took about 30-40% less time on five of the
-seven workloads (nbody at 2.05x). That did not happen in the two earlier runs,
-and why it did was not investigated; the medians leave it out.
-
-This train has neither of two changes in progress that aim at the largest known
-costs: a replacement for how Asyncify is run, and cheaper checks for
-interrupting a program.
+Not everything gained. In the page, nbody took about 3% longer than on
+2026-12-26: 494 ms (rounds 486-503) against 479 ms (467-487), on two machines of
+the same type. In `yurt run`, the `int64` product went from 2.24x to 2.64x,
+about where it was before the PGO builds. Neither was investigated. This train
+does not have the cheaper checks for interrupting a program: they came out in a
+later release of Yurt's patched Wasmtime (2027-01-01).
 
 The same benchmark, run by run (geometric means of the seven, native CPython =
 1; the two rows of 2026-12-23 on train `05b5f56.2` are one run):
 
 | Python in Yurt                                   | Train                             | `yurt run` | Yurt page | Pyodide |
 | ------------------------------------------------ | --------------------------------- | ---------- | --------- | ------- |
+| as released (`yurt_12`), 2026-12-30              | `playground-2026.12.29-7753e7c`   | 4.05x      | 3.00x     | 2.62x   |
 | as released (`yurt_7`, PGO), 2026-12-26          | `playground-2026.12.26-7f31fe0`   | 5.62x      | 3.98x     | 2.61x   |
 | the same build, installed with `pkg`, 2026-12-23 | `playground-2026.12.23-05b5f56.2` | 5.45x      | 3.97x     | 2.62x   |
 | as released (`yurt_6`), 2026-12-23               | `playground-2026.12.23-05b5f56.2` | 6.47x      | 4.32x     | 2.62x   |
 | as released (`yurt_6`), the first run            | `playground-2026.12.22-d0a5a6b.2` | 6.47x      | 4.30x     | 2.61x   |
 
-The first two rows ran the same `python3` file, yet `yurt run` is about 3%
-slower in the newer one. A side-by-side run of the two trains' CLIs on one
+The second and third rows ran the same `python3` file, yet `yurt run` is about
+3% slower in the newer one. A side-by-side run of the two trains' CLIs on one
 machine, with the same image, agrees: the newer took 1.03x as long (geometric
 mean of four workloads, medians of five rounds). With the precompiled code it
 ships removed, so that it compiled `python3` itself, the newer CLI was level
 with the older (1.00x). Single rounds spread more than the difference
 (0.92-1.11x, and one round where the older took twice as long on nbody).
 
-The two rows ran different machine code. A release ships its images' programs
+Those two rows ran different machine code. A release ships its images' programs
 precompiled for older x86-64 CPUs, without AVX, BMI or LZCNT instructions; a
 program that is not in that set, as `yurt_7` was not on 2026-12-23, is compiled
 for the CPU it runs on. Measured on its own, on another machine (4 vCPUs of an
@@ -597,44 +597,66 @@ the shipped code gave 0.998x. So this accounts for about 1% there; whether it
 explains all of the 3% on the benchmark's machine was not measured.
 
 Start-up is not in these numbers. They are not comparable with each other:
-opening the page to a shell prompt took 4.0-4.7 s, before Python starts and with
-the download from the live site, and Pyodide's `loadPyodide()` alone took
-2.3-2.9 s, its files served locally.
+opening the page to a shell prompt took 4.8-5.6 s (4.0-4.7 s in the run of
+2026-12-26), before Python starts and with the download from the live site, and
+Pyodide's `loadPyodide()` alone took 2.3-2.4 s, its files served locally.
 
 ### Starting a program in the page
 
-Each command a shell runs in the page starts a process. Train
-`playground-2026.12.26-7f31fe0` starts a new program on what an ended one left
-instead of from nothing. Milliseconds per command in a shell loop of 40, median
-of five rounds' medians, with the lowest and highest round, on the same machine:
+Each program a shell runs in the page starts a process. Milliseconds per command
+in a shell loop of 40 (5 for `python3`), median of five rounds' medians, with
+the lowest and highest round, the two trains alternating on the same machine:
 
-| Command                 | `playground-2026.12.23-05b5f56.2` | `playground-2026.12.26-7f31fe0` |
-| ----------------------- | --------------------------------- | ------------------------------- |
-| the loop alone (`:`)    | 2.7 (2.6-2.8)                     | 2.5 (2.5-2.8)                   |
-| `/bin/true`             | 51.2 (50.7-52.0)                  | 23.1 (22.9-23.9)                |
-| `/bin/true \| /bin/cat` | 104 (103-106)                     | 54.0 (53.6-55.9)                |
+| Command                 | `playground-2026.12.26-7f31fe0` | `playground-2026.12.29-7753e7c` |
+| ----------------------- | ------------------------------- | ------------------------------- |
+| the loop alone (`:`)    | 2.5 (2.5-2.6)                   | 2.4 (2.3-2.6)                   |
+| `/bin/true`             | 23.2 (22.9-23.4)                | 19.7 (19.4-20.4)                |
+| `/bin/true \| /bin/cat` | 53.9 (53.7-54.2)                | 50.3 (50.2-50.5)                |
+| `python3 -c pass`       | 381 (371-383)                   | 354 (347-364)                   |
+
+The larger step came with `playground-2026.12.26-7f31fe0`: in the run of
+2026-12-26, `/bin/true` went from 51.2 ms on `playground-2026.12.23-05b5f56.2`
+to 23.1 ms. The expected main cause is that the page now starts a new program on
+what an ended one left instead of from nothing; that was not isolated.
 
 Both pages ran in headless Chromium 153 and were served from the machine itself,
 so the network to the site is not in the numbers. Safari does not reuse programs
-this way, and was not measured. Starting `python3` was not measured either.
+this way, and was not measured.
 
 ### What the ratio is made of
 
-Only one part has a figure of its own. **Asyncify**, the instrumentation that
-lets Yurt suspend a guest (for `fork` and checkpoints), makes CPython 3.14.7
-take 1.9-2.0x as long as the same module without it: measured separately
-(December 2026, the same machine type, on Wasmtime, 10 other workloads) and
-recorded in a repository that is not public. That figure is from before PGO, and
-was not measured again with it. If it holds here too, which was not tested, 5.6x
-leaves very roughly 2.9x for everything else: WebAssembly itself, Wasmtime's
-code generation, and the build. **The build** differs too: the native CPython
-has link-time and post-link optimisation on top of PGO, and Yurt's has PGO
-alone, so the ratio is not wasm's cost alone. The run-by-run table shows the
-gain from the new `python` and `numpy` builds together. Most of it is expected
-to come from PGO, but that was not isolated: the new `python` also gives each
-asyncio task its own decimal context. The page gains less than `yurt run`; why
-was not investigated. The Asyncify figure is not applied to the browser columns,
-which run on V8. Why the page is faster than `yurt run` was not investigated.
+**Asyncify**, the instrumentation that lets Yurt suspend a guest (for `fork` and
+checkpoints), was the largest known part. The trains since
+`playground-2026.12.26-7f31fe0` change how it is run, for `yurt run` from
+`playground-2026.12.27-0628091` on and for the page from
+`playground-2026.12.28-59b754b.2` on. The figures in this list come from
+separate measurements on ten other workloads, not from this run:
+
+- **`yurt run`:** a program used to do Asyncify's bookkeeping in every call.
+  Wasmtime now copies the program's frames when it is suspended, and ordinary
+  calls run a form of each function without the bookkeeping. CPython took 39%
+  less time with this, on x86-64, and 1.07x as long as the same Python without
+  Asyncify (recorded in a repository that is not public). Here `yurt run` took
+  28% less, with every other change since included; why it is less than 39% was
+  not investigated. A program that forks or is checkpointed keeps the slower
+  form in the calls that were running at that moment, until they return.
+- **The page:** it installs its own build of the interpreter, `python-browser`,
+  in which most of the bookkeeping is gone. An earlier build of it went from
+  1.59x to 1.11x of a Python without Asyncify
+  ([yurt-playground#564](https://github.com/YurtOS/yurt-playground/pull/564)).
+
+What is left of Asyncify is thus one remaining cost. Another in `yurt run` is
+the **checks for interrupting a program**, which made the published Python take
+about 1.15x as long as without them on x86-64 (measured separately, in a
+repository that is not public). The rest includes WebAssembly itself, the
+engines' code generation, and **the build**: the native CPython has link-time
+and post-link optimisation on top of PGO, and Yurt's has PGO alone. The changes
+between the trains were not separated from each other in this run. Why the page
+is faster than `yurt run` was not investigated.
+
+`fork` and checkpoints were tried in `yurt run` on this train: a Python that
+forks from 150 calls deep, 50 times, and a computing Python that is
+checkpointed, restored and goes on with its data intact both work.
 
 The `float64` product measures the BLAS library more than Python: native NumPy
 calls OpenBLAS on a CPU with AVX-512, Yurt's NumPy its own small `yurt-blas`,
@@ -643,12 +665,12 @@ uses NumPy's own loops everywhere.
 
 ### Versions and method
 
-| Configuration   | Python | NumPy | Runs on                                                                                                     |
-| --------------- | ------ | ----- | ----------------------------------------------------------------------------------------------------------- |
-| Native CPython  | 3.14.6 | 2.5.0 | `uv`'s build: PGO, LTO, BOLT, tail-calling interpreter; its JIT is built in but off                         |
-| `yurt run`      | 3.14.7 | 2.5.0 | train `playground-2026.12.26-7f31fe0`, `playground` image; `python` and `numpy` build `yurt_7`: PGO, no LTO |
-| Yurt page       | 3.14.7 | 2.5.0 | the live site, on the same train; Chromium 153.0.8010.12, headless, from Playwright 1.63.0                  |
-| Pyodide 314.0.8 | 3.14.2 | 2.4.6 | a worker in a cross-origin isolated page, same Chromium; configured with `--enable-optimizations`           |
+| Configuration   | Python | NumPy | Runs on                                                                                                                           |
+| --------------- | ------ | ----- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Native CPython  | 3.14.6 | 2.5.0 | `uv`'s build: PGO, LTO, BOLT, tail-calling interpreter; its JIT is built in but off                                               |
+| `yurt run`      | 3.14.7 | 2.5.0 | train `playground-2026.12.29-7753e7c`, `playground` image; `python` and `numpy` build `yurt_12`: PGO, no LTO                      |
+| Yurt page       | 3.14.7 | 2.5.0 | the live site, on the same train, with `python-browser` build `yurt_12`; Chromium 153.0.8010.12, headless, from Playwright 1.63.0 |
+| Pyodide 314.0.8 | 3.14.2 | 2.4.6 | a worker in a cross-origin isolated page, same Chromium; configured with `--enable-optimizations`                                 |
 
 - **Machine:** Google Cloud `n2-standard-8`, 8 vCPUs of an Intel Xeon at 2.80
   GHz, 32 GB, Ubuntu 24.04, Linux 7.0; Node 22.23.3 for the harness.
@@ -670,15 +692,15 @@ uses NumPy's own loops everywhere.
   after the sandbox is ready, to leave Jupyter's own start time to finish; 7
   loops kept after one thrown away. Five rounds, the two trains alternating.
 - **The CLIs side by side:** nbody, richards, spectral_norm and regex_compile,
-  same `bench.py`, five rounds of three: the older CLI, the newer, and the newer
-  without its precompiled code.
+  same `bench.py`, five rounds of three: the CLIs of 2026-12-23 and 2026-12-26,
+  and the newer without its precompiled code (run on 2026-12-26).
 
 ### Reproduce
 
 The scripts and the raw logs (`gce-n2-standard-8.jsonl`, the first run,
-`gce-n2-standard-8-pgo.jsonl`, the second, and the four of 2026-12-26: this run,
-the program starts, the CLIs side by side, and shipped against locally compiled
-code) are in
+`gce-n2-standard-8-pgo.jsonl`, the second, the four of 2026-12-26: that run, the
+program starts, the CLIs side by side, and shipped against locally compiled
+code, and the two of 2026-12-30: this run and the program starts) are in
 [`benchmarks/python-vs-native-2026-12-23/`](benchmarks/python-vs-native-2026-12-23/).
 Everything comes from public downloads. The live page moves to each new train:
 `https://yurt-playground.pages.dev/pins.json` names the one it is on. Use that
@@ -688,7 +710,7 @@ Ubuntu 24.04 with `curl`, `uv` and Node 22 (with `npm`), about an hour:
 
 ```sh
 B=$PWD/docs/benchmarks/python-vs-native-2026-12-23
-U=https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.26-7f31fe0
+U=https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.29-7753e7c
 curl -fLO $U/yurt-x86_64-unknown-linux-gnu.deb && sudo apt-get install -y ./yurt-x86_64-unknown-linux-gnu.deb
 curl -fLO $U/playground.yurtimg && yurt pull -t playground ./playground.yurtimg
 uvx pip download --no-deps --no-binary :all: pyperformance==1.14.0 && tar xzf pyperformance-1.14.0.tar.gz
@@ -700,11 +722,16 @@ NODE_PATH=$PWD/node_modules BENCH=$PWD/pyperformance-1.14.0/pyperformance/data-f
   NATIVE=$PWD/native/bin/python YURT_IMAGE=playground PAGE='https://yurt-playground.pages.dev/?start' \
   PYODIDE=$PWD/package OUT=$PWD/python.jsonl ROUNDS=5 \
   bash $B/scripts/run.sh && python3 $B/scripts/summarize.py python.jsonl
-# Program starts, the train before against this one:
-NODE_PATH=$PWD/node_modules OLD=https://0245eda2.yurt-playground.pages.dev \
-  NEW=https://11bb791c.yurt-playground.pages.dev OUT=$PWD/process-start.jsonl \
+# Program starts, the train of 2026-12-26 against this one:
+NODE_PATH=$PWD/node_modules OLD=https://11bb791c.yurt-playground.pages.dev \
+  NEW=https://32a82b23.yurt-playground.pages.dev OUT=$PWD/process-start.jsonl \
   bash $B/scripts/process-start.sh && python3 $B/scripts/summarize-pairs.py process-start.jsonl
-# The two trains' CLIs, with the same image:
+# The CLIs of 2026-12-23 and 2026-12-26. This replaces the CLI installed above.
+mkdir old-new && cd old-new && tar xzf ../pyperformance-1.14.0.tar.gz
+O=https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.26-7f31fe0
+curl -fLO $O/playground.yurtimg && curl -fLO $O/yurt-x86_64-unknown-linux-gnu.deb
+sudo -H yurt daemon stop   # or root's running daemon stays the newer one
+sudo apt-get install -y --allow-downgrades ./yurt-x86_64-unknown-linux-gnu.deb
 sudo bash $B/scripts/old-new.sh && python3 $B/scripts/summarize-pairs.py old-new.jsonl
 ```
 
