@@ -137,7 +137,9 @@ you choose otherwise. What does leave it, and where it goes:
 - **Yurt's relay** (`yurt-relay.ofersa.workers.dev`, `relay/`), only when you
   turn the sandbox's network on: the sandbox's TCP connections and name lookups
   go out through it. It sees which names are looked up, which addresses are
-  reached and how much data passes, not the contents (TLS is end to end).
+  reached and how much data passes, not the contents of encrypted connections
+  (TLS is end to end). It could read connections that are not encrypted, such as
+  plain HTTP.
 - **GitHub**, only when you open a shared snapshot link (`?snapshot=<id>`): the
   page asks `api.github.com` which snapshots this repository published, then
   downloads that snapshot from `raw.githubusercontent.com`.

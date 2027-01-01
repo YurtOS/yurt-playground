@@ -18,15 +18,15 @@ The kernel source is not public, so you cannot check these claims against it.
 We protect the host's files, processes, credentials and network position, one
 sandbox from another, and the host's ability to keep running.
 
-| Who                                  | Position today                                                                                                                                                                                 |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A program in the sandbox             | Checks and limits on the host stand in its way. Not yet qualified as a boundary                                                                                                                |
-| An image you did not make            | Its programs are treated as above. Yurt checks sizes and digests while it imports the image. It also prepares and compiles the image on the host, in a confined process outside the first wall |
-| A program that took over Yurt itself | Yurt's kernel is WebAssembly too, so the host still checks its calls. No test yet plays a hostile kernel end to end                                                                            |
-| Code that broke out into the host    | On Linux and macOS, `yurt` and the desktop app confine each sandbox's host process. This has known limits, below                                                                               |
-| Another sandbox on the same computer | Each has its own process and memory                                                                                                                                                            |
-| Another user of the computer         | The `yurt` daemon refuses them                                                                                                                                                                 |
-| Another program of the same user     | **Not protected against.** It can control your sandboxes                                                                                                                                       |
+| Who                                  | Position today                                                                                                                                                                                                          |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A program in the sandbox             | Checks and limits on the host stand in its way. Not yet qualified as a boundary                                                                                                                                         |
+| An image you did not make            | Its programs are treated as above. Yurt checks sizes and digests while it imports the image, with your user's rights. It then prepares and compiles the image on the host, in a confined process outside the first wall |
+| A program that took over Yurt itself | Yurt's kernel is WebAssembly too, so the host still checks its calls. No test yet plays a hostile kernel end to end                                                                                                     |
+| Code that broke out into the host    | On Linux and macOS, `yurt` and the desktop app confine each sandbox's host process. This has known limits, below                                                                                                        |
+| Another sandbox on the same computer | Each has its own process and memory                                                                                                                                                                                     |
+| Another user of the computer         | The `yurt` daemon refuses them                                                                                                                                                                                          |
+| Another program of the same user     | **Not protected against.** It can control your sandboxes                                                                                                                                                                |
 
 Not covered: bugs in your operating system, processor or browser, timing side
 channels, a hostile administrator, and a program that only exhausts its own
@@ -37,18 +37,19 @@ sandbox.
 A fault in any of these can undo a wall, or hand you something other than what
 we built:
 
-| Part                                                                            | What it does                                                          | What it can reach                                                                          |
-| ------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| The WebAssembly engine (Wasmtime with our patches; in the page, your browser's) | Is the first wall                                                     | Runs inside the sandbox's host process, or the tab                                         |
-| Yurt's host code                                                                | Checks each call and does the real work: files, network, terminal     | What the sandbox's host process may reach                                                  |
-| The `yurt` daemon and the desktop app                                           | Start, stop and confine sandboxes; import images; restore checkpoints | All that your user can                                                                     |
-| The image compiler                                                              | Prepares an image's programs on the host                              | Its own confined process                                                                   |
-| Your operating system or browser                                                | Enforces the second wall                                              | Everything                                                                                 |
-| The network relay, for the page only                                            | Carries the sandbox's connections when Network is on                  | Names looked up, addresses reached, and the contents of connections that are not encrypted |
-| Our release process, on GitHub, Cloudflare and Docker Hub                       | Builds and serves what you install                                    | Whatever you install from it                                                               |
+| Part                                                                            | What it does                                                              | What it can reach                                                                                                      |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| The WebAssembly engine (Wasmtime with our patches; in the page, your browser's) | Is the first wall                                                         | Runs inside the sandbox's host process, or the tab                                                                     |
+| Yurt's host code                                                                | Checks each call and does the real work: files, network, terminal         | What the sandbox's host process may reach                                                                              |
+| The `yurt` command, its daemon and the desktop app                              | Start, stop and confine sandboxes; import images; restore checkpoints     | All that your user can                                                                                                 |
+| The image compiler                                                              | Prepares an image's programs on the host. Sandboxes run the code it makes | What a confined process may reach. The [known gaps](#known-gaps) in confinement apply                                  |
+| Your operating system or browser                                                | Enforces the second wall                                                  | Everything                                                                                                             |
+| The network relay, for the page only                                            | Carries the sandbox's connections when Network is on                      | Names looked up, addresses reached, and the contents of connections that are not encrypted, which it could also change |
+| Our release process, on GitHub, Cloudflare and Docker Hub                       | Builds and serves what you install                                        | All that your user can, and more during an install with `sudo`                                                         |
 
 Yurt's kernel is not in the list on purpose: the walls are meant to hold when it
-fails. That is not fully tested yet.
+fails. That is not fully tested yet. What is inside the sandbox, such as keys,
+is not protected from it.
 
 What is signed, and what is not:
 
@@ -118,10 +119,11 @@ through Yurt's relay.
   and the desktop app do not start, and say why. You can force them with
   `YURT_UNCONFINED_RUNTIMES=1`. Then there is no second wall: code that breaks
   out can do whatever your user can.
-- Limits on the processor time and number of tasks of a sandbox's host process
-  exist only when the daemon has a control group of its own, for example as a
-  systemd service with `Delegate=yes`. A daemon that `yurt` starts from a shell
-  has none.
+- The number of tasks of a sandbox's host process is limited, and processor time
+  is shared fairly between sandboxes, only when the daemon has a control group
+  of its own, for example as a systemd service with `Delegate=yes`. That is a
+  share, not a cap: a sandbox alone may use every processor. A daemon that
+  `yurt` starts from a shell has neither.
 - Run the daemon as an ordinary user made for it, not as root. Confinement is
   weaker under root.
 
@@ -189,7 +191,7 @@ on you:
 ## What we tested, and where
 
 "Passed" means that our own automated tests of this passed: on Linux in
-continuous integration, on macOS in one run on one Apple Silicon Mac, on
+continuous integration, on macOS in runs on one Apple Silicon Mac, on
 2026-12-31. The browser's host code was tested in Deno, not in a real browser.
 The tests ran on development versions made after the release. Passing tests show
 that known attacks fail, not that no attack works.
@@ -210,6 +212,7 @@ that known attacks fail, not that no attack works.
 - Without a time limit of your own, nothing stops a busy program: there is no
   default one.
 - One test of file access, a race, is not run in Linux continuous integration.
+  Two tests of network access were not run on macOS.
 - The test of one sandbox against the others ran with a control group, as
   described under [Linux](#linux).
 - The row on code that broke out does not cover the owner and permissions of
@@ -226,14 +229,14 @@ left out.
    when the sandbox itself had none. That includes your internal networks and
    your computer's own services.
 2. **Confinement is not complete.** It is missing where you turned it off, and
-   on macOS it is new. On Linux, code that breaks out can in some setups, such
-   as a sandbox with a bound folder, still change the owner and permissions of
-   your other files.
+   on macOS it is new. On Linux, code that breaks out can in some setups still
+   change the owner and permissions of your other files. Assume that yours is
+   one of them.
 3. **Secrets are readable inside the sandbox** and are kept in checkpoints.
 4. **Nothing checks who made a checkpoint.** Restore only files you trust.
-5. **The host's memory is not capped for each sandbox.** Processor time and
-   tasks are capped only on Linux, and only with a control group. On macOS,
-   preparing an image has no memory limit either.
+5. **The host's memory is not capped for each sandbox.** Only on Linux, and only
+   with a control group, are tasks capped and processor time shared fairly. On
+   macOS, preparing an image has no memory limit either.
 6. **No disk limit.** A sandbox can fill the host's disk.
 7. **No default limit on processor time or on how long a sandbox runs.**
 8. **No full test with a hostile kernel.**
