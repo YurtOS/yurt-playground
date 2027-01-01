@@ -37,19 +37,19 @@ sandbox.
 A fault in any of these can undo a wall, or hand you something other than what
 we built:
 
-| Part                                                                            | What it does                                                              | What it can reach                                                                                                      |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| The WebAssembly engine (Wasmtime with our patches; in the page, your browser's) | Is the first wall                                                         | Runs inside the sandbox's host process, or the tab                                                                     |
-| Yurt's host code                                                                | Checks each call and does the real work: files, network, terminal         | What the sandbox's host process may reach                                                                              |
-| The `yurt` command, its daemon and the desktop app                              | Start, stop and confine sandboxes; import images; restore checkpoints     | All that your user can                                                                                                 |
-| The image compiler                                                              | Prepares an image's programs on the host. Sandboxes run the code it makes | What a confined process may reach. The [known gaps](#known-gaps) in confinement apply                                  |
-| Your operating system or browser                                                | Enforces the second wall                                                  | Everything                                                                                                             |
-| The network relay, for the page only                                            | Carries the sandbox's connections when Network is on                      | Names looked up, addresses reached, and the contents of connections that are not encrypted, which it could also change |
-| Our release process, on GitHub, Cloudflare and Docker Hub                       | Builds and serves what you install                                        | All that your user can, and more during an install with `sudo`                                                         |
+| Part                                                                            | What it does                                                              | What it can reach                                                                                                                                                   |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The WebAssembly engine (Wasmtime with our patches; in the page, your browser's) | Is the first wall                                                         | Runs inside the sandbox's host process, or the tab                                                                                                                  |
+| Yurt's host code                                                                | Checks each call and does the real work: files, network, terminal         | What the sandbox's host process may reach                                                                                                                           |
+| The `yurt` command, its daemon and the desktop app                              | Start, stop and confine sandboxes; import images; restore checkpoints     | All that your user can                                                                                                                                              |
+| The image compiler                                                              | Prepares an image's programs on the host. Sandboxes run the code it makes | What a confined process may reach. The [known gaps](#known-gaps) in confinement apply                                                                               |
+| Your operating system or browser                                                | Enforces the second wall                                                  | Everything                                                                                                                                                          |
+| The network relay, for the page only                                            | Carries the sandbox's connections when Network is on                      | Names looked up, addresses reached, and the contents of connections that are not encrypted or whose program does not check certificates, which it could also change |
+| Our release process, on GitHub, Cloudflare and Docker Hub                       | Builds and serves what you install                                        | All that your user can, and more during an install with `sudo`                                                                                                      |
 
 Yurt's kernel is not in the list on purpose: the walls are meant to hold when it
 fails. That is not fully tested yet. What is inside the sandbox, such as keys,
-is not protected from it.
+is not protected from the kernel.
 
 What is signed, and what is not:
 
@@ -78,7 +78,7 @@ flowchart TB
   image["Images"]
   checkpoint["Checkpoints"]
   subgraph computer["Your computer, with your user's rights"]
-    daemon["yurt daemon"]
+    daemon["yurt command and daemon"]
     folder["Folders you bind with -v"]
     private["Your other files"]
     subgraph process["Second wall: one confined host process for each sandbox"]
