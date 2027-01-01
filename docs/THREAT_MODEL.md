@@ -32,6 +32,36 @@ Not covered: bugs in your operating system, processor or browser, timing side
 channels, a hostile administrator, and a program that only exhausts its own
 sandbox.
 
+## What you have to trust
+
+A fault in any of these can undo a wall, or hand you something other than what
+we built:
+
+| Part                                                                            | What it does                                                          | What it can reach                                                                          |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| The WebAssembly engine (Wasmtime with our patches; in the page, your browser's) | Is the first wall                                                     | Runs inside the sandbox's host process, or the tab                                         |
+| Yurt's host code                                                                | Checks each call and does the real work: files, network, terminal     | What the sandbox's host process may reach                                                  |
+| The `yurt` daemon and the desktop app                                           | Start, stop and confine sandboxes; import images; restore checkpoints | All that your user can                                                                     |
+| The image compiler                                                              | Prepares an image's programs on the host                              | Its own confined process                                                                   |
+| Your operating system or browser                                                | Enforces the second wall                                              | Everything                                                                                 |
+| The network relay, for the page only                                            | Carries the sandbox's connections when Network is on                  | Names looked up, addresses reached, and the contents of connections that are not encrypted |
+| Our release process, on GitHub, Cloudflare and Docker Hub                       | Builds and serves what you install                                    | Whatever you install from it                                                               |
+
+Yurt's kernel is not in the list on purpose: the walls are meant to hold when it
+fails. That is not fully tested yet.
+
+What is signed, and what is not:
+
+- Packages for `pkg` are signed by our release workflow, and `pkg` checks the
+  signature, the sha256 and the size before it installs. The apt repository is
+  signed too.
+- **The macOS app is not notarized.**
+- **A digest does not say who made an image.** It shows that you got the bytes
+  you asked for, not that their maker is honest. Yurt checks no signature on
+  images or checkpoints.
+- What you install with `pip`, `npm` and the like comes from those registries,
+  and we do not check it.
+
 ## The walls, host by host
 
 The first wall is the same everywhere: guest programs and Yurt's kernel are
@@ -132,6 +162,29 @@ through Yurt's relay.
   Treat the file like the secrets themselves: do not share it or put it in a
   repository.
 - Give an agent keys made for the job: narrow, short-lived and easy to revoke.
+
+## When an AI agent works in the sandbox
+
+An agent reads text from files, web pages and the output of programs, and that
+text can hold instructions. An agent can follow them with the rights you gave
+it. **Every wall on this page can hold, and you can still be harmed:** the agent
+leaks a key, pushes bad code or deletes the folder you bound, all with access
+that it was given.
+
+Yurt does not detect this. It limits what the agent can reach, and that depends
+on you:
+
+- Treat whatever the agent can read, change or send as available to whoever
+  wrote the text it reads.
+- Give one task one sandbox, with keys for that task alone. Do not put the keys
+  of two tasks, or of two customers, in one sandbox.
+- Turn the network off when the task does not need it. `yurt run` cannot allow
+  only some addresses on the internet, so an agent that has the network can
+  reach all of it.
+- Bind a copy of a folder rather than the original, and read the changes before
+  you take them back.
+- Keep the steps that cannot be undone outside the sandbox, behind a person's
+  OK: paying, publishing, merging, sending, deleting.
 
 ## What we tested, and where
 
