@@ -39,6 +39,42 @@ WebAssembly. They have their own memory and can call only the functions the host
 gives them, and the host checks those calls. The second wall is for code that
 breaks through the first, and it differs.
 
+This is `yurt run` on Linux or macOS. The two inner frames are the walls, and
+the arrows are what crosses them:
+
+```mermaid
+flowchart TB
+  image["Images and checkpoints"]
+  subgraph computer["Your computer, with your user's rights"]
+    daemon["yurt daemon"]
+    folder["Folders you bind with -v"]
+    private["Your other files"]
+    subgraph process["Second wall: one confined host process for each sandbox"]
+      host["Yurt's host code: checks every call"]
+      subgraph wasm["First wall: WebAssembly"]
+        programs["Programs in the sandbox"]
+        kernel["Yurt's kernel"]
+      end
+    end
+  end
+  internet["Internet"]
+  internal["Internal networks and your computer's own services"]
+
+  image -->|"sizes and digests checked on image import"| daemon
+  daemon -->|"starts and stops"| host
+  programs <-->|"system calls"| host
+  kernel <-->|"system calls and host calls"| host
+  host <-->|"read and write"| folder
+  host <-->|"on by default"| internet
+  host -.-x|"blocked by default"| internal
+  host -.-x|"not visible"| private
+```
+
+The blocked arrows hold for programs in the sandbox. Code that breaks through
+the first wall is held only by the second, which does not stop network access
+([known gaps](#known-gaps)). In the browser, the tab takes the place of the host
+process, and the network goes through Yurt's relay.
+
 ### Linux
 
 - The operating system confines each sandbox's process: which files it can
