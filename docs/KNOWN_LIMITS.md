@@ -135,8 +135,8 @@ it applies to and links its issue when one is public. What does work is in the
   13 have it. On an older one, such as Ubuntu 22.04's standard kernel or Debian
   12's, `yurt` does not start and says why.
   `YURT_UNCONFINED_RUNTIMES=1 yurt daemon start` runs it without that
-  protection: code that breaks out of a sandbox could then reach your files. The
-  desktop app reads the same variable when it starts.
+  protection: code that breaks out of a sandbox can then do whatever your user
+  can. The desktop app reads the same variable when it starts.
 - **The macOS app is not notarized.** macOS blocks its first open. Allow it
   under _System Settings → Privacy & Security → Open Anyway_.
 - **The install is large and needs `sudo`.** The `yurt` command line is a 158.9

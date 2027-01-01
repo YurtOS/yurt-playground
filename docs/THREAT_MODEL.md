@@ -18,15 +18,15 @@ The kernel source is not public, so you cannot check these claims against it.
 We protect the host's files, processes, credentials and network position, one
 sandbox from another, and the host's ability to keep running.
 
-| Who                                  | Position today                                                                                                      |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| A program in the sandbox             | Checks and limits on the host stand in its way. Not yet qualified as a boundary                                     |
-| An image you did not make            | Its programs are treated as above. Yurt checks sizes and digests while it imports the image                         |
-| A program that took over Yurt itself | Yurt's kernel is WebAssembly too, so the host still checks its calls. No test yet plays a hostile kernel end to end |
-| Code that broke out into the host    | On Linux and macOS, `yurt` and the desktop app confine each sandbox's host process. This has known limits, below    |
-| Another sandbox on the same computer | Each has its own process and memory                                                                                 |
-| Another user of the computer         | The `yurt` daemon refuses them                                                                                      |
-| Another program of the same user     | **Not protected against.** It can control your sandboxes                                                            |
+| Who                                  | Position today                                                                                                                                                                                 |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A program in the sandbox             | Checks and limits on the host stand in its way. Not yet qualified as a boundary                                                                                                                |
+| An image you did not make            | Its programs are treated as above. Yurt checks sizes and digests while it imports the image. It also prepares and compiles the image on the host, in a confined process outside the first wall |
+| A program that took over Yurt itself | Yurt's kernel is WebAssembly too, so the host still checks its calls. No test yet plays a hostile kernel end to end                                                                            |
+| Code that broke out into the host    | On Linux and macOS, `yurt` and the desktop app confine each sandbox's host process. This has known limits, below                                                                               |
+| Another sandbox on the same computer | Each has its own process and memory                                                                                                                                                            |
+| Another user of the computer         | The `yurt` daemon refuses them                                                                                                                                                                 |
+| Another program of the same user     | **Not protected against.** It can control your sandboxes                                                                                                                                       |
 
 Not covered: bugs in your operating system, processor or browser, timing side
 channels, a hostile administrator, and a program that only exhausts its own
@@ -44,7 +44,8 @@ the arrows are what crosses them:
 
 ```mermaid
 flowchart TB
-  image["Images and checkpoints"]
+  image["Images"]
+  checkpoint["Checkpoints"]
   subgraph computer["Your computer, with your user's rights"]
     daemon["yurt daemon"]
     folder["Folders you bind with -v"]
@@ -60,20 +61,23 @@ flowchart TB
   internet["Internet"]
   internal["Internal networks and your computer's own services"]
 
-  image -->|"sizes and digests checked on image import"| daemon
+  image -->|"sizes and digests checked on import"| daemon
+  checkpoint -->|"nobody checks who made it"| daemon
   daemon -->|"starts and stops"| host
   programs <-->|"system calls"| host
   kernel <-->|"system calls and host calls"| host
   host <-->|"read and write"| folder
   host <-->|"on by default"| internet
-  host -.-x|"blocked by default"| internal
+  host -.-x|"blocked by default, except on some clouds"| internal
   host -.-x|"not visible"| private
 ```
 
 The blocked arrows hold for programs in the sandbox. Code that breaks through
 the first wall is held only by the second, which does not stop network access
-([known gaps](#known-gaps)). In the browser, the tab takes the place of the host
-process, and the network goes through Yurt's relay.
+and, on Linux, does not fully protect the owner and permissions of your files
+([known gaps](#known-gaps)). On macOS, do not count on the second wall. In the
+browser, the tab takes the place of the host process, and the network goes
+through Yurt's relay.
 
 ### Linux
 
@@ -84,6 +88,10 @@ process, and the network goes through Yurt's relay.
   and the desktop app do not start, and say why. You can force them with
   `YURT_UNCONFINED_RUNTIMES=1`. Then there is no second wall: code that breaks
   out can do whatever your user can.
+- Limits on the processor time and number of tasks of a sandbox's host process
+  exist only when the daemon has a control group of its own, for example as a
+  systemd service with `Delegate=yes`. A daemon that `yurt` starts from a shell
+  has none.
 - Run the daemon as an ordinary user made for it, not as root. Confinement is
   weaker under root.
 
@@ -92,22 +100,24 @@ process, and the network goes through Yurt's relay.
 - **Do not count on a second wall like the one on Linux.** `yurt` does confine
   each sandbox's process, with a macOS sandbox profile, but this is new and has
   had little testing. Running untrusted code on macOS is not supported.
-- There are also no operating-system limits on the memory, processor time or
-  number of tasks that a sandbox's host process uses.
+- There are no operating-system limits on the memory, processor time or number
+  of tasks that a sandbox's host process uses.
 
 ### In the browser
 
 - The browser's tab is the wall between the sandbox and your computer. We rely
   on the browser's maker for it.
-- The sandbox has no network until you turn it on, and then only through Yurt's
-  relay ([details](KNOWN_LIMITS.md#in-the-browser)).
+- The sandbox has no network until you turn it on, except for package files,
+  which the page fetches for it. Then it goes only through Yurt's relay
+  ([details](KNOWN_LIMITS.md#in-the-browser)).
 
 ## What a sandbox can do by default
 
 - **`yurt run` gives the sandbox access to the internet**, because ordinary
   programs expect it. A program in it can send out anything it can read.
   `--network none` turns the network off. Your computer's own services and
-  internal networks are blocked by default.
+  internal networks are blocked by default, with an exception on some clouds
+  ([known gaps](#known-gaps)).
 - **A folder you bind with `-v` is writable.** Programs in the sandbox can
   change and delete what is in it. The rest of your files are not visible.
 - **Memory is limited to 1 GiB** for the guest's programs unless you set another
@@ -135,15 +145,24 @@ that known attacks fail, not that no attack works.
 | -------------------------------------------------------------- | ---------- | ---------- | --------------------- |
 | A guest program reaches files outside its folders              | Passed     | Passed     | Passed                |
 | A guest program reaches networks it should not                 | Passed     | Passed     | Passed                |
-| A guest program uses up processor time or open files           | Passed     | Passed     | Not tested            |
+| A guest program runs past a time limit that you set            | Passed     | Passed     | Not tested            |
+| A guest program uses up open files                             | Passed     | Passed     | Not tested            |
+| A guest program reaches the memory limit                       | Not run    | Passed     | Not tested            |
 | A guest program fills the in-memory disk                       | Not tested | Not tested | Passed                |
-| One sandbox at its limits starves the others                   | Passed     | Not run    | Not tested            |
+| One sandbox takes the processor time or tasks of the others    | Passed     | Not run    | Not tested            |
 | Something is left running after a sandbox is killed            | Passed     | Not run    | Not tested            |
-| Code that broke out reaches files it was not given             | Passed     | Not run    | Not tested            |
+| Code that broke out reads or writes files it was not given     | Passed     | Not run    | Not tested            |
 | A taken-over kernel makes a host call that the sandbox may not | Passed     | Not run    | Not tested            |
 
-The last row tests calls one by one. It is not a full attack by a hostile
-kernel.
+- Without a time limit of your own, nothing stops a busy program: there is no
+  default one.
+- One test of file access, a race, is not run in Linux continuous integration.
+- The test of one sandbox against the others ran with a control group, as
+  described under [Linux](#linux).
+- The row on code that broke out does not cover the owner and permissions of
+  files, which are known gap 2.
+- The last row tests calls one by one. It is not a full attack by a hostile
+  kernel.
 
 ## Known gaps
 
@@ -151,14 +170,17 @@ The most serious come first. This list is not complete: smaller open items are
 left out.
 
 1. **Code that breaks out keeps your network access**, on Linux and macOS, even
-   when the sandbox itself had none.
+   when the sandbox itself had none. That includes your internal networks and
+   your computer's own services.
 2. **Confinement is not complete.** It is missing where you turned it off, and
-   on macOS it is new. On Linux, code that breaks out of a sandbox with a bound
-   folder can still change the owner and permissions of your other files.
+   on macOS it is new. On Linux, code that breaks out can in some setups, such
+   as a sandbox with a bound folder, still change the owner and permissions of
+   your other files.
 3. **Secrets are readable inside the sandbox** and are kept in checkpoints.
 4. **Nothing checks who made a checkpoint.** Restore only files you trust.
-5. **The host's memory is not capped for each sandbox.** On macOS, preparing an
-   image has no memory limit either.
+5. **The host's memory is not capped for each sandbox.** Processor time and
+   tasks are capped only on Linux, and only with a control group. On macOS,
+   preparing an image has no memory limit either.
 6. **No disk limit.** A sandbox can fill the host's disk.
 7. **No default limit on processor time or on how long a sandbox runs.**
 8. **No full test with a hostile kernel.**
