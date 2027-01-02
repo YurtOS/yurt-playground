@@ -206,12 +206,12 @@
         <div class="scroll">
           <table>
             <tr><th>Package</th><th>Version</th><th>Download</th><th>Notes</th></tr>
-            <tr><td>python</td><td>3.14.7 (yurt_12)</td><td>16.6 MB</td><td>stdlib with ssl, sqlite3, threads and ctypes. <code>pip install sympy</code> no longer crashes it; code with about 20,000 nested terms or more still does</td></tr>
-            <tr><td>numpy</td><td>2.5.0 (yurt_12)</td><td>1.00 MB</td><td>needs python</td></tr>
-            <tr><td>pyzmq</td><td>26.4.0 (yurt_12)</td><td>0.09 MB</td><td>needs python</td></tr>
-            <tr><td>jupyter-kernel</td><td>0.0.1 (yurt_12)</td><td>8.0 MB</td><td>ipykernel for the Notebook and JupyterLab</td></tr>
-            <tr><td>python-seal</td><td>3.14.7 (yurt_12)</td><td>28.6 MB</td><td>the Python that notebook Suspend/Resume runs, with NumPy, pyzmq and matplotlib</td></tr>
-            <tr><td>python-dev</td><td>3.14.7 (yurt_12)</td><td>20.8 MB</td><td>CPython headers and static <code>libpython3.14.a</code>, for building extensions. It also installs clang, libffi and setuptools, so <code>pip install</code> can build C extensions from source; needs python</td></tr>
+            <tr><td>python</td><td>3.14.7 (yurt_13)</td><td>17.1 MB</td><td>stdlib with ssl, sqlite3, threads and ctypes. <code>pip install sympy</code> no longer crashes it; code with about 20,000 nested terms or more still does</td></tr>
+            <tr><td>numpy</td><td>2.5.0 (yurt_13)</td><td>1.00 MB</td><td>needs python</td></tr>
+            <tr><td>pyzmq</td><td>26.4.0 (yurt_13)</td><td>0.09 MB</td><td>needs python</td></tr>
+            <tr><td>jupyter-kernel</td><td>0.0.1 (yurt_13)</td><td>8.0 MB</td><td>ipykernel for the Notebook and JupyterLab</td></tr>
+            <tr><td>python-seal</td><td>3.14.7 (yurt_13)</td><td>29.9 MB</td><td>the Python that notebook Suspend/Resume runs, with NumPy, pyzmq and matplotlib</td></tr>
+            <tr><td>python-dev</td><td>3.14.7 (yurt_13)</td><td>20.9 MB</td><td>CPython headers and static <code>libpython3.14.a</code>, for building extensions. It also installs clang, libffi and setuptools, so <code>pip install</code> can build C extensions from source; needs python</td></tr>
             <tr><td>pip</td><td>26.1.0 (yurt_1)</td><td>3.5 MB</td><td>python installs it. yurt_1 (2026-12-23) starts faster</td></tr>
             <tr><td>setuptools</td><td>84.2.1 (yurt_1)</td><td>1.85 MB</td><td>new 2026-12-22 as its own package; python-dev and datasette install it</td></tr>
             <tr><td>datasette</td><td>0.65.5 (yurt_1)</td><td>3.5 MB</td><td>new 2026-12-22: explore and publish SQLite data in the browser</td></tr>
@@ -284,12 +284,12 @@
           <li><strong>New packages:</strong> <code>cmake</code>, <code>libomp</code> (<code>clang -fopenmp</code> links it by itself) and <code>libjpeg-turbo</code>.</li>
           <li><strong>Node</strong> runs esbuild and Jest 29, and can pass a socket or a server to a child process.</li>
           <li><strong>Go.</strong> Programs built with the earlier <code>go</code> package could give wrong results. Update it and build them again. <code>gh</code>, <code>glow</code> and <code>lazygit</code> are rebuilt too.</li>
-          <!-- CHECK BEFORE RELEASE: the Python set (python, numpy, pyzmq and the rest) is not published yet. Remove this line if it does not ship. -->
           <li><strong>Python</strong> keeps its speed after it starts another program, and <code>pip</code> finds ready builds of ruff, maturin, hf-xet, safetensors and tokenizers.</li>
           <li><strong>Phones and tablets</strong> install packages larger than 16 MB. pandas is no longer offered there: it needs more memory than an iPhone gives a page.</li>
         </ul>
         <h2>Desktop app and <code>yurt</code> command line</h2>
         <ul>
+          <li><strong>With Node:</strong> <code>npx @yurtos/cli</code> opens a shell in a sandbox, with nothing else to install. It works on macOS with Apple Silicon, and on Linux x64 and arm64.</li>
           <li><strong>Read-only folders.</strong> <code>yurt run -v HOST:GUEST:ro</code> gives the sandbox a folder that it can read and not change. <code>yurt restore</code> takes <code>:ro</code> too.</li>
           <li><strong>The first C compile is slow once, not in every sandbox.</strong> <code>yurt</code> keeps the compiled <code>clang</code> for the next sandbox. That needs about 6.5 GB of free memory.</li>
           <li><code>yurt ps</code> and <code>yurt inspect</code> say when the main command has exited, and with which code.</li>
