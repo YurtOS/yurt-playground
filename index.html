@@ -277,7 +277,7 @@
           <li><strong>Ctrl-C in busy C and C++ programs.</strong> A program that handles Ctrl-C or another signal itself now gets it in the middle of a loop that only computes. Compile the program again with the new <code>clang</code> package; <code>-fno-yurt-signal-polls</code> turns it off.</li>
           <li><strong>Save keeps what is running.</strong> <em>Continue</em> brings back your programs, Python variables and terminal tabs, not only your files.</li>
           <li><strong>Terminal tabs.</strong> The <em>+</em> button opens another shell in the same sandbox: up to 8 on a computer, 3 on a phone or tablet.</li>
-          <li><strong>Suspend saves the notebook too,</strong> with its outputs. A cell larger than 64 KB runs, and Stop ends more kinds of stuck cells.</li>
+          <li><strong>Stop ends more kinds of stuck cells</strong> in the Suspend/Resume notebook.</li>
           <li><strong>More sites with Network on.</strong> Sites behind Cloudflare can be reached, and <code>npm install</code> works.</li>
           <li><strong>Time zones.</strong> <code>TZ=Europe/Oslo date</code> and Python's <code>zoneinfo</code> give the local time. Before, <code>date</code> printed UTC.</li>
           <li><strong>More names for <code>apt-get</code> and <code>apk</code>.</strong> They know <code>cmake</code>, <code>libgomp1</code>, <code>libjpeg-dev</code>, <code>libpq5</code>, <code>libssl3</code> and other libraries that Dockerfiles ask for, and install Yurt's own packages for them.</li>
@@ -285,23 +285,24 @@
           <li><strong>Node</strong> runs esbuild and Jest 29, and can pass a socket or a server to a child process.</li>
           <li><strong>Go.</strong> Programs built with the earlier <code>go</code> package could give wrong results. Update it and build them again. <code>gh</code>, <code>glow</code> and <code>lazygit</code> are rebuilt too.</li>
           <li><strong>Python</strong> keeps its speed after it starts another program, and <code>pip</code> finds ready builds of ruff, maturin, hf-xet, safetensors and tokenizers.</li>
-          <li><strong>Phones and tablets</strong> install packages larger than 16 MB. pandas is no longer offered there: it needs more memory than an iPhone gives a page.</li>
+          <li><strong>Phones and tablets</strong> install packages larger than 16 MB. pandas is no longer offered there: its install needs about 2.5 GB of memory.</li>
         </ul>
         <h2>Desktop app and <code>yurt</code> command line</h2>
         <ul>
-          <li><strong>With Node:</strong> <code>npx @yurtos/cli</code> opens a shell in a sandbox, with nothing else to install. It works on macOS with Apple Silicon, and on Linux x64 and arm64.</li>
+          <li><strong>With Node 18 or newer:</strong> <code>npx @yurtos/cli</code> downloads the <code>yurt</code> command line and a small image, and opens a shell in a sandbox. It works on macOS with Apple Silicon, and on Linux x64 and arm64 with glibc and kernel 6.2 or newer.</li>
           <li><strong>Read-only folders.</strong> <code>yurt run -v HOST:GUEST:ro</code> gives the sandbox a folder that it can read and not change. <code>yurt restore</code> takes <code>:ro</code> too.</li>
           <li><strong>The first C compile is slow once, not in every sandbox.</strong> <code>yurt</code> keeps the compiled <code>clang</code> for the next sandbox. That needs about 6.5 GB of free memory.</li>
           <li><code>yurt ps</code> and <code>yurt inspect</code> say when the main command has exited, and with which code.</li>
           <li>Images can hold very long file names, such as those in npm's cache.</li>
+          <li><strong>Checkpoints from earlier releases do not restore.</strong> Take the checkpoint again with this release, and run <code>yurt pull playground</code> again.</li>
         </ul>
         <h2>Known problems</h2>
         <ul>
-          <li>Ctrl-C can still miss a busy program that handles it itself if the loop is in Rust, Go or Fortran, or in C or C++ code built with <code>-fPIC</code>. <code>kill -9</code> from another terminal ends it.</li>
-          <li><em>Save</em> is refused, with the reason, while a program that has loaded pandas or matplotlib from <code>pip</code> runs, or while a network connection is open.</li>
+          <li>Ctrl-C can still miss a busy program that handles it itself: a shell script with <code>trap</code>, a program in Rust, Go or Fortran, or C and C++ code that was compiled with an earlier <code>clang</code> or with <code>-fPIC</code>. <code>kill -9</code> from another terminal ends it.</li>
+          <li><em>Save</em> is refused, with the reason, while a network connection is open, while a program is busy computing, or while a program that has loaded compiled Python packages, such as pandas or matplotlib, runs.</li>
           <li>A read-only folder inside a folder that the sandbox can write to is refused.</li>
-          <li>clang and Rust do not install on an iPhone or iPad; they need too much memory.</li>
-          <li>In Safari 26, many short commands in a row can fail with "Out of memory". Safari 27 has the fix (<a href="https://github.com/YurtOS/yurt-playground/issues/468">#468</a>).</li>
+          <li>clang, and Rust and <code>python-dev</code>, which need it, do not install on an iPhone or iPad; they need too much memory.</li>
+          <li>In Safari 26, many short commands in a row can fail with "Out of memory". Save, then reload the page. Safari 27 has the fix (<a href="https://github.com/YurtOS/yurt-playground/issues/468">#468</a>).</li>
           <li>Pillow does not open or save JPEG, WebP or AVIF, and matplotlib does not save them. PNG works in both.</li>
           <li>On an iPad, the full Notebook page with Network on can run out of memory and reload (<a href="https://github.com/YurtOS/yurt-playground/issues/392">#392</a>).</li>
         </ul>
