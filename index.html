@@ -178,14 +178,13 @@
           <li>Run an existing Docker image natively: <code>yurt migrate</code> reads a Python or Node image you already run in Docker and rebuilds it to run as WebAssembly on Yurt.</li>
                     <li>Faster sandbox start for large images.</li>
           <li>Files that survive a page reload.</li>
-          <li>Ctrl-C that reaches a busy Python program in the browser. In the <code>yurt</code> command line it already does.</li>
         </ul>
       </article>
       <article class="pane" id="packages">
         <details>
         <summary>
         <h1>Packages</h1>
-        <span class="date">Updated 2026-12-30 · released independently of trains</span>
+        <span class="date">Updated 2027-01-02 · released independently of trains</span>
         </summary>
         <p>
           Packages come from the signed
@@ -217,36 +216,40 @@
             <tr><td>setuptools</td><td>84.2.1 (yurt_1)</td><td>1.85 MB</td><td>new 2026-12-22 as its own package; python-dev and datasette install it</td></tr>
             <tr><td>datasette</td><td>0.65.5 (yurt_1)</td><td>3.5 MB</td><td>new 2026-12-22: explore and publish SQLite data in the browser</td></tr>
             <tr><td>libffi</td><td>3.8.0 (yurt_3)</td><td>0.09 MB</td><td>new 2026-12-19: library and headers; python-dev installs it</td></tr>
-            <tr><td>node</td><td>22.23.3 (yurt_7)</td><td>21.1 MB</td><td>child processes (<code>child_process</code>) and native addons that are built for Yurt work. yurt_7 starts again with 256 or more arguments, and reads old text encodings as Node on Linux does</td></tr>
+            <tr><td>node</td><td>22.23.3 (yurt_9)</td><td>21.2 MB</td><td>child processes (<code>child_process</code>) and native addons that are built for Yurt work. yurt_9 runs esbuild and Jest 29. yurt_7 starts again with 256 or more arguments, and reads old text encodings as Node on Linux does</td></tr>
             <tr><td>gemini-cli</td><td>0.64.0 (yurt_1)</td><td>17.0 MB</td><td>needs node and bash</td></tr>
-            <tr><td>perl</td><td>5.44.0 (yurt_5)</td><td>22.5 MB</td><td>with Encode</td></tr>
+            <tr><td>perl</td><td>5.44.0 (yurt_6)</td><td>22.6 MB</td><td>with Encode</td></tr>
             <tr><td>gettext</td><td>1.0.0 (yurt_5)</td><td>7.5 MB</td><td><code>msgfmt</code> and friends</td></tr>
             <tr><td>rtk</td><td>0.50.0 (yurt_4)</td><td>4.4 MB</td><td></td></tr>
             <tr><td>pkgconf</td><td>3.0.7 (yurt_4)</td><td>0.13 MB</td><td></td></tr>
-            <tr><td>make</td><td>4.4.1 (yurt_5)</td><td>0.21 MB</td><td></td></tr>
+            <tr><td>make</td><td>4.4.1 (yurt_6)</td><td>0.23 MB</td><td></td></tr>
             <tr><td>zstd</td><td>1.5.7 (yurt_5)</td><td>0.57 MB</td><td></td></tr>
-            <tr><td>git</td><td>2.55.0 (yurt_5)</td><td>12.5 MB</td><td>not in the image any more: <code>sudo pkg install git</code></td></tr>
+            <tr><td>git</td><td>2.55.0 (yurt_6)</td><td>13.9 MB</td><td>not in the image any more: <code>sudo pkg install git</code></td></tr>
             <tr><td>jq</td><td>1.8.2 (yurt_4)</td><td>0.51 MB</td><td></td></tr>
-            <tr><td>sqlite</td><td>3.53.1 (yurt_6)</td><td>1.70 MB</td><td><code>sqlite3</code> and the library</td></tr>
+            <tr><td>sqlite</td><td>3.53.1 (yurt_7)</td><td>1.85 MB</td><td><code>sqlite3</code> and the library</td></tr>
             <tr><td>xz</td><td>5.8.1 (yurt_5)</td><td>0.30 MB</td><td></td></tr>
             <tr><td>ncurses</td><td>6.5.0 (yurt_3)</td><td>0.28 MB</td><td>library and headers</td></tr>
-            <tr><td>zsh</td><td>5.9.0 (yurt_8)</td><td>0.82 MB</td><td>needs ncurses. yurt_3 (2026-10-31) no longer dies with "Illegal instruction" on the first key</td></tr>
-            <tr><td>bash</td><td>5.3.20 (yurt_2)</td><td>0.93 MB</td><td>GNU bash</td></tr>
-            <tr><td>go</td><td>1.28.0-rc1 (yurt_1)</td><td>58.9 MB</td><td><code>go build</code> runs inside the sandbox; one thread. <code>go install</code> of ordinary programs works. A first <code>go build</code> in the browser compiles the standard library (about 13 minutes); the Go page starts from a snapshot that has it already</td></tr>
+            <tr><td>zsh</td><td>5.9.0 (yurt_9)</td><td>0.87 MB</td><td>needs ncurses. yurt_3 (2026-10-31) no longer dies with "Illegal instruction" on the first key</td></tr>
+            <tr><td>bash</td><td>5.3.20 (yurt_3)</td><td>0.99 MB</td><td>GNU bash</td></tr>
+            <tr><td>go</td><td>1.28.0-rc1 (yurt_2)</td><td>58.9 MB</td><td><code>go build</code> runs inside the sandbox; one thread. <code>go install</code> of ordinary programs works. A first <code>go build</code> in the browser compiles the standard library (about 13 minutes); the Go page starts from a snapshot that has it already. yurt_2 fixes a compiler fault that could give wrong results: build your programs again</td></tr>
             <tr><td>rust</td><td>1.100.1 (yurt_0)</td><td>80.3 MB</td><td>new 2026-12-30: <code>rustc</code> and <code>cargo</code>, with crates from crates.io; needs clang</td></tr>
-            <tr><td>clang</td><td>23.1.7 (yurt_7)</td><td>57.2 MB</td><td>C and C++ compiler and linker with the sandbox's headers and libraries (<code>cc hello.c -o hello</code>); works in the browser. Programs it builds can now start threads, and C++ exceptions need no extra flag. Use <code>llvm-ar</code> for static libraries</td></tr>
-            <tr><td>flang</td><td>23.1.3 (yurt_8)</td><td>64.3 MB</td><td>Fortran compiler (<code>flang hello.f90 -o hello</code>)</td></tr>
-            <tr><td>gh</td><td>2.102.0 (yurt_4)</td><td>15.8 MB</td><td>needs git and ca-certificates (ca-certificates is in the base image). yurt_1 (2026-10-31) runs in the browser too</td></tr>
-            <tr><td>lazygit</td><td>0.66.2 (yurt_2)</td><td>8.1 MB</td><td>terminal UI for git; needs git</td></tr>
+            <tr><td>clang</td><td>23.1.7 (yurt_8)</td><td>54.1 MB</td><td>C and C++ compiler and linker with the sandbox's headers and libraries (<code>cc hello.c -o hello</code>); works in the browser. Programs it builds can now start threads, and C++ exceptions need no extra flag. Use <code>llvm-ar</code> for static libraries. yurt_8: Ctrl-C reaches a busy program that handles it; needs yurt-sdk-libs</td></tr>
+            <tr><td>flang</td><td>23.1.3 (yurt_9)</td><td>62.3 MB</td><td>Fortran compiler (<code>flang hello.f90 -o hello</code>); needs yurt-sdk-libs</td></tr>
+            <tr><td>yurt-sdk-libs</td><td>0.0.67 (yurt_0)</td><td>6.8 MB</td><td>new 2027-01-02: the headers and libraries that clang and flang share; they install it</td></tr>
+            <tr><td>cmake</td><td>4.5.1 (yurt_0)</td><td>10.4 MB</td><td>new 2027-01-01: without <code>ctest</code> and <code>cpack</code>; needs make</td></tr>
+            <tr><td>libomp</td><td>23.1.7 (yurt_0)</td><td>0.54 MB</td><td>new 2027-01-01: OpenMP library and headers, for <code>clang -fopenmp</code></td></tr>
+            <tr><td>libjpeg-turbo</td><td>3.2.2 (yurt_0)</td><td>0.18 MB</td><td>new 2027-01-01: JPEG library and headers</td></tr>
+            <tr><td>gh</td><td>2.102.0 (yurt_5)</td><td>14.9 MB</td><td>needs git and ca-certificates (ca-certificates is in the base image). yurt_1 (2026-10-31) runs in the browser too</td></tr>
+            <tr><td>lazygit</td><td>0.66.2 (yurt_3)</td><td>7.8 MB</td><td>terminal UI for git; needs git</td></tr>
             <tr><td>openssl</td><td>3.5.8 (yurt_5)</td><td>2.5 MB</td><td>the <code>openssl</code> command. The libraries and headers are now in openssl-dev</td></tr>
             <tr><td>openssl-dev</td><td>3.5.8 (yurt_2)</td><td>3.0 MB</td><td>static <code>libssl.a</code>/<code>libcrypto.a</code> and headers, for building with clang (Python and curl already have it built in)</td></tr>
             <tr><td>curl-dev</td><td>8.22.0 (yurt_2)</td><td>0.44 MB</td><td>static <code>libcurl.a</code> and headers; needs openssl-dev and zlib</td></tr>
             <tr><td>libpq</td><td>18.7.0 (yurt_2)</td><td>2.1 MB</td><td>PostgreSQL client library and headers, not the server</td></tr>
             <tr><td>mariadb-connector-c</td><td>3.4.12 (yurt_3)</td><td>2.3 MB</td><td>MariaDB and MySQL client library and headers; needs openssl-dev and zlib</td></tr>
             <tr><td>zlib</td><td>1.3.1 (yurt_4)</td><td>0.07 MB</td><td>library and headers</td></tr>
-            <tr><td>yurtos-x86</td><td>0.1.0 (yurt_5)</td><td>4.4 MB</td><td>new 2026-10-31: runs x86-64 Linux programs by emulating the CPU (<code>yurtos-x86 hello</code>, <code>yurtos-x86 busybox uname -a</code>); includes an x86-64 BusyBox and its source. yurt_3 (2026-12-22): x86-64 programs start by their path</td></tr>
+            <tr><td>yurtos-x86</td><td>0.1.0 (yurt_6)</td><td>4.4 MB</td><td>new 2026-10-31: runs x86-64 Linux programs by emulating the CPU (<code>yurtos-x86 hello</code>, <code>yurtos-x86 busybox uname -a</code>); includes an x86-64 BusyBox and its source. yurt_3 (2026-12-22): x86-64 programs start by their path</td></tr>
             <tr><td>btop</td><td>1.4.8 (yurt_5)</td><td>1.15 MB</td><td>resource monitor</td></tr>
-            <tr><td>glow</td><td>3.0.0 (yurt_2)</td><td>7.4 MB</td><td>shows Markdown in the terminal</td></tr>
+            <tr><td>glow</td><td>3.0.0 (yurt_3)</td><td>7.0 MB</td><td>shows Markdown in the terminal</td></tr>
             <tr><td>file</td><td>5.48.0 (yurt_4)</td><td>0.69 MB</td><td>the <code>file</code> command and libmagic</td></tr>
             <tr><td>mkpdf</td><td>0.3.0 (yurt_4)</td><td>0.07 MB</td><td>makes a one-page PDF of text</td></tr>
             <tr><td>tzdata</td><td>2026.6.0</td><td>0.16 MB</td><td>time zone database</td></tr>
@@ -262,8 +265,50 @@
       </article>
       <!-- A new release goes here: copy the entry below, keep "open" on the new
            one only, and remove it from the one before. -->
-      <article class="pane" id="playground-2026.12.29-7753e7c">
+      <article class="pane" id="playground-2027.01.02-1938215.2">
         <details open>
+        <summary>
+        <h1>playground-2027.01.02-1938215.2</h1>
+        <span class="date">2027-01-02 · browser and desktop · kernel 0.0.41, build 1938215</span>
+        </summary>
+        <p class="summary">Ctrl-C reaches busy C and C++ programs, Save keeps your running programs, and <code>yurt run</code> can share a folder that the sandbox cannot change.</p>
+        <h2>Highlights</h2>
+        <ul>
+          <li><strong>Ctrl-C in busy C and C++ programs.</strong> A program that handles Ctrl-C or another signal itself now gets it in the middle of a loop that only computes. Compile the program again with the new <code>clang</code> package; <code>-fno-yurt-signal-polls</code> turns it off.</li>
+          <li><strong>Save keeps what is running.</strong> <em>Continue</em> brings back your programs, Python variables and terminal tabs, not only your files.</li>
+          <li><strong>Terminal tabs.</strong> The <em>+</em> button opens another shell in the same sandbox: up to 8 on a computer, 3 on a phone or tablet.</li>
+          <li><strong>Suspend saves the notebook too,</strong> with its outputs. A cell larger than 64 KB runs, and Stop ends more kinds of stuck cells.</li>
+          <li><strong>More sites with Network on.</strong> Sites behind Cloudflare can be reached, and <code>npm install</code> works.</li>
+          <li><strong>Time zones.</strong> <code>TZ=Europe/Oslo date</code> and Python's <code>zoneinfo</code> give the local time. Before, <code>date</code> printed UTC.</li>
+          <li><strong>More names for <code>apt-get</code> and <code>apk</code>.</strong> They know <code>cmake</code>, <code>libgomp1</code>, <code>libjpeg-dev</code>, <code>libpq5</code>, <code>libssl3</code> and other libraries that Dockerfiles ask for, and install Yurt's own packages for them.</li>
+          <li><strong>New packages:</strong> <code>cmake</code>, <code>libomp</code> (<code>clang -fopenmp</code> links it by itself) and <code>libjpeg-turbo</code>.</li>
+          <li><strong>Node</strong> runs esbuild and Jest 29, and can pass a socket or a server to a child process.</li>
+          <li><strong>Go.</strong> Programs built with the earlier <code>go</code> package could give wrong results. Update it and build them again. <code>gh</code>, <code>glow</code> and <code>lazygit</code> are rebuilt too.</li>
+          <!-- CHECK BEFORE RELEASE: the Python set (python, numpy, pyzmq and the rest) is not published yet. Remove this line if it does not ship. -->
+          <li><strong>Python</strong> keeps its speed after it starts another program, and <code>pip</code> finds ready builds of ruff, maturin, hf-xet, safetensors and tokenizers.</li>
+          <li><strong>Phones and tablets</strong> install packages larger than 16 MB. pandas is no longer offered there: it needs more memory than an iPhone gives a page.</li>
+        </ul>
+        <h2>Desktop app and <code>yurt</code> command line</h2>
+        <ul>
+          <li><strong>Read-only folders.</strong> <code>yurt run -v HOST:GUEST:ro</code> gives the sandbox a folder that it can read and not change. <code>yurt restore</code> takes <code>:ro</code> too.</li>
+          <li><strong>The first C compile is slow once, not in every sandbox.</strong> <code>yurt</code> keeps the compiled <code>clang</code> for the next sandbox. That needs about 6.5 GB of free memory.</li>
+          <li><code>yurt ps</code> and <code>yurt inspect</code> say when the main command has exited, and with which code.</li>
+          <li>Images can hold very long file names, such as those in npm's cache.</li>
+        </ul>
+        <h2>Known problems</h2>
+        <ul>
+          <li>Ctrl-C can still miss a busy program that handles it itself if the loop is in Rust, Go or Fortran, or in C or C++ code built with <code>-fPIC</code>. <code>kill -9</code> from another terminal ends it.</li>
+          <li><em>Save</em> is refused, with the reason, while a program that has loaded pandas or matplotlib from <code>pip</code> runs, or while a network connection is open.</li>
+          <li>A read-only folder inside a folder that the sandbox can write to is refused.</li>
+          <li>clang and Rust do not install on an iPhone or iPad; they need too much memory.</li>
+          <li>In Safari 26, many short commands in a row can fail with "Out of memory". Safari 27 has the fix (<a href="https://github.com/YurtOS/yurt-playground/issues/468">#468</a>).</li>
+          <li>Pillow does not open or save JPEG, WebP or AVIF, and matplotlib does not save them. PNG works in both.</li>
+          <li>On an iPad, the full Notebook page with Network on can run out of memory and reload (<a href="https://github.com/YurtOS/yurt-playground/issues/392">#392</a>).</li>
+        </ul>
+        </details>
+      </article>
+      <article class="pane" id="playground-2026.12.29-7753e7c">
+        <details>
         <summary>
         <h1>playground-2026.12.29-7753e7c</h1>
         <span class="date">2026-12-30 · browser and desktop · kernel 0.0.40, build 7753e7c</span>
