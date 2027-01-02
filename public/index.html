@@ -1677,6 +1677,12 @@ yurt-playground</pre>
                   <pre>yurt pull playground                       # the image (about 56 MB), no account needed
 yurt run -it playground                    # a shell in the sandbox
 yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000</pre>
+                  <p>
+                    Or with <a href="https://nodejs.org/">Node.js</a> 18 or
+                    newer, on Apple Silicon:
+                  </p>
+                  <pre>npx @yurtos/cli                            # about 40 MB, and an image of 8 MB; opens a shell
+npm install -g @yurtos/cli                 # installs the yurt command</pre>
                   <details class="more">
                     <summary>More commands, and other ways to install</summary>
                     <pre>yurt logs -f web                           # Ctrl-C leaves it running
@@ -1734,6 +1740,13 @@ sudo apt update &amp;&amp; sudo apt install yurt</pre>
                   <pre>yurt pull playground                       # the image (about 56 MB), no account needed
 yurt run -it playground                    # a shell in the sandbox
 yurt run -d --name web -p 8080:8000 playground python3 -m http.server 8000</pre>
+                  <p>
+                    Or with <a href="https://nodejs.org/">Node.js</a> 18 or
+                    newer, on x86_64 or arm64 with glibc, <code>curl</code> and
+                    Linux 6.2 or newer:
+                  </p>
+                  <pre>npx @yurtos/cli                            # about 40 MB, and an image of 8 MB; opens a shell
+npm install -g @yurtos/cli                 # installs the yurt command</pre>
                   <details class="more">
                     <summary>More commands, and other ways to install</summary>
                     <pre>yurt logs -f web                           # Ctrl-C leaves it running
