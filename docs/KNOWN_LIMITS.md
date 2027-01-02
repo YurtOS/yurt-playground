@@ -58,8 +58,10 @@ it applies to and links its issue when one is public. What does work is in the
 - **Python you install yourself is slower.** The page installs a build of Python
   made for browsers with the Python set. A `python` from the Packages panel or
   `pkg install` works, but runs up to about twice as long.
-- **Ctrl-C can miss a busy C, Rust or shell program that handles it itself.**
-  One that only computes and has its own Ctrl-C handler goes on until you end it
+- **Ctrl-C can miss a busy program that handles it itself.** C and C++ programs
+  compiled with the current `clang` get it in the middle of a loop. A shell
+  script with `trap`, a program in Rust, Go or Fortran, or C and C++ code
+  compiled with an earlier `clang` or with `-fPIC`, goes on until you end it
   with `kill -9` from another terminal (the _+_ button). Python stops
   ([yurtos-kernel#7866](https://github.com/YurtOS/yurtos-kernel/issues/7866)).
 - **Python's process pools are unreliable.** `multiprocessing.Pool` and
@@ -82,12 +84,12 @@ it applies to and links its issue when one is public. What does work is in the
 - **A saved machine opens only where it was saved.** _Continue_ opens the last
   one this browser saved, and _Open a saved file_ a file saved in the same
   browser. Clearing the site's data removes a machine kept in the browser.
-- **The first visit is a large download.** A desktop browser downloads a 71.6 MB
-  snapshot with Python and Jupyter, plus the kernel (3 MB compressed), and a
-  tablet or phone a 53.3 MB snapshot on the home page, plus the kernel; their
+- **The first visit is a large download.** A desktop browser downloads a 74.4 MB
+  snapshot with Python and Jupyter, plus the kernel (3.3 MB compressed), and a
+  tablet or phone a 57.8 MB snapshot on the home page, plus the kernel; their
   Notebook and JupyterLab pages restore the desktop snapshot instead. Go's
-  environment (`?env=go`) downloads a 102.3 MB snapshot, and Rust's
-  (`?env=rust`) a 180.7 MB one. Later visits load these from the browser's
+  environment (`?env=go`) downloads a 104.2 MB snapshot, and Rust's
+  (`?env=rust`) a 190.6 MB one. Later visits load these from the browser's
   cache.
 - **Rust needs a computer with memory to spare.** A tab that compiles with
   `rustc` takes about 3 GB while it links, and 3.6 GB in `cargo build`; it was
@@ -139,9 +141,9 @@ it applies to and links its issue when one is public. What does work is in the
   can. The desktop app reads the same variable when it starts.
 - **The macOS app is not notarized.** macOS blocks its first open. Allow it
   under _System Settings → Privacy & Security → Open Anyway_.
-- **The install is large and needs `sudo`.** The `yurt` command line is a 158.9
-  MB download on macOS (193.6 MB `.deb` on x86_64 Linux, 160 MB on arm64), and
-  `yurt pull playground` adds 54.8 MB. Most of it is programs compiled ahead of
+- **The install is large and needs `sudo`.** The `yurt` command line is a 199.5
+  MB download on macOS (239.9 MB `.deb` on x86_64 Linux, 201.2 MB on arm64), and
+  `yurt pull playground` adds 56 MB. Most of it is programs compiled ahead of
   time, so that they start fast. The npm package (`npx @yurtos/cli`) is smaller,
   about 40 MB, and needs no `sudo`.
 - **Images and checkpoints belong to a release.** After an upgrade, run

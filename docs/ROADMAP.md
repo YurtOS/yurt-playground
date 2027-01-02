@@ -28,7 +28,7 @@ What you can use today.
 - **A ready sandbox in seconds, on every device.** Since 2026-10-29 the page
   restores a snapshot of a booted sandbox made for its device instead of booting
   and installing: a desktop browser gets the shell, Python and Jupyter (a prompt
-  in about 2 s, Jupyter in about 4.5 s once the 71.6 MB snapshot is downloaded;
+  in about 2 s, Jupyter in about 4.5 s once the 74.4 MB snapshot is downloaded;
   see [Benchmarks](BENCHMARKS.md)), a tablet or phone the shell and Python. The
   first visit downloads the snapshot once; later visits take it from the
   browser's cache. `?snapshot=0` boots the slim image instead.
@@ -190,8 +190,8 @@ Bigger directions. Each needs design work, and the order is not fixed.
   `go build` takes about 17 minutes.
 - **Gemini CLI is slow to start the first time in the browser**, after it is
   installed; it starts faster in the desktop app.
-- **The first visit downloads a lot**: a 71.6 MB snapshot with Python and
-  Jupyter on a desktop, and a 53.3 MB snapshot with Python on a tablet or
+- **The first visit downloads a lot**: a 74.4 MB snapshot with Python and
+  Jupyter on a desktop, and a 57.8 MB snapshot with Python on a tablet or
   phone's home page, each plus the kernel (13.4 MB as a file). A later visit
   takes them from the browser's cache.
 
