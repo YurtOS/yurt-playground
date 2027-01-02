@@ -48,9 +48,9 @@ const MIB = 1024 * 1024;
 const WASM_PAGE_BYTES = 64 * 1024;
 
 /** The least kernel memory a Load takes: the memory the kernel host
- * starts a kernel with (`KERNEL_INITIAL_PAGES`, 84 pages of 64 KiB, in
+ * starts a kernel with (`KERNEL_INITIAL_PAGES`, 85 pages of 64 KiB, in
  * its kernel_executor_pool.ts), which its restore refuses to shrink. */
-export const LOAD_MEMORY_MIN_BYTES = 84 * WASM_PAGE_BYTES;
+export const LOAD_MEMORY_MIN_BYTES = 85 * WASM_PAGE_BYTES;
 
 /** The most kernel memory a Load allocates: all that a desktop's kernel can
  * have grown to, so that every sandbox saved there loads again. The module's

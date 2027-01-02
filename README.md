@@ -437,17 +437,17 @@ playground from your own machine, for yourself or for others, see
 <!-- snapshot-table:start (scripts/snapshot-table.ts) -->
 <!-- deno-fmt-ignore-start -->
 
-Train `playground-2026.12.29-7753e7c`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
+Train `playground-2027.01.02-1938215.2`. Generated from artifacts/pins.json; `deno run -A scripts/snapshot-table.ts` rewrites it.
 
 The desktop's holds the Python set and starts the Notebook, the tablet's, which a phone's home page restores too (the Notebook and JupyterLab there restore the desktop's), the interpreter alone; Go's, which a desktop browser restores when Go is chosen, holds the go package and its standard library already compiled, and no Python. A snapshot is sealed with no process in it, so nothing runs or is imported until a restore starts the shell (and, on a desktop, Jupyter). `deno run -A scripts/verify-snapshots.ts [--files] [--live]` checks each against its kind.
 
 | Kind | Restored by | Release | Download | Kernel memory | RAM to restore (peak) | This Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone | `snapshot-playground-2026.12.29-7753e7c-2` | 71.6 MB in 4 parts | 413.8 MiB | 2200 MiB | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 10 more packages (pkg list); also curl |
-| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2026.12.29-7753e7c-2` | 53.3 MB in 3 parts | 250.1 MiB | 1038 MiB | BusyBox shell, Python 3.14.7, 10 more packages (pkg list); also curl; no Jupyter |
-| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2026.12.29-7753e7c-2` | 102.3 MB in 5 parts | 460.6 MiB | 1574 MiB | BusyBox shell, Go 1.28.0-rc1, 8 more packages (pkg list); also curl; no Python, no Jupyter |
-| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2026.12.29-7753e7c-2` | 45.9 MB in 3 parts | 194.6 MiB | 902 MiB | BusyBox shell, Node 22.23.3, 8 more packages (pkg list); also curl; no Python, no Jupyter |
-| rust | desktop browser that chose Rust: `?platform=desktop&env=rust` | `snapshot-rust-playground-2026.12.29-7753e7c-2` | 180.7 MB in 9 parts | 784.1 MiB | 2388 MiB | BusyBox shell, Rust 1.100.1, 11 more packages (pkg list); also curl; no Python, no Jupyter |
+| desktop | desktop browser (Mac, PC): `?platform=desktop`; the Notebook and JupyterLab on a tablet (iPad) and on a phone | `snapshot-playground-2027.01.02-1938215.2` | 74.4 MB in 4 parts | 434.3 MiB | 2058 MiB | BusyBox shell, Python 3.14.7, numpy 2.5.0, pyzmq 26.4.0, Jupyter kernel 0.0.1, 11 more packages (pkg list); also curl |
+| tablet | home page on a tablet (iPad) and phone (iPhone): `?platform=tablet`, `?platform=phone` | `snapshot-tablet-playground-2027.01.02-1938215.2` | 57.8 MB in 3 parts | 271.8 MiB | 1148 MiB | BusyBox shell, Python 3.14.7, 11 more packages (pkg list); also curl; no Jupyter |
+| go | desktop browser that chose Go: `?platform=desktop&env=go` | `snapshot-go-playground-2027.01.02-1938215.2` | 104.2 MB in 5 parts | 471.1 MiB | 1533 MiB | BusyBox shell, Go 1.28.0-rc1, 9 more packages (pkg list); also curl; no Python, no Jupyter |
+| playwright | desktop browser that chose Playwright: `?platform=desktop&env=playwright` | `snapshot-playwright-playground-2027.01.02-1938215.2` | 48.3 MB in 3 parts | 205.5 MiB | 958 MiB | BusyBox shell, Node 22.23.3, 9 more packages (pkg list); also curl; no Python, no Jupyter |
+| rust | desktop browser that chose Rust: `?platform=desktop&env=rust` | `snapshot-rust-playground-2027.01.02-1938215.2` | 190.6 MB in 10 parts | 817.3 MiB | 2413 MiB | BusyBox shell, Rust 1.100.1, 13 more packages (pkg list); also curl; no Python, no Jupyter |
 
 <!-- deno-fmt-ignore-end -->
 <!-- snapshot-table:end -->
@@ -458,13 +458,13 @@ phone's home page a smaller kernel than the usual 1 GiB, which leaves room for
 more programs, `?env=go` restores Go's snapshot on a desktop browser, and
 `?env=rust` Rust's (each is ignored, with a note, anywhere else), and
 `?snapshot=0` boots the slim image instead of restoring a snapshot. Each
-download comes with the kernel (13.4 MB as a file).
+download comes with the kernel (14.0 MB as a file).
 
 The RAM figures above are the higher of two peak renderer RSS measurements
 during a cold and a warm restore, including the page and its workers. Sampling
 continued through the shell probe and, for desktop Python, until Jupyter was
 ready. We ran `scripts/measure-boot.ts` with headless Chromium on an Apple
-Silicon Mac on 2026-12-30.
+Silicon Mac on 2027-01-02.
 
 The timing table below uses earlier local runs of the same tool. Downloads were
 local. The phone rows are from 2026-11-17, when phones started restoring the

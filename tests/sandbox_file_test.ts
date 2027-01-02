@@ -43,7 +43,7 @@ const PINS = {
   browserImage: { sha256: "ef".repeat(32) },
 } as unknown as Pins;
 
-function image(pages = 84): SandboxSealImage {
+function image(pages = LOAD_MEMORY_MIN_BYTES / PAGE): SandboxSealImage {
   const kernelMemory = new Uint8Array(pages * PAGE);
   for (let i = 0; i < kernelMemory.byteLength; i += 4093) {
     kernelMemory[i] = i % 251;
@@ -280,7 +280,7 @@ Deno.test("a page that cannot replace its sandbox, or has none that seals, refus
 });
 
 Deno.test("Load needs no running sandbox, only a page that can replace one", async () => {
-  const sealed = image(84);
+  const sealed = image();
   const file = await savedFile(sealed);
   // No seal: the boot failed, and a Load is the way back.
   const h = harness();

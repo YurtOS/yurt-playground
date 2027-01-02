@@ -84,7 +84,7 @@ function running(): SandboxSealImage {
   return {
     version: 10,
     kernelToken: 0x1234n,
-    kernelMemory: filled(84 * PAGE, 5),
+    kernelMemory: filled(85 * PAGE, 5),
     // Equal bytes, once as the same object and once as a copy.
     processes: [leader(2), leader(3), leader(4, WASM.slice())],
     hostWaits: [{
