@@ -704,10 +704,14 @@ Deno.test("About opens with privacy, and Install with the command", async () => 
     ]
   ) {
     const text = html.slice(html.indexOf(`class="panel ${panel}"`));
-    const [first, examples] = [...text.matchAll(/<pre>([^]*?)<\/pre>/g)]
+    const [first, examples, npm] = [...text.matchAll(/<pre>([^]*?)<\/pre>/g)]
       .map((m) => m[1]);
     assertEquals(first.endsWith(install), true, first);
     assertEquals(examples.split("\n").length, 3, examples);
+    assertEquals(
+      npm.split("\n").map((line) => line.split("#")[0].trim()),
+      ["npx @yurtos/cli", "npm install -g @yurtos/cli"],
+    );
     assertEquals(
       text.indexOf(examples) < text.indexOf('<details class="more">'),
       true,
