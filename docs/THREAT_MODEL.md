@@ -2,7 +2,7 @@
 
 This page is for developers who consider running agents, or code that agents
 write, in Yurt. It says what Yurt protects, from whom, on which host, what we
-tested, and what is still open. It describes the release of 2026-12-29.
+tested, and what is still open. It describes the release of 2027-01-02.
 
 **Yurt is not yet a boundary to rely on against code that tries to break out.**
 Today it suits a program you trust that works on data you do not. It limits what
@@ -111,7 +111,7 @@ flowchart TB
 
   programs <-->|"system calls"| host
   kernel <-->|"system calls and host calls"| host
-  host <-->|"read and write"| folder
+  host <-->|"read and write, or only read with :ro"| folder
   host <-->|"on by default"| internet
   host -.-x|"blocked by default, except on some clouds"| internal
   host -.-x|"not visible"| private
@@ -168,8 +168,11 @@ the network goes through Yurt's relay.
   `--network none` turns the network off. Your computer's own services and
   internal networks are blocked by default, with an exception on some clouds
   ([known gaps](#known-gaps)).
-- **A folder you bind with `-v` is writable.** Programs in the sandbox can
-  change and delete what is in it. The rest of your files are not visible.
+- **A folder you bind with `-v` is writable unless you add `:ro`.** Programs in
+  the sandbox can change and delete what is in a writable one. With
+  `-v HOST:GUEST:ro`, in `yurt run` and `yurt restore`, they can read the folder
+  but not change it. A read-only folder inside a writable one is refused. The
+  rest of your files are not visible.
 - **Memory is limited to 1 GiB** for the guest's programs unless you set another
   limit. Yurt's own memory on the host comes on top.
 - **Processor time and disk space have no limit.**
@@ -202,8 +205,9 @@ on you:
 - Turn the network off when the task does not need it. `yurt run` cannot allow
   only some addresses on the internet, so an agent that has the network can
   reach all of it.
-- Bind a copy of a folder rather than the original, and read the changes before
-  you take them back.
+- Bind a folder with `:ro` when the task only reads it. When the task changes
+  files, bind a copy of the folder rather than the original, and read the
+  changes before you take them back.
 - Keep the steps that cannot be undone outside the sandbox, behind a person's
   OK: paying, publishing, merging, sending, deleting.
 
@@ -211,10 +215,11 @@ on you:
 
 "Passed" means that our own automated tests of this passed: on Linux in
 continuous integration, on macOS in runs on one Apple Silicon Mac, on
-2026-12-31. The browser's host code was tested in Deno, not in a real browser.
-The tests ran on development versions made after the release. We will run them
-again on the next release and name it here. Passing tests show that known
-attacks fail, not that no attack works.
+2026-12-31. The test of the memory limit on Linux ran on 2027-01-01. The
+browser's host code was tested in Deno, not in a real browser. The tests ran on
+development versions made after the release of 2026-12-29. They have not been
+run again on the release of 2027-01-02. "Passed" says only that the specific
+scenarios we tested behaved as expected on the tested versions and setups.
 
 | Attack                                                         | Linux                                | macOS                     | Browser's host code, in Deno |
 | -------------------------------------------------------------- | ------------------------------------ | ------------------------- | ---------------------------- |
@@ -222,7 +227,7 @@ attacks fail, not that no attack works.
 | A guest program reaches networks it should not                 | Passed                               | Passed, two tests not run | Passed                       |
 | A guest program runs past a time limit that you set            | Passed                               | Passed                    | Not tested                   |
 | A guest program uses up open files                             | Passed                               | Passed                    | Not tested                   |
-| A guest program reaches the memory limit                       | Not run                              | Passed                    | Not tested                   |
+| A guest program reaches the memory limit                       | Passed                               | Passed                    | Not tested                   |
 | A guest program fills the in-memory disk                       | Not tested                           | Not tested                | Passed                       |
 | One sandbox takes the processor time or tasks of the others    | Passed, with a control group         | Not run                   | Not tested                   |
 | Something is left running after a sandbox is killed            | Passed                               | Not run                   | Not tested                   |
@@ -261,8 +266,7 @@ left out.
 7. **No default limit on processor time or on how long a sandbox runs.**
 8. **No full test with a hostile kernel.**
 9. **The block on internal cloud addresses is not complete** for every cloud.
-10. **`yurt run` cannot bind a folder as read-only.**
-11. **Users and permissions inside a sandbox are not a wall.** Two parties that
+10. **Users and permissions inside a sandbox are not a wall.** Two parties that
     do not trust each other need a virtual machine each, not only a sandbox
     each.
 

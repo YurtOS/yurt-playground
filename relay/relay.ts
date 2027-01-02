@@ -35,8 +35,10 @@
  * share an address, and the relay does not see which one is asked for.
  *
  * The relay sees which names are resolved, which addresses are reached
- * and how many bytes pass; TLS stays end to end between the guest and the
- * server, so it never sees content. No UDP.
+ * and how many bytes pass. TLS stays end to end between the guest and the
+ * server, so the relay does not see what such a connection carries, as long as
+ * the guest's program checks certificates. What is not encrypted, such as plain
+ * HTTP, passes through it in the clear. No UDP.
  *
  * Platform-neutral: `worker.js` (Cloudflare) and `deno.ts` (local, tests)
  * supply resolution, TCP, the WebSocket upgrade and the caller's address.

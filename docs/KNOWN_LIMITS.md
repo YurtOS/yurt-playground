@@ -142,7 +142,8 @@ it applies to and links its issue when one is public. What does work is in the
 - **The install is large and needs `sudo`.** The `yurt` command line is a 158.9
   MB download on macOS (193.6 MB `.deb` on x86_64 Linux, 160 MB on arm64), and
   `yurt pull playground` adds 54.8 MB. Most of it is programs compiled ahead of
-  time, so that they start fast.
+  time, so that they start fast. The npm package (`npx @yurtos/cli`) is smaller,
+  about 40 MB, and needs no `sudo`.
 - **Images and checkpoints belong to a release.** After an upgrade, run
   `yurt pull playground` again. A checkpoint restores only with the release that
   made it, and an image from before 2026-12-22 does not work with a later

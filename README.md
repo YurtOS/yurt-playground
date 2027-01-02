@@ -336,6 +336,16 @@ echo "deb [signed-by=$K] $U/ ./" |
 sudo apt update && sudo apt install yurt
 ```
 
+**npx**, with Node.js 18 or newer, on macOS with Apple Silicon or on Linux (x64
+or arm64, with glibc and kernel 6.2 or newer):
+
+```sh
+npx @yurtos/cli
+```
+
+It downloads the command line and a small image, and opens a shell in a sandbox.
+`npm install -g @yurtos/cli` installs the `yurt` command.
+
 **Docker**: the [`yurtos/yurt`](https://hub.docker.com/r/yurtos/yurt) image is
 the daemon and the command line in a container that needs no privileges:
 
