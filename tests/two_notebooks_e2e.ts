@@ -56,10 +56,28 @@ const output = (page: Page, cell: number) =>
     .first();
 
 async function panelState(page: Page, state: string, timeout: number) {
-  await page.locator(`.yurt-snapshot-panel[data-state="${state}"]`).waitFor({
-    timeout,
-    state: "attached",
-  });
+  try {
+    await page.locator(`.yurt-snapshot-panel[data-state="${state}"]`).waitFor({
+      timeout,
+      state: "attached",
+    });
+  } catch (error) {
+    // "failed" and "booting" are two different faults: say which it was.
+    const panels = await Promise.race([
+      page.locator(".yurt-snapshot-panel").evaluateAll((all) =>
+        all.map((panel) =>
+          `${panel.getAttribute("data-state")}: ${
+            panel.querySelector(".yurt-snapshot-status")?.textContent
+          }`
+        )
+      ).catch(String),
+      new Promise((done) => setTimeout(done, 5_000, "the page is stuck")),
+    ]);
+    throw new Error(
+      `no panel became ${state}; panels: ${JSON.stringify(panels)}`,
+      { cause: error },
+    );
+  }
 }
 
 async function openLab(page: Page, url: string) {
@@ -79,6 +97,35 @@ async function open(page: Page, name: string) {
   await front(page).locator(
     '.jp-Notebook-ExecutionIndicator:is([data-status="idle"], [data-status="busy"])',
   ).waitFor({ timeout: 120_000, state: "attached" });
+}
+
+/** The lines of output JupyterLite has stored for the first code cell of `path`. */
+function storedLines(page: Page, path: string): Promise<number> {
+  return page.evaluate(async (path) => {
+    const settled = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    for (const { name } of await indexedDB.databases()) {
+      const db = await settled(indexedDB.open(name!));
+      try {
+        if (!db.objectStoreNames.contains("files")) continue;
+        const file = await settled(
+          db.transaction("files").objectStore("files").get(path),
+        );
+        if (!file) continue;
+        const outputs: { text?: string | string[] }[] = file.content.cells
+          .find((cell: { cell_type: string }) => cell.cell_type === "code")
+          .outputs;
+        return outputs.map(({ text }) => [text ?? ""].flat().join("")).join("")
+          .split("\n").filter(Boolean).length;
+      } finally {
+        db.close();
+      }
+    }
+    throw new Error(`${path} is not stored`);
+  }, path);
 }
 
 async function run(page: Page, cell: number) {
@@ -140,13 +187,13 @@ if (import.meta.main) {
       if (!said.includes(`A cell of ${owner} is still running`)) {
         fail(`the panel says of ${other}: ${said}`);
       }
+      const saved = await storedLines(page, owner);
+      if (saved < 3) fail(`${owner} was saved without its output`);
       await open(page, owner);
-      // Suspend saved the notebook, so it opens with the output up to there:
-      // only more of it shows that the cell went on.
+      // Suspend saved the notebook with the output up to there: only more of it
+      // shows that the cell went on.
       const lines = async () =>
         (await output(page, 0).innerText()).split("\n").length;
-      const saved = await lines();
-      if (saved < 3) fail(`${owner} was saved without its output`);
       const deadline = Date.now() + 30_000;
       let left = await status.innerText();
       while (left.includes("A cell of") || await lines() < saved + 2) {
