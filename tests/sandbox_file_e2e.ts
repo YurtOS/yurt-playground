@@ -26,6 +26,7 @@ import { ensureBundle } from "../scripts/serve.ts";
 import { startPlaygroundServer } from "../src/serve.ts";
 import { writeZip, ZipStreamReader } from "../src/snapshot_zip.ts";
 import {
+  LOAD_MEMORY_MIN_BYTES,
   NOT_SAVED_HERE,
   type SandboxFileMessage,
   sandboxFileOk,
@@ -266,7 +267,7 @@ if (import.meta.main) {
     const { executor: _executor, live: _live, ...noPrograms } = manifest;
     /** The memory a crafted file carries: zeros, the size the kernel
      * starts with (no executor scratch then lies outside it). */
-    const zeros = new Uint8Array(84 * 65536);
+    const zeros = new Uint8Array(LOAD_MEMORY_MIN_BYTES);
     const base = {
       ...noPrograms,
       format: FORMAT,
