@@ -77,7 +77,7 @@ What you can use today.
 - **Upload files** from your device into the browser sandbox
   ([2026.10.26](https://yurtos.github.io/yurt-playground/#playground-2026.10.26-3d32068)).
 - **Desktop app** for macOS (Apple Silicon) and Debian/Ubuntu. The sandbox runs
-  natively, boots in seconds and has real network access. Its image (a 54.8 MB
+  natively, boots in seconds and has real network access. Its image (a 56 MB
   download) is the slim image plus the Python set, Node.js, Datasette and the
   command-line tools; the CPython headers and static library are the
   `python-dev` package.

@@ -96,7 +96,7 @@ set. By default it restores a snapshot of that image instead of booting it: on a
 desktop with the Python set installed (or, when Go is chosen, with `go` and a
 warm build cache instead), on a tablet or phone with Python alone.
 
-The desktop app and `yurt run playground` boot the **full image** (a 54.8 MB
+The desktop app and `yurt run playground` boot the **full image** (a 56 MB
 download): the slim image plus the Python set, Node.js, Datasette and `bash`,
 `zsh`, `make`, `jq`, `sqlite3`, `zstd` and `xz`. Gemini CLI is a package in
 both: `sudo pkg install gemini-cli`.
@@ -337,7 +337,7 @@ sudo apt update && sudo apt install yurt
 ```
 
 **npx**, with Node.js 18 or newer, on macOS with Apple Silicon or on Linux (x64
-or arm64, with glibc and kernel 6.2 or newer):
+or arm64, with glibc, kernel 6.2 or newer and `curl`):
 
 ```sh
 npx @yurtos/cli

@@ -84,8 +84,8 @@ yurt pull playground
 ```
 
 With Node.js 18 or newer, on macOS (Apple Silicon) or on Linux (x64 or arm64,
-with glibc and kernel 6.2 or newer), npm has the command too. This way was not
-part of the run described above:
+with glibc, kernel 6.2 or newer and `curl`), npm has the command too. This way
+was not part of the run described above:
 
 ```sh
 npm install -g @yurtos/cli
