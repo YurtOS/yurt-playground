@@ -44,16 +44,17 @@ yurt pull playground
 ```
 
 ```text
-using the playground image from desktop-playground-2026.12.29-7753e7c (this CLI's train), pinned to sha256 da24451c9fb304b19e021689f94c2c51ef4278484911b9a0b49628961b4fa38c
-pulling https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.29-7753e7c/playground.yurtimg
+using the playground image from desktop-playground-2027.01.02-1938215.2 (this CLI's train), pinned to sha256 feebd23f7d85f68865b7b362304548edffecf9eec6f52009c9d8351384dd413b
+pulling https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2027.01.02-1938215.2/playground.yurtimg
 /var/lib/yurt/.yurt/images/playground.yurtimg
 compiling node and python3 in the background (log: /var/lib/yurt/.yurt/state/warm.log)
 ```
 
-That is the output of `yurt` `0.1.3+playground.2026.12.29.7753e7c` (what
-`yurt --version` prints; the `docker pull` lines make sure your cached `latest`
-is not an older one). `yurt pull playground` takes the playground image of the
-CLI's own train.
+The release name and the digest are those of `yurt`
+`0.1.3+playground.2027.01.02.1938215.2` (what `yurt --version` prints; the rest
+of this guide was run on the release before it, `playground-2026.12.29-7753e7c`;
+the `docker pull` lines make sure your cached `latest` is not an older one).
+`yurt pull playground` takes the playground image of the CLI's own train.
 
 The names here start with `doc-` so that they cannot clash with containers or
 images of your own. The `yurt` shell function runs the `yurt` command in the
@@ -82,10 +83,22 @@ sudo apt update && sudo apt install yurt
 yurt pull playground
 ```
 
-With it, skip the `docker run` line and the shell function and run the `yurt`
-commands in your project directory; write the checkpoints to a directory of
-yours instead of `/var/lib/yurt`. The Python service then needs nothing else. Go
-and Rust still use Docker to build and package: the Rust build runs in the
+With Node.js 18 or newer, on macOS (Apple Silicon) or on Linux (x64 or arm64,
+with glibc, kernel 6.2 or newer and `curl`), npm has the command too. This way
+was not part of the run described above:
+
+```sh
+npm install -g @yurtos/cli
+yurt pull playground
+```
+
+`npx @yurtos/cli` tries it without installing: it opens a shell in a sandbox of
+a small image.
+
+With any of these, skip the `docker run` line and the shell function and run the
+`yurt` commands in your project directory; write the checkpoints to a directory
+of yours instead of `/var/lib/yurt`. The Python service then needs nothing else.
+Go and Rust still use Docker to build and package: the Rust build runs in the
 `yurtos/yurt-sdk` container, and both images are written by `docker build`. For
 Go, copy the program straight into the image directory,
 `mkdir -p go/image && yurt cp go-build:/home/user/counter/server go/image/server`,

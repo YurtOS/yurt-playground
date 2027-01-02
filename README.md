@@ -21,9 +21,9 @@ own.
   prompt in about 2 s and Jupyter ready in about 4.5 s on a desktop (measured in
   Chromium; WebKit, Safari's engine, takes about 7 s to Jupyter; see
   [Benchmarks](docs/BENCHMARKS.md)).
-- **First visit.** A desktop browser downloads a 71.6 MB snapshot with Python
-  and Jupyter once, plus the kernel (3 MB compressed). A tablet or phone
-  downloads a 53.3 MB snapshot with Python on the home page, plus the kernel. A
+- **First visit.** A desktop browser downloads a 74.4 MB snapshot with Python
+  and Jupyter once, plus the kernel (3.3 MB compressed). A tablet or phone
+  downloads a 57.8 MB snapshot with Python on the home page, plus the kernel. A
   repeat visit takes them from the browser's cache.
 - **Memory.** A desktop browser's sandbox has almost 2 GiB for its files and the
   kernel, 1 GiB in Safari and in the Suspend notebook. Every file is in the
@@ -42,12 +42,12 @@ own.
   `go run` of a small program (one that imports `fmt`, `bufio`, `os`, `strings`)
   takes about 4 s instead of about 10 minutes, and a repeated one about 2 s
   (measured in headless Chromium). It holds no Python or Jupyter, downloads a
-  102.3 MB snapshot once, and is never offered on a phone or tablet.
+  104.2 MB snapshot once, and is never offered on a phone or tablet.
 - **Rust, on a desktop.** `?env=rust`: `rustc`, `cargo` and the linker, with a
   `~/main.rs` to start from. The first `rustc main.rs && ./main` takes about 8
   s, a repeated one 4 s, and `cargo new` with its first build 6 s (headless
   Chromium on a Mac, medians of three). In Safari 27.2 every build takes about
-  40 s; in 26.0 `rustc` crashes the tab. The download is 180.7 MB, and the tab
+  40 s; in 26.0 `rustc` crashes the tab. The download is 190.6 MB, and the tab
   needs about 3 GB of memory while it links, 3.6 GB in `cargo build` (its
   footprint in Activity Monitor). No Python or Jupyter, and never on a phone or
   tablet.
@@ -96,7 +96,7 @@ set. By default it restores a snapshot of that image instead of booting it: on a
 desktop with the Python set installed (or, when Go is chosen, with `go` and a
 warm build cache instead), on a tablet or phone with Python alone.
 
-The desktop app and `yurt run playground` boot the **full image** (a 54.8 MB
+The desktop app and `yurt run playground` boot the **full image** (a 56 MB
 download): the slim image plus the Python set, Node.js, Datasette and `bash`,
 `zsh`, `make`, `jq`, `sqlite3`, `zstd` and `xz`. Gemini CLI is a package in
 both: `sudo pkg install gemini-cli`.
@@ -335,6 +335,16 @@ echo "deb [signed-by=$K] $U/ ./" |
   sudo tee /etc/apt/sources.list.d/yurt.list
 sudo apt update && sudo apt install yurt
 ```
+
+**npx**, with Node.js 18 or newer, on macOS with Apple Silicon or on Linux (x64
+or arm64, with glibc, kernel 6.2 or newer and `curl`):
+
+```sh
+npx @yurtos/cli
+```
+
+It downloads the command line and a small image, and opens a shell in a sandbox.
+`npm install -g @yurtos/cli` installs the `yurt` command.
 
 **Docker**: the [`yurtos/yurt`](https://hub.docker.com/r/yurtos/yurt) image is
 the daemon and the command line in a container that needs no privileges:

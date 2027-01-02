@@ -705,12 +705,14 @@ code, and the two of 2026-12-30: this run and the program starts) are in
 Everything comes from public downloads. The live page moves to each new train:
 `https://yurt-playground.pages.dev/pins.json` names the one it is on. Use that
 train's CLI and image; if it has no `desktop-<train>` release (a browser-only
-train), the page and `yurt run` cannot be compared on one train. On x86-64
-Ubuntu 24.04 with `curl`, `uv` and Node 22 (with `npm`), about an hour:
+train), the page and `yurt run` cannot be compared on one train. The commands
+below name the train of 2027-01-02, which the page is on now; the numbers above
+were measured on `playground-2026.12.29-7753e7c`. On x86-64 Ubuntu 24.04 with
+`curl`, `uv` and Node 22 (with `npm`), about an hour:
 
 ```sh
 B=$PWD/docs/benchmarks/python-vs-native-2026-12-23
-U=https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2026.12.29-7753e7c
+U=https://github.com/YurtOS/yurt-playground/releases/download/desktop-playground-2027.01.02-1938215.2
 curl -fLO $U/yurt-x86_64-unknown-linux-gnu.deb && sudo apt-get install -y ./yurt-x86_64-unknown-linux-gnu.deb
 curl -fLO $U/playground.yurtimg && yurt pull -t playground ./playground.yurtimg
 uvx pip download --no-deps --no-binary :all: pyperformance==1.14.0 && tar xzf pyperformance-1.14.0.tar.gz
@@ -722,7 +724,7 @@ NODE_PATH=$PWD/node_modules BENCH=$PWD/pyperformance-1.14.0/pyperformance/data-f
   NATIVE=$PWD/native/bin/python YURT_IMAGE=playground PAGE='https://yurt-playground.pages.dev/?start' \
   PYODIDE=$PWD/package OUT=$PWD/python.jsonl ROUNDS=5 \
   bash $B/scripts/run.sh && python3 $B/scripts/summarize.py python.jsonl
-# Program starts, the train of 2026-12-26 against this one:
+# Program starts, the train of 2026-12-26 against that of 2026-12-29:
 NODE_PATH=$PWD/node_modules OLD=https://11bb791c.yurt-playground.pages.dev \
   NEW=https://32a82b23.yurt-playground.pages.dev OUT=$PWD/process-start.jsonl \
   bash $B/scripts/process-start.sh && python3 $B/scripts/summarize-pairs.py process-start.jsonl
