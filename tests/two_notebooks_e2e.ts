@@ -56,10 +56,26 @@ const output = (page: Page, cell: number) =>
     .first();
 
 async function panelState(page: Page, state: string, timeout: number) {
-  await page.locator(`.yurt-snapshot-panel[data-state="${state}"]`).waitFor({
-    timeout,
-    state: "attached",
-  });
+  try {
+    await page.locator(`.yurt-snapshot-panel[data-state="${state}"]`).waitFor({
+      timeout,
+      state: "attached",
+    });
+  } catch (error) {
+    // "failed" and "booting" are two different faults: say which it was.
+    const panels = await page.locator(".yurt-snapshot-panel").evaluateAll(
+      (all) =>
+        all.map((panel) =>
+          `${panel.getAttribute("data-state")}: ${
+            panel.querySelector(".yurt-snapshot-status")?.textContent
+          }`
+        ),
+    );
+    throw new Error(
+      `no panel became ${state}; panels: ${JSON.stringify(panels)}`,
+      { cause: error },
+    );
+  }
 }
 
 async function openLab(page: Page, url: string) {
@@ -145,7 +161,13 @@ if (import.meta.main) {
       // only more of it shows that the cell went on.
       const lines = async () =>
         (await output(page, 0).innerText()).split("\n").length;
-      const saved = await lines();
+      // The page clears the output for a moment when it takes the cell back.
+      const drawn = Date.now() + 10_000;
+      let saved = await lines();
+      while (saved < 3 && Date.now() < drawn) {
+        await page.waitForTimeout(50);
+        saved = await lines();
+      }
       if (saved < 3) fail(`${owner} was saved without its output`);
       const deadline = Date.now() + 30_000;
       let left = await status.innerText();
